@@ -1,4 +1,4 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useState } from 'react'
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { View } from 'react-native'
 import ButtonBar from './ActionBar'
 import { useNavigationComponentDidAppear } from '@/navigation'
@@ -76,11 +76,44 @@ export default forwardRef<HeaderType, HeaderProps>(({ componentId, onBack }: Hea
   const statusBarHeight = useStatusbarHeight()
   const theme = useTheme()
   const info = useListInfo()
-  const [detailInfo, setDetailInfo] = useState<DetailInfo>({ name: '', desc: '', playCount: '', imgUrl: info.img })
+  const [detailInfo, setDetailInfo] = useState<DetailInfo>({
+    name: info.name ?? '',
+    desc: info.desc ?? '',
+    playCount: info.play_count ?? '',
+    imgUrl: info.img,
+  })
+  const appearedRef = useRef(false)
+  const pendingInfoRef = useRef<DetailInfo | null>(null)
+
+  const flushPendingInfo = () => {
+    appearedRef.current = true
+    if (pendingInfoRef.current) {
+      const next = pendingInfoRef.current
+      pendingInfoRef.current = null
+      setDetailInfo(next)
+    }
+  }
+
+  useNavigationComponentDidAppear(componentId, () => {
+    flushPendingInfo()
+  })
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!appearedRef.current) flushPendingInfo()
+    }, 450)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [])
 
   useImperativeHandle(ref, () => ({
-    setInfo(info) {
-      setDetailInfo(info)
+    setInfo(nextInfo) {
+      if (appearedRef.current) {
+        setDetailInfo(nextInfo)
+      } else {
+        pendingInfoRef.current = nextInfo
+      }
     },
   }), [])
 
@@ -94,8 +127,8 @@ export default forwardRef<HeaderType, HeaderProps>(({ componentId, onBack }: Hea
       >
         <View style={styles.heroTopRow}>
           <Pic componentId={componentId} playCount={detailInfo.playCount} imgUrl={detailInfo.imgUrl} />
-          <View style={styles.infoCol}>
-            <Text nativeID={NAV_SHEAR_NATIVE_IDS.songlistDetail_title} size={16} color={theme['m3-on-surface']} style={styles.title} numberOfLines={2}>
+          <View style={styles.infoCol} collapsable={false} nativeID={NAV_SHEAR_NATIVE_IDS.songlistDetail_title}>
+            <Text size={16} color={theme['m3-on-surface']} style={styles.title} numberOfLines={2}>
               {detailInfo.name || info.name}
             </Text>
             {
@@ -122,12 +155,13 @@ const styles = createStyle({
   },
   heroTopRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
   },
   infoCol: {
     flex: 1,
     paddingLeft: 14,
-    justifyContent: 'center',
+    paddingTop: 2,
+    justifyContent: 'flex-start',
   },
   title: {
     fontWeight: '700',
