@@ -6,6 +6,39 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [3.0.0](https://github.com/startips/Xmusic/compare/v2.3.1...v3.0.0) - 2026-11-29
+
+### 架构重塑
+
+- Android 原生层 100% Kotlin 化与协程生命周期重构，消除遗留 Java 与裸线程隐患，并升级适配 `targetSdk 35`
+- 自研 AndroidX Media3（ExoPlayer 1.8.0）播放内核与零 GC 浮点 DSP 音效引擎，彻底移除 `react-native-track-player` 及其历史补丁
+- 自研原生 SQLite WAL 关系型歌单与存储引擎（`XmusicStorageEngine`），支持歌单增量读写与旧版数据无损自动迁移
+- 原生 QuickJS 自定义源沙箱直连 OkHttp、Glide 统一封面与取色管线，显著提升整体响应与稳定性
+
+### 新增
+
+- 播放详情页新增免录音权限的原生实时 PCM 音频频谱可视化与节拍响应式氛围光晕
+- 播放详情页新增「音质与解码」切换面板（替换原 LRC 按钮），支持一键切换音质并持久化跨重启恢复当前音质信息
+- 新增 Material 3 Expressive 声波流体原生冷启动动画（`XmusicSplashOverlay`），实时同步主题色与明暗模式
+- 新增全曲后台缓存（Media3 `SimpleCache`）与下一曲音频低优先级预加载
+- 新增稳定版 / 开发版双更新通道，支持在「设置 → 更新与关于」按需切换
+
+### 优化
+
+- 移除了锁屏媒体通知的停止按钮，并为歌词页补充空状态与失败重试交互
+- 全面清理废弃的 `musicSdk` / i18n / 导出代码、Flipper 集成及历史重构残留文件
+
+### 修复
+
+- 修复暂停恢复音频卡顿与音量回弹、切歌时下一曲缓存争用及同曲长切换时媒体会话元数据未刷新的问题
+- 修复切歌后小米澎湃 OS 超级岛偶发消失及后台 JS 定时器冻结的问题
+- 修复封面缺失或损坏时共享元素转场卸载崩溃及酷狗搜索封面链接异常的问题
+- 修复听歌足迹偏爱歌手列表无法滚动、URL 去重键丢失及自定义源请求头大小写敏感问题
+
+### 移除
+
+- 移除旧版悬浮桌面歌词窗（保留蓝牙 AVRCP 与桌面微件实时歌词推送）
+
 ## [2.3.1](https://github.com/startips/Xmusic/compare/v2.2.1...v2.3.1) - 2026-11-26
 
 ### 新增
