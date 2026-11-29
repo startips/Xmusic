@@ -22,6 +22,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -574,6 +575,17 @@ class XmusicPlayerController(
     if (meta.durationMs > 0L) {
       explicitDurationMs = meta.durationMs
     }
+    val resolvedDurationMs = XmusicMediaNotificationManager.resolveEffectiveDurationMs(
+      explicitDurationMs = meta.durationMs,
+      playerDurationMs = getDurationMsInternal(),
+      isSwitchingTrack = isSwitchingTrack,
+      hasActiveTrack = hasActiveTrack,
+    )
+    val resolvedMeta = if (resolvedDurationMs != meta.durationMs) {
+      meta.copy(durationMs = resolvedDurationMs)
+    } else {
+      meta
+    }
     notificationManager.setActive(true)
     val baseSnap = buildSessionSnapshot()
     val snap = if (isPlayingOverride != null) {
@@ -590,15 +602,23 @@ class XmusicPlayerController(
     } else {
       baseSnap
     }
-    notificationManager.updateMetadata(meta, snap)
+    notificationManager.updateMetadata(resolvedMeta, snap)
     PlaybackRecoveryStore.saveMetadata(
       context = service,
-      title = meta.title,
-      artist = meta.artist,
-      album = meta.album,
-      artwork = meta.artwork,
-      durationMs = meta.durationMs,
+      title = resolvedMeta.title,
+      artist = resolvedMeta.artist,
+      album = resolvedMeta.album,
+      artwork = resolvedMeta.artwork,
+      durationMs = resolvedMeta.durationMs,
     )
+  }
+
+  private fun syncDurationToNotificationIfNeeded() {
+    if (isSwitchingTrack || !hasActiveTrack || !notificationManager.session.isActive) return
+    val durationMs = getDurationMsInternal()
+    if (durationMs > 0L) {
+      notificationManager.updateDuration(durationMs)
+    }
   }
 
   fun updateTitles(title: String?, artist: String?, album: String?, lyric: String?) {
@@ -732,7 +752,12 @@ class XmusicPlayerController(
     }
 
     refreshAudioFormat(p?.currentTracks)
+    syncDurationToNotificationIfNeeded()
     XmusicPlayerEventBus.emitAutoAdvanced(nextId)
+  }
+
+  override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+    syncDurationToNotificationIfNeeded()
   }
 
   override fun onTracksChanged(tracks: Tracks) {
@@ -743,6 +768,7 @@ class XmusicPlayerController(
     handlePlaybackStateChange()
     if (playbackState == Player.STATE_READY) {
       refreshAudioFormat(player?.currentTracks)
+      syncDurationToNotificationIfNeeded()
     }
     if (playbackState == Player.STATE_ENDED && hasActiveTrack) {
       hasActiveTrack = false
@@ -917,6 +943,7 @@ class XmusicPlayerController(
       val playStateStr = if (isPlayingLikeState(state)) "playing" else "paused"
       lastMetadataPlayState = playStateStr
       if (notificationManager.session.isActive) {
+        syncDurationToNotificationIfNeeded()
         notificationManager.updatePlayback(buildSessionSnapshot())
       }
     }

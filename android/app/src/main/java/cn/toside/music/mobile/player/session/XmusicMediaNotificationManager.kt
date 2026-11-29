@@ -67,6 +67,21 @@ class XmusicMediaNotificationManager(
         PlaybackStateCompat.ACTION_SEEK_TO or
         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
         PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+
+    fun resolveEffectiveDurationMs(
+      explicitDurationMs: Long,
+      playerDurationMs: Long,
+      isSwitchingTrack: Boolean,
+      hasActiveTrack: Boolean,
+    ): Long {
+      if (explicitDurationMs > 0L) return explicitDurationMs
+      if (!isSwitchingTrack && hasActiveTrack && playerDurationMs > 0L) return playerDurationMs
+      return 0L
+    }
+
+    fun shouldSyncDurationUpdate(lastReportedDurationMs: Long, nextDurationMs: Long): Boolean {
+      return nextDurationMs > 0L && nextDurationMs != lastReportedDurationMs
+    }
   }
 
   val session: MediaSessionCompat
@@ -80,6 +95,7 @@ class XmusicMediaNotificationManager(
 
   private var isFavorite: Boolean = false
   private var lastPlaying: Boolean = false
+  private var lastReportedDurationMs: Long = 0L
   private var lastWidgetTitle: String = ""
   private var lastWidgetArtist: String = ""
 
@@ -217,6 +233,7 @@ class XmusicMediaNotificationManager(
   }
 
   fun updateMetadata(meta: NowPlayingTrackMetadata, snapshotOverride: PlaybackSnapshotForSession? = null) {
+    lastReportedDurationMs = if (meta.durationMs > 0L) meta.durationMs else 0L
     val mdBuilder = MediaMetadataCompat.Builder().apply {
       putString(MediaMetadataCompat.METADATA_KEY_TITLE, meta.title)
       putString(MediaMetadataCompat.METADATA_KEY_ARTIST, meta.artist)
@@ -292,6 +309,21 @@ class XmusicMediaNotificationManager(
     updateNotification()
   }
 
+  fun updateDuration(durationMs: Long) {
+    if (!shouldSyncDurationUpdate(lastReportedDurationMs, durationMs)) return
+    val md = prevMetadata ?: return
+    lastReportedDurationMs = durationMs
+    md.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
+    val art = prevArtResource
+    if (art != null && !art.isRecycled) {
+      md.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+      md.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art)
+    }
+    session.setMetadata(md.build())
+    updatePlaybackState(snapshotProvider())
+    updateNotification()
+  }
+
   fun updateTitles(title: String?, artist: String?, album: String?, lyric: String?) {
     val md = prevMetadata ?: return
     if (title != null) md.putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
@@ -329,7 +361,9 @@ class XmusicMediaNotificationManager(
       } catch (_: Exception) {}
     }
     artworkTarget = null
+    prevMetadata = null
     prevArtResource = null
+    lastReportedDurationMs = 0L
     widgetCoverExecutor.shutdownNow()
     stopServiceForeground()
     session.isActive = false
