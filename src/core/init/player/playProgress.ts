@@ -1,10 +1,12 @@
 import { updateListMusics } from '@/core/list'
+import { getSavedPlayQualityInfo } from '@/core/player/playInfo'
 import { setBufferProgress, setMaxplayTime, setNowPlayTime } from '@/core/player/progress'
 import { setCurrentTime, getDuration } from '@/plugins/player'
 import nativePlayer from '@/plugins/player/nativePlayer'
 import { formatPlayTime2 } from '@/utils/common'
 import { savePlayInfo } from '@/utils/data'
-import { throttleBackgroundTimer } from '@/utils/tools'
+import { getListMusicSync } from '@/utils/listManage'
+import { debounceBackgroundTimer, throttleBackgroundTimer } from '@/utils/tools'
 import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
@@ -12,14 +14,29 @@ import { onScreenStateChange } from '@/utils/nativeModules/utils'
 import { AppState } from 'react-native'
 import { prefetchNextMusic } from '@/core/player/player'
 
-const delaySavePlayInfo = throttleBackgroundTimer(() => {
+const saveCurrentPlayInfo = () => {
+  if (playerState.playMusicInfo.isTempPlay) return
+  const listId = playerState.playMusicInfo.listId
+  const index = playerState.playInfo.playIndex
+  const currentMusicId = playerState.playMusicInfo.musicInfo?.id
+  if (!listId || index < 0 || !currentMusicId) return
+  if (getListMusicSync(listId)[index]?.id !== currentMusicId) return
   void savePlayInfo({
     time: playerState.progress.nowPlayTime,
     maxTime: playerState.progress.maxPlayTime,
-    listId: playerState.playMusicInfo.listId!,
-    index: playerState.playInfo.playIndex,
+    listId,
+    index,
+    qualityInfo: getSavedPlayQualityInfo(),
   })
+}
+
+const delaySavePlayInfo = throttleBackgroundTimer(() => {
+  saveCurrentPlayInfo()
 }, 2000)
+
+const debounceSaveQualityPlayInfo = debounceBackgroundTimer(() => {
+  saveCurrentPlayInfo()
+}, 150)
 
 export default () => {
   // const updateMusicInfo = useCommit('list', 'updateMusicInfo')
@@ -131,14 +148,12 @@ export default () => {
   const handleSetPlayInfo = () => {
     handlePause()
     setBufferProgress(0)
-    if (!playerState.playMusicInfo.isTempPlay) {
-      void savePlayInfo({
-        time: playerState.progress.nowPlayTime,
-        maxTime: playerState.progress.maxPlayTime,
-        listId: playerState.playMusicInfo.listId!,
-        index: playerState.playInfo.playIndex,
-      })
-    }
+    saveCurrentPlayInfo()
+  }
+
+  const handlePlayQualityInfoChanged = (info: LX.Player.PlayQualityInfo) => {
+    if (info.isSwitching || !info.musicId || info.musicId !== playerState.playMusicInfo.musicInfo?.id) return
+    debounceSaveQualityPlayInfo()
   }
 
   // watch(() => playerState.progress.nowPlayTime, (newValue, oldValue) => {
@@ -181,8 +196,8 @@ export default () => {
       if (playerState.isPlay) startUpdateTimeout()
     } else {
       clearUpdateTimeout()
-      if (settingState.setting['player.isSavePlayTime'] && playerState.isPlay && !playerState.playMusicInfo.isTempPlay) {
-        delaySavePlayInfo()
+      if (!playerState.playMusicInfo.isTempPlay && playerState.playMusicInfo.musicInfo != null) {
+        saveCurrentPlayInfo()
       }
     }
   })
@@ -198,6 +213,7 @@ export default () => {
   // global.app_event.on('playerWaiting', handleWating)
   // global.app_event.on('playerEmptied', handleEmpied)
   global.app_event.on('musicToggled', handleSetPlayInfo)
+  global.state_event.on('playQualityInfoChanged', handlePlayQualityInfoChanged)
   global.state_event.on('configUpdated', handleConfigUpdated)
 
   onScreenStateChange(handleScreenStateChanged)

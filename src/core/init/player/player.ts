@@ -4,11 +4,11 @@ import { syncNativeAudioSession } from '@/utils/nativeModules/audioEffect'
 import { syncCurrentTrackFavoriteNotification } from '@/core/player/favoriteSync'
 import { addPlayedList, clearPlayedList } from '@/core/player/playedList'
 import { cancelNextMusicPrefetch, isGaplessTempPlayConsuming, pause, playNext, resetNextMusicPrefetch, scheduleNextMusicPrefetch } from '@/core/player/player'
-import { setPlayQualityInfo } from '@/core/player/playInfo'
+import { refreshIdlePlayQualityInfo, setPlayQualityInfo } from '@/core/player/playInfo'
 import { setStatusText, setIsPlay } from '@/core/player/playStatus'
 import { isQualityDowngraded } from '@/utils/quality'
 // import { resetPlayerMusicInfo } from '@/core/player/playInfo'
-import { setStop } from '@/plugins/player'
+import { isEmpty, setStop } from '@/plugins/player'
 import { delayUpdateMusicInfo } from '@/plugins/player/playList'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
@@ -108,6 +108,10 @@ export default async(setting: LX.AppSetting) => {
     if (playerState.isPlay) scheduleNextMusicPrefetch(1200)
   }
 
+  const handleApiSourceUpdated = () => {
+    refreshIdlePlayQualityInfo(isEmpty())
+  }
+
   global.app_event.on('play', setPlayStatus)
   global.app_event.on('pause', setPauseStatus)
   global.app_event.on('error', setPauseStatus)
@@ -118,5 +122,6 @@ export default async(setting: LX.AppSetting) => {
   global.state_event.on('playMusicInfoChanged', handlePlayMusicChanged)
   global.state_event.on('playTempPlayListChanged', handleTempPlayListChanged)
   global.state_event.on('configUpdated', handleConfigUpdated)
+  global.state_event.on('apiSourceUpdated', handleApiSourceUpdated)
   void syncCurrentTrackFavoriteNotification()
 }
