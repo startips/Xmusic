@@ -89,11 +89,14 @@ declare global {
         isTop?: boolean
       }
 
+      type SavedPlayQualityInfo = Omit<PlayQualityInfo, 'isSwitching'>
+
       interface SavedPlayInfo {
         time: number
         maxTime: number
         listId: string
         index: number
+        qualityInfo?: SavedPlayQualityInfo | null
       }
 
       interface Track {

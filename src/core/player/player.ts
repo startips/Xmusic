@@ -22,6 +22,7 @@ import {
   setLyricStatus,
   setPlayQualityInfo,
 } from '@/core/player/playInfo'
+import { setProgress } from '@/core/player/progress'
 import {
   clearPlayedList,
   addPlayedList,
@@ -116,6 +117,8 @@ const applyResolvedQuality = (musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
   const onlineInfo = extractOnlineMusicInfo(musicInfo)
   if (!onlineInfo) return
   const targetQuality = settingState.setting['player.playQuality']
+  const prev = playerState.playQualityInfo
+  const streamChanged = prev.musicId !== musicInfo.id || prev.actualQuality !== meta.actualQuality || prev.actualSource !== meta.actualSource
   setPlayQualityInfo({
     musicId: musicInfo.id,
     targetQuality,
@@ -125,6 +128,7 @@ const applyResolvedQuality = (musicInfo: LX.Music.MusicInfo | LX.Download.ListIt
     actualSource: meta.actualSource,
     isSourceToggled: meta.actualSource !== onlineInfo.source,
     isDowngraded: isQualityDowngraded(targetQuality, meta.actualQuality),
+    ...(streamChanged ? { audioFormat: null } : {}),
     isSwitching: false,
   })
 }
@@ -245,8 +249,10 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
   const musicInfo = playerState.playMusicInfo.musicInfo
   if (!musicInfo) return
 
+  const restoredTime = settingState.setting['player.isSavePlayTime'] ? restorePlayInfo.time : 0
+  setProgress(restoredTime, restorePlayInfo.maxTime)
   BackgroundTimer.setTimeout(() => {
-    global.app_event.setProgress(settingState.setting['player.isSavePlayTime'] ? restorePlayInfo.time : 0, restorePlayInfo.maxTime)
+    global.app_event.setProgress(restoredTime, restorePlayInfo.maxTime)
   }, 0)
 
   const playMusicInfo = playerState.playMusicInfo
