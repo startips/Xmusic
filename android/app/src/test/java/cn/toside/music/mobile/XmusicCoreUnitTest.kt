@@ -6,6 +6,7 @@ import cn.toside.music.mobile.player.PlaybackRecoveryStore
 import cn.toside.music.mobile.player.cache.PlayerMediaCache
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
 import cn.toside.music.mobile.player.dsp.XmusicDspConfig
+import cn.toside.music.mobile.player.session.XmusicMediaNotificationManager
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import cn.toside.music.mobile.userApi.QuickJsHttpClient
 import kotlinx.coroutines.CompletableDeferred
@@ -353,5 +354,67 @@ class XmusicCoreUnitTest {
     assertFalse(AudioSpectrumEngine.sampleSpectrum(bands, energies, nowNs = ts + 1_000_000_000L, latencyNs = 180_000_000L))
     assertEquals(0f, energies[0], 0.0001f)
     assertEquals(0f, bands[0], 0.0001f)
+  }
+
+  @Test
+  fun mediaNotification_resolveEffectiveDurationUsesPlayerFallbackOnGaplessAutoAdvance() {
+    val resolved = XmusicMediaNotificationManager.resolveEffectiveDurationMs(
+      explicitDurationMs = 0L,
+      playerDurationMs = 245_000L,
+      isSwitchingTrack = false,
+      hasActiveTrack = true,
+    )
+    assertEquals(245_000L, resolved)
+  }
+
+  @Test
+  fun mediaNotification_resolveEffectiveDurationSuppressesStaleDurationWhileSwitching() {
+    val resolved = XmusicMediaNotificationManager.resolveEffectiveDurationMs(
+      explicitDurationMs = 0L,
+      playerDurationMs = 245_000L,
+      isSwitchingTrack = true,
+      hasActiveTrack = true,
+    )
+    assertEquals(0L, resolved)
+  }
+
+  @Test
+  fun mediaNotification_resolveEffectiveDurationPrefersExplicitAndGuardsInvalidValues() {
+    assertEquals(
+      180_000L,
+      XmusicMediaNotificationManager.resolveEffectiveDurationMs(
+        explicitDurationMs = 180_000L,
+        playerDurationMs = 245_000L,
+        isSwitchingTrack = true,
+        hasActiveTrack = false,
+      ),
+    )
+    assertEquals(
+      0L,
+      XmusicMediaNotificationManager.resolveEffectiveDurationMs(
+        explicitDurationMs = 0L,
+        playerDurationMs = -1L,
+        isSwitchingTrack = false,
+        hasActiveTrack = true,
+      ),
+    )
+    assertEquals(
+      0L,
+      XmusicMediaNotificationManager.resolveEffectiveDurationMs(
+        explicitDurationMs = 0L,
+        playerDurationMs = 200_000L,
+        isSwitchingTrack = false,
+        hasActiveTrack = false,
+      ),
+    )
+  }
+
+  @Test
+  fun mediaNotification_shouldSyncDurationUpdateDeduplicatesAndIgnoresNonPositive() {
+    assertTrue(XmusicMediaNotificationManager.shouldSyncDurationUpdate(0L, 215_000L))
+    assertFalse(XmusicMediaNotificationManager.shouldSyncDurationUpdate(215_000L, 215_000L))
+    assertTrue(XmusicMediaNotificationManager.shouldSyncDurationUpdate(215_000L, 198_000L))
+    assertFalse(XmusicMediaNotificationManager.shouldSyncDurationUpdate(215_000L, 0L))
+    assertFalse(XmusicMediaNotificationManager.shouldSyncDurationUpdate(0L, -500L))
   }
 }

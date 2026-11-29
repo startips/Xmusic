@@ -88,7 +88,7 @@ export const promoteAutoAdvancedTrack = (trackId: string, mInfo: LX.Player.Music
   global.lx.playerTrackId = trackId
   state.isPlaying = true
   state.prevDuration = -1
-  state.prevTrackId = ''
+  state.prevTrackId = trackId
   delayUpdateMusicInfo(mInfo)
 }
 
@@ -176,13 +176,18 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
     title = playerState.lastLyric
     artist = `${mInfo.name}${mInfo.singer ? ` - ${mInfo.singer}` : ''}`
   }
+  let duration = state.prevDuration
+  if (duration <= 0) {
+    duration = await nativePlayer.getDuration()
+    if (duration > 0) state.prevDuration = duration
+  }
   await syncCurrentTrackFavoriteNotification()
   await nativePlayer.updateNowPlayingMetadata({
     title,
     artist,
     album: mInfo.album ?? undefined,
     artwork: artwork ?? undefined,
-    duration: state.prevDuration > 0 ? state.prevDuration : 0,
+    duration: duration > 0 ? duration : 0,
     lyric: getCurrentFullLyric(mInfo.id),
   }, state.isPlaying)
 }
