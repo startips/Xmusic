@@ -16,6 +16,8 @@ interface KaraokeLineTextProps {
   lineStartMs: number
   size: number
   style: TextStyle
+  numberOfLines?: number
+  ellipsizeMode?: 'head' | 'middle' | 'tail' | 'clip'
 }
 
 /**
@@ -25,7 +27,7 @@ interface KaraokeLineTextProps {
  * nested <Text> spans when a character's visual highlight step actually advances
  * (0 reconciliations during held notes or pauses).
  */
-export default memo(({ tokens, lineStartMs, size, style }: KaraokeLineTextProps) => {
+export default memo(({ tokens, lineStartMs, size, style, numberOfLines, ellipsizeMode }: KaraokeLineTextProps) => {
   const theme = useTheme()
   const anchorRef = useRef({
     mediaMs: playerState.progress.nowPlayTime * 1000,
@@ -159,7 +161,14 @@ export default memo(({ tokens, lineStartMs, size, style }: KaraokeLineTextProps)
   const steps = useMemo(() => stepSig.split(',').map(v => parseInt(v, 10) || 0), [stepSig])
 
   return (
-    <Text style={style} textBreakStrategy="simple" size={size} color={stepPalette[0]}>
+    <Text
+      style={style}
+      textBreakStrategy="simple"
+      size={size}
+      color={stepPalette[0]}
+      numberOfLines={numberOfLines}
+      ellipsizeMode={ellipsizeMode}
+    >
       {tokens.map((tk, idx) => {
         const st = steps[idx] ?? 0
         return (

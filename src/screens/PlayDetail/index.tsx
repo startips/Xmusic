@@ -53,7 +53,7 @@ export default ({ componentId }: { componentId: string }) => {
       onEdgeDismiss={triggerDismiss}
       style={{ flex: 1 }}
     >
-      <PageContent horizontalSafeArea={false} audioReactive={visualizerMode !== 'off'}>
+      <PageContent horizontalSafeArea={false} audioReactive={visualizerMode === 'bars' || visualizerMode === 'ribbon'}>
         <StatusBar />
         {
           isHorizontalMode
