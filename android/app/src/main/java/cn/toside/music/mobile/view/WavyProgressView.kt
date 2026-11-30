@@ -34,7 +34,7 @@ class WavyProgressView(context: Context) : View(context) {
     private const val EPSILON = 0.005f
     private const val BANDS = AudioSpectrumEngine.BAND_COUNT
     private const val RIBBON_LAYERS = 3
-    private val RIBBON_LAYER_ALPHAS = floatArrayOf(0.18f, 0.30f, 0.44f)
+    private val RIBBON_LAYER_ALPHAS = floatArrayOf(0.16f, 0.26f, 0.38f)
     private val RIBBON_LAYER_OFFSETS = intArrayOf(8, 4, 0)
     private val RIBBON_LAYER_AMPS = floatArrayOf(0.76f, 0.88f, 1.0f)
 
@@ -101,13 +101,14 @@ class WavyProgressView(context: Context) : View(context) {
   private val capsuleInactivePaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val ribbonFillPaints = Array(RIBBON_LAYERS) { Paint(Paint.ANTI_ALIAS_FLAG) }
   private val ribbonUnplayedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val ribbonCrestPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  private val ribbonEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeCap = Paint.Cap.ROUND
     strokeJoin = Paint.Join.ROUND
   }
   private val ribbonPaths = Array(RIBBON_LAYERS) { Path() }
   private val crestPath = Path()
+  private val ribbonLowerEdgePath = Path()
   private val pointX = FloatArray(BANDS + 2)
   private val pointTopY = FloatArray(BANDS + 2)
   private val pointBotY = FloatArray(BANDS + 2)
@@ -140,8 +141,14 @@ class WavyProgressView(context: Context) : View(context) {
   private var frameScheduled = false
   private var hasDrawnOnce = false
 
+  private val frameRunnable = Runnable {
+    frameScheduled = false
+    invalidate()
+  }
+
   init {
     refreshPowerSaveState()
+    setWillNotDraw(false)
   }
 
   private fun refreshPowerSaveState() {
@@ -370,7 +377,7 @@ class WavyProgressView(context: Context) : View(context) {
   private fun scheduleNextFrameIfNeeded() {
     if (shouldAnimate() && !frameScheduled) {
       frameScheduled = true
-      postInvalidateOnAnimation()
+      postOnAnimation(frameRunnable)
     }
   }
 
@@ -385,6 +392,7 @@ class WavyProgressView(context: Context) : View(context) {
 
   override fun onDetachedFromWindow() {
     isAttached = false
+    removeCallbacks(frameRunnable)
     frameScheduled = false
     lastFrameNs = 0L
     syncSpectrumRegistration()
@@ -399,6 +407,10 @@ class WavyProgressView(context: Context) : View(context) {
     syncSpectrumRegistration()
     if (windowVisible) {
       scheduleNextFrameIfNeeded()
+      invalidate()
+    } else {
+      removeCallbacks(frameRunnable)
+      frameScheduled = false
     }
   }
 
@@ -409,6 +421,10 @@ class WavyProgressView(context: Context) : View(context) {
     syncSpectrumRegistration()
     if (visibility == VISIBLE) {
       scheduleNextFrameIfNeeded()
+      invalidate()
+    } else {
+      removeCallbacks(frameRunnable)
+      frameScheduled = false
     }
   }
 
@@ -433,11 +449,13 @@ class WavyProgressView(context: Context) : View(context) {
 
     val layerColors = intArrayOf(resolvedTertiary, resolvedSecondary, activeColorInt)
     for (layer in 0 until RIBBON_LAYERS) {
-      val topColor = scaleAlpha(layerColors[layer], RIBBON_LAYER_ALPHAS[layer])
-      val botColor = scaleAlpha(layerColors[layer], 0.03f)
+      val edgeColor = scaleAlpha(layerColors[layer], 0.02f)
+      val midColor = scaleAlpha(layerColors[layer], RIBBON_LAYER_ALPHAS[layer])
       ribbonFillPaints[layer].shader = LinearGradient(
         0f, 0f, 0f, h.toFloat(),
-        topColor, botColor, Shader.TileMode.CLAMP,
+        intArrayOf(edgeColor, midColor, edgeColor),
+        floatArrayOf(0f, 0.5f, 1f),
+        Shader.TileMode.CLAMP,
       )
     }
   }
@@ -485,8 +503,8 @@ class WavyProgressView(context: Context) : View(context) {
     var dt = 0f
     if (lastFrameNs != 0L) {
       val rawDt = (nowNs - lastFrameNs) / 1_000_000_000.0
-      if (rawDt > 0.0 && rawDt < 0.1) {
-        dt = rawDt.toFloat()
+      if (rawDt > 0.0) {
+        dt = min(rawDt, 0.05).toFloat()
       }
     }
     lastFrameNs = nowNs
@@ -511,7 +529,7 @@ class WavyProgressView(context: Context) : View(context) {
       spectrumFactor += (targetSpec - spectrumFactor) * specRate
       if (abs(targetSpec - spectrumFactor) < 0.004f) spectrumFactor = targetSpec
 
-      if (!spectrumActive && playing && !dragging) {
+      if ((!spectrumActive || visualizerMode == MODE_RIBBON) && playing && !dragging) {
         phaseRad = (phaseRad + dt * waveSpeed) % TWO_PI
       }
     }
@@ -589,6 +607,9 @@ class WavyProgressView(context: Context) : View(context) {
       )
       canvas.drawRoundRect(thumbRect, curThumbW * 0.5f, curThumbW * 0.5f, thumbPaint)
     } else {
+      trackPaint.color = trackColorInt
+      bufferedPaint.color = bufferedColorInt
+      activePaint.color = activeColorInt
       val curStrokePx = (strokeWidthDp + 1.2f * dragFactor) * density
       val padX = curStrokePx * 0.5f + 1f * density
       val trackStart = padX
@@ -601,9 +622,11 @@ class WavyProgressView(context: Context) : View(context) {
       trackPaint.strokeWidth = rightStrokePx
       bufferedPaint.strokeWidth = rightStrokePx
 
-      canvas.drawLine(trackStart, cy, trackEnd, cy, trackPaint)
-      if (bufX > trackStart) {
-        canvas.drawLine(trackStart, cy, min(trackEnd, bufX), cy, bufferedPaint)
+      if (curX < trackEnd) {
+        canvas.drawLine(curX, cy, trackEnd, cy, trackPaint)
+        if (bufX > curX) {
+          canvas.drawLine(curX, cy, min(trackEnd, bufX), cy, bufferedPaint)
+        }
       }
 
       val curAmp = amplitudeDp * density * ampFactor
@@ -728,82 +751,93 @@ class WavyProgressView(context: Context) : View(context) {
         canvas.drawRoundRect(barRect, radius, radius, paint)
       }
     } else {
-      // MODE_RIBBON: unplayed side keeps crisp track + soft ribbon whisper; played side renders multi-layer ribbons + crest
+      // MODE_RIBBON: symmetric feathered silk ribbons smoothly pinched to cy at both ends + centered wavy progress line
       trackPaint.color = trackColorInt
       bufferedPaint.color = bufferedColorInt
       trackPaint.strokeWidth = rightStrokePx
       bufferedPaint.strokeWidth = rightStrokePx
+
+      val maxHalfH = max(3f * density, height * 0.5f - 2.5f * density)
+      val minY = 2f * density
+      val maxY = max(cy + 1f, height - 2f * density)
+      val minRibbonSpan = 6f * density
+
       if (inactiveStart < trackEnd) {
+        if (trackEnd - inactiveStart > minRibbonSpan) {
+          val resolvedSecondary = if (hasSecondaryColor) secondaryColorInt else activeColorInt
+          ribbonUnplayedPaint.color = scaleAlpha(resolvedSecondary, 0.11f * ks)
+          buildPinchedRibbon(
+            path = ribbonPaths[0],
+            upperOut = null,
+            lowerOut = null,
+            xStart = inactiveStart,
+            xEnd = trackEnd,
+            trackStart = trackStart,
+            trackW = trackW,
+            cy = cy,
+            minY = minY,
+            maxY = maxY,
+            maxHalfH = maxHalfH * 0.52f,
+            ampScale = 0.85f,
+            idxShift = 0,
+            ks = ks,
+            phaseOffset = 0.8f,
+            density = density,
+          )
+          canvas.drawPath(ribbonPaths[0], ribbonUnplayedPaint)
+        }
         canvas.drawLine(inactiveStart, cy, trackEnd, cy, trackPaint)
         if (bufX > inactiveStart) {
           canvas.drawLine(inactiveStart, cy, min(trackEnd, bufX), cy, bufferedPaint)
         }
       }
 
-      val pointCount = BANDS + 2
-      val maxUp = max(2f * density, cy - 2.5f * density)
-      val maxDown = max(2f * density, (height - cy) * 0.62f - 2f * density)
-      val half = BANDS / 2
-
-      for (layer in 0 until RIBBON_LAYERS) {
-        val path = ribbonPaths[layer]
-        path.reset()
-        if (layer == RIBBON_LAYERS - 1) crestPath.reset()
-
-        val ampScale = RIBBON_LAYER_AMPS[layer]
-        val idxShift = RIBBON_LAYER_OFFSETS[layer]
-        pointX[0] = trackStart
-        pointTopY[0] = cy
-        pointBotY[0] = cy
-        for (i in 0 until BANDS) {
-          val mirroredIdx = if (i < half) (half - 1 - i) else (i - half)
-          val bandIdx = (mirroredIdx * 2 + idxShift) % BANDS
-          val env = (displayBands[bandIdx] * barEdgeTaper[i] * ampScale * ks).coerceIn(0f, 1f)
-          pointX[i + 1] = trackStart + (trackW * (i + 1)) / (BANDS + 1).toFloat()
-          pointTopY[i + 1] = cy - env * maxUp
-          pointBotY[i + 1] = cy + env * maxDown
-        }
-        pointX[pointCount - 1] = trackEnd
-        pointTopY[pointCount - 1] = cy
-        pointBotY[pointCount - 1] = cy
-
-        path.moveTo(pointX[0], pointTopY[0])
-        if (layer == RIBBON_LAYERS - 1) crestPath.moveTo(pointX[0], pointTopY[0])
-        for (i in 0 until pointCount - 1) {
-          val midX = (pointX[i] + pointX[i + 1]) * 0.5f
-          path.cubicTo(midX, pointTopY[i], midX, pointTopY[i + 1], pointX[i + 1], pointTopY[i + 1])
-          if (layer == RIBBON_LAYERS - 1) {
-            crestPath.cubicTo(midX, pointTopY[i], midX, pointTopY[i + 1], pointX[i + 1], pointTopY[i + 1])
-          }
-        }
-        for (i in pointCount - 1 downTo 1) {
-          val midX = (pointX[i] + pointX[i - 1]) * 0.5f
-          path.cubicTo(midX, pointBotY[i], midX, pointBotY[i - 1], pointX[i - 1], pointBotY[i - 1])
-        }
-        path.close()
-      }
-
       if (activeEnd > trackStart) {
-        val save = canvas.save()
-        canvas.clipRect(0f, 0f, activeEnd, height.toFloat())
-        val fillAlpha = (ks * 255f).roundToInt().coerceIn(0, 255)
-        for (layer in 0 until RIBBON_LAYERS) {
-          ribbonFillPaints[layer].alpha = fillAlpha
-          canvas.drawPath(ribbonPaths[layer], ribbonFillPaints[layer])
+        if (activeEnd - trackStart > minRibbonSpan) {
+          val fillAlpha = (ks * 255f).roundToInt().coerceIn(0, 255)
+          for (layer in 0 until RIBBON_LAYERS) {
+            val isTopLayer = layer == RIBBON_LAYERS - 1
+            buildPinchedRibbon(
+              path = ribbonPaths[layer],
+              upperOut = if (isTopLayer) crestPath else null,
+              lowerOut = if (isTopLayer) ribbonLowerEdgePath else null,
+              xStart = trackStart,
+              xEnd = activeEnd,
+              trackStart = trackStart,
+              trackW = trackW,
+              cy = cy,
+              minY = minY,
+              maxY = maxY,
+              maxHalfH = maxHalfH,
+              ampScale = RIBBON_LAYER_AMPS[layer],
+              idxShift = RIBBON_LAYER_OFFSETS[layer],
+              ks = ks,
+              phaseOffset = layer * 0.65f,
+              density = density,
+            )
+            ribbonFillPaints[layer].alpha = fillAlpha
+            canvas.drawPath(ribbonPaths[layer], ribbonFillPaints[layer])
+          }
+          ribbonEdgePaint.color = scaleAlpha(activeColorInt, 0.34f * ks)
+          ribbonEdgePaint.strokeWidth = 1.1f * density
+          canvas.drawPath(crestPath, ribbonEdgePaint)
+          canvas.drawPath(ribbonLowerEdgePath, ribbonEdgePaint)
         }
-        ribbonCrestPaint.color = activeColorInt
-        ribbonCrestPaint.strokeWidth = strokeWidthDp * density
-        canvas.drawPath(crestPath, ribbonCrestPaint)
-        canvas.restoreToCount(save)
-      }
 
-      if (inactiveStart < trackEnd) {
-        val resolvedSecondary = if (hasSecondaryColor) secondaryColorInt else activeColorInt
-        ribbonUnplayedPaint.color = scaleAlpha(resolvedSecondary, 0.14f * ks)
-        val save = canvas.save()
-        canvas.clipRect(inactiveStart, 0f, width.toFloat(), height.toFloat())
-        canvas.drawPath(ribbonPaths[RIBBON_LAYERS - 1], ribbonUnplayedPaint)
-        canvas.restoreToCount(save)
+        var energySum = 0f
+        for (i in 0 until BANDS) {
+          energySum += displayBands[i]
+        }
+        val avgEnergy = (energySum / BANDS.toFloat()).coerceIn(0f, 1f)
+        activePaint.color = activeColorInt
+        activePaint.strokeWidth = strokeWidthDp * density
+        val centerWaveAmp = (amplitudeDp * 0.65f + avgEnergy * amplitudeDp * 0.85f) * density * ks
+        val wavelengthPx = wavelengthDp * density
+        if (centerWaveAmp > 0.15f && activeEnd - trackStart > 2f * density) {
+          drawWavySegment(canvas, trackStart, activeEnd, cy, centerWaveAmp, wavelengthPx, 10f * density, density)
+        } else {
+          canvas.drawLine(trackStart, cy, activeEnd, cy, activePaint)
+        }
       }
     }
 
@@ -814,5 +848,86 @@ class WavyProgressView(context: Context) : View(context) {
       cy + curThumbH * 0.5f,
     )
     canvas.drawRoundRect(thumbRect, curThumbW * 0.5f, curThumbW * 0.5f, thumbPaint)
+  }
+
+  private fun buildPinchedRibbon(
+    path: Path,
+    upperOut: Path?,
+    lowerOut: Path?,
+    xStart: Float,
+    xEnd: Float,
+    trackStart: Float,
+    trackW: Float,
+    cy: Float,
+    minY: Float,
+    maxY: Float,
+    maxHalfH: Float,
+    ampScale: Float,
+    idxShift: Int,
+    ks: Float,
+    phaseOffset: Float,
+    density: Float,
+  ) {
+    path.reset()
+    upperOut?.reset()
+    lowerOut?.reset()
+
+    val span = xEnd - xStart
+    if (span <= 0f) return
+
+    val pointCount = BANDS + 2
+    val half = BANDS / 2
+    val edgeZone = 0.16f
+    pointX[0] = xStart
+    pointTopY[0] = cy
+    pointBotY[0] = cy
+
+    for (i in 0 until BANDS) {
+      val u = (i + 1).toFloat() / (BANDS + 1).toFloat()
+      val x = xStart + span * u
+      val edgeRaw = min(1f, min(u / edgeZone, (1f - u) / edgeZone))
+      val smoothPinch = edgeRaw * edgeRaw * (3f - 2f * edgeRaw)
+      val arch = (0.78 + 0.22 * sin(PI * u)).toFloat()
+      val envelopeMask = smoothPinch * arch
+
+      val globalU = ((x - trackStart) / trackW).coerceIn(0f, 1f)
+      val pos = (globalU * (BANDS - 1)).roundToInt().coerceIn(0, BANDS - 1)
+      val mirrored = if (pos < half) (half - 1 - pos) else (pos - half)
+      val bandIdx = (mirrored * 2 + idxShift) % BANDS
+
+      val wave1 = sin((u * TWO_PI * 1.35f - phaseRad + phaseOffset).toDouble()).toFloat()
+      val wave2 = sin((u * TWO_PI * 2.15f - phaseRad * 1.25f + phaseOffset * 1.7f).toDouble()).toFloat()
+      val flow = 0.84f + 0.16f * wave1
+      val floorEnergy = (0.14f + 0.06f * wave2) * ampScale
+      val bandEnergy = max(displayBands[bandIdx] * ampScale * flow, floorEnergy)
+      val env = (bandEnergy * envelopeMask * ks).coerceIn(0f, 1f)
+      val halfH = (strokeWidthDp * 0.30f * density * smoothPinch + env * maxHalfH).coerceAtMost(maxHalfH)
+      val sway = 0.18f * wave2 * halfH
+
+      pointX[i + 1] = x
+      pointTopY[i + 1] = (cy - halfH + sway).coerceIn(minY, cy)
+      pointBotY[i + 1] = (cy + halfH + sway).coerceIn(cy, maxY)
+    }
+
+    pointX[pointCount - 1] = xEnd
+    pointTopY[pointCount - 1] = cy
+    pointBotY[pointCount - 1] = cy
+
+    path.moveTo(pointX[0], pointTopY[0])
+    upperOut?.moveTo(pointX[0], pointTopY[0])
+    lowerOut?.moveTo(pointX[0], pointBotY[0])
+
+    for (i in 0 until pointCount - 1) {
+      val midX = (pointX[i] + pointX[i + 1]) * 0.5f
+      path.cubicTo(midX, pointTopY[i], midX, pointTopY[i + 1], pointX[i + 1], pointTopY[i + 1])
+      upperOut?.cubicTo(midX, pointTopY[i], midX, pointTopY[i + 1], pointX[i + 1], pointTopY[i + 1])
+      lowerOut?.cubicTo(midX, pointBotY[i], midX, pointBotY[i + 1], pointX[i + 1], pointBotY[i + 1])
+    }
+
+    for (i in pointCount - 1 downTo 1) {
+      val midX = (pointX[i] + pointX[i - 1]) * 0.5f
+      path.cubicTo(midX, pointBotY[i], midX, pointBotY[i - 1], pointX[i - 1], pointBotY[i - 1])
+    }
+    path.close()
   }
 }
