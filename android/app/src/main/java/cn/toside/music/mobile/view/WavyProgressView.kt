@@ -36,10 +36,10 @@ class WavyProgressView(context: Context) : View(context) {
     private const val EPSILON = 0.005f
     private const val BANDS = AudioSpectrumEngine.BAND_COUNT
     private const val RIBBON_LAYERS = 3
-    private val RIBBON_LAYER_ALPHAS = floatArrayOf(0.22f, 0.28f, 0.34f)
+    private val RIBBON_LAYER_ALPHAS = floatArrayOf(0.24f, 0.36f, 0.62f)
     private val RIBBON_LAYER_OFFSETS = intArrayOf(8, 4, 0)
-    private val RIBBON_LAYER_AMPS = floatArrayOf(1.0f, 0.76f, 0.50f)
-    private val RIBBON_LAYER_BLUR_DP = floatArrayOf(4.0f, 2.8f, 1.6f)
+    private val RIBBON_LAYER_AMPS = floatArrayOf(1.0f, 0.76f, 0.48f)
+    private val RIBBON_LAYER_BLUR_DP = floatArrayOf(4.0f, 2.6f, 1.2f)
 
     private fun clamp01(value: Float): Float = when {
       value.isNaN() || value < 0f -> 0f
@@ -762,7 +762,7 @@ class WavyProgressView(context: Context) : View(context) {
         canvas.drawRoundRect(barRect, radius, radius, paint)
       }
     } else {
-      // MODE_RIBBON: symmetric feathered silk ribbons smoothly pinched to cy at both ends + centered wavy progress line
+      // MODE_RIBBON: pure multi-layer feathered silk ribbons smoothly pinched to cy at both ends
       trackPaint.color = trackColorInt
       bufferedPaint.color = bufferedColorInt
       trackPaint.strokeWidth = rightStrokePx
@@ -793,6 +793,7 @@ class WavyProgressView(context: Context) : View(context) {
             ks = ks,
             phaseOffset = 0.8f,
             density = density,
+            spineHalfFactor = 0.26f,
           )
           canvas.drawPath(ribbonPaths[0], ribbonUnplayedPaint)
         }
@@ -821,24 +822,19 @@ class WavyProgressView(context: Context) : View(context) {
               ks = ks,
               phaseOffset = layer * 0.65f,
               density = density,
+              spineHalfFactor = if (layer == RIBBON_LAYERS - 1) 0.50f else 0.30f,
             )
             ribbonFillPaints[layer].alpha = fillAlpha
             canvas.drawPath(ribbonPaths[layer], ribbonFillPaints[layer])
           }
-        }
-
-        var energySum = 0f
-        for (i in 0 until BANDS) {
-          energySum += displayBands[i]
-        }
-        val avgEnergy = (energySum / BANDS.toFloat()).coerceIn(0f, 1f)
-        activePaint.color = activeColorInt
-        activePaint.strokeWidth = strokeWidthDp * density
-        val centerWaveAmp = (amplitudeDp * 0.65f + avgEnergy * amplitudeDp * 0.85f) * density * ks
-        val wavelengthPx = wavelengthDp * density
-        if (centerWaveAmp > 0.15f && activeEnd - trackStart > 2f * density) {
-          drawWavySegment(canvas, trackStart, activeEnd, cy, centerWaveAmp, wavelengthPx, 10f * density, density)
+          if (ks < 0.995f) {
+            activePaint.color = scaleAlpha(activeColorInt, 1f - ks)
+            activePaint.strokeWidth = (strokeWidthDp + 0.4f) * density
+            canvas.drawLine(trackStart, cy, activeEnd, cy, activePaint)
+          }
         } else {
+          activePaint.color = activeColorInt
+          activePaint.strokeWidth = strokeWidthDp * density
           canvas.drawLine(trackStart, cy, activeEnd, cy, activePaint)
         }
       }
@@ -868,6 +864,7 @@ class WavyProgressView(context: Context) : View(context) {
     ks: Float,
     phaseOffset: Float,
     density: Float,
+    spineHalfFactor: Float = 0.30f,
   ) {
     path.reset()
 
@@ -876,7 +873,7 @@ class WavyProgressView(context: Context) : View(context) {
 
     val pointCount = BANDS + 2
     val half = BANDS / 2
-    val edgeZone = 0.18f
+    val edgeZone = 0.14f
     pointX[0] = xStart
     pointTopY[0] = cy
     pointBotY[0] = cy
@@ -907,7 +904,7 @@ class WavyProgressView(context: Context) : View(context) {
       val floorEnergy = (0.14f + 0.06f * wave2) * ampScale
       val bandEnergy = max(smoothedBand * ampScale * flow, floorEnergy)
       val env = (bandEnergy * envelopeMask * ks).coerceIn(0f, 1f)
-      val halfH = (strokeWidthDp * 0.30f * density * smoothPinch + env * maxHalfH).coerceAtMost(maxHalfH)
+      val halfH = (strokeWidthDp * spineHalfFactor * density * smoothPinch + env * maxHalfH).coerceAtMost(maxHalfH)
       val sway = 0.18f * wave2 * halfH
 
       pointX[i + 1] = x
