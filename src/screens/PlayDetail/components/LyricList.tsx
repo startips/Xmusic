@@ -54,10 +54,10 @@ const getDistanceTier = (lineNum: number, activeLine: number): DistanceTier => {
 }
 
 const DOF_OPACITIES: Record<DistanceTier, number> = {
-  0: 1,
-  1: 0.74,
-  2: 0.56,
-  3: 0.4,
+  0: 0.9,
+  1: 0.58,
+  2: 0.42,
+  3: 0.28,
 }
 
 const extractPlainLyricLines = (raw: string | null): string[] => {
@@ -112,11 +112,11 @@ const LrcLine = memo(({
     if (isActive) {
       return [
         theme['m3-primary'],
-        withAlpha(theme['m3-primary'], 0.86),
-        1,
+        withAlpha(theme['m3-primary'], 0.76),
+        0.9,
       ] as const
     }
-    const opacity = isShowKaraoke ? DOF_OPACITIES[distanceTier] : 0.68
+    const opacity = isShowKaraoke ? DOF_OPACITIES[distanceTier] : 0.52
     return [
       theme['m3-on-surface-variant'],
       theme['m3-on-surface-variant'],
@@ -618,6 +618,6 @@ const styles = createStyle({
     width: '100%',
     paddingVertical: 8,
     paddingHorizontal: 4,
-    opacity: 0.9,
+    opacity: 0.78,
   },
 })

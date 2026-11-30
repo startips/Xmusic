@@ -103,7 +103,7 @@ export default memo(({ active, onPress }: MiniLyricProps) => {
                   : (
                       <Text
                         size={14.5}
-                        color={theme['m3-on-surface']}
+                        color={withAlpha(theme['m3-on-surface'], 0.86)}
                         numberOfLines={1}
                         ellipsizeMode="tail"
                         style={styles.primaryText}
@@ -115,7 +115,7 @@ export default memo(({ active, onPress }: MiniLyricProps) => {
                   ? (
                       <Text
                         size={12}
-                        color={withAlpha(theme['m3-on-surface-variant'], secondary.isTranslation ? 0.84 : 0.54)}
+                        color={withAlpha(theme['m3-on-surface-variant'], secondary.isTranslation ? 0.68 : 0.44)}
                         numberOfLines={1}
                         ellipsizeMode="tail"
                         style={styles.secondaryText}

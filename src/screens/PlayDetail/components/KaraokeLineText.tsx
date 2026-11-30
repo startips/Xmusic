@@ -145,13 +145,13 @@ export default memo(({ tokens, lineStartMs, size, style, numberOfLines, ellipsiz
     const colors: string[] = []
     for (let s = 0; s <= QUANT_STEPS; s++) {
       if (s === 0) {
-        colors.push(withAlpha(theme['m3-on-surface'], theme.isDark ? 0.48 : 0.44))
+        colors.push(withAlpha(theme['m3-on-surface'], theme.isDark ? 0.36 : 0.34))
       } else if (s === QUANT_STEPS) {
-        colors.push(theme['m3-primary'])
+        colors.push(withAlpha(theme['m3-primary'], 0.9))
       } else {
         const ratio = s / QUANT_STEPS
         const mixed = blendRgb(unsungBase, sungRgb, 0.35 + ratio * 0.65)
-        const alpha = 0.56 + ratio * 0.44
+        const alpha = 0.44 + ratio * 0.46
         colors.push(`rgba(${Math.round(mixed.r)}, ${Math.round(mixed.g)}, ${Math.round(mixed.b)}, ${alpha.toFixed(2)})`)
       }
     }
