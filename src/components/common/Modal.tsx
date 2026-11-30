@@ -76,6 +76,14 @@ export default forwardRef<ModalType, ModalProps>(({
   }))
 
   const memoChildren = useMemo(() => children, [children])
+  const content = (
+    <View style={{ flex: 1, backgroundColor: bgColor, paddingTop: statusBarPadding ? statusBarHeight : 0 }}>
+      {NativeEdgeToEdgeModalView
+        ? <NativeEdgeToEdgeModalView pointerEvents="none" darkStatusBarIcons={!theme.isDark} style={{ position: 'absolute', width: 0, height: 0 }} />
+        : null}
+      {memoChildren}
+    </View>
+  )
 
   return (
     <Modal
@@ -87,14 +95,13 @@ export default forwardRef<ModalType, ModalProps>(({
       onRequestClose={handleRequestClose}
       {...props}
     >
-      <TouchableWithoutFeedback onPress={handleBgClose}>
-        <View style={{ flex: 1, backgroundColor: bgColor, paddingTop: statusBarPadding ? statusBarHeight : 0 }}>
-          {NativeEdgeToEdgeModalView
-            ? <NativeEdgeToEdgeModalView pointerEvents="none" darkStatusBarIcons={!theme.isDark} style={{ position: 'absolute', width: 0, height: 0 }} />
-            : null}
-          {memoChildren}
-        </View>
-      </TouchableWithoutFeedback>
+      {bgHide
+        ? (
+            <TouchableWithoutFeedback onPress={handleBgClose}>
+              {content}
+            </TouchableWithoutFeedback>
+          )
+        : content}
     </Modal>
   )
 })

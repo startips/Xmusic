@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react'
-import { Animated, Easing, PanResponder, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
+import { Animated, Easing, PanResponder, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native'
 
 import Modal, { type ModalType } from './Modal'
 import { acquireFluidPause } from './FluidBackground'
@@ -34,6 +34,9 @@ const getMeasuredOffscreenOffset = (
 
 const styles = createStyle({
   centeredView: {
+    flex: 1,
+  },
+  backdropHit: {
     flex: 1,
   },
   modalView: {
@@ -412,13 +415,16 @@ export default forwardRef<PopupType, PopupProps>(({
     ? [{ translateX: slideOffset }]
     : [{ translateY: slideOffset }]
 
+  const backdropHit = <Pressable disabled={!bgHide} onPress={dismissSheet} style={styles.backdropHit} />
+  const backdropBeforeSheet = position === 'bottom' || position === 'right'
+
   return (
     <Modal
       animationType="none"
       onHide={handleModalHide}
       onRequestDismiss={dismissSheet}
       keyHide={keyHide}
-      bgHide={bgHide}
+      bgHide={false}
       statusBarPadding={false}
       bgColor="rgba(0,0,0,0)"
       ref={modalRef}
@@ -431,6 +437,7 @@ export default forwardRef<PopupType, PopupProps>(({
             { backgroundColor: theme['m3-scrim'], opacity: scrimAnim },
           ]}
         />
+        {backdropBeforeSheet ? backdropHit : null}
         <Animated.View
           onLayout={handleSheetLayout}
           renderToHardwareTextureAndroid={true}
@@ -442,7 +449,6 @@ export default forwardRef<PopupType, PopupProps>(({
             borderWidth: 0.5,
             transform: sheetTransform,
           }}
-          onStartShouldSetResponder={() => true}
         >
           {position == 'bottom'
             ? (
@@ -457,6 +463,7 @@ export default forwardRef<PopupType, PopupProps>(({
           </View>
           {children}
         </Animated.View>
+        {!backdropBeforeSheet ? backdropHit : null}
       </View>
     </Modal>
   )

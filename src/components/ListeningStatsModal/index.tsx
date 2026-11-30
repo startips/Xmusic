@@ -1,10 +1,11 @@
-import { forwardRef, memo, useCallback, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { ScrollView, TouchableOpacity, View } from 'react-native'
 
 import Popup, { type PopupProps, type PopupType } from '@/components/common/Popup'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import {
+  getFilteredTopTracks,
   playTop50SmartPlaylist,
   syncTop50SmartPlaylist,
   useListeningStatsSnapshot,
@@ -34,33 +35,59 @@ const StatsBody = memo(({ onClose }: { onClose: () => void }) => {
   const t = useI18n()
   const theme = useTheme()
   const [snap] = useListeningStatsSnapshot()
+  const [selectedArtist, setSelectedArtist] = useState<string | null>(null)
 
-  const playlistName = t('stats_smart_playlist_name')
+  const activeArtist = useMemo(() => {
+    if (!selectedArtist) return null
+    return snap.topArtists.some(a => a.singer === selectedArtist) ? selectedArtist : null
+  }, [selectedArtist, snap.topArtists])
+
+  const displayTracks = useMemo(
+    () => getFilteredTopTracks(snap, activeArtist, 50),
+    [snap, activeArtist],
+  )
+  const visibleTracks = useMemo(
+    () => displayTracks.slice(0, activeArtist ? 50 : 20),
+    [activeArtist, displayTracks],
+  )
+
+  const playlistName = activeArtist
+    ? t('stats_artist_playlist_name', { singer: activeArtist })
+    : t('stats_smart_playlist_name')
+
+  const handleSelectArtist = useCallback((singer: string | null) => {
+    hapticLight()
+    setSelectedArtist(prev => (singer === null ? null : (prev === singer ? null : singer)))
+  }, [])
 
   const handleSyncPlaylist = useCallback(async() => {
-    if (!snap.topTracks.length) {
+    if (!displayTracks.length) {
       toast(t('stats_empty_tip'))
       return
     }
     hapticConfirm()
-    const res = await syncTop50SmartPlaylist(playlistName)
+    const res = await syncTop50SmartPlaylist(playlistName, activeArtist)
     if (res.count > 0) {
-      toast(t('stats_synced_toast', { count: res.count }))
+      toast(
+        activeArtist
+          ? t('stats_artist_synced_toast', { count: res.count, name: playlistName })
+          : t('stats_synced_toast', { count: res.count }),
+      )
       onClose()
     }
-  }, [onClose, playlistName, snap.topTracks.length, t])
+  }, [activeArtist, displayTracks.length, onClose, playlistName, t])
 
   const handlePlayTop50 = useCallback(async(index = 0) => {
-    if (!snap.topTracks.length) {
+    if (!displayTracks.length) {
       toast(t('stats_empty_tip'))
       return
     }
     hapticLight()
-    const ok = await playTop50SmartPlaylist(playlistName, index)
+    const ok = await playTop50SmartPlaylist(index, activeArtist)
     if (ok && index === 0) {
       onClose()
     }
-  }, [onClose, playlistName, snap.topTracks.length, t])
+  }, [activeArtist, displayTracks.length, onClose, t])
 
   return (
     <View style={styles.wrapper}>
@@ -107,28 +134,58 @@ const StatsBody = memo(({ onClose }: { onClose: () => void }) => {
                     style={styles.artistScroll}
                     contentContainerStyle={styles.artistRow}
                   >
-                    {snap.topArtists.map((a, idx) => (
-                      <View
-                        key={a.singer}
-                        style={{
-                          ...styles.artistChip,
-                          backgroundColor: idx === 0
-                            ? theme['m3-secondary-container']
-                            : theme['m3-surface-container-high'],
-                        }}
+                    <TouchableOpacity
+                      activeOpacity={0.76}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: activeArtist === null }}
+                      onPress={() => { handleSelectArtist(null) }}
+                      style={{
+                        ...styles.artistChip,
+                        backgroundColor: activeArtist === null
+                          ? theme['m3-primary']
+                          : theme['m3-surface-container-high'],
+                      }}
+                    >
+                      <Text
+                        size={12.5}
+                        color={activeArtist === null ? theme['m3-on-primary'] : theme['m3-on-surface']}
+                        style={styles.artistName}
                       >
-                        <Text
-                          size={12.5}
-                          color={idx === 0 ? theme['m3-on-secondary-container'] : theme['m3-on-surface']}
-                          style={styles.artistName}
+                        {t('stats_filter_all')}
+                      </Text>
+                    </TouchableOpacity>
+                    {snap.topArtists.map((a) => {
+                      const isSelected = activeArtist === a.singer
+                      return (
+                        <TouchableOpacity
+                          key={a.singer}
+                          activeOpacity={0.76}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isSelected }}
+                          onPress={() => { handleSelectArtist(a.singer) }}
+                          style={{
+                            ...styles.artistChip,
+                            backgroundColor: isSelected
+                              ? theme['m3-primary']
+                              : theme['m3-surface-container-high'],
+                          }}
                         >
-                          {a.singer}
-                        </Text>
-                        <Text size={11} color={theme['m3-on-surface-variant']}>
-                          {a.plays}×
-                        </Text>
-                      </View>
-                    ))}
+                          <Text
+                            size={12.5}
+                            color={isSelected ? theme['m3-on-primary'] : theme['m3-on-surface']}
+                            style={styles.artistName}
+                          >
+                            {a.singer}
+                          </Text>
+                          <Text
+                            size={11}
+                            color={isSelected ? withAlpha(theme['m3-on-primary'], 0.85) : theme['m3-on-surface-variant']}
+                          >
+                            {a.plays}×
+                          </Text>
+                        </TouchableOpacity>
+                      )
+                    })}
                   </ScrollView>
                 </View>
               )
@@ -136,11 +193,13 @@ const StatsBody = memo(({ onClose }: { onClose: () => void }) => {
 
           {/* Top 50 Tracks */}
           <View style={styles.block}>
-            <Text size={12.5} color={theme['m3-primary']} style={styles.sectionTitle}>
-              {t('stats_top_tracks_title', { count: snap.topTracks.length })}
+            <Text size={12.5} color={theme['m3-primary']} style={styles.sectionTitle} numberOfLines={1}>
+              {activeArtist
+                ? t('stats_artist_tracks_title', { singer: activeArtist, count: displayTracks.length })
+                : t('stats_top_tracks_title', { count: displayTracks.length })}
             </Text>
 
-            {snap.topTracks.length === 0
+            {visibleTracks.length === 0
               ? (
                   <View style={{ ...styles.emptyBox, backgroundColor: theme['m3-surface-container'] }}>
                     <Icon name="music_time" size={24} color={theme['m3-on-surface-variant']} />
@@ -151,7 +210,7 @@ const StatsBody = memo(({ onClose }: { onClose: () => void }) => {
                 )
               : (
                   <View style={{ ...styles.trackCard, backgroundColor: theme['m3-surface-container'] }}>
-                    {snap.topTracks.slice(0, 20).map((entry, idx) => (
+                    {visibleTracks.map((entry, idx) => (
                       <TouchableOpacity
                         key={entry.musicInfo.id}
                         activeOpacity={0.72}
@@ -192,9 +251,17 @@ const StatsBody = memo(({ onClose }: { onClose: () => void }) => {
           onPress={() => { void handleSyncPlaylist() }}
           style={{ ...styles.tonalBtn, backgroundColor: theme['m3-secondary-container'] }}
         >
-          <Icon name="add-music" size={15} color={theme['m3-on-secondary-container']} />
-          <Text size={13} color={theme['m3-on-secondary-container']} style={styles.btnText} numberOfLines={1}>
-            {t('stats_sync_playlist_btn')}
+          <Icon name="add-music" size={14} color={theme['m3-on-secondary-container']} />
+          <Text
+            size={12.5}
+            color={theme['m3-on-secondary-container']}
+            style={{ ...styles.btnText, ...styles.tonalBtnText }}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {activeArtist
+              ? t('stats_sync_artist_playlist_btn', { singer: activeArtist })
+              : t('stats_sync_playlist_btn')}
           </Text>
         </TouchableOpacity>
 
@@ -203,8 +270,8 @@ const StatsBody = memo(({ onClose }: { onClose: () => void }) => {
           onPress={() => { void handlePlayTop50(0) }}
           style={{ ...styles.primaryBtn, backgroundColor: theme['m3-primary'] }}
         >
-          <Icon name="play" size={14} color={theme['m3-on-primary']} />
-          <Text size={13} color={theme['m3-on-primary']} style={styles.btnText}>
+          <Icon name="play" size={13} color={theme['m3-on-primary']} />
+          <Text size={12.5} color={theme['m3-on-primary']} style={styles.btnText} numberOfLines={1}>
             {t('stats_play_top_btn')}
           </Text>
         </TouchableOpacity>
@@ -278,12 +345,13 @@ const styles = createStyle({
   },
   artistScroll: {
     flexGrow: 0,
+    marginHorizontal: -16,
   },
   artistRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingRight: 8,
+    paddingHorizontal: 16,
   },
   artistChip: {
     flexShrink: 0,
@@ -345,33 +413,36 @@ const styles = createStyle({
   bottomBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     paddingHorizontal: 16,
     paddingTop: 10,
     paddingBottom: 10,
     borderTopWidth: 0.5,
   },
   tonalBtn: {
-    flex: 1.35,
+    flex: 1.55,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     height: 42,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: M3Radius.full,
   },
   primaryBtn: {
-    flex: 1,
+    flex: 0.95,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
     height: 42,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderRadius: M3Radius.full,
   },
   btnText: {
     fontWeight: '700',
+  },
+  tonalBtnText: {
+    flexShrink: 1,
   },
 })
