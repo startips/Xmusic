@@ -1,12 +1,13 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { View, PanResponder, type LayoutChangeEvent } from 'react-native'
 import { createStyle } from '@/utils/tools'
-import { useTheme } from '@/store/theme/hook'
+import { useCoverPalette, useTheme } from '@/store/theme/hook'
 import { useIsPlay } from '@/store/player/hook'
+import { useSettingValue } from '@/store/setting/hook'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import { useDrag } from '@/utils/hooks'
 import { formatPlayTime2 } from '@/utils/common'
-import { M3Radius, withAlpha } from '@/theme/m3'
+import { M3Radius, blendRgb, parseColorToRgb, withAlpha } from '@/theme/m3'
 import Text from '@/components/common/Text'
 import WavyProgressBar from './WavyProgressBar'
 
@@ -64,6 +65,9 @@ const Progress = ({ progress, duration, buffered }: {
 }) => {
   const theme = useTheme()
   const isPlay = useIsPlay()
+  const coverPalette = useCoverPalette()
+  const visualizerMode = useSettingValue('playDetail.visualizerMode')
+  const isDynamicCoverColor = useSettingValue('theme.dynamicCoverColor')
   const [draging, setDraging] = useState(false)
   const [dragProgress, setDragProgress] = useState(0)
   const [barWidth, setBarWidth] = useState(0)
@@ -76,14 +80,32 @@ const Progress = ({ progress, duration, buffered }: {
     global.app_event.setProgress(nextProgress * durationRef.current)
   }, [])
 
+  const barVisualizerMode: 'off' | 'bars' | 'ribbon' =
+    visualizerMode === 'bars' || visualizerMode === 'ribbon' ? visualizerMode : 'off'
+
+  const spectrumColors = useMemo(() => {
+    const useCover = isDynamicCoverColor && coverPalette != null && coverPalette.length >= 3
+    const c2 = useCover ? parseColorToRgb(coverPalette[1]) : parseColorToRgb(theme['m3-secondary'])
+    const c3 = useCover ? parseColorToRgb(coverPalette[2]) : parseColorToRgb(theme['m3-tertiary'])
+    const accentTarget = parseColorToRgb(theme['m3-primary'])
+    const mix = theme.isDark ? 0.85 : 0.72
+    const h2 = blendRgb(accentTarget, c2, mix)
+    const h3 = blendRgb(accentTarget, c3, mix)
+    return {
+      secondary: `rgb(${Math.round(h2.r)}, ${Math.round(h2.g)}, ${Math.round(h2.b)})`,
+      tertiary: `rgb(${Math.round(h3.r)}, ${Math.round(h3.g)}, ${Math.round(h3.b)})`,
+    }
+  }, [coverPalette, isDynamicCoverColor, theme])
+
   const displayProgress = draging ? dragProgress : progress
   const halfTooltip = TOOLTIP_WIDTH / 2
   const tooltipLeft = barWidth > TOOLTIP_WIDTH
     ? Math.max(0, Math.min(barWidth - TOOLTIP_WIDTH, displayProgress * barWidth - halfTooltip))
     : 0
+  const isFusedSpectrum = barVisualizerMode !== 'off'
 
   return (
-    <View style={styles.progress}>
+    <View style={[styles.progress, isFusedSpectrum && styles.progressFused]}>
       {draging && barWidth > 0 && duration > 0
         ? (
             <View
@@ -118,7 +140,10 @@ const Progress = ({ progress, duration, buffered }: {
         thumbGap={5.5}
         thumbWidth={4.5}
         thumbHeight={17}
-        style={styles.wavyBar}
+        visualizerMode={barVisualizerMode}
+        secondaryColor={spectrumColors.secondary}
+        tertiaryColor={spectrumColors.tertiary}
+        style={isFusedSpectrum ? styles.wavyBarFused : styles.wavyBar}
       />
       <PreassBar
         onDragState={setDraging}
@@ -131,6 +156,7 @@ const Progress = ({ progress, duration, buffered }: {
 }
 
 const progressContentHeight = 28
+const progressFusedHeight = 36
 const styles = createStyle({
   progress: {
     width: '100%',
@@ -139,9 +165,16 @@ const styles = createStyle({
     position: 'relative',
     zIndex: 1,
   },
+  progressFused: {
+    height: progressFusedHeight,
+  },
   wavyBar: {
     width: '100%',
     height: 24,
+  },
+  wavyBarFused: {
+    width: '100%',
+    height: 34,
   },
   tooltip: {
     position: 'absolute',
@@ -162,7 +195,7 @@ const styles = createStyle({
     position: 'absolute',
     left: 0,
     top: 0,
-    height: progressContentHeight,
+    height: '100%',
     width: '100%',
     zIndex: 6,
   },

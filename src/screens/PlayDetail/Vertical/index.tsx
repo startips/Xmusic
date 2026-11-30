@@ -2,6 +2,7 @@ import { memo, useState, useRef, useMemo, useEffect, useCallback } from 'react'
 import { View, AppState, Animated, Pressable, StyleSheet } from 'react-native'
 
 import Header from './components/Header'
+import MiniLyric from './components/MiniLyric'
 import Player from './Player'
 import PagerView, { type PagerViewOnPageSelectedEvent } from 'react-native-pager-view'
 import Pic from './Pic'
@@ -145,6 +146,15 @@ export default memo(({ componentId, onBack }: { componentId: string, onBack: () 
 
   return (
     <>
+      {visualizerMode === 'ambient'
+        ? (
+            <AudioSpectrum
+              mode="ambient"
+              intensity={pageIndex === 1 ? 0.55 : 1}
+              style={StyleSheet.absoluteFill}
+            />
+          )
+        : null}
       <LinearGradientOverlay
         pointerEvents="none"
         colors={topScrimColors}
@@ -157,37 +167,23 @@ export default memo(({ componentId, onBack }: { componentId: string, onBack: () 
         locations={[0, 0.30, 0.66, 1]}
         style={styles.bottomScrim}
       />
-      {visualizerMode === 'ambient'
-        ? (
-            <AudioSpectrum
-              mode="ambient"
-              intensity={pageIndex === 1 ? 0.65 : 1}
-              style={StyleSheet.absoluteFill}
-            />
-          )
-        : null}
       <View style={styles.container}>
         <PagerView
           ref={pagerViewRef}
           onPageSelected={onPageSelected}
           style={styles.pagerView}
         >
-          <View collapsable={false}>
+          <View collapsable={false} style={styles.page}>
             <Pic componentId={componentId} />
+            <MiniLyric
+              active={pageIndex === 0}
+              onPress={() => { handleSelectPage(1) }}
+            />
           </View>
-          <View collapsable={false}>
+          <View collapsable={false} style={styles.page}>
             <LyricPage activeIndex={pageIndex} onLongPressLyric={handleLongPressLyric} />
           </View>
         </PagerView>
-        {visualizerMode === 'bars' || visualizerMode === 'ribbon'
-          ? (
-              <AudioSpectrum
-                mode={visualizerMode}
-                intensity={pageIndex === 1 ? 0.34 : 1}
-                style={styles.spectrumBar}
-              />
-            )
-          : null}
         <PageIndicator pageIndex={pageIndex} onSelectPage={handleSelectPage} />
         <Player />
       </View>
@@ -219,11 +215,8 @@ const styles = createStyle({
   pagerView: {
     flex: 1,
   },
-  spectrumBar: {
-    width: '100%',
-    height: 44,
-    marginTop: -6,
-    marginBottom: 2,
+  page: {
+    flex: 1,
   },
   pageIndicator: {
     flex: 0,

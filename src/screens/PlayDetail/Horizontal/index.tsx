@@ -80,9 +80,6 @@ export default memo(({ componentId, onBack }: { componentId: string, onBack: () 
           <MoreBtn />
           <Pic componentId={componentId} />
         </View>
-        {visualizerMode === 'bars' || visualizerMode === 'ribbon'
-          ? <AudioSpectrum mode={visualizerMode} intensity={0.85} style={styles.spectrumBar} />
-          : null}
         <Player />
       </View>
       <View style={{ ...styles.right, paddingBottom: bottomPad }}>
@@ -109,11 +106,6 @@ const styles = createStyle({
     flexDirection: 'row',
     alignItems: 'center',
     paddingRight: 8,
-  },
-  spectrumBar: {
-    width: '100%',
-    height: 32,
-    marginBottom: 4,
   },
   right: {
     width: '55%',

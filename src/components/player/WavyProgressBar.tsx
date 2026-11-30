@@ -18,6 +18,9 @@ export interface WavyProgressBarProps extends ViewProps {
   thumbGap?: number
   thumbWidth?: number
   thumbHeight?: number
+  visualizerMode?: 'off' | 'bars' | 'ribbon'
+  secondaryColor?: string
+  tertiaryColor?: string
 }
 
 interface NativeWavyProgressProps extends ViewProps {
@@ -37,6 +40,9 @@ interface NativeWavyProgressProps extends ViewProps {
   thumbGap: number
   thumbWidth: number
   thumbHeight: number
+  visualizerMode: 'off' | 'bars' | 'ribbon'
+  secondaryColor: string
+  tertiaryColor: string
 }
 
 const COMPONENT_NAME = 'XmusicWavyProgressView'
@@ -68,6 +74,9 @@ export default memo(({
   thumbGap = 5.5,
   thumbWidth = 4.5,
   thumbHeight = 17,
+  visualizerMode = 'off',
+  secondaryColor,
+  tertiaryColor,
   style,
   ...rest
 }: WavyProgressBarProps) => {
@@ -94,6 +103,9 @@ export default memo(({
         thumbGap={thumbGap}
         thumbWidth={thumbWidth}
         thumbHeight={thumbHeight}
+        visualizerMode={visualizerMode}
+        secondaryColor={secondaryColor ?? activeColor}
+        tertiaryColor={tertiaryColor ?? activeColor}
         style={style}
       />
     )

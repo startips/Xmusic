@@ -52,6 +52,8 @@ export default memo(({ mode, intensity = 1, style }: AudioSpectrumProps) => {
     }
   }, [coverPalette, isDynamicCoverColor, theme])
 
+  const effectiveIntensity = mode === 'ambient' && !theme.isDark ? intensity * 0.72 : intensity
+
   return (
     <NativeSpectrumView
       pointerEvents="none"
@@ -60,7 +62,7 @@ export default memo(({ mode, intensity = 1, style }: AudioSpectrumProps) => {
       primaryColor={colors.primary}
       secondaryColor={colors.secondary}
       tertiaryColor={colors.tertiary}
-      intensity={intensity}
+      intensity={effectiveIntensity}
       style={style}
     />
   )

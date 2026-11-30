@@ -1,6 +1,8 @@
 package cn.toside.music.mobile.view
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -9,13 +11,18 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Build
 import android.os.PowerManager
 import android.view.View
+import androidx.annotation.RequiresApi
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -34,8 +41,90 @@ class SpectrumView(context: Context) : View(context) {
     private const val BANDS = AudioSpectrumEngine.BAND_COUNT
     private const val LAYER_COUNT = 3
     private val RIBBON_ALPHAS = floatArrayOf(0.16f, 0.26f, 0.42f)
-    private val AMBIENT_STOPS = floatArrayOf(0f, 0.35f, 0.72f, 1.0f)
-    private val AMBIENT_FALLOFF = floatArrayOf(1.0f, 0.58f, 0.18f, 0.0f)
+    private val AMBIENT_STOPS = floatArrayOf(0f, 0.16f, 0.32f, 0.48f, 0.64f, 0.78f, 0.90f, 1.0f)
+    private val AMBIENT_FALLOFF = floatArrayOf(1.0f, 0.93f, 0.78f, 0.58f, 0.37f, 0.19f, 0.06f, 0.0f)
+
+    private const val AMBIENT_AGSL_SRC = """
+      uniform float2 uResolution;
+      uniform float uTime;
+      uniform float uBass;
+      uniform float uMid;
+      uniform float uTreble;
+      uniform float uIntensity;
+      uniform float3 uColor1;
+      uniform float3 uColor2;
+      uniform float3 uColor3;
+
+      float ign(float2 p) {
+        return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715))));
+      }
+
+      half4 main(float2 fragCoord) {
+        float2 uv = fragCoord / max(uResolution, float2(1.0));
+        float t = uTime;
+
+        float2 q = uv * 1.45;
+        float w1 = sin(q.x * 2.1 + t * 0.55 + cos(q.y * 1.8 - t * 0.42));
+        float w2 = cos(q.y * 2.3 - t * 0.48 + sin(q.x * 1.9 + t * 0.37));
+        float2 warped = uv + 0.14 * float2(w1, w2);
+
+        float fieldA = 0.5 + 0.5 * sin(warped.y * 2.4 - warped.x * 1.1 + t * 0.35);
+        float fieldB = 0.5 + 0.5 * cos(warped.x * 2.2 + warped.y * 1.3 - t * 0.29);
+        float fieldC = 0.5 + 0.5 * sin((warped.x - warped.y) * 2.0 + t * 0.41);
+
+        float e1 = (0.35 + 0.65 * fieldA) * (0.40 + 0.60 * uBass);
+        float e2 = (0.35 + 0.65 * fieldB) * (0.35 + 0.65 * uMid);
+        float e3 = (0.30 + 0.70 * fieldC) * (0.30 + 0.70 * uTreble);
+        float eSum = max(e1 + e2 + e3, 0.001);
+        float3 rgb = (uColor1 * e1 + uColor2 * e2 + uColor3 * e3) / eSum;
+
+        float2 centered = (uv - 0.5) * 2.0;
+        float edgeLift = smoothstep(0.15, 1.35, length(centered));
+        float overallEnergy = clamp(uBass * 0.52 + uMid * 0.32 + uTreble * 0.16, 0.0, 1.0);
+        float waveMod = 0.84 + 0.16 * (0.5 + 0.5 * sin(warped.x * 2.8 + warped.y * 2.6 + t * 0.6));
+
+        float baseWash = (0.14 + 0.26 * overallEnergy) * (0.76 + 0.24 * edgeLift) * waveMod;
+        float presence = smoothstep(0.004, 0.08, max(uBass, max(uMid, uTreble)));
+        float alpha = clamp(baseWash * uIntensity * presence, 0.0, 0.48);
+
+        float dither = (ign(fragCoord) - 0.5) / 255.0;
+        rgb = clamp(rgb + dither, 0.0, 1.0);
+
+        return half4(half3(rgb * alpha), half(alpha));
+      }
+    """
+
+    @Volatile
+    private var sNoiseShader: BitmapShader? = null
+    private val noiseLock = Any()
+
+    private fun fract(v: Double): Double = v - floor(v)
+
+    private fun ensureNoiseShader() {
+      if (sNoiseShader != null) return
+      synchronized(noiseLock) {
+        if (sNoiseShader != null) return
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(size * size)
+        for (y in 0 until size) {
+          for (x in 0 until size) {
+            val inner = 0.06711056 * x + 0.00583715 * y
+            val ign = fract(52.9829189 * fract(inner))
+            val bright = ign >= 0.5
+            val mag = abs(ign - 0.5) * 2.0
+            val alpha = 2 + (mag * 4.0).roundToInt()
+            pixels[y * size + x] = if (bright) {
+              Color.argb(alpha, 255, 255, 255)
+            } else {
+              Color.argb(alpha, 0, 0, 0)
+            }
+          }
+        }
+        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
+        sNoiseShader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+      }
+    }
   }
 
   private val density = context.resources.displayMetrics.density
@@ -89,9 +178,11 @@ class SpectrumView(context: Context) : View(context) {
   private val ambientPaints = Array(LAYER_COUNT) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG) }
   private val ambientShaders = arrayOfNulls<RadialGradient>(LAYER_COUNT)
   private val ambientMatrix = Matrix()
-  private val ambientStopColors = IntArray(4)
-  private val horizonPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-  private var horizonShader: RadialGradient? = null
+  private val ambientStopColors = IntArray(8)
+  private val noisePaint = Paint(Paint.DITHER_FLAG)
+  private var agslShader: Any? = null
+  private var agslFailed = false
+  private val agslPaint = Paint(Paint.DITHER_FLAG)
 
   private var cachedShaderW = -1
   private var cachedShaderH = -1
@@ -104,6 +195,8 @@ class SpectrumView(context: Context) : View(context) {
 
   init {
     refreshPowerSaveState()
+    ensureNoiseShader()
+    sNoiseShader?.let { noisePaint.shader = it }
     setWillNotDraw(false)
   }
 
@@ -258,7 +351,7 @@ class SpectrumView(context: Context) : View(context) {
     crestPaint.color = scaleAlpha(primaryColor, 0.68f * intensity)
 
     val ambientColors = intArrayOf(primaryColor, secondaryColor, tertiaryColor)
-    val ambientPeaks = intArrayOf(190, 150, 130)
+    val ambientPeaks = intArrayOf(82, 72, 66)
     for (i in 0 until LAYER_COUNT) {
       val base = ambientColors[i]
       val r = Color.red(base)
@@ -272,16 +365,6 @@ class SpectrumView(context: Context) : View(context) {
       ambientShaders[i] = grad
       ambientPaints[i].shader = grad
     }
-
-    val hr = Color.red(primaryColor)
-    val hg = Color.green(primaryColor)
-    val hb = Color.blue(primaryColor)
-    val hPeak = (155f * intensity).roundToInt().coerceIn(0, 255)
-    for (s in AMBIENT_STOPS.indices) {
-      ambientStopColors[s] = Color.argb((hPeak * AMBIENT_FALLOFF[s]).roundToInt().coerceIn(0, 255), hr, hg, hb)
-    }
-    horizonShader = RadialGradient(0f, 0f, 1f, ambientStopColors, AMBIENT_STOPS, Shader.TileMode.CLAMP)
-    horizonPaint.shader = horizonShader
   }
 
   private fun scaleAlpha(color: Int, factor: Float): Int {
@@ -459,69 +542,173 @@ class SpectrumView(context: Context) : View(context) {
   }
 
   private fun drawAmbientHalo(canvas: Canvas, w: Float, h: Float) {
-    if (max(smoothBass, max(smoothMid, smoothTreble)) <= 0.004f) return
+    val maxEnergy = max(smoothBass, max(smoothMid, smoothTreble))
+    if (maxEnergy <= 0.004f) return
 
     val bassDrive = (smoothBass * 0.65f + bassPunch * 0.75f).coerceIn(0f, 1f)
     val midDrive = smoothMid.coerceIn(0f, 1f)
     val trebleDrive = smoothTreble.coerceIn(0f, 1f)
     val phase = ambientPhase.toDouble()
 
-    // 1. Bottom-center bass bloom behind transport controls
-    drawBloom(
-      canvas = canvas,
-      shader = ambientShaders[0],
-      paint = ambientPaints[0],
-      w = w,
-      h = h,
-      cx = w * (0.50f + 0.06f * sin(phase).toFloat()),
-      cy = h * 0.80f,
-      rx = w * (0.46f + 0.36f * bassDrive),
-      ry = h * (0.18f + 0.16f * bassDrive),
-      alpha = (65 + 190 * bassDrive).roundToInt().coerceIn(0, 255),
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !agslFailed) {
+      if (drawAmbientAgsl(canvas, w, h, bassDrive, midDrive, trebleDrive)) {
+        return
+      }
+    }
+
+    drawAmbientFallback(canvas, w, h, bassDrive, midDrive, trebleDrive, phase, maxEnergy)
+  }
+
+  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  private fun drawAmbientAgsl(
+    canvas: Canvas,
+    w: Float,
+    h: Float,
+    bassDrive: Float,
+    midDrive: Float,
+    trebleDrive: Float,
+  ): Boolean {
+    val shader = try {
+      (agslShader as? RuntimeShader) ?: RuntimeShader(AMBIENT_AGSL_SRC).also {
+        agslShader = it
+        agslPaint.shader = it
+      }
+    } catch (_: Throwable) {
+      agslFailed = true
+      return false
+    }
+
+    shader.setFloatUniform("uResolution", w, h)
+    shader.setFloatUniform("uTime", ambientPhase)
+    shader.setFloatUniform("uBass", bassDrive)
+    shader.setFloatUniform("uMid", midDrive)
+    shader.setFloatUniform("uTreble", trebleDrive)
+    shader.setFloatUniform("uIntensity", intensity)
+    shader.setFloatUniform(
+      "uColor1",
+      Color.red(primaryColor) / 255f,
+      Color.green(primaryColor) / 255f,
+      Color.blue(primaryColor) / 255f,
+    )
+    shader.setFloatUniform(
+      "uColor2",
+      Color.red(secondaryColor) / 255f,
+      Color.green(secondaryColor) / 255f,
+      Color.blue(secondaryColor) / 255f,
+    )
+    shader.setFloatUniform(
+      "uColor3",
+      Color.red(tertiaryColor) / 255f,
+      Color.green(tertiaryColor) / 255f,
+      Color.blue(tertiaryColor) / 255f,
     )
 
-    // 2. Wide cover horizon aura band across the artwork's lower fade boundary
-    val horizonDrive = max(bassDrive, midDrive)
-    drawBloom(
-      canvas = canvas,
-      shader = horizonShader,
-      paint = horizonPaint,
-      w = w,
-      h = h,
-      cx = w * 0.50f,
-      cy = h * 0.59f,
-      rx = w * (0.55f + 0.35f * (bassDrive * 0.6f + midDrive * 0.4f)),
-      ry = h * (0.09f + 0.09f * bassDrive),
-      alpha = (45 + 175 * horizonDrive).roundToInt().coerceIn(0, 255),
-    )
+    canvas.drawRect(0f, 0f, w, h, agslPaint)
+    return true
+  }
 
-    // 3. Upper-left mid/vocal bloom
+  private fun drawAmbientFallback(
+    canvas: Canvas,
+    w: Float,
+    h: Float,
+    bassDrive: Float,
+    midDrive: Float,
+    trebleDrive: Float,
+    phase: Double,
+    maxEnergy: Float,
+  ) {
+    val presence = ((maxEnergy - 0.004f) / 0.076f).coerceIn(0f, 1f)
+    if (presence <= 0f) return
+    val maxDim = max(w, h)
+
+    // 1. Top-left outer diffuse wash (mid/vocal)
     drawBloom(
       canvas = canvas,
       shader = ambientShaders[1],
       paint = ambientPaints[1],
       w = w,
       h = h,
-      cx = w * (0.18f + 0.09f * cos(phase * 0.8).toFloat()),
-      cy = h * (0.15f + 0.05f * sin(phase * 0.6).toFloat()),
-      rx = w * (0.38f + 0.30f * midDrive),
-      ry = w * (0.38f + 0.30f * midDrive),
-      alpha = (40 + 165 * midDrive).roundToInt().coerceIn(0, 255),
+      cx = w * (0.08f + 0.09f * cos(phase * 0.55).toFloat()),
+      cy = h * (0.06f + 0.06f * sin(phase * 0.43).toFloat()),
+      rx = maxDim * (0.92f + 0.14f * midDrive),
+      ry = maxDim * (0.92f + 0.14f * midDrive),
+      alpha = ((115f + 115f * midDrive) * presence).roundToInt().coerceIn(0, 255),
     )
 
-    // 4. Upper-right treble shimmer bloom
+    // 2. Top-right outer diffuse wash (treble)
     drawBloom(
       canvas = canvas,
       shader = ambientShaders[2],
       paint = ambientPaints[2],
       w = w,
       h = h,
-      cx = w * (0.84f + 0.08f * sin(phase * 0.9 + 1.2).toFloat()),
-      cy = h * (0.24f + 0.06f * cos(phase * 0.7).toFloat()),
-      rx = w * (0.34f + 0.28f * trebleDrive),
-      ry = w * (0.34f + 0.28f * trebleDrive),
-      alpha = (35 + 155 * trebleDrive).roundToInt().coerceIn(0, 255),
+      cx = w * (0.92f + 0.09f * sin(phase * 0.49 + 1.1).toFloat()),
+      cy = h * (0.10f + 0.06f * cos(phase * 0.41).toFloat()),
+      rx = maxDim * (0.90f + 0.14f * trebleDrive),
+      ry = maxDim * (0.90f + 0.14f * trebleDrive),
+      alpha = ((105f + 115f * trebleDrive) * presence).roundToInt().coerceIn(0, 255),
     )
+
+    // 3. Mid-left outer diffuse wash (bass/mid bridge)
+    drawBloom(
+      canvas = canvas,
+      shader = ambientShaders[1],
+      paint = ambientPaints[1],
+      w = w,
+      h = h,
+      cx = w * (-0.06f + 0.08f * sin(phase * 0.37 + 2.0).toFloat()),
+      cy = h * (0.48f + 0.08f * cos(phase * 0.31).toFloat()),
+      rx = maxDim * (0.96f + 0.14f * (bassDrive * 0.5f + midDrive * 0.5f)),
+      ry = maxDim * (0.96f + 0.14f * (bassDrive * 0.5f + midDrive * 0.5f)),
+      alpha = ((95f + 110f * midDrive) * presence).roundToInt().coerceIn(0, 255),
+    )
+
+    // 4. Mid-right outer diffuse wash (mid/treble bridge)
+    drawBloom(
+      canvas = canvas,
+      shader = ambientShaders[0],
+      paint = ambientPaints[0],
+      w = w,
+      h = h,
+      cx = w * (1.06f + 0.08f * cos(phase * 0.39 + 0.7).toFloat()),
+      cy = h * (0.52f + 0.08f * sin(phase * 0.33 + 1.5).toFloat()),
+      rx = maxDim * (0.96f + 0.14f * (midDrive * 0.5f + trebleDrive * 0.5f)),
+      ry = maxDim * (0.96f + 0.14f * (midDrive * 0.5f + trebleDrive * 0.5f)),
+      alpha = ((95f + 110f * trebleDrive) * presence).roundToInt().coerceIn(0, 255),
+    )
+
+    // 5. Bottom-left outer diffuse wash (bass)
+    drawBloom(
+      canvas = canvas,
+      shader = ambientShaders[0],
+      paint = ambientPaints[0],
+      w = w,
+      h = h,
+      cx = w * (0.14f + 0.10f * sin(phase * 0.45 + 3.1).toFloat()),
+      cy = h * (0.94f + 0.05f * cos(phase * 0.35).toFloat()),
+      rx = maxDim * (1.02f + 0.18f * bassDrive),
+      ry = maxDim * (1.02f + 0.18f * bassDrive),
+      alpha = ((120f + 125f * bassDrive) * presence).roundToInt().coerceIn(0, 255),
+    )
+
+    // 6. Bottom-right outer diffuse wash (bass/mid)
+    drawBloom(
+      canvas = canvas,
+      shader = ambientShaders[2],
+      paint = ambientPaints[2],
+      w = w,
+      h = h,
+      cx = w * (0.86f + 0.10f * cos(phase * 0.47 + 4.2).toFloat()),
+      cy = h * (0.92f + 0.05f * sin(phase * 0.38).toFloat()),
+      rx = maxDim * (1.00f + 0.16f * (bassDrive * 0.7f + midDrive * 0.3f)),
+      ry = maxDim * (1.00f + 0.16f * (bassDrive * 0.7f + midDrive * 0.3f)),
+      alpha = ((110f + 120f * bassDrive) * presence).roundToInt().coerceIn(0, 255),
+    )
+
+    if (sNoiseShader != null) {
+      noisePaint.alpha = (255f * presence).roundToInt().coerceIn(0, 255)
+      canvas.drawRect(0f, 0f, w, h, noisePaint)
+    }
   }
 
   private fun drawBloom(

@@ -96,4 +96,19 @@ class WavyProgressViewManager : SimpleViewManager<WavyProgressView>() {
   fun setThumbHeight(view: WavyProgressView, thumbHeight: Float) {
     view.setThumbHeightDp(thumbHeight)
   }
+
+  @ReactProp(name = "visualizerMode")
+  fun setVisualizerMode(view: WavyProgressView, mode: String?) {
+    view.setVisualizerMode(mode)
+  }
+
+  @ReactProp(name = "secondaryColor", customType = "Color", defaultInt = DEFAULT_ACTIVE_COLOR)
+  fun setSecondaryColor(view: WavyProgressView, secondaryColor: Int) {
+    view.setSecondaryColor(secondaryColor)
+  }
+
+  @ReactProp(name = "tertiaryColor", customType = "Color", defaultInt = DEFAULT_ACTIVE_COLOR)
+  fun setTertiaryColor(view: WavyProgressView, tertiaryColor: Int) {
+    view.setTertiaryColor(tertiaryColor)
+  }
 }
