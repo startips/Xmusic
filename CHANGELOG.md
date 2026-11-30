@@ -6,6 +6,13 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [3.0.2](https://github.com/startips/Xmusic/compare/v3.0.0...v3.0.2) - 2026-11-29
+
+### 修复
+
+- 修复后台自动切歌（Gapless）后媒体会话（MediaSession）与锁屏进度条时长丢失的问题
+- 修复歌单详情页在窄屏（360dp / 393dp）下进入转场期间标题与简介文本重叠的问题
+
 ## [3.0.0](https://github.com/startips/Xmusic/compare/v2.3.1...v3.0.0) - 2026-11-29
 
 ### 架构重塑
