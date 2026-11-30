@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { AppState } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 
-import { createList, overwriteListMusics, setActiveList } from '@/core/list'
+import { LIST_IDS } from '@/config/constant'
+import { createList, overwriteListMusics, setActiveList, setTempList } from '@/core/list'
 import { resolveCurrentPlayMusicInfo } from '@/core/player/favoriteSync'
 import { playList } from '@/core/player/player'
 import { getData, saveData } from '@/plugins/storage'
@@ -44,6 +45,38 @@ export interface ListeningStatsSnapshot {
   weekSeconds: number
   topArtists: ArtistStatItem[]
   topTracks: TrackListenEntry[]
+  allTracks: TrackListenEntry[]
+}
+
+export const extractSingers = (rawSinger?: string): string[] => {
+  const trimmed = rawSinger?.trim()
+  if (!trimmed) return []
+  const parts = trimmed.split(/[、/,&]/).map(s => s.trim()).filter(Boolean)
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of parts) {
+    const key = part.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(part)
+  }
+  return result.length > 0 ? result : [trimmed]
+}
+
+const matchesArtist = (musicInfo: LX.Music.MusicInfo, targetSinger: string): boolean => {
+  const target = targetSinger.trim().toLowerCase()
+  if (!target) return true
+  return extractSingers(musicInfo.singer).some(s => s.toLowerCase() === target)
+}
+
+export const getArtistTop50ListId = (singer: string): string => {
+  const normalized = singer.trim().toLowerCase()
+  let hash = 0x811c9dc5
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `userlist_xmusic_top50_artist_${(hash >>> 0).toString(16).padStart(8, '0')}`
 }
 
 const memStats: PersistedListeningStats = {
@@ -182,26 +215,26 @@ export const buildListeningStatsSnapshot = (): ListeningStatsSnapshot => {
 
   const artistMap = new Map<string, ArtistStatItem>()
   for (const item of trackEntries) {
-    const rawSinger = item.musicInfo.singer?.trim()
-    if (!rawSinger) continue
-    const singers = rawSinger.split(/[、/,&]/).map(s => s.trim()).filter(Boolean)
-    const primarySinger = singers[0] ?? rawSinger
-    const prev = artistMap.get(primarySinger)
-    if (prev) {
-      prev.plays += Math.max(1, item.count)
-      prev.seconds += item.seconds
-    } else {
-      artistMap.set(primarySinger, {
-        singer: primarySinger,
-        plays: Math.max(1, item.count),
-        seconds: item.seconds,
-      })
+    const singers = extractSingers(item.musicInfo.singer)
+    for (const singer of singers) {
+      const key = singer.toLowerCase()
+      const prev = artistMap.get(key)
+      if (prev) {
+        prev.plays += Math.max(1, item.count)
+        prev.seconds += item.seconds
+      } else {
+        artistMap.set(key, {
+          singer,
+          plays: Math.max(1, item.count),
+          seconds: item.seconds,
+        })
+      }
     }
   }
 
   const topArtists = Array.from(artistMap.values())
     .sort((a, b) => (b.plays * 90 + b.seconds) - (a.plays * 90 + a.seconds))
-    .slice(0, 10)
+    .slice(0, 12)
 
   return {
     totalSeconds: memStats.totalSeconds,
@@ -210,7 +243,19 @@ export const buildListeningStatsSnapshot = (): ListeningStatsSnapshot => {
     weekSeconds,
     topArtists,
     topTracks: trackEntries.slice(0, 50),
+    allTracks: trackEntries,
   }
+}
+
+export const getFilteredTopTracks = (
+  snap: ListeningStatsSnapshot | null,
+  singer?: string | null,
+  limit = 50,
+): TrackListenEntry[] => {
+  const sourceTracks = (snap ?? buildListeningStatsSnapshot()).allTracks
+  const normalized = singer?.trim()
+  if (!normalized) return sourceTracks.slice(0, limit)
+  return sourceTracks.filter(entry => matchesArtist(entry.musicInfo, normalized)).slice(0, limit)
 }
 
 export const useListeningStatsSnapshot = (): [ListeningStatsSnapshot, () => void] => {
@@ -231,30 +276,36 @@ export const useListeningStatsSnapshot = (): [ListeningStatsSnapshot, () => void
   return [snap, refresh]
 }
 
-export const syncTop50SmartPlaylist = async(listName: string): Promise<{ listId: string, count: number }> => {
-  const snap = buildListeningStatsSnapshot()
-  const musics = snap.topTracks.map(t => t.musicInfo)
-  if (!musics.length) return { listId: SMART_TOP50_LIST_ID, count: 0 }
+export const syncTop50SmartPlaylist = async(listName: string, singer?: string | null): Promise<{ listId: string, count: number }> => {
+  const trimmedSinger = singer?.trim() ?? ''
+  const normalizedSinger = trimmedSinger.length > 0 ? trimmedSinger : null
+  const listId = normalizedSinger ? getArtistTop50ListId(normalizedSinger) : SMART_TOP50_LIST_ID
+  const musics = getFilteredTopTracks(null, normalizedSinger, 50).map(t => t.musicInfo)
+  if (!musics.length) return { listId, count: 0 }
 
-  const exists = listState.userList.some(l => l.id === SMART_TOP50_LIST_ID)
+  const exists = listState.userList.some(l => l.id === listId)
   if (!exists) {
     await createList({
-      id: SMART_TOP50_LIST_ID,
+      id: listId,
       name: listName,
       list: musics,
       position: 0,
     })
   } else {
-    await overwriteListMusics(SMART_TOP50_LIST_ID, musics)
+    await overwriteListMusics(listId, musics)
   }
-  setActiveList(SMART_TOP50_LIST_ID)
-  return { listId: SMART_TOP50_LIST_ID, count: musics.length }
+  setActiveList(listId)
+  return { listId, count: musics.length }
 }
 
-export const playTop50SmartPlaylist = async(listName: string, index = 0): Promise<boolean> => {
-  const res = await syncTop50SmartPlaylist(listName)
-  if (res.count <= 0) return false
-  await playList(res.listId, Math.max(0, Math.min(index, res.count - 1)))
+export const playTop50SmartPlaylist = async(index = 0, singer?: string | null): Promise<boolean> => {
+  const trimmedSinger = singer?.trim() ?? ''
+  const normalizedSinger = trimmedSinger.length > 0 ? trimmedSinger : null
+  const musics = getFilteredTopTracks(null, normalizedSinger, 50).map(t => t.musicInfo)
+  if (!musics.length) return false
+  const tempMetaId = normalizedSinger ? getArtistTop50ListId(normalizedSinger) : SMART_TOP50_LIST_ID
+  await setTempList(tempMetaId, musics)
+  await playList(LIST_IDS.TEMP, Math.max(0, Math.min(index, musics.length - 1)))
   return true
 }
 

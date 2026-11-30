@@ -1,8 +1,9 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
-import { Animated, Easing, Pressable, View, type TextStyle } from 'react-native'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Animated, Easing, Pressable, StyleSheet, View, type TextStyle } from 'react-native'
 
 import Text from '@/components/common/Text'
 import { useLrcPlay, useLrcSet } from '@/plugins/lyric'
+import { usePlayerMusicInfo } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { withAlpha } from '@/theme/m3'
@@ -15,10 +16,22 @@ interface MiniLyricProps {
   onPress: () => void
 }
 
+type TransitionMode = 'up' | 'down' | 'fade'
+
+interface MiniLyricSnapshot {
+  key: string
+  musicId: string
+  line: number
+  primaryText: string
+  secondaryText: string
+  isTranslation: boolean
+}
+
 export default memo(({ active, onPress }: MiniLyricProps) => {
   const theme = useTheme()
   const lyricLines = useLrcSet()
   const { line, text } = useLrcPlay()
+  const musicInfo = usePlayerMusicInfo()
   const isShowKaraoke = useSettingValue('playDetail.isShowKaraokeLyric')
   const karaokeMap = useKaraokeLyricMap(active && isShowKaraoke)
 
@@ -27,6 +40,7 @@ export default memo(({ active, onPress }: MiniLyricProps) => {
     : null
   const primaryText = currentLine ? currentLine.text.trim() : ''
   const hasActiveLine = primaryText.length > 0
+  const musicId = musicInfo.id ?? ''
 
   const tokens = useMemo(() => {
     if (!active || !isShowKaraoke || !currentLine) return null
@@ -51,27 +65,135 @@ export default memo(({ active, onPress }: MiniLyricProps) => {
     return { text: '', isTranslation: false }
   }, [currentLine, line, lyricLines])
 
-  const lineKey = hasActiveLine ? `${line}:${primaryText}` : ''
-  const prevKeyRef = useRef(lineKey)
-  const enterAnim = useRef(new Animated.Value(1)).current
+  const currentSnapshot = useMemo<MiniLyricSnapshot>(() => ({
+    key: hasActiveLine ? `${musicId}:${line}:${primaryText}:${secondary.text}` : '',
+    musicId,
+    line,
+    primaryText,
+    secondaryText: secondary.text,
+    isTranslation: secondary.isTranslation,
+  }), [hasActiveLine, line, musicId, primaryText, secondary.isTranslation, secondary.text])
+
+  const prevSnapshotRef = useRef<MiniLyricSnapshot | null>(null)
+  const progressAnim = useRef(new Animated.Value(1)).current
+  const animTokenRef = useRef(0)
+  const [exitingSnapshot, setExitingSnapshot] = useState<MiniLyricSnapshot | null>(null)
+  const [transitionMode, setTransitionMode] = useState<TransitionMode>('fade')
 
   useEffect(() => {
-    if (prevKeyRef.current === lineKey) return
-    prevKeyRef.current = lineKey
-    if (!hasActiveLine) return
-    enterAnim.setValue(0)
-    Animated.timing(enterAnim, {
-      toValue: 1,
-      duration: 240,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start()
-  }, [enterAnim, hasActiveLine, lineKey])
+    if (active) return
+    animTokenRef.current += 1
+    progressAnim.stopAnimation()
+    progressAnim.setValue(1)
+    setExitingSnapshot(null)
+  }, [active, progressAnim])
 
-  const translateY = enterAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [6, 0],
-  })
+  useLayoutEffect(() => {
+    const prev = prevSnapshotRef.current
+    if (prev?.key === currentSnapshot.key) return
+    prevSnapshotRef.current = currentSnapshot
+
+    animTokenRef.current += 1
+    const token = animTokenRef.current
+    progressAnim.stopAnimation()
+
+    if (!hasActiveLine || !active) {
+      setExitingSnapshot(null)
+      progressAnim.setValue(1)
+      return
+    }
+
+    let mode: TransitionMode = 'fade'
+    if (prev?.primaryText && prev.musicId === currentSnapshot.musicId) {
+      const delta = currentSnapshot.line - prev.line
+      if (delta > 0 && delta <= 2) mode = 'up'
+      else if (delta < 0 && delta >= -2) mode = 'down'
+    }
+
+    setExitingSnapshot(prev?.primaryText ? prev : null)
+    setTransitionMode(mode)
+    progressAnim.setValue(0)
+
+    Animated.timing(progressAnim, {
+      toValue: 1,
+      duration: mode === 'fade' ? 240 : 320,
+      easing: Easing.bezier(0.2, 0, 0, 1),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished && animTokenRef.current === token) {
+        setExitingSnapshot(null)
+      }
+    })
+  }, [active, currentSnapshot, hasActiveLine, progressAnim])
+
+  const enterStyle = useMemo(() => {
+    if (transitionMode === 'fade') {
+      return {
+        opacity: progressAnim,
+        transform: [
+          {
+            scale: progressAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.985, 1],
+            }),
+          },
+        ],
+      }
+    }
+    const startY = transitionMode === 'up' ? 18 : -18
+    return {
+      opacity: progressAnim.interpolate({
+        inputRange: [0, 0.25, 1],
+        outputRange: [0, 0.55, 1],
+      }),
+      transform: [
+        {
+          translateY: progressAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [startY, 0],
+          }),
+        },
+        {
+          scale: progressAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0.97, 1],
+          }),
+        },
+      ],
+    }
+  }, [progressAnim, transitionMode])
+
+  const exitStyle = useMemo(() => {
+    if (transitionMode === 'fade') {
+      return {
+        opacity: progressAnim.interpolate({
+          inputRange: [0, 0.55, 1],
+          outputRange: [1, 0, 0],
+        }),
+      }
+    }
+    const endY = transitionMode === 'up' ? -14 : 14
+    return {
+      opacity: progressAnim.interpolate({
+        inputRange: [0, 0.65, 1],
+        outputRange: [1, 0, 0],
+      }),
+      transform: [
+        {
+          translateY: progressAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, endY],
+          }),
+        },
+        {
+          scale: progressAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [1, 0.96],
+          }),
+        },
+      ],
+    }
+  }, [progressAnim, transitionMode])
 
   return (
     <View style={styles.container}>
@@ -81,14 +203,40 @@ export default memo(({ active, onPress }: MiniLyricProps) => {
         hitSlop={8}
         style={({ pressed }) => [styles.pressable, pressed && styles.pressed]}
       >
-        {hasActiveLine
+        {exitingSnapshot
           ? (
               <Animated.View
-                style={[
-                  styles.content,
-                  { opacity: enterAnim, transform: [{ translateY }] },
-                ]}
+                pointerEvents="none"
+                style={[styles.layer, styles.content, exitStyle]}
               >
+                <Text
+                  size={14.5}
+                  color={withAlpha(theme['m3-on-surface'], 0.86)}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={styles.primaryText}
+                >
+                  {exitingSnapshot.primaryText}
+                </Text>
+                {exitingSnapshot.secondaryText
+                  ? (
+                      <Text
+                        size={12}
+                        color={withAlpha(theme['m3-on-surface-variant'], exitingSnapshot.isTranslation ? 0.68 : 0.44)}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        style={styles.secondaryText}
+                      >
+                        {exitingSnapshot.secondaryText}
+                      </Text>
+                    )
+                  : null}
+              </Animated.View>
+            )
+          : null}
+        {hasActiveLine
+          ? (
+              <Animated.View style={[styles.content, enterStyle]}>
                 {active && isShowKaraoke && tokens && tokens.length > 0
                   ? (
                       <KaraokeLineText
@@ -134,7 +282,7 @@ export default memo(({ active, onPress }: MiniLyricProps) => {
 
 const styles = createStyle({
   container: {
-    height: 50,
+    height: 52,
     marginTop: -6,
     paddingHorizontal: 24,
     justifyContent: 'center',
@@ -145,9 +293,13 @@ const styles = createStyle({
     height: '100%',
     justifyContent: 'center',
     alignItems: 'center',
+    overflow: 'hidden',
   },
   pressed: {
     opacity: 0.72,
+  },
+  layer: {
+    ...StyleSheet.absoluteFillObject,
   },
   content: {
     width: '100%',
