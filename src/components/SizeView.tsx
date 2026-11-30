@@ -26,8 +26,11 @@ const mountedSizeViews: symbol[] = []
 const topListeners = new Set<() => void>()
 const isTopSizeView = (id: symbol) => mountedSizeViews[mountedSizeViews.length - 1] === id
 
+const sameOrientation = (w1: number, h1: number, w2: number, h2: number) => (w1 > h1) === (w2 > h2)
+
 export default memo(() => {
   const instanceId = useRef(Symbol('SizeView')).current
+  const viewRef = useRef<View>(null)
   const sizeRef = useRef({ winHeight: 0, layoutHeight: 0, topInsetDp: 0, hasRootInsets: false })
   const lastLayoutRef = useRef({ width: 0, height: 0 })
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -65,7 +68,7 @@ export default memo(() => {
       const kbVisible = typeof Keyboard.isVisible === 'function' ? Keyboard.isVisible() : false
       if (!kbVisible) {
         const currentSize = windowSizeTools.getSize()
-        if (currentSize.width != layoutWidth || currentSize.height != layoutHeight) {
+        if (currentSize.width != Math.round(layoutWidth) || currentSize.height != Math.round(layoutHeight)) {
           windowSizeTools.setWindowSize(layoutWidth, layoutHeight)
         }
       }
@@ -80,11 +83,59 @@ export default memo(() => {
     retryTimerRef.current = setTimeout(() => {
       retryTimerRef.current = null
       if (!isTopSizeView(instanceId)) return
-      const w = lastLayoutRef.current.width || width
-      const h = lastLayoutRef.current.height || height
-      runMeasure(w, h)
+      if (viewRef.current) {
+        viewRef.current.measure((_x, _y, mw, mh) => {
+          if (!isTopSizeView(instanceId)) return
+          if (mw > 0 && mh > 0) {
+            lastLayoutRef.current = { width: mw, height: mh }
+            runMeasure(mw, mh)
+          } else {
+            const w = lastLayoutRef.current.width || width
+            const h = lastLayoutRef.current.height || height
+            runMeasure(w, h)
+          }
+        })
+      } else {
+        const w = lastLayoutRef.current.width || width
+        const h = lastLayoutRef.current.height || height
+        runMeasure(w, h)
+      }
     }, 120)
   }, [instanceId, runMeasure])
+
+  const measureRootLayout = useCallback((fallbackWin?: { width: number, height: number }) => {
+    if (!isTopSizeView(instanceId)) return
+    const applyFallback = () => {
+      const last = lastLayoutRef.current
+      if (last.width > 0 && last.height > 0 &&
+        (!fallbackWin || fallbackWin.width <= 0 || fallbackWin.height <= 0 || sameOrientation(last.width, last.height, fallbackWin.width, fallbackWin.height))) {
+        scheduleMeasure(last.width, last.height)
+        return
+      }
+      const win = fallbackWin && fallbackWin.width > 0 && fallbackWin.height > 0 ? fallbackWin : Dimensions.get('window')
+      if (win.width > 0 && win.height > 0) {
+        scheduleMeasure(win.width, win.height)
+      }
+    }
+
+    if (viewRef.current) {
+      viewRef.current.measure((_x, _y, mw, mh) => {
+        if (!isTopSizeView(instanceId)) return
+        if (mw > 0 && mh > 0) {
+          if (fallbackWin && fallbackWin.width > 0 && fallbackWin.height > 0 && !sameOrientation(mw, mh, fallbackWin.width, fallbackWin.height)) {
+            scheduleMeasure(fallbackWin.width, fallbackWin.height)
+          } else {
+            lastLayoutRef.current = { width: mw, height: mh }
+            scheduleMeasure(mw, mh)
+          }
+          return
+        }
+        applyFallback()
+      })
+    } else {
+      applyFallback()
+    }
+  }, [instanceId, scheduleMeasure])
 
   const handleLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
     if (lastLayoutRef.current.width === layout.width && lastLayoutRef.current.height === layout.height) return
@@ -96,30 +147,16 @@ export default memo(() => {
   useEffect(() => {
     mountedSizeViews.push(instanceId)
     const triggerTopMeasure = () => {
-      if (!isTopSizeView(instanceId)) return
-      const win = Dimensions.get('window')
-      const w = win.width > 0 ? win.width : lastLayoutRef.current.width
-      const h = win.height > 0 ? win.height : lastLayoutRef.current.height
-      if (w > 0 && h > 0) lastLayoutRef.current = { width: w, height: h }
-      scheduleMeasure(w, h)
+      measureRootLayout()
     }
     topListeners.add(triggerTopMeasure)
 
     const subscription = Dimensions.addEventListener('change', ({ window }) => {
-      if (!isTopSizeView(instanceId)) return
-      const w = window.width > 0 ? window.width : lastLayoutRef.current.width
-      const h = window.height > 0 ? window.height : lastLayoutRef.current.height
-      if (w > 0 && h > 0) lastLayoutRef.current = { width: w, height: h }
-      scheduleMeasure(w, h)
+      measureRootLayout(window)
     })
 
     const unlistenDisplay = onDisplayChange(() => {
-      if (!isTopSizeView(instanceId)) return
-      const win = Dimensions.get('window')
-      const w = win.width > 0 ? win.width : lastLayoutRef.current.width
-      const h = win.height > 0 ? win.height : lastLayoutRef.current.height
-      if (w > 0 && h > 0) lastLayoutRef.current = { width: w, height: h }
-      scheduleMeasure(w, h)
+      measureRootLayout(Dimensions.get('window'))
     })
 
     const handleSettingUpdate = (keys: Array<keyof LX.AppSetting>) => {
@@ -149,7 +186,7 @@ export default memo(() => {
         for (const fn of [...topListeners]) fn()
       }
     }
-  }, [instanceId, scheduleMeasure])
+  }, [instanceId, measureRootLayout])
 
-  return (<View pointerEvents="none" style={StyleSheet.absoluteFill} onLayout={handleLayout} />)
+  return (<View ref={viewRef} collapsable={false} pointerEvents="none" style={StyleSheet.absoluteFill} onLayout={handleLayout} />)
 }, () => true)

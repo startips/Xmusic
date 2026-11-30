@@ -5,9 +5,17 @@ import { toMD5 } from '../../utils'
 const iv = btoa('0102030405060708')
 const presetKey = btoa('0CoJUm6Qyw8W8jud')
 const linuxapiKey = btoa('rFgB&h#%2?^eDg:Q')
-// const base62 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+const base62 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const publicKey = '-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ37BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvaklV8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB\n-----END PUBLIC KEY-----'
 const eapiKey = btoa('e82ckenh8dichen8')
+
+const createSecretKey = (size = 16) => {
+  let key = ''
+  for (let i = 0; i < size; i++) {
+    key += base62.charAt(Math.floor(Math.random() * base62.length))
+  }
+  return key
+}
 
 
 const aesEncrypt = (b64, mode, key, iv) => {
@@ -30,7 +38,7 @@ const rsaEncrypt = (buffer, key) => {
 
 export const weapi = object => {
   const text = JSON.stringify(object)
-  const secretKey = String(Math.random()).substring(2, 18)
+  const secretKey = createSecretKey(16)
   return {
     params: aesEncrypt(btoa(aesEncrypt(Buffer.from(text).toString('base64'), AES_MODE.CBC_128_PKCS7Padding, presetKey, iv)), AES_MODE.CBC_128_PKCS7Padding, btoa(secretKey), iv),
     encSecKey: rsaEncrypt(Buffer.from(secretKey).reverse(), publicKey).toString('hex'),

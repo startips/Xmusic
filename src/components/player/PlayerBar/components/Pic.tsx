@@ -71,11 +71,11 @@ export default ({ isHome, hostScreen }: { isHome: boolean, hostScreen?: COMPONEN
   const measurePic = useCallback(() => {
     if (!isForegroundHostRef.current) return
     if (typeof Keyboard.isVisible === 'function' && Keyboard.isVisible()) return
-    picWrapRef.current?.measureInWindow((x, y, width, height) => {
+    picWrapRef.current?.measure((_x, _y, width, height, pageX, pageY) => {
       if (!isForegroundHostRef.current) return
       if (typeof Keyboard.isVisible === 'function' && Keyboard.isVisible()) return
-      if (width > 0 && height > 0) {
-        setPlayerBarPicRect({ x, y, width, height })
+      if (Number.isFinite(pageX) && Number.isFinite(pageY) && width > 0 && height > 0) {
+        setPlayerBarPicRect({ x: pageX, y: pageY, width, height })
       }
     })
   }, [])
