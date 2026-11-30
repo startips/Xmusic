@@ -37,6 +37,7 @@ class WavyProgressView(context: Context) : View(context) {
     private const val BANDS = AudioSpectrumEngine.BAND_COUNT
     private const val RIBBON_LAYERS = 3
     private val RIBBON_LAYER_ALPHAS = floatArrayOf(0.24f, 0.36f, 0.62f)
+    private val RIBBON_UNPLAYED_LAYER_ALPHAS = floatArrayOf(0.11f, 0.17f, 0.28f)
     private val RIBBON_LAYER_OFFSETS = intArrayOf(8, 4, 0)
     private val RIBBON_LAYER_AMPS = floatArrayOf(1.0f, 0.76f, 0.48f)
     private val RIBBON_LAYER_BLUR_DP = floatArrayOf(4.0f, 2.6f, 1.2f)
@@ -50,6 +51,15 @@ class WavyProgressView(context: Context) : View(context) {
     private fun scaleAlpha(color: Int, factor: Float): Int {
       val a = (Color.alpha(color) * factor).roundToInt().coerceIn(0, 255)
       return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    private fun blendColor(from: Int, to: Int, ratio: Float): Int {
+      val t = clamp01(ratio)
+      val inv = 1f - t
+      val r = (Color.red(from) * inv + Color.red(to) * t).roundToInt().coerceIn(0, 255)
+      val g = (Color.green(from) * inv + Color.green(to) * t).roundToInt().coerceIn(0, 255)
+      val b = (Color.blue(from) * inv + Color.blue(to) * t).roundToInt().coerceIn(0, 255)
+      return Color.argb(255, r, g, b)
     }
   }
 
@@ -103,7 +113,7 @@ class WavyProgressView(context: Context) : View(context) {
   private val capsuleBufferedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val capsuleInactivePaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val ribbonFillPaints = Array(RIBBON_LAYERS) { Paint(Paint.ANTI_ALIAS_FLAG) }
-  private val ribbonUnplayedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val ribbonUnplayedPaints = Array(RIBBON_LAYERS) { Paint(Paint.ANTI_ALIAS_FLAG) }
   private val ribbonPaths = Array(RIBBON_LAYERS) { Path() }
   private val pointX = FloatArray(BANDS + 2)
   private val pointTopY = FloatArray(BANDS + 2)
@@ -456,18 +466,25 @@ class WavyProgressView(context: Context) : View(context) {
         floatArrayOf(0f, 0.5f, 1f),
         Shader.TileMode.CLAMP,
       )
+      val mutedEnd = blendColor(layerEndColors[layer], trackColorInt, 0.35f)
+      val mutedMid = blendColor(layerMidColors[layer], trackColorInt, 0.35f)
+      val ua = RIBBON_UNPLAYED_LAYER_ALPHAS[layer]
+      val unplayedEndColor = scaleAlpha(mutedEnd, ua)
+      val unplayedMidColor = scaleAlpha(mutedMid, ua)
+      ribbonUnplayedPaints[layer].shader = LinearGradient(
+        0f, 0f, w.toFloat(), 0f,
+        intArrayOf(unplayedEndColor, unplayedMidColor, unplayedEndColor),
+        floatArrayOf(0f, 0.5f, 1f),
+        Shader.TileMode.CLAMP,
+      )
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        ribbonFillPaints[layer].maskFilter = BlurMaskFilter(
+        val blurFilter = BlurMaskFilter(
           max(1f, RIBBON_LAYER_BLUR_DP[layer] * density),
           BlurMaskFilter.Blur.NORMAL,
         )
+        ribbonFillPaints[layer].maskFilter = blurFilter
+        ribbonUnplayedPaints[layer].maskFilter = blurFilter
       }
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      ribbonUnplayedPaint.maskFilter = BlurMaskFilter(
-        max(1f, 2.4f * density),
-        BlurMaskFilter.Blur.NORMAL,
-      )
     }
   }
 
@@ -763,49 +780,61 @@ class WavyProgressView(context: Context) : View(context) {
       }
     } else {
       // MODE_RIBBON: pure multi-layer feathered silk ribbons smoothly pinched to cy at both ends
-      trackPaint.color = trackColorInt
-      bufferedPaint.color = bufferedColorInt
-      trackPaint.strokeWidth = rightStrokePx
-      bufferedPaint.strokeWidth = rightStrokePx
-
       val padY = 4.8f * density
       val maxHalfH = max(3f * density, height * 0.5f - padY)
       val minY = padY
       val maxY = max(cy + 1f, height - padY)
       val minRibbonSpan = 6f * density
+      val fillAlpha = (ks * 255f).roundToInt().coerceIn(0, 255)
 
       if (inactiveStart < trackEnd) {
         if (trackEnd - inactiveStart > minRibbonSpan) {
-          val resolvedSecondary = if (hasSecondaryColor) secondaryColorInt else activeColorInt
-          ribbonUnplayedPaint.color = scaleAlpha(resolvedSecondary, 0.08f * ks)
-          buildPinchedRibbon(
-            path = ribbonPaths[0],
-            xStart = inactiveStart,
-            xEnd = trackEnd,
-            trackStart = trackStart,
-            trackW = trackW,
-            cy = cy,
-            minY = minY,
-            maxY = maxY,
-            maxHalfH = maxHalfH * 0.42f,
-            ampScale = 0.85f,
-            idxShift = 0,
-            ks = ks,
-            phaseOffset = 0.8f,
-            density = density,
-            spineHalfFactor = 0.26f,
-          )
-          canvas.drawPath(ribbonPaths[0], ribbonUnplayedPaint)
-        }
-        canvas.drawLine(inactiveStart, cy, trackEnd, cy, trackPaint)
-        if (bufX > inactiveStart) {
-          canvas.drawLine(inactiveStart, cy, min(trackEnd, bufX), cy, bufferedPaint)
+          for (layer in 0 until RIBBON_LAYERS) {
+            buildPinchedRibbon(
+              path = ribbonPaths[layer],
+              xStart = inactiveStart,
+              xEnd = trackEnd,
+              trackStart = trackStart,
+              trackW = trackW,
+              cy = cy,
+              minY = minY,
+              maxY = maxY,
+              maxHalfH = maxHalfH,
+              ampScale = RIBBON_LAYER_AMPS[layer],
+              idxShift = RIBBON_LAYER_OFFSETS[layer],
+              ks = ks,
+              phaseOffset = layer * 0.65f,
+              density = density,
+              spineHalfFactor = if (layer == RIBBON_LAYERS - 1) 0.44f else 0.28f,
+            )
+            ribbonUnplayedPaints[layer].alpha = fillAlpha
+            canvas.drawPath(ribbonPaths[layer], ribbonUnplayedPaints[layer])
+          }
+          if (ks < 0.995f) {
+            val flatFade = 1f - ks
+            trackPaint.color = scaleAlpha(trackColorInt, flatFade)
+            bufferedPaint.color = scaleAlpha(bufferedColorInt, flatFade)
+            trackPaint.strokeWidth = rightStrokePx
+            bufferedPaint.strokeWidth = rightStrokePx
+            canvas.drawLine(inactiveStart, cy, trackEnd, cy, trackPaint)
+            if (bufX > inactiveStart) {
+              canvas.drawLine(inactiveStart, cy, min(trackEnd, bufX), cy, bufferedPaint)
+            }
+          }
+        } else {
+          trackPaint.color = trackColorInt
+          bufferedPaint.color = bufferedColorInt
+          trackPaint.strokeWidth = rightStrokePx
+          bufferedPaint.strokeWidth = rightStrokePx
+          canvas.drawLine(inactiveStart, cy, trackEnd, cy, trackPaint)
+          if (bufX > inactiveStart) {
+            canvas.drawLine(inactiveStart, cy, min(trackEnd, bufX), cy, bufferedPaint)
+          }
         }
       }
 
       if (activeEnd > trackStart) {
         if (activeEnd - trackStart > minRibbonSpan) {
-          val fillAlpha = (ks * 255f).roundToInt().coerceIn(0, 255)
           for (layer in 0 until RIBBON_LAYERS) {
             buildPinchedRibbon(
               path = ribbonPaths[layer],
@@ -873,7 +902,7 @@ class WavyProgressView(context: Context) : View(context) {
 
     val pointCount = BANDS + 2
     val half = BANDS / 2
-    val edgeZone = 0.14f
+    val edgePx = max(1f, min(span * 0.22f, 24f * density))
     pointX[0] = xStart
     pointTopY[0] = cy
     pointBotY[0] = cy
@@ -881,7 +910,7 @@ class WavyProgressView(context: Context) : View(context) {
     for (i in 0 until BANDS) {
       val u = (i + 1).toFloat() / (BANDS + 1).toFloat()
       val x = xStart + span * u
-      val edgeRaw = min(1f, min(u / edgeZone, (1f - u) / edgeZone))
+      val edgeRaw = min(1f, min((x - xStart) / edgePx, (xEnd - x) / edgePx))
       val smoothPinch = edgeRaw * edgeRaw * (3f - 2f * edgeRaw)
       val arch = (0.78 + 0.22 * sin(PI * u)).toFloat()
       val envelopeMask = smoothPinch * arch
@@ -898,8 +927,8 @@ class WavyProgressView(context: Context) : View(context) {
           displayBands[min(BANDS - 1, bandIdx + 1)] * 0.22f +
           displayBands[min(BANDS - 1, bandIdx + 2)] * 0.10f
 
-      val wave1 = sin((u * TWO_PI * 1.35f - phaseRad + phaseOffset).toDouble()).toFloat()
-      val wave2 = sin((u * TWO_PI * 2.15f - phaseRad * 1.25f + phaseOffset * 1.7f).toDouble()).toFloat()
+      val wave1 = sin((globalU * TWO_PI * 1.35f - phaseRad + phaseOffset).toDouble()).toFloat()
+      val wave2 = sin((globalU * TWO_PI * 2.15f - phaseRad * 1.25f + phaseOffset * 1.7f).toDouble()).toFloat()
       val flow = 0.84f + 0.16f * wave1
       val floorEnergy = (0.14f + 0.06f * wave2) * ampScale
       val bandEnergy = max(smoothedBand * ampScale * flow, floorEnergy)

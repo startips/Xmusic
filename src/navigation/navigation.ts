@@ -15,7 +15,7 @@ import { COMPONENT_IDS, NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
 import { getStatusBarStyle } from './utils'
 import { windowSizeTools } from '@/utils/windowSizeTools'
 import { isHorizontalMode } from '@/utils/tools'
-import { scaleSizeW } from '@/utils/pixelRatio'
+import { scaleSizeH, scaleSizeW } from '@/utils/pixelRatio'
 import { toOpaqueColor } from '@/theme/m3'
 import { type ListInfoItem } from '@/store/songlist/state'
 import { isFailedImageUrl, normalizeImageUri } from '@/components/common/Image'
@@ -147,16 +147,20 @@ const buildPlayDetailPopAnimation = (winWidth: number, winHeight: number) => {
   const minValidY = Math.max(120, safeH * 0.52)
   const hasAside = horizontal && !commonState.componentIds.setting && !commonState.componentIds.songlistDetail
   const leftInset = commonState.safeAreaInsets.left
+  const picSize = scaleSizeH(44)
   const fallbackX = hasAside
     ? Math.round(scaleSizeW(74) + leftInset + scaleSizeW(18))
     : Math.round(leftInset + scaleSizeW(18))
+  const fallbackY = horizontal
+    ? Math.round(safeH - (14 + commonState.navigationBarHeight + 7 + picSize))
+    : safeH - 126
   const rect = measured && measured.width > 0 && measured.height > 0 && measured.y >= minValidY && measured.y < safeH
     ? measured
     : {
         x: horizontal ? fallbackX : 18,
-        y: safeH - (horizontal ? 76 : 126),
-        width: 44,
-        height: 44,
+        y: fallbackY,
+        width: picSize,
+        height: picSize,
       }
 
   const targetScaleX = Math.max(0.05, Math.min(0.2, Number((rect.width / safeW).toFixed(3))))
