@@ -6,6 +6,25 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [3.1.0](https://github.com/startips/Xmusic/compare/v3.0.2...v3.1.0) - 2026-12-01
+
+### 新增
+
+- 播放详情页进度条深度融合原生音频频谱动效，支持「关闭 / 光晕 / 胶囊 / 丝带」多模式切换；「丝带」模式对已播放与未播放双侧均呈现多层羽化丝带流光
+- 竖屏播放详情页封面下方新增实时 Mini 歌词（支持平滑上下切换动效、逐字卡拉 OK 及点击直达歌词页）
+- 听歌足迹新增按常听歌手筛选单曲排行，并支持一键生成「{歌手} Top 50」专属歌单
+
+### 优化
+
+- 精简丝带进度条描边与底栏波浪衬线，柔和调整播放页歌词对比度与弹窗交互细节
+- 升级 GitHub Actions 构建工作流至 Node 24 兼容版本
+
+### 修复
+
+- 修复横屏模式下播放详情页从第二次返回起回落至底部播放栏位置偏移的问题
+- 修复小芸音乐（`wy`）歌单详情无法加载的问题
+- 修复竖屏听歌足迹下歌手排行列表无法滚动的问题
+
 ## [3.0.2](https://github.com/startips/Xmusic/compare/v3.0.0...v3.0.2) - 2026-11-29
 
 ### 修复
