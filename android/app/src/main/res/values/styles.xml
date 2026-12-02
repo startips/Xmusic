@@ -7,10 +7,10 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <!-- Android 12+ SplashScreen starting theme matching M3E surface -->
+    <!-- Android 12+ SplashScreen starting theme matching M3E surface (icon handed off cleanly to XmusicSplashOverlay) -->
     <style name="Theme.App.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#F7FBF8</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
         <item name="postSplashScreenTheme">@style/AppTheme</item>
     </style>
 

@@ -176,6 +176,8 @@ export interface SplashThemePayload {
   primaryDark: number
   secondaryLight: number
   secondaryDark: number
+  tertiaryLight?: number
+  tertiaryDark?: number
   backgroundLight: number
   backgroundDark: number
   onSurfaceLight: number
