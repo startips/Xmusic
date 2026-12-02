@@ -7,6 +7,7 @@ import cn.toside.music.mobile.player.cache.PlayerMediaCache
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
 import cn.toside.music.mobile.player.dsp.XmusicDspConfig
 import cn.toside.music.mobile.player.session.XmusicMediaNotificationManager
+import cn.toside.music.mobile.splash.SplashTimingPolicy
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import cn.toside.music.mobile.userApi.QuickJsHttpClient
 import kotlinx.coroutines.CompletableDeferred
@@ -416,5 +417,44 @@ class XmusicCoreUnitTest {
     assertTrue(XmusicMediaNotificationManager.shouldSyncDurationUpdate(215_000L, 198_000L))
     assertFalse(XmusicMediaNotificationManager.shouldSyncDurationUpdate(215_000L, 0L))
     assertFalse(XmusicMediaNotificationManager.shouldSyncDurationUpdate(0L, -500L))
+  }
+
+  @Test
+  fun splashTimingPolicy_respectsMinHoldTapSkipAndReducedMotion() {
+    assertEquals(
+      SplashTimingPolicy.MIN_DISPLAY_MS - 400L,
+      SplashTimingPolicy.computeRemainingHoldMs(elapsedMs = 400L, reducedMotion = false, userSkipped = false),
+    )
+    assertEquals(
+      0L,
+      SplashTimingPolicy.computeRemainingHoldMs(elapsedMs = 2200L, reducedMotion = false, userSkipped = false),
+    )
+    // Tap-to-skip bypasses remaining hold after guard window
+    assertEquals(
+      0L,
+      SplashTimingPolicy.computeRemainingHoldMs(elapsedMs = 500L, reducedMotion = false, userSkipped = true),
+    )
+    // Early tap before guard window does not immediately skip
+    assertTrue(
+      SplashTimingPolicy.computeRemainingHoldMs(elapsedMs = 100L, reducedMotion = false, userSkipped = true) > 0L,
+    )
+    // Reduced motion shortens hold cleanly
+    assertEquals(
+      80L,
+      SplashTimingPolicy.computeRemainingHoldMs(elapsedMs = 200L, reducedMotion = true, userSkipped = false),
+    )
+  }
+
+  @Test
+  fun splashTimingPolicy_emergenceEaseIsBoundedAndMonotonic() {
+    assertEquals(0f, SplashTimingPolicy.emergenceEase(0f), 0.0001f)
+    assertEquals(1f, SplashTimingPolicy.emergenceEase(1f), 0.0001f)
+    var prev = 0f
+    for (i in 1..100) {
+      val cur = SplashTimingPolicy.emergenceEase(i / 100f)
+      assertTrue("Expected monotonic emergence curve at step $i: prev=$prev cur=$cur", cur >= prev)
+      assertTrue("Expected value in [0,1]: $cur", cur in 0f..1f)
+      prev = cur
+    }
   }
 }

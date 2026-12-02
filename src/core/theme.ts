@@ -26,6 +26,8 @@ const syncNativeSplashTheme = (mode: LX.ThemeMode, seed: string) => {
     primaryDark: packArgb(dark['m3-primary']),
     secondaryLight: packArgb(light['m3-secondary']),
     secondaryDark: packArgb(dark['m3-secondary']),
+    tertiaryLight: packArgb(light['m3-tertiary']),
+    tertiaryDark: packArgb(dark['m3-tertiary']),
     backgroundLight: packArgb(light['m3-background']),
     backgroundDark: packArgb(dark['m3-background']),
     onSurfaceLight: packArgb(light['m3-on-surface']),
