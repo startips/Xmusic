@@ -3,6 +3,7 @@ import { TextInput, View, TouchableOpacity, StyleSheet, type TextInputProps } fr
 import { Icon } from '@/components/common/Icon'
 import { createStyle } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
+import { notifyImeOpening } from '@/utils/hooks/useKeyboard'
 import { setSpText } from '@/utils/pixelRatio'
 
 const styles = createStyle({
@@ -48,7 +49,7 @@ export interface InputType {
   isFocused: () => boolean
 }
 
-export default forwardRef<InputType, InputProps>(({ onChangeText, onClearText, clearBtn, style, size = 14, value, defaultValue, ...props }, ref) => {
+export default forwardRef<InputType, InputProps>(({ onChangeText, onClearText, onFocus, onTouchStart, clearBtn, style, size = 14, value, defaultValue, ...props }, ref) => {
   const inputRef = useRef<TextInput>(null)
   const theme = useTheme()
   const [hasText, setHasText] = useState(Boolean(value ?? defaultValue))
@@ -81,6 +82,16 @@ export default forwardRef<InputType, InputProps>(({ onChangeText, onClearText, c
     onChangeText?.(text)
   }, [onChangeText])
 
+  const handleTouchStart = useCallback<NonNullable<TextInputProps['onTouchStart']>>((e) => {
+    notifyImeOpening()
+    onTouchStart?.(e)
+  }, [onTouchStart])
+
+  const handleFocus = useCallback<NonNullable<TextInputProps['onFocus']>>((e) => {
+    notifyImeOpening()
+    onFocus?.(e)
+  }, [onFocus])
+
   const showClear = clearBtn && (value !== undefined ? value.length > 0 : hasText)
 
   return (
@@ -89,6 +100,8 @@ export default forwardRef<InputType, InputProps>(({ onChangeText, onClearText, c
         autoCapitalize="none"
         underlineColorAndroid="transparent"
         onChangeText={changeText}
+        onTouchStart={handleTouchStart}
+        onFocus={handleFocus}
         autoComplete="off"
         value={value}
         defaultValue={defaultValue}

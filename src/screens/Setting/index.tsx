@@ -89,7 +89,9 @@ export default memo(({ componentId }: { componentId: string }) => {
         <View style={styles.body}>
           <SettingViews />
         </View>
-        <PlayerBar hostScreen={COMPONENT_IDS.setting} />
+        <View pointerEvents="box-none" style={styles.playerBarOverlay}>
+          <PlayerBar hostScreen={COMPONENT_IDS.setting} />
+        </View>
       </PageContent>
     </EdgeSwipeContainer>
   )
@@ -116,5 +118,12 @@ const styles = createStyle({
   },
   body: {
     flex: 1,
+  },
+  playerBarOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
   },
 })

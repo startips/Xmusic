@@ -319,6 +319,6 @@ const styles = createStyle({
   content: {
     paddingHorizontal: 15,
     paddingTop: 10,
-    paddingBottom: 20,
+    paddingBottom: 104,
   },
 })

@@ -25,7 +25,7 @@ const styles = createStyle({
   main: {
     paddingHorizontal: 18,
     paddingTop: 14,
-    paddingBottom: 20,
+    paddingBottom: 104,
   },
 })
 

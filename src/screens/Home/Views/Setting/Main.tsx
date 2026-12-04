@@ -7,6 +7,9 @@ import Backup from './settings/Backup'
 import Other from './settings/Other'
 import Version from './settings/Version'
 import About from './settings/About'
+import Section from './components/Section'
+import StorageCache from './settings/Other/StorageCache'
+import { useI18n } from '@/lang'
 
 export const SETTING_SCREENS = [
   'basic',
@@ -25,6 +28,8 @@ export const normalizeSettingScreenId = (id?: string): SettingScreenIds => {
 }
 
 export const SettingGroupContent = memo(({ id }: { id: SettingScreenIds }) => {
+  const t = useI18n()
+
   switch (id) {
     case 'player':
       return <Player />
@@ -33,6 +38,9 @@ export const SettingGroupContent = memo(({ id }: { id: SettingScreenIds }) => {
         <>
           <Sync />
           <Backup />
+          <Section title={t('setting_storage_cache')}>
+            <StorageCache />
+          </Section>
         </>
       )
     case 'about':
