@@ -539,16 +539,24 @@ export default forwardRef<ListeningStatsModalType, ListeningStatsModalProps>((pr
     },
   }))
 
-  return visible
-    ? (
-        <>
-          <Popup ref={popupRef} title={t('stats_modal_title')} {...props}>
-            <StatsBody key={refreshKey} onClose={handleClose} onOpenPoster={handleOpenPoster} />
-          </Popup>
-          <StatsPosterModal ref={posterRef} />
-        </>
-      )
-    : null
+  const { onHide: propOnHide, ...restProps } = props
+  const handleHide = useCallback(() => {
+    setVisible(false)
+    propOnHide?.()
+  }, [propOnHide])
+
+  return (
+    <>
+      {visible
+        ? (
+            <Popup ref={popupRef} title={t('stats_modal_title')} {...restProps} onHide={handleHide}>
+              <StatsBody key={refreshKey} onClose={handleClose} onOpenPoster={handleOpenPoster} />
+            </Popup>
+          )
+        : null}
+      <StatsPosterModal ref={posterRef} />
+    </>
+  )
 })
 
 const styles = createStyle({

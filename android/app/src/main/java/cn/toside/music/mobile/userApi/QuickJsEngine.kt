@@ -25,6 +25,7 @@ import org.json.JSONTokener
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -312,7 +313,7 @@ class QuickJsEngine(
         val md5Bytes = MessageDigest.getInstance("MD5").digest(str.toByteArray(StandardCharsets.UTF_8))
         val sb = StringBuilder(md5Bytes.size * 2)
         for (b in md5Bytes) {
-          sb.append(String.format("%02x", b))
+          sb.append(String.format(Locale.US, "%02x", b))
         }
         sb.toString()
       } catch (e: Exception) {

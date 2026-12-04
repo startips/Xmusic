@@ -7,9 +7,11 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media3.common.util.UnstableApi
+import cn.toside.music.mobile.core.ModuleCoroutineScope
 import cn.toside.music.mobile.core.getBooleanOrDefault
 import cn.toside.music.mobile.core.getDoubleOrDefault
 import cn.toside.music.mobile.core.getStringOrNull
+import cn.toside.music.mobile.core.launchCatching
 import cn.toside.music.mobile.player.cache.PlayerMediaCache
 import cn.toside.music.mobile.player.session.NowPlayingTrackMetadata
 import com.facebook.react.bridge.Arguments
@@ -18,6 +20,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import kotlinx.coroutines.Dispatchers
 import java.util.ArrayDeque
 
 @UnstableApi
@@ -25,6 +28,7 @@ class XmusicPlayerModule(
   private val reactAppContext: ReactApplicationContext,
 ) : ReactContextBaseJavaModule(reactAppContext), ServiceConnection {
 
+  private val coroutineScope = ModuleCoroutineScope()
   private var binder: XmusicPlaybackService.LocalBinder? = null
   private var connecting: Boolean = false
   private val pendingActions = ArrayDeque<() -> Unit>()
@@ -51,6 +55,7 @@ class XmusicPlayerModule(
   )
 
   override fun invalidate() {
+    coroutineScope.cancel()
     XmusicPlayerEventBus.detach(reactAppContext)
     if (binder != null) {
       try {
@@ -445,18 +450,24 @@ class XmusicPlayerModule(
       promise.resolve(false)
       return
     }
-    promise.resolve(PlayerMediaCache.isCached(url))
+    promise.launchCatching(coroutineScope.scope, Dispatchers.IO) {
+      PlayerMediaCache.isCached(url)
+    }
   }
 
   @ReactMethod
   fun getCacheSize(promise: Promise) {
-    promise.resolve(PlayerMediaCache.getCacheSizeBytes())
+    promise.launchCatching(coroutineScope.scope, Dispatchers.IO) {
+      PlayerMediaCache.getCacheSizeBytes()
+    }
   }
 
   @ReactMethod
   fun clearCache(promise: Promise) {
-    PlayerMediaCache.clearCache()
-    promise.resolve(null)
+    promise.launchCatching(coroutineScope.scope, Dispatchers.IO) {
+      PlayerMediaCache.clearCache()
+      null
+    }
   }
 
   @ReactMethod

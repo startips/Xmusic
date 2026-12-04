@@ -96,6 +96,7 @@ declare global {
         maxTime: number
         listId: string
         index: number
+        musicId?: string
         qualityInfo?: SavedPlayQualityInfo | null
       }
 

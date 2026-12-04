@@ -3,7 +3,6 @@ package cn.toside.music.mobile.splash
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -25,12 +24,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.WindowCompat
+import cn.toside.music.mobile.view.DitherNoiseShader
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -242,38 +240,6 @@ private class XmusicSplashView(
     private const val RIPPLE_DURATION_MS = 1650f
     private const val TWO_PI = (PI * 2.0).toFloat()
 
-    @Volatile
-    private var sNoiseShader: BitmapShader? = null
-    private val noiseLock = Any()
-
-    private fun fract(v: Double): Double = v - floor(v)
-
-    private fun ensureNoiseShader() {
-      if (sNoiseShader != null) return
-      synchronized(noiseLock) {
-        if (sNoiseShader != null) return
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(size * size)
-        for (y in 0 until size) {
-          for (x in 0 until size) {
-            val inner = 0.06711056 * x + 0.00583715 * y
-            val ign = fract(52.9829189 * fract(inner))
-            val bright = ign >= 0.5
-            val mag = abs(ign - 0.5) * 2.0
-            val alpha = 2 + (mag * 3.0).roundToInt()
-            pixels[y * size + x] = if (bright) {
-              Color.argb(alpha, 255, 255, 255)
-            } else {
-              Color.argb(alpha, 0, 0, 0)
-            }
-          }
-        }
-        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
-        sNoiseShader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-      }
-    }
-
     private fun withAlpha(color: Int, alphaFraction: Float): Int {
       val a = (255f * alphaFraction.coerceIn(0f, 1f)).roundToInt()
       return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
@@ -426,6 +392,7 @@ private class XmusicSplashView(
 
   private val startUptimeMs = SystemClock.uptimeMillis()
   private var isExiting = false
+  private var exitEndDispatched = false
   private var exitStartMs = 0L
   private var onExitEnd: (() -> Unit)? = null
   private var exitDurationMs = EXIT_DURATION_MS
@@ -433,8 +400,8 @@ private class XmusicSplashView(
   init {
     isClickable = true
     isFocusable = true
-    ensureNoiseShader()
-    sNoiseShader?.let { noisePaint.shader = it }
+    noisePaint.shader = DitherNoiseShader.get()
+    noisePaint.alpha = 204
 
     if (!palette.isCustomSeed) {
       if (palette.isDark) {
@@ -771,27 +738,25 @@ private class XmusicSplashView(
     val elapsedMs = (now - startUptimeMs).toFloat()
     val tSec = elapsedMs / 1000f
 
-    var overlayAlpha = 1f
     var exitScale = 1f
     var exitWaterDrop = 0f
     if (isExiting) {
       val ep = ((now - exitStartMs) / exitDurationMs).coerceIn(0f, 1f)
       val eased = easeOutCubic(ep)
-      overlayAlpha = 1f - eased
+      alpha = 1f - eased
       exitScale = 1f + 0.032f * eased
       exitWaterDrop = 14f * density * eased
       if (ep >= 1f) {
-        val cb = onExitEnd
-        onExitEnd = null
-        cb?.invoke()
+        if (!exitEndDispatched) {
+          exitEndDispatched = true
+          val cb = onExitEnd
+          onExitEnd = null
+          post { cb?.invoke() }
+        }
         return
       }
-    }
-
-    val saveLayerCount = if (overlayAlpha < 0.999f) {
-      canvas.saveLayerAlpha(0f, 0f, w, h, (overlayAlpha * 255f).roundToInt().coerceIn(0, 255))
-    } else {
-      canvas.save()
+    } else if (alpha != 1f) {
+      alpha = 1f
     }
 
     val cx = w * 0.5f
@@ -976,11 +941,9 @@ private class XmusicSplashView(
     canvas.restore() // exitScale
 
     // Full-screen IGN micro-dither prevents gradient banding on dark OLED panels
-    if (sNoiseShader != null) {
+    if (noisePaint.shader != null) {
       canvas.drawRect(0f, 0f, w, h, noisePaint)
     }
-
-    canvas.restoreToCount(saveLayerCount)
 
     if (isAttachedToWindow) {
       postInvalidateOnAnimation()

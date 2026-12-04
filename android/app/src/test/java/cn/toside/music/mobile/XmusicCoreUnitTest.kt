@@ -16,6 +16,7 @@ import cn.toside.music.mobile.player.session.XmusicMediaNotificationManager
 import cn.toside.music.mobile.splash.SplashTimingPolicy
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import cn.toside.music.mobile.userApi.QuickJsHttpClient
+import cn.toside.music.mobile.widget.XmusicWidgetUpdater
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -617,5 +618,39 @@ class XmusicCoreUnitTest {
       AudioSpectrumEngine.pushMonoSample(s, sr)
     }
     assertTrue(AudioSpectrumEngine.sampleSpectrum(bands, energies))
+  }
+
+  @Test
+  fun loadErrorPolicy_classifiesFastFailAndRetryableHttpCodes() {
+    for (code in intArrayOf(400, 401, 403, 404, 410)) {
+      assertTrue("Expected fast-fail for HTTP $code", PlayerMediaCache.XmusicLoadErrorHandlingPolicy.isFastFailHttpStatus(code))
+    }
+    for (code in intArrayOf(408, 429, 500, 502, 503, 504)) {
+      assertFalse("Expected retryable for HTTP $code", PlayerMediaCache.XmusicLoadErrorHandlingPolicy.isFastFailHttpStatus(code))
+    }
+  }
+
+  @Test
+  fun storageEngine_extractsLowercaseSearchFieldsAndEscapesLikeTerms() {
+    val obj = JSONObject("""{"id":"t1","name":"晴天 (Live)","singer":"Jay Chou 周杰伦","meta":{"albumName":"Yeh Hui-Mei"}}""")
+    val (name, singer, album) = XmusicStorageEngine.extractSearchFields(obj)
+    assertEquals("晴天 (live)", name)
+    assertEquals("jay chou 周杰伦", singer)
+    assertEquals("yeh hui-mei", album)
+    assertEquals("100\\%\\_a\\\\b", XmusicStorageEngine.escapeLikeTerm("100%_a\\b"))
+    assertEquals("plain", XmusicStorageEngine.escapeLikeTerm("plain"))
+  }
+
+  @Test
+  fun widgetUpdater_adaptsLyricContrastAndPrimaryIconTintForDayAndNight() {
+    val emerald = 0xFF4DAF7C.toInt()
+    val darkLyric = XmusicWidgetUpdater.resolveWidgetLyricColor(emerald, isNight = true)
+    val lightLyric = XmusicWidgetUpdater.resolveWidgetLyricColor(emerald, isNight = false)
+    val darkG = (darkLyric ushr 8) and 0xFF
+    val lightG = (lightLyric ushr 8) and 0xFF
+    assertTrue("Night lyric should brighten ($darkG) vs Day lyric ($lightG)", darkG > lightG)
+
+    assertEquals(0xFF1A191E.toInt(), XmusicWidgetUpdater.resolveWidgetPrimaryIconTint(0xFFFFFFFF.toInt()))
+    assertEquals(0xFFFFFFFF.toInt(), XmusicWidgetUpdater.resolveWidgetPrimaryIconTint(0xFF184A38.toInt()))
   }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import listState from '@/store/list/state'
+import { searchPlaylistTracks } from '@/plugins/storage'
 import ListMenu, { type ListMenuType, type Position, type SelectInfo } from './ListMenu'
 import { clearMusicUrl, findListMusicMatchIndices, handleDislikeMusic, handlePlay, handlePlayLater, handleRemove, handleShare, handleShowMusicSourceDetail, handleUpdateMusicInfo, handleUpdateMusicPosition } from './listAction'
 import List, { type ListType } from './List'
@@ -36,6 +37,7 @@ export default () => {
   const searchKeywordRef = useRef('')
   const searchMatchesRef = useRef<number[]>([])
   const searchCursorRef = useRef(-1)
+  const searchSeqRef = useRef(0)
   const selectedInfoRef = useRef<SelectInfo>()
 
   useEffect(() => {
@@ -49,6 +51,7 @@ export default () => {
   }, [])
 
   const clearSearchState = useCallback(() => {
+    searchSeqRef.current += 1
     searchKeywordRef.current = ''
     searchMatchesRef.current = []
     searchCursorRef.current = -1
@@ -56,12 +59,34 @@ export default () => {
     listSearchBarRef.current?.setMatchInfo(0, 0, false)
   }, [])
 
-  const applySearch = useCallback((keyword: string, list: LX.List.ListMusics, animated = true) => {
+  const applySearch = useCallback(async(keyword: string, list: LX.List.ListMusics, animated = true) => {
     if (!keyword) {
       clearSearchState()
       return
     }
-    const matches = findListMusicMatchIndices(list, keyword)
+    const reqSeq = ++searchSeqRef.current
+    const targetListId = listState.activeListId
+    let matches: number[] = []
+    if (targetListId) {
+      try {
+        const matchedIds = await searchPlaylistTracks(targetListId, keyword)
+        if (searchSeqRef.current !== reqSeq || listState.activeListId !== targetListId || !isShowSearchBarModeBar.current) {
+          return
+        }
+        if (matchedIds.length) {
+          const idSet = new Set(matchedIds)
+          for (let i = 0; i < list.length; i++) {
+            if (idSet.has(list[i].id)) matches.push(i)
+          }
+        }
+      } catch {}
+    }
+    if (!matches.length) {
+      matches = findListMusicMatchIndices(list, keyword)
+    }
+    if (searchSeqRef.current !== reqSeq || listState.activeListId !== targetListId || !isShowSearchBarModeBar.current) {
+      return
+    }
     searchMatchesRef.current = matches
     if (!matches.length) {
       searchCursorRef.current = -1
@@ -80,7 +105,7 @@ export default () => {
 
   const debouncedApplySearch = useMemo(() => debounce((keyword: string) => {
     if (!isShowSearchBarModeBar.current || searchKeywordRef.current !== keyword) return
-    applySearch(keyword, listRef.current?.getCurrentList() ?? [], true)
+    void applySearch(keyword, listRef.current?.getCurrentList() ?? [], true)
   }, 150), [applySearch])
 
   const handleSearch = useCallback((keyword: string) => {
@@ -114,7 +139,7 @@ export default () => {
 
   const handleListDataChanged = useCallback((list: LX.List.ListMusics) => {
     if (isShowSearchBarModeBar.current && searchKeywordRef.current) {
-      applySearch(searchKeywordRef.current, list, false)
+      void applySearch(searchKeywordRef.current, list, false)
     }
   }, [applySearch])
 

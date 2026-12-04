@@ -26,6 +26,7 @@ import cn.toside.music.mobile.widget.XmusicWidgetUpdater
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
+import java.util.Locale
 import java.util.concurrent.Executors
 
 data class NowPlayingTrackMetadata(
@@ -169,22 +170,22 @@ class XmusicMediaNotificationManager(
 
     prevAction = NotificationCompat.Action(
       R.drawable.ic_notif_prev,
-      "Previous",
+      appContext.getString(R.string.widget_action_prev),
       MediaButtonReceiver.buildMediaButtonPendingIntent(service, PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS),
     )
     playAction = NotificationCompat.Action(
       R.drawable.ic_notif_play,
-      "Play",
+      appContext.getString(R.string.widget_action_play),
       MediaButtonReceiver.buildMediaButtonPendingIntent(service, PlaybackStateCompat.ACTION_PLAY),
     )
     pauseAction = NotificationCompat.Action(
       R.drawable.ic_notif_pause,
-      "Pause",
+      appContext.getString(R.string.widget_action_pause),
       MediaButtonReceiver.buildMediaButtonPendingIntent(service, PlaybackStateCompat.ACTION_PAUSE),
     )
     nextAction = NotificationCompat.Action(
       R.drawable.ic_notif_next,
-      "Next",
+      appContext.getString(R.string.widget_action_next),
       MediaButtonReceiver.buildMediaButtonPendingIntent(service, PlaybackStateCompat.ACTION_SKIP_TO_NEXT),
     )
   }
@@ -390,7 +391,7 @@ class XmusicMediaNotificationManager(
     builder.mActions.add(nextAction) // index 2
     builder.mActions.add(createFavoriteAction()) // index 3
 
-    if (!Build.MANUFACTURER.lowercase().contains("huawei") || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+    if (!Build.MANUFACTURER.lowercase(Locale.ROOT).contains("huawei") || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       val style = MediaStyle()
         .setMediaSession(session.sessionToken)
         .setShowActionsInCompactView(0, 1, 2)
@@ -411,7 +412,10 @@ class XmusicMediaNotificationManager(
       PendingIntent.FLAG_UPDATE_CURRENT
     }
     val pi = PendingIntent.getService(service, 1001, favIntent, flags)
-    return NotificationCompat.Action(favIcon, if (isFavorite) "已收藏" else "收藏", pi)
+    val favLabel = service.getString(
+      if (isFavorite) R.string.notification_favorited else R.string.notification_favorite
+    )
+    return NotificationCompat.Action(favIcon, favLabel, pi)
   }
 
   private fun updatePlaybackState(snap: PlaybackSnapshotForSession) {
@@ -422,10 +426,13 @@ class XmusicMediaNotificationManager(
 
     val favIcon = if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_media_favorite_off
     val extras = Bundle().apply { putBoolean("isFavorite", isFavorite) }
+    val favLabel = service.getString(
+      if (isFavorite) R.string.notification_favorited else R.string.notification_favorite
+    )
     pb.addCustomAction(
       PlaybackStateCompat.CustomAction.Builder(
         ACTION_TOGGLE_FAVORITE,
-        if (isFavorite) "已收藏" else "收藏",
+        favLabel,
         favIcon,
       ).setExtras(extras).build()
     )

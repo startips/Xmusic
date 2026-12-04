@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -158,16 +159,20 @@ object XmusicWidgetUpdater {
     val accent = prefs.getInt("accentColor", DEFAULT_ACCENT)
 
     val displayTitle = title.ifBlank { "Xmusic" }
+    val night = isNightMode(appCtx)
+    val lyricColor = resolveWidgetLyricColor(accent, night)
+    val playIconTint = resolveWidgetPrimaryIconTint(accent)
 
     if (hasCapsule) {
       val displaySubtitle = when {
         isPlaying && lyric.isNotBlank() -> "♪ ${lyric.trim()}"
         artist.isNotBlank() -> artist
-        else -> "轻触开启沉浸音乐之旅"
+        else -> appCtx.getString(R.string.widget_capsule_idle_subtitle)
       }
       val rv = RemoteViews(appCtx.packageName, R.layout.widget_xmusic_capsule).apply {
         setTextViewText(R.id.widget_title, displayTitle)
         setTextViewText(R.id.widget_subtitle, displaySubtitle)
+        setInt(R.id.widget_btn_play_icon, "setColorFilter", playIconTint)
         setImageViewResource(
           R.id.widget_btn_play_icon,
           if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
@@ -177,20 +182,25 @@ object XmusicWidgetUpdater {
     }
 
     if (hasCard) {
-      val displayArtist = artist.ifBlank { "随时聆听好音乐" }
-      val displayLyric = if (lyric.isBlank()) "♪ 轻触播放，实时同步桌面歌词" else "♪ ${lyric.trim()}"
+      val displayArtist = artist.ifBlank { appCtx.getString(R.string.widget_card_idle_artist) }
+      val displayLyric = if (lyric.isBlank()) {
+        appCtx.getString(R.string.widget_card_idle_lyric)
+      } else {
+        "♪ ${lyric.trim()}"
+      }
       val rv = RemoteViews(appCtx.packageName, R.layout.widget_xmusic_card).apply {
         setTextViewText(R.id.widget_title, displayTitle)
         setTextViewText(R.id.widget_artist, displayArtist)
         setTextViewText(R.id.widget_lyric, displayLyric)
-        setTextColor(R.id.widget_lyric, brightenForDarkCard(accent))
+        setTextColor(R.id.widget_lyric, lyricColor)
+        setInt(R.id.widget_btn_play_icon, "setColorFilter", playIconTint)
         setImageViewResource(
           R.id.widget_btn_play_icon,
           if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
         )
         setImageViewResource(
           R.id.widget_btn_fav,
-          if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_media_favorite_off,
+          if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_widget_favorite_off,
         )
       }
       mgr.partiallyUpdateAppWidget(cardIds, rv)
@@ -224,16 +234,18 @@ object XmusicWidgetUpdater {
     val displaySubtitle = when {
       isPlaying && lyric.isNotBlank() -> "♪ ${lyric.trim()}"
       artist.isNotBlank() -> artist
-      else -> "轻触开启沉浸音乐之旅"
+      else -> context.getString(R.string.widget_capsule_idle_subtitle)
     }
 
     val roundedCover = getCachedRoundedCover(context)
+    val playIconTint = resolveWidgetPrimaryIconTint(accent)
 
     for (id in appWidgetIds) {
       val rv = RemoteViews(context.packageName, R.layout.widget_xmusic_capsule).apply {
         setTextViewText(R.id.widget_title, displayTitle)
         setTextViewText(R.id.widget_subtitle, displaySubtitle)
         setInt(R.id.widget_btn_play_bg, "setColorFilter", accent)
+        setInt(R.id.widget_btn_play_icon, "setColorFilter", playIconTint)
         setImageViewResource(
           R.id.widget_btn_play_icon,
           if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
@@ -263,26 +275,32 @@ object XmusicWidgetUpdater {
     val accent = prefs.getInt("accentColor", DEFAULT_ACCENT)
 
     val displayTitle = title.ifBlank { "Xmusic" }
-    val displayArtist = artist.ifBlank { "随时聆听好音乐" }
-    val displayLyric = if (lyric.isBlank()) "♪ 轻触播放，实时同步桌面歌词" else "♪ ${lyric.trim()}"
+    val displayArtist = artist.ifBlank { context.getString(R.string.widget_card_idle_artist) }
+    val displayLyric = if (lyric.isBlank()) {
+      context.getString(R.string.widget_card_idle_lyric)
+    } else {
+      "♪ ${lyric.trim()}"
+    }
 
     val vinylCover = getCachedVinylCover(context, accent)
-    val brightLyricColor = brightenForDarkCard(accent)
+    val lyricColor = resolveWidgetLyricColor(accent, isNightMode(context))
+    val playIconTint = resolveWidgetPrimaryIconTint(accent)
 
     for (id in appWidgetIds) {
       val rv = RemoteViews(context.packageName, R.layout.widget_xmusic_card).apply {
         setTextViewText(R.id.widget_title, displayTitle)
         setTextViewText(R.id.widget_artist, displayArtist)
         setTextViewText(R.id.widget_lyric, displayLyric)
-        setTextColor(R.id.widget_lyric, brightLyricColor)
+        setTextColor(R.id.widget_lyric, lyricColor)
         setInt(R.id.widget_btn_play_bg, "setColorFilter", accent)
+        setInt(R.id.widget_btn_play_icon, "setColorFilter", playIconTint)
         setImageViewResource(
           R.id.widget_btn_play_icon,
           if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
         )
         setImageViewResource(
           R.id.widget_btn_fav,
-          if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_media_favorite_off,
+          if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_widget_favorite_off,
         )
         if (vinylCover != null && !vinylCover.isRecycled) {
           setImageViewBitmap(R.id.widget_cover, vinylCover)
@@ -300,11 +318,35 @@ object XmusicWidgetUpdater {
     }
   }
 
-  private fun brightenForDarkCard(color: Int): Int {
-    val r = min(255, (Color.red(color) * 0.72f + 255 * 0.28f).toInt())
-    val g = min(255, (Color.green(color) * 0.72f + 255 * 0.28f).toInt())
-    val b = min(255, (Color.blue(color) * 0.72f + 255 * 0.28f).toInt())
-    return Color.argb(242, r, g, b)
+  private fun isNightMode(context: Context): Boolean =
+    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+  internal fun resolveWidgetLyricColor(accent: Int, isNight: Boolean): Int {
+    val red = (accent ushr 16) and 0xFF
+    val green = (accent ushr 8) and 0xFF
+    val blue = accent and 0xFF
+    val (r, g, b) = if (isNight) {
+      Triple(
+        min(255, (red * 0.72f + 255 * 0.28f).toInt()),
+        min(255, (green * 0.72f + 255 * 0.28f).toInt()),
+        min(255, (blue * 0.72f + 255 * 0.28f).toInt()),
+      )
+    } else {
+      Triple(
+        (red * 0.72f).toInt().coerceIn(0, 255),
+        (green * 0.72f).toInt().coerceIn(0, 255),
+        (blue * 0.72f).toInt().coerceIn(0, 255),
+      )
+    }
+    return (242 shl 24) or (r shl 16) or (g shl 8) or b
+  }
+
+  internal fun resolveWidgetPrimaryIconTint(bgColor: Int): Int {
+    val red = (bgColor ushr 16) and 0xFF
+    val green = (bgColor ushr 8) and 0xFF
+    val blue = bgColor and 0xFF
+    val luma = 0.299 * red + 0.587 * green + 0.114 * blue
+    return if (luma > 168.0) 0xFF1A191E.toInt() else 0xFFFFFFFF.toInt()
   }
 
   private fun getCachedRoundedCover(context: Context): Bitmap? {

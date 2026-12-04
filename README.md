@@ -15,11 +15,11 @@
 ## 核心特性
 
 - **100% Kotlin 原生底座与 Media3 播放引擎**：原生层全面迁移至 Kotlin 协程，内置基于 `ExoPlayer 1.8.0` 的无缝播放内核，支持 Gapless 队列、全曲后台缓存（`SimpleCache`）、下一曲预加载及 `targetSdk 35`。
-- **零 GC 浮点 DSP 与实时 PCM 频谱**：音频线程内置 5 段参量均衡器、低音增强与启停柔和包络，并配备免录音权限的实时 PCM 频谱及节拍氛围光晕。
-- **Material 3 Expressive 流体视觉**：内置 6 套动态种子色与专辑封面流转主题色，提供 120Hz 流体网格背景、波浪进度条、声波流体冷启动动画与共享元素弧线转场。
-- **解码诊断与逐字歌词体验**：播放页支持音质与实时解码信息展示，支持逐字卡拉 OK 歌词、四阶景深呼吸缩放及多行「歌词金句海报」生成分享。
-- **SQLite WAL 极速存储与本地足迹**：自研关系型歌单引擎支持增量读写与旧版数据无损迁移；内置纯本机隐私听歌足迹与「常听 Top 50」智能歌单同步。
-- **系统生态与双更新通道**：适配小米澎湃 OS 超级岛、锁屏红心收藏与 4×1 / 4×2 桌面微件；支持稳定版 / 开发版更新通道按需切换；独立包名 `com.startips.xmusic`，可与原版应用共存。
+- **零 GC 浮点 DSP 与高级音效引擎**：音频线程内置 5 段参量均衡器、低音增强、响度增益与真包络限幅器（Stereo-Linked Peak-Hold / 平滑 Release），支持内嵌 ReplayGain / R128 标签 + 自适应 RMS AGC 音量均衡，支持命名自定义方案保存、分设备（外放/有线/蓝牙）自动记忆及免录音权限的实时 PCM 频谱。
+- **Material 3 Expressive 流体视觉（AGSL 高刷渲染）**：内置 6 套动态种子色与专辑封面流转主题色；Android 13+ 采用单 Pass AGSL `RuntimeShader` 渲染高刷流体网格背景，搭配波浪/丝带音频进度条、声波流体冷启动动画与共享元素弧线转场。
+- **极致精简与云端/本地完备体验**：设置页收敛为 4 大清晰分区，支持一键在线/剪贴板导入自定义音源；支持逐字卡拉 OK 歌词与「歌词金句海报」、纯本机听歌足迹统计（7/30 天柱状图与分享海报），以及全量备份 / WebDAV 云同步（含歌单、设置、足迹与自定义 EQ 方案）。
+- **SQLite WAL 极速存储与共享网络层**：自研关系型歌单引擎支持 O(k) 增量读写、索引化歌单检索与 `musicId` 精准断点续播；Media3 播放（`media3-datasource-okhttp` + 过期链接快速失败策略）、QuickJS 沙箱、下载器与 Glide 共用连接池。
+- **系统生态与双更新通道**：适配日/夜模式及 Android 12+ Material You 莫奈取色 4×1 / 4×2 桌面微件、Android 14+ 预测性返回手势、小米澎湃 OS 超级岛与锁屏红心收藏；支持稳定版 / 开发版更新通道按需切换；独立包名 `com.startips.xmusic`，可与原版应用共存。
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 本地构建
 
-技术栈：React Native `0.73`（Hermes / TypeScript）+ Kotlin `1.9`（JVM 17）+ AndroidX Media3 + Glide + SQLite WAL。
+技术栈：React Native `0.73`（Hermes / TypeScript）+ Kotlin `1.9`（JVM 17）+ AndroidX Media3（`ExoPlayer` / `OkHttpDataSource`）+ AGSL `RuntimeShader` + OkHttp + Glide + SQLite WAL。
 
 ```bash
 # 安装依赖（自动执行 dependencies-patch.js）

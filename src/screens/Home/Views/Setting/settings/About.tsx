@@ -49,67 +49,67 @@ export default memo(() => {
   return (
     <Section title={t('setting_about')}>
       <View style={styles.part}>
-        <Text style={styles.text}>Xmusic 是基于开源项目 LX Music 移动版二次重构的 Android 音乐播放器，采用 Material 3 Expressive 视觉体系、动态主题与沉浸式播放体验，完全免费且开源。</Text>
+        <Text style={styles.text}>{t('about_intro')}</Text>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>项目仓库（Xmusic）：</Text>
+        <Text style={styles.text}>{t('about_repo_label')}</Text>
         <TouchableOpacity onPress={openForkRepoPage}>
           <Text style={textLinkStyle}>https://github.com/startips/Xmusic</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>版本发布页：</Text>
+        <Text style={styles.text}>{t('about_release_label')}</Text>
         <TouchableOpacity onPress={openGHReleasePage}>
-          <Text style={textLinkStyle}>GitHub Releases</Text>
+          <Text style={textLinkStyle}>{t('about_release_link')}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>问题反馈：</Text>
+        <Text style={styles.text}>{t('about_issue_label')}</Text>
         <TouchableOpacity onPress={openIssuePage}>
-          <Text style={textLinkStyle}>Xmusic Issues</Text>
+          <Text style={textLinkStyle}>{t('about_issue_link')}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>上游项目（LX Music）：</Text>
+        <Text style={styles.text}>{t('about_upstream_label')}</Text>
         <TouchableOpacity onPress={openHomePage}>
           <Text style={textLinkStyle}>https://github.com/lyswhut/lx-music-mobile</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>原版常见问题：</Text>
+        <Text style={styles.text}>{t('about_faq_label')}</Text>
         <TouchableOpacity onPress={openFAQPage}>
-          <Text style={textLinkStyle}>移动版常见问题</Text>
+          <Text style={textLinkStyle}>{t('about_faq_link')}</Text>
         </TouchableOpacity>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>本项目仅用于技术学习、界面与交互体验研究，无广告、无引流、无商业合作，直至停止维护都将保持纯净。</Text>
+        <Text style={styles.text}>{t('about_pure_statement')}</Text>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>目前 Xmusic 的唯一原始发布渠道为 <Text style={styles.boldText}>GitHub</Text>，其他渠道均为第三方转载，可信度请自行鉴别。</Text>
+        <Text style={styles.text}>{t('about_channel_prefix')}<Text style={styles.boldText}>GitHub</Text>{t('about_channel_suffix')}</Text>
       </View>
       <View style={styles.part}>
-        <Text style={styles.boldText}>本项目没有任何微信公众号或所谓「官方账号」，也未在小米、华为、vivo 等应用商店上架同名应用，谨防受骗！</Text>
+        <Text style={styles.boldText}>{t('about_no_official_account')}</Text>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>若使用中出现<Text style={styles.boldText}>广告</Text>或<Text style={styles.boldText}>引流</Text>（如要求加群、关注公众号才能使用或升级），或升级时提示「<Text style={styles.boldText}>签名不一致</Text>」，均说明当前安装包或新安装包中至少有一方来自<Text style={styles.boldText}>非官方二次打包渠道</Text>。</Text>
+        <Text style={styles.text}>{t('about_repack_tip_1')}<Text style={styles.boldText}>{t('about_repack_bold_ad')}</Text>{t('about_repack_or')}<Text style={styles.boldText}>{t('about_repack_bold_promo')}</Text>{t('about_repack_tip_2')}<Text style={styles.boldText}>{t('about_repack_bold_sig')}</Text>{t('about_repack_tip_3')}<Text style={styles.boldText}>{t('about_repack_bold_unofficial')}</Text>{t('about_repack_tip_4')}</Text>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>你已签署本软件的 </Text>
+        <Text style={styles.text}>{t('about_pact_signed_prefix')}</Text>
         <TouchableOpacity onPress={openPactModal}>
-          <Text style={textLinkStyle}>许可协议</Text>
+          <Text style={textLinkStyle}>{t('about_pact_local_link')}</Text>
         </TouchableOpacity>
-        <Text style={styles.text}>，协议在线版本可前往 </Text>
+        <Text style={styles.text}>{t('about_pact_online_mid')}</Text>
         <TouchableOpacity onPress={openPartPage}>
-          <Text style={textLinkStyle}>Xmusic 项目协议</Text>
+          <Text style={textLinkStyle}>{t('about_pact_online_link')}</Text>
         </TouchableOpacity>
-        <Text style={styles.text}> 查看。</Text>
+        <Text style={styles.text}>{t('about_pact_signed_suffix')}</Text>
       </View>
       <View style={styles.part}>
-        <Text style={styles.text}>维护与重构：</Text>
+        <Text style={styles.text}>{t('about_maintainer_label')}</Text>
         <TouchableOpacity onPress={openAuthorPage}>
           <Text style={textLinkStyle}>startips</Text>
         </TouchableOpacity>
-        <Text style={styles.text}> · 致谢上游作者：</Text>
+        <Text style={styles.text}>{t('about_thanks_mid')}</Text>
         <TouchableOpacity onPress={openUpstreamAuthorPage}>
           <Text style={textLinkStyle}>lyswhut</Text>
         </TouchableOpacity>

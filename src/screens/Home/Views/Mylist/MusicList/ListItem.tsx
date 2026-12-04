@@ -13,14 +13,14 @@ import { M3Radius, withAlpha } from '@/theme/m3'
 export const ITEM_HEIGHT = scaleSizeH(LIST_ITEM_HEIGHT)
 
 
-export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, selectedList, rowInfo, isShowAlbumName, isShowInterval, searchHighlight = 0 }: {
+export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, isSelected, rowInfo, isShowAlbumName, isShowInterval, searchHighlight = 0 }: {
   item: LX.Music.MusicInfo
   index: number
   activeIndex: number
   onPress: (item: LX.Music.MusicInfo, index: number) => void
   onLongPress: (item: LX.Music.MusicInfo, index: number) => void
   onShowMenu: (item: LX.Music.MusicInfo, index: number, position: { x: number, y: number, w: number, h: number }) => void
-  selectedList: LX.Music.MusicInfo[]
+  isSelected: boolean
   rowInfo: RowInfo
   isShowAlbumName: boolean
   isShowInterval: boolean
@@ -28,7 +28,6 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
 }) => {
   const theme = useTheme()
 
-  const isSelected = selectedList.includes(item)
   const isSupported = useAssertApiSupport(item.source)
   const moreButtonRef = useRef<View>(null)
   const handleShowMenu = () => {
@@ -129,9 +128,8 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
     prevProps.isShowAlbumName === nextProps.isShowAlbumName &&
     prevProps.isShowInterval === nextProps.isShowInterval &&
     prevProps.searchHighlight === nextProps.searchHighlight &&
-    prevProps.activeIndex != nextProps.index &&
-    nextProps.activeIndex != nextProps.index &&
-    nextProps.selectedList.includes(nextProps.item) == prevProps.selectedList.includes(nextProps.item)
+    (prevProps.activeIndex === prevProps.index) === (nextProps.activeIndex === nextProps.index) &&
+    prevProps.isSelected === nextProps.isSelected
   )
 })
 

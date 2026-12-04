@@ -34,7 +34,7 @@
       android:ellipsize="end"
       android:maxLines="1"
       android:text="Xmusic"
-      android:textColor="#F2FFFFFF"
+      android:textColor="@color/widget_text_primary"
       android:textSize="14sp"
       android:textStyle="bold" />
 
@@ -45,8 +45,8 @@
       android:layout_marginTop="2dp"
       android:ellipsize="end"
       android:maxLines="1"
-      android:text="轻触开启沉浸音乐之旅"
-      android:textColor="#ADFFFFFF"
+      android:text="@string/widget_capsule_idle_subtitle"
+      android:textColor="@color/widget_text_secondary"
       android:textSize="11.5sp" />
   </LinearLayout>
 
@@ -58,7 +58,7 @@
     android:padding="7dp"
     android:scaleType="fitCenter"
     android:src="@drawable/ic_widget_prev"
-    android:contentDescription="Previous" />
+    android:contentDescription="@string/widget_action_prev" />
 
   <FrameLayout
     android:id="@+id/widget_btn_play_wrap"
@@ -91,5 +91,5 @@
     android:padding="7dp"
     android:scaleType="fitCenter"
     android:src="@drawable/ic_widget_next"
-    android:contentDescription="Next" />
+    android:contentDescription="@string/widget_action_next" />
 </LinearLayout>

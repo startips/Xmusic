@@ -36,7 +36,7 @@
         android:layout_height="wrap_content"
         android:letterSpacing="0.08"
         android:text="XMUSIC · M3"
-        android:textColor="#88FFFFFF"
+        android:textColor="@color/widget_brand"
         android:textSize="9.5sp"
         android:textStyle="bold" />
 
@@ -48,7 +48,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="Xmusic"
-        android:textColor="#F5FFFFFF"
+        android:textColor="@color/widget_text_primary"
         android:textSize="15sp"
         android:textStyle="bold" />
 
@@ -59,8 +59,8 @@
         android:layout_marginTop="1dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="随时聆听好音乐"
-        android:textColor="#A8FFFFFF"
+        android:text="@string/widget_card_idle_artist"
+        android:textColor="@color/widget_text_secondary"
         android:textSize="11.5sp" />
     </LinearLayout>
 
@@ -71,8 +71,8 @@
       android:background="@drawable/bg_widget_btn_tonal"
       android:padding="8dp"
       android:scaleType="fitCenter"
-      android:src="@drawable/ic_media_favorite_off"
-      android:contentDescription="Favorite" />
+      android:src="@drawable/ic_widget_favorite_off"
+      android:contentDescription="@string/widget_action_favorite" />
   </LinearLayout>
 
   <!-- Middle Row: Live Lyric Pill -->
@@ -89,8 +89,8 @@
     android:maxLines="1"
     android:paddingStart="12dp"
     android:paddingEnd="12dp"
-    android:text="♪ 轻触播放，实时同步桌面歌词"
-    android:textColor="#E64DAF7C"
+    android:text="@string/widget_card_idle_lyric"
+    android:textColor="@color/widget_lyric_accent"
     android:textSize="12.5sp"
     android:textStyle="bold" />
 
@@ -109,7 +109,7 @@
       android:padding="7dp"
       android:scaleType="fitCenter"
       android:src="@drawable/ic_widget_prev"
-      android:contentDescription="Previous" />
+      android:contentDescription="@string/widget_action_prev" />
 
     <FrameLayout
       android:id="@+id/widget_btn_play_wrap"
@@ -143,6 +143,6 @@
       android:padding="7dp"
       android:scaleType="fitCenter"
       android:src="@drawable/ic_widget_next"
-      android:contentDescription="Next" />
+      android:contentDescription="@string/widget_action_next" />
   </LinearLayout>
 </LinearLayout>

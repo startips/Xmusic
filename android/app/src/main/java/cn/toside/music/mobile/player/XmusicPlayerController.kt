@@ -44,6 +44,7 @@ import cn.toside.music.mobile.player.dsp.XmusicDspConfig
 import cn.toside.music.mobile.player.session.NowPlayingTrackMetadata
 import cn.toside.music.mobile.player.session.PlaybackSnapshotForSession
 import cn.toside.music.mobile.player.session.XmusicMediaNotificationManager
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -142,6 +143,22 @@ class XmusicPlayerController(
         }
       }
       mainHandler.postDelayed(this, 100L)
+    }
+  }
+
+  private val recoveryCheckpointTask: Runnable = object : Runnable {
+    override fun run() {
+      mainHandler.removeCallbacks(this)
+      val p = player ?: return
+      if (!p.isPlaying) return
+      persistRecoveryPosition()
+      mainHandler.postDelayed(this, 15_000L)
+    }
+  }
+
+  fun persistRecoveryPosition() {
+    player?.currentPosition?.takeIf { it > 0L }?.let { pos ->
+      PlaybackRecoveryStore.savePosition(service, pos)
     }
   }
 
@@ -815,7 +832,7 @@ class XmusicPlayerController(
       val entry = metadata.get(i)
       when (entry) {
         is FlacVorbisComment -> {
-          when (entry.key.uppercase()) {
+          when (entry.key.uppercase(Locale.ROOT)) {
             "REPLAYGAIN_TRACK_GAIN" -> {
               val parsed = XmusicDspConfig.parseReplayGainDb(entry.value)
               if (parsed.isFinite()) gainDb = parsed
@@ -831,8 +848,8 @@ class XmusicPlayerController(
           }
         }
         is TextInformationFrame -> {
-          val idUpper = entry.id.uppercase()
-          val descUpper = entry.description?.uppercase() ?: ""
+          val idUpper = entry.id.uppercase(Locale.ROOT)
+          val descUpper = entry.description?.uppercase(Locale.ROOT) ?: ""
           val rawVal = entry.values.firstOrNull()
           if (idUpper == "TXXX" || descUpper.contains("REPLAYGAIN")) {
             when (descUpper) {
@@ -850,7 +867,7 @@ class XmusicPlayerController(
         is MdtaMetadataEntry -> {
           if (entry.typeIndicator == MdtaMetadataEntry.TYPE_INDICATOR_STRING) {
             val rawVal = String(entry.value, Charsets.UTF_8)
-            when (entry.key.uppercase()) {
+            when (entry.key.uppercase(Locale.ROOT)) {
               "REPLAYGAIN_TRACK_GAIN" -> {
                 val parsed = XmusicDspConfig.parseReplayGainDb(rawVal)
                 if (parsed.isFinite()) gainDb = parsed
@@ -963,9 +980,9 @@ class XmusicPlayerController(
     codecs: String?,
     url: String,
   ): String {
-    val m = mimeType.lowercase()
-    val c = containerMime?.lowercase().orEmpty()
-    val u = url.substringBefore('?').lowercase()
+    val m = mimeType.lowercase(Locale.ROOT)
+    val c = containerMime?.lowercase(Locale.ROOT).orEmpty()
+    val u = url.substringBefore('?').lowercase(Locale.ROOT)
     return when {
       m.contains("flac") -> "FLAC"
       m == "audio/mpeg" || m == "audio/mp3" -> "MP3"
@@ -978,8 +995,8 @@ class XmusicPlayerController(
       m == "audio/raw" -> "PCM"
       m == "audio/ac3" -> "AC3"
       m == "audio/eac3" -> "EAC3"
-      m.startsWith("audio/") -> m.removePrefix("audio/").uppercase()
-      !codecs.isNullOrBlank() -> codecs.uppercase()
+      m.startsWith("audio/") -> m.removePrefix("audio/").uppercase(Locale.ROOT)
+      !codecs.isNullOrBlank() -> codecs.uppercase(Locale.ROOT)
       else -> ""
     }
   }
@@ -1022,6 +1039,7 @@ class XmusicPlayerController(
     clearQueuedNextStateOnly()
     cancelActiveRamp()
     mainHandler.removeCallbacks(eofMonitorTask)
+    mainHandler.removeCallbacks(recoveryCheckpointTask)
     val cause = error.cause
     val code = when (cause) {
       is HttpDataSource.HttpDataSourceException -> "playback-source"
@@ -1077,14 +1095,15 @@ class XmusicPlayerController(
     if (hasActiveTrack) {
       notificationManager.setActive(true)
     }
+    mainHandler.removeCallbacks(recoveryCheckpointTask)
+    mainHandler.postDelayed(recoveryCheckpointTask, 15_000L)
   }
 
   private fun onPausedSideEffects() {
     unregisterNoisyReceiver()
     releaseLocks()
-    player?.currentPosition?.takeIf { it > 0L }?.let { pos ->
-      PlaybackRecoveryStore.savePosition(service, pos)
-    }
+    mainHandler.removeCallbacks(recoveryCheckpointTask)
+    persistRecoveryPosition()
     if (hasActiveTrack) {
       notificationManager.setActive(true)
     }
@@ -1093,6 +1112,7 @@ class XmusicPlayerController(
   private fun onStoppedSideEffects() {
     unregisterNoisyReceiver()
     releaseLocks()
+    mainHandler.removeCallbacks(recoveryCheckpointTask)
     notificationManager.setActive(false)
   }
 

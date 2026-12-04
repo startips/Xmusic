@@ -5,6 +5,7 @@ import cn.toside.music.mobile.core.getBooleanOrDefault
 import cn.toside.music.mobile.core.getDoubleOrDefault
 import cn.toside.music.mobile.core.getStringOrNull
 import cn.toside.music.mobile.core.sendJsEvent
+import cn.toside.music.mobile.net.XmusicHttpClients
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -44,13 +45,6 @@ class NativeDownloadHelper(
     val job: Job,
     @Volatile var call: Call? = null,
   )
-
-  private val baseClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-      .followRedirects(true)
-      .followSslRedirects(true)
-      .build()
-  }
 
   private val activeDownloads = ConcurrentHashMap<Int, ActiveDownload>()
 
@@ -107,7 +101,7 @@ class NativeDownloadHelper(
         targetFile.parentFile?.mkdirs()
         if (partFile.exists()) partFile.delete()
 
-        val client = baseClient.newBuilder()
+        val client = XmusicHttpClients.downloadClient.newBuilder()
           .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
           .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
           .build()

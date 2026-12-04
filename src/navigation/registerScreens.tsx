@@ -28,7 +28,7 @@ import SyncModeModal from './components/SyncModeModal'
 function WrappedComponent(Component: any) {
   return function inject(props: Record<string, any>) {
     return (
-      <Provider>
+      <Provider componentId={typeof props.componentId == 'string' ? props.componentId : undefined}>
         <Component {...props} />
       </Provider>
     )

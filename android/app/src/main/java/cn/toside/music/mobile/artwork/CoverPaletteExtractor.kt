@@ -1,11 +1,11 @@
 package cn.toside.music.mobile.artwork
 
-import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.core.graphics.ColorUtils
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.WritableMap
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -157,8 +157,7 @@ object CoverPaletteExtractor {
     val l4 = (l2 * 0.84f).coerceIn(0.32f, 0.48f)
 
     val seedColor = ColorUtils.HSLToColor(floatArrayOf(h1, s1, l1))
-    @SuppressLint("DefaultLocale")
-    val seedRgb = String.format("rgb(%d, %d, %d)", Color.red(seedColor), Color.green(seedColor), Color.blue(seedColor))
+    val seedRgb = String.format(Locale.US, "rgb(%d, %d, %d)", Color.red(seedColor), Color.green(seedColor), Color.blue(seedColor))
 
     val colors = arrayOf(
       toHexColor(ColorUtils.HSLToColor(floatArrayOf(h1, s1, l1))),
@@ -170,7 +169,6 @@ object CoverPaletteExtractor {
     return CoverPaletteResult(false, seedRgb, colors)
   }
 
-  @SuppressLint("DefaultLocale")
   private fun toHexColor(color: Int): String =
-    String.format("#%02X%02X%02X", Color.red(color), Color.green(color), Color.blue(color))
+    String.format(Locale.US, "#%02X%02X%02X", Color.red(color), Color.green(color), Color.blue(color))
 }

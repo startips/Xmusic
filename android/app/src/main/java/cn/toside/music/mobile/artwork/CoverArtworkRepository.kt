@@ -4,14 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import cn.toside.music.mobile.net.XmusicHttpClients
 import com.bumptech.glide.Glide
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Collections
 import java.util.LinkedHashMap
 import kotlin.math.max
@@ -101,22 +101,17 @@ object CoverArtworkRepository {
     return try {
       val rawBytes: ByteArray? = when {
         uri.startsWith("http://") || uri.startsWith("https://") -> {
-          var conn: HttpURLConnection? = null
-          var isStream: InputStream? = null
-          try {
-            conn = (URL(uri).openConnection() as HttpURLConnection).apply {
-              connectTimeout = 4500
-              readTimeout = 4500
-              instanceFollowRedirects = true
-              setRequestProperty("User-Agent", USER_AGENT)
+          val req = Request.Builder()
+            .url(uri)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+          XmusicHttpClients.artworkClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val body = resp.body ?: return null
+            body.byteStream().use { stream ->
+              readStreamCapped(stream, MAX_STREAM_BYTES)
             }
-            val code = conn.responseCode
-            if (code !in 200 until 300) return null
-            isStream = conn.inputStream
-            readStreamCapped(isStream, MAX_STREAM_BYTES)
-          } finally {
-            try { isStream?.close() } catch (_: Exception) {}
-            conn?.disconnect()
           }
         }
         uri.startsWith("content://") -> {

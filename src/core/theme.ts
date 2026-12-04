@@ -45,7 +45,7 @@ export const applyThemeByMode = () => {
   const isDark = mode == 'dark' || (mode == 'system' && themeState.shouldUseDarkColors)
   const useCoverSeed = settingState.setting['theme.dynamicCoverColor'] && Boolean(themeState.coverSeedColor)
   const targetSeed = useCoverSeed ? themeState.coverSeedColor! : seedOption.seed
-  syncNativeSplashTheme(mode, targetSeed)
+  syncNativeSplashTheme(mode, seedOption.seed)
   if (
     themeState.theme.id == seedOption.id &&
     themeState.theme.isDark == isDark &&

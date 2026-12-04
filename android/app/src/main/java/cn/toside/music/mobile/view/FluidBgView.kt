@@ -1,21 +1,21 @@
 package cn.toside.music.mobile.view
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
+import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Build
 import android.os.PowerManager
+import android.util.Log
 import android.view.View
+import androidx.annotation.RequiresApi
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -26,6 +26,7 @@ import kotlin.math.sin
  */
 class FluidBgView(context: Context) : View(context) {
   companion object {
+    private const val TAG = "FluidBgView"
     private const val ORB_COUNT = 4
     private const val TRANSITION_DURATION_NS = 760_000_000L
     private const val STEADY_FRAME_INTERVAL_MS = 33L
@@ -33,37 +34,51 @@ class FluidBgView(context: Context) : View(context) {
     private val GRADIENT_STOPS = floatArrayOf(0f, 0.28f, 0.56f, 0.82f, 1.0f)
     private val ALPHA_FALLOFF = floatArrayOf(1.00f, 0.74f, 0.36f, 0.09f, 0.0f)
 
-    @Volatile
-    private var sNoiseShader: BitmapShader? = null
-    private val noiseLock = Any()
+    private const val FLUID_AGSL_SRC = """
+      uniform float2 uResolution;
+      uniform float uTime;
+      uniform float3 uBase;
+      uniform float4 uOrb0;
+      uniform float4 uOrb1;
+      uniform float4 uOrb2;
+      uniform float4 uOrb3;
+      uniform float4 uCol0;
+      uniform float4 uCol1;
+      uniform float4 uCol2;
+      uniform float4 uCol3;
 
-    private fun fract(v: Double): Double = v - floor(v)
-
-    private fun ensureNoiseShader() {
-      if (sNoiseShader != null) return
-      synchronized(noiseLock) {
-        if (sNoiseShader != null) return
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(size * size)
-        for (y in 0 until size) {
-          for (x in 0 until size) {
-            val inner = 0.06711056 * x + 0.00583715 * y
-            val ign = fract(52.9829189 * fract(inner))
-            val bright = ign >= 0.5
-            val mag = abs(ign - 0.5) * 2.0
-            val alpha = 2 + (mag * 4.0).roundToInt()
-            pixels[y * size + x] = if (bright) {
-              Color.argb(alpha, 255, 255, 255)
-            } else {
-              Color.argb(alpha, 0, 0, 0)
-            }
-          }
-        }
-        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
-        sNoiseShader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+      float ign(float2 p) {
+        return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715))));
       }
-    }
+
+      float3 blendOrb(float3 bg, float2 p, float4 orb, float4 col) {
+        float r = max(orb.z, 1.0);
+        float d = length(p - orb.xy) / r;
+        float falloff = 1.0 - smoothstep(0.0, 1.0, d);
+        float alpha = clamp(col.a * falloff * orb.w, 0.0, 1.0);
+        return mix(bg, col.rgb, alpha);
+      }
+
+      half4 main(float2 fragCoord) {
+        float2 safeRes = max(uResolution, float2(1.0));
+        float2 uv = fragCoord / safeRes;
+        float maxDim = max(safeRes.x, safeRes.y);
+
+        float w1 = sin(uv.y * 3.1 + uTime * 0.45 + cos(uv.x * 2.3 - uTime * 0.32));
+        float w2 = cos(uv.x * 2.9 - uTime * 0.38 + sin(uv.y * 2.5 + uTime * 0.27));
+        float2 p = fragCoord + (maxDim * 0.038) * float2(w1, w2);
+
+        float3 rgb = uBase;
+        rgb = blendOrb(rgb, p, uOrb0, uCol0);
+        rgb = blendOrb(rgb, p, uOrb1, uCol1);
+        rgb = blendOrb(rgb, p, uOrb2, uCol2);
+        rgb = blendOrb(rgb, p, uOrb3, uCol3);
+
+        float dither = (ign(fragCoord) - 0.5) * (3.0 / 255.0);
+        rgb = clamp(rgb + dither, 0.0, 1.0);
+        return half4(half3(rgb), half(1.0));
+      }
+    """
 
     private fun lerpArgb(start: Int, end: Int, t: Float): Int {
       val a = (Color.alpha(start) + (Color.alpha(end) - Color.alpha(start)) * t).roundToInt()
@@ -81,6 +96,12 @@ class FluidBgView(context: Context) : View(context) {
   private val shaderMatrix = Matrix()
   private val noisePaint = Paint(Paint.DITHER_FLAG)
   private val scratchStopColors = IntArray(5)
+  private var agslShader: Any? = null
+  private var agslFailed = false
+  private val agslPaint = Paint(Paint.DITHER_FLAG)
+
+  private fun isAgslActive(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !agslFailed
 
   private var startBaseColor = 0xFF141316.toInt()
   private var targetBaseColor = 0xFF141316.toInt()
@@ -122,9 +143,10 @@ class FluidBgView(context: Context) : View(context) {
 
   init {
     refreshPowerSaveState()
-    ensureNoiseShader()
-    sNoiseShader?.let { noisePaint.shader = it }
-    rebuildOrbShaders()
+    if (!isAgslActive()) {
+      noisePaint.shader = DitherNoiseShader.get()
+      rebuildOrbShaders()
+    }
   }
 
   private fun refreshPowerSaveState() {
@@ -163,7 +185,7 @@ class FluidBgView(context: Context) : View(context) {
       System.arraycopy(normalized, 0, startOrbColors, 0, ORB_COUNT)
       System.arraycopy(normalized, 0, targetOrbColors, 0, ORB_COUNT)
       System.arraycopy(normalized, 0, currentOrbColors, 0, ORB_COUNT)
-      rebuildOrbShaders()
+      if (!isAgslActive()) rebuildOrbShaders()
       invalidate()
       return
     }
@@ -233,7 +255,7 @@ class FluidBgView(context: Context) : View(context) {
   private fun scheduleNextFrameIfNeeded() {
     if (!shouldAnimate() || frameScheduled) return
     frameScheduled = true
-    if (transitionActive) {
+    if (transitionActive || isAgslActive()) {
       postInvalidateOnAnimation()
     } else {
       val interval = if (audioReactive) REACTIVE_FRAME_INTERVAL_MS else STEADY_FRAME_INTERVAL_MS
@@ -312,6 +334,7 @@ class FluidBgView(context: Context) : View(context) {
   }
 
   override fun onDraw(canvas: Canvas) {
+    removeCallbacks(steadyFrameRunnable)
     frameScheduled = false
     val w = width
     val h = height
@@ -370,11 +393,8 @@ class FluidBgView(context: Context) : View(context) {
           currentOrbColors[i] = lerpArgb(startOrbColors[i], targetOrbColors[i], eased)
         }
       }
-      rebuildOrbShaders()
+      if (!isAgslActive()) rebuildOrbShaders()
     }
-
-    basePaint.color = currentBaseColor
-    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
 
     val maxDim = max(w, h).toFloat()
     val t = accumulatedPhaseSec
@@ -384,48 +404,118 @@ class FluidBgView(context: Context) : View(context) {
     val trebleDrive = smoothTreble.coerceIn(0f, 1f)
     val bassScale = if (audioReactive) 0.86f + bassDrive * 0.42f else 1.0f
     val midScale = if (audioReactive) 0.88f + midDrive * 0.32f + trebleDrive * 0.12f else 1.0f
+
+    val orb0X = w * (0.20f + 0.16f * sin(t * 0.27 + 0.4).toFloat())
+    val orb0Y = h * (0.18f + 0.13f * cos(t * 0.21 + 0.2).toFloat())
+    val orb0R = maxDim * (0.78f + 0.05f * sin(t * 0.33).toFloat()) * bassScale
+
+    val orb1X = w * (0.82f + 0.14f * cos(t * 0.23 + 1.7).toFloat())
+    val orb1Y = h * (0.30f + 0.15f * sin(t * 0.19 + 1.1).toFloat())
+    val orb1R = maxDim * (0.74f + 0.05f * cos(t * 0.29 + 0.8).toFloat()) * midScale
+
+    val orb2X = w * (0.26f + 0.18f * cos(t * 0.18 + 3.1).toFloat())
+    val orb2Y = h * (0.68f + 0.14f * sin(t * 0.24 + 2.4).toFloat())
+    val orb2R = maxDim * (0.72f + 0.04f * sin(t * 0.25 + 2.0).toFloat()) * midScale
+
+    val orb3X = w * (0.78f + 0.15f * sin(t * 0.20 + 4.5).toFloat())
+    val orb3Y = h * (0.82f + 0.12f * cos(t * 0.16 + 3.8).toFloat())
+    val orb3R = maxDim * (0.80f + 0.05f * cos(t * 0.22 + 3.1).toFloat()) * bassScale
+
+    val bassAlphaScale = if (audioReactive) (155f + bassDrive * 100f).coerceIn(155f, 255f) / 255f else 1.0f
+    val midAlphaScale = if (audioReactive) (155f + midDrive * 100f).coerceIn(155f, 255f) / 255f else 1.0f
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !agslFailed) {
+      val rendered = drawFluidAgsl(
+        canvas, w.toFloat(), h.toFloat(), t.toFloat(),
+        orb0X, orb0Y, orb0R, bassAlphaScale,
+        orb1X, orb1Y, orb1R, midAlphaScale,
+        orb2X, orb2Y, orb2R, midAlphaScale,
+        orb3X, orb3Y, orb3R, bassAlphaScale,
+      )
+      if (rendered) {
+        scheduleNextFrameIfNeeded()
+        return
+      }
+      noisePaint.shader = DitherNoiseShader.get()
+      rebuildOrbShaders()
+    }
+
+    basePaint.color = currentBaseColor
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
+
     if (audioReactive) {
-      val bassAlpha = (155 + (bassDrive * 100f).roundToInt()).coerceIn(155, 255)
-      val midAlpha = (155 + (midDrive * 100f).roundToInt()).coerceIn(155, 255)
+      val bassAlpha = (bassAlphaScale * 255f).roundToInt().coerceIn(155, 255)
+      val midAlpha = (midAlphaScale * 255f).roundToInt().coerceIn(155, 255)
       orbPaints[0].alpha = bassAlpha
       orbPaints[1].alpha = midAlpha
       orbPaints[2].alpha = midAlpha
       orbPaints[3].alpha = bassAlpha
     }
 
-    drawOrb(
-      canvas, 0, w, h,
-      w * (0.20f + 0.16f * sin(t * 0.27 + 0.4).toFloat()),
-      h * (0.18f + 0.13f * cos(t * 0.21 + 0.2).toFloat()),
-      maxDim * (0.78f + 0.05f * sin(t * 0.33).toFloat()) * bassScale,
-    )
+    drawOrb(canvas, 0, w, h, orb0X, orb0Y, orb0R)
+    drawOrb(canvas, 1, w, h, orb1X, orb1Y, orb1R)
+    drawOrb(canvas, 2, w, h, orb2X, orb2Y, orb2R)
+    drawOrb(canvas, 3, w, h, orb3X, orb3Y, orb3R)
 
-    drawOrb(
-      canvas, 1, w, h,
-      w * (0.82f + 0.14f * cos(t * 0.23 + 1.7).toFloat()),
-      h * (0.30f + 0.15f * sin(t * 0.19 + 1.1).toFloat()),
-      maxDim * (0.74f + 0.05f * cos(t * 0.29 + 0.8).toFloat()) * midScale,
-    )
-
-    drawOrb(
-      canvas, 2, w, h,
-      w * (0.26f + 0.18f * cos(t * 0.18 + 3.1).toFloat()),
-      h * (0.68f + 0.14f * sin(t * 0.24 + 2.4).toFloat()),
-      maxDim * (0.72f + 0.04f * sin(t * 0.25 + 2.0).toFloat()) * midScale,
-    )
-
-    drawOrb(
-      canvas, 3, w, h,
-      w * (0.78f + 0.15f * sin(t * 0.20 + 4.5).toFloat()),
-      h * (0.82f + 0.12f * cos(t * 0.16 + 3.8).toFloat()),
-      maxDim * (0.80f + 0.05f * cos(t * 0.22 + 3.1).toFloat()) * bassScale,
-    )
-
-    if (sNoiseShader != null) {
+    if (noisePaint.shader != null) {
       canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), noisePaint)
     }
 
     scheduleNextFrameIfNeeded()
+  }
+
+  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  private fun drawFluidAgsl(
+    canvas: Canvas,
+    w: Float,
+    h: Float,
+    timeSec: Float,
+    x0: Float, y0: Float, r0: Float, a0: Float,
+    x1: Float, y1: Float, r1: Float, a1: Float,
+    x2: Float, y2: Float, r2: Float, a2: Float,
+    x3: Float, y3: Float, r3: Float, a3: Float,
+  ): Boolean {
+    val shader = try {
+      (agslShader as? RuntimeShader) ?: RuntimeShader(FLUID_AGSL_SRC).also {
+        agslShader = it
+        agslPaint.shader = it
+      }
+    } catch (e: Throwable) {
+      Log.w(TAG, "FluidBgView AGSL compile failed, falling back to Canvas", e)
+      agslFailed = true
+      return false
+    }
+
+    shader.setFloatUniform("uResolution", w, h)
+    shader.setFloatUniform("uTime", timeSec)
+    shader.setFloatUniform(
+      "uBase",
+      Color.red(currentBaseColor) / 255f,
+      Color.green(currentBaseColor) / 255f,
+      Color.blue(currentBaseColor) / 255f,
+    )
+    shader.setFloatUniform("uOrb0", x0, y0, r0, a0)
+    shader.setFloatUniform("uOrb1", x1, y1, r1, a1)
+    shader.setFloatUniform("uOrb2", x2, y2, r2, a2)
+    shader.setFloatUniform("uOrb3", x3, y3, r3, a3)
+    setOrbColorUniform(shader, "uCol0", currentOrbColors[0])
+    setOrbColorUniform(shader, "uCol1", currentOrbColors[1])
+    setOrbColorUniform(shader, "uCol2", currentOrbColors[2])
+    setOrbColorUniform(shader, "uCol3", currentOrbColors[3])
+
+    canvas.drawRect(0f, 0f, w, h, agslPaint)
+    return true
+  }
+
+  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+  private fun setOrbColorUniform(shader: RuntimeShader, name: String, argb: Int) {
+    shader.setFloatUniform(
+      name,
+      Color.red(argb) / 255f,
+      Color.green(argb) / 255f,
+      Color.blue(argb) / 255f,
+      Color.alpha(argb) / 255f,
+    )
   }
 
   private fun drawOrb(canvas: Canvas, idx: Int, w: Int, h: Int, cx: Float, cy: Float, radius: Float) {

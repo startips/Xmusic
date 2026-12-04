@@ -15,16 +15,20 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
+import cn.toside.music.mobile.net.XmusicHttpClients
 import java.io.File
 import java.io.InterruptedIOException
 import java.util.concurrent.Executors
@@ -41,10 +45,26 @@ import kotlin.math.min
 object PlayerMediaCache {
   private const val TAG = "PlayerMediaCache"
   private const val CACHE_DIR_NAME = "TrackPlayer"
-  private const val CONNECT_TIMEOUT_MS = 12_000
-  private const val READ_TIMEOUT_MS = 15_000
   private const val DEFAULT_NEXT_PREFETCH_BYTES = 4L * 1024L * 1024L
   private const val CACHE_WRITER_BUF_BYTES = 64 * 1024
+
+  internal class XmusicLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+      val cause = loadErrorInfo.exception
+      val responseCode = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+      if (responseCode != null && isFastFailHttpStatus(responseCode)) {
+        return C.TIME_UNSET
+      }
+      return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    companion object {
+      internal fun isFastFailHttpStatus(code: Int): Boolean =
+        code == 400 || code == 401 || code == 403 || code == 404 || code == 410
+    }
+  }
+
+  private val loadErrorHandlingPolicy = XmusicLoadErrorHandlingPolicy()
 
   private class PrefetchHandle {
     val cancelled = AtomicBoolean(false)
@@ -216,13 +236,10 @@ object PlayerMediaCache {
     context: Context,
     userAgent: String?,
     headers: Map<String, String>?,
-  ): DefaultHttpDataSource.Factory {
+  ): OkHttpDataSource.Factory {
     val ua = if (!userAgent.isNullOrEmpty()) userAgent else Util.getUserAgent(context, "Xmusic")
-    val httpFactory = DefaultHttpDataSource.Factory()
+    val httpFactory = OkHttpDataSource.Factory(XmusicHttpClients.mediaClient)
       .setUserAgent(ua)
-      .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
-      .setReadTimeoutMs(READ_TIMEOUT_MS)
-      .setAllowCrossProtocolRedirects(true)
     if (!headers.isNullOrEmpty()) {
       httpFactory.setDefaultRequestProperties(headers)
     }
@@ -319,6 +336,7 @@ object PlayerMediaCache {
     }
     val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
     return ProgressiveMediaSource.Factory(dsFactory, extractorsFactory)
+      .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
       .createMediaSource(mediaItemBuilder.build())
   }
 

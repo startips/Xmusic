@@ -1,6 +1,5 @@
 package cn.toside.music.mobile.utils
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -96,8 +95,8 @@ class DevicePermissionHelper(
       try {
         @Suppress("DEPRECATION")
         val ipAddress = wifi?.connectionInfo?.ipAddress ?: 0
-        @SuppressLint("DefaultLocale")
         val stringIp = String.format(
+          Locale.US,
           "%d.%d.%d.%d",
           ipAddress and 0xff,
           ipAddress shr 8 and 0xff,
@@ -171,8 +170,8 @@ class DevicePermissionHelper(
       promise.resolve("")
       return
     }
-    val language = locale.language.lowercase()
-    val country = locale.country.lowercase()
+    val language = locale.language.lowercase(Locale.ROOT)
+    val country = locale.country.lowercase(Locale.ROOT)
     promise.resolve(if (country.isNotEmpty()) "${language}_${country}" else language)
   }
 

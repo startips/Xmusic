@@ -1,7 +1,6 @@
 package cn.toside.music.mobile.view
 
 import android.content.Context
-import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -9,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
-import android.os.Build
 import android.os.PowerManager
 import android.view.View
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
@@ -36,11 +34,10 @@ class WavyProgressView(context: Context) : View(context) {
     private const val EPSILON = 0.005f
     private const val BANDS = AudioSpectrumEngine.BAND_COUNT
     private const val RIBBON_LAYERS = 3
-    private val RIBBON_LAYER_ALPHAS = floatArrayOf(0.24f, 0.36f, 0.62f)
-    private val RIBBON_UNPLAYED_LAYER_ALPHAS = floatArrayOf(0.11f, 0.17f, 0.28f)
+    private val RIBBON_LAYER_ALPHAS = floatArrayOf(0.18f, 0.34f, 0.64f)
+    private val RIBBON_UNPLAYED_LAYER_ALPHAS = floatArrayOf(0.08f, 0.15f, 0.28f)
     private val RIBBON_LAYER_OFFSETS = intArrayOf(8, 4, 0)
-    private val RIBBON_LAYER_AMPS = floatArrayOf(1.0f, 0.76f, 0.48f)
-    private val RIBBON_LAYER_BLUR_DP = floatArrayOf(4.0f, 2.6f, 1.2f)
+    private val RIBBON_LAYER_AMPS = floatArrayOf(1.12f, 0.82f, 0.50f)
 
     private fun clamp01(value: Float): Float = when {
       value.isNaN() || value < 0f -> 0f
@@ -447,7 +444,6 @@ class WavyProgressView(context: Context) : View(context) {
 
     val resolvedSecondary = if (hasSecondaryColor) secondaryColorInt else activeColorInt
     val resolvedTertiary = if (hasTertiaryColor) tertiaryColorInt else resolvedSecondary
-    val density = resources.displayMetrics.density
 
     capsuleActivePaint.shader = LinearGradient(
       0f, 0f, 0f, h.toFloat(),
@@ -477,14 +473,6 @@ class WavyProgressView(context: Context) : View(context) {
         floatArrayOf(0f, 0.5f, 1f),
         Shader.TileMode.CLAMP,
       )
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        val blurFilter = BlurMaskFilter(
-          max(1f, RIBBON_LAYER_BLUR_DP[layer] * density),
-          BlurMaskFilter.Blur.NORMAL,
-        )
-        ribbonFillPaints[layer].maskFilter = blurFilter
-        ribbonUnplayedPaints[layer].maskFilter = blurFilter
-      }
     }
   }
 
