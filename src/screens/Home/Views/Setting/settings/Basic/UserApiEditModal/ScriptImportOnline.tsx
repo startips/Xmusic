@@ -3,7 +3,7 @@ import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/Confirm
 import Text from '@/components/common/Text'
 import { View } from 'react-native'
 import Input, { type InputType } from '@/components/common/Input'
-import { createStyle, toast } from '@/utils/tools'
+import { clipboardReadText, createStyle, toast } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { httpFetch } from '@/utils/request'
@@ -49,8 +49,12 @@ export interface ScriptImportOnlineType {
   show: () => void
 }
 
+export interface ScriptImportOnlineProps {
+  onImported?: () => void
+}
 
-export default forwardRef<ScriptImportOnlineType, {}>((props, ref) => {
+
+export default forwardRef<ScriptImportOnlineType, ScriptImportOnlineProps>(({ onImported }, ref) => {
   const t = useI18n()
   const alertRef = useRef<ConfirmAlertType>(null)
   const urlInputRef = useRef<UrlInputType>(null)
@@ -62,6 +66,12 @@ export default forwardRef<ScriptImportOnlineType, {}>((props, ref) => {
     setBtn({ disabled: false, text: t('user_api_btn_import_online_input_confirm') })
     requestAnimationFrame(() => {
       urlInputRef.current?.setText('')
+      void clipboardReadText().then(clip => {
+        const candidate = clip?.trim() ?? ''
+        if (/^https?:\/\/\S+/i.test(candidate) && !(urlInputRef.current?.getText())) {
+          urlInputRef.current?.setText(candidate)
+        }
+      }).catch(() => {})
       setTimeout(() => {
         urlInputRef.current?.focus()
       }, 300)
@@ -81,7 +91,7 @@ export default forwardRef<ScriptImportOnlineType, {}>((props, ref) => {
 
   const handleImport = async() => {
     let url = urlInputRef.current?.getText() ?? ''
-    if (!/^https?:\/\//.test(url)) {
+    if (!/^https?:\/\//i.test(url)) {
       url = ''
       urlInputRef.current?.setText('')
     }
@@ -100,7 +110,8 @@ export default forwardRef<ScriptImportOnlineType, {}>((props, ref) => {
       toast(t('user_api_import_failed_tip', { message: 'Too large script' }), 'long')
       return
     }
-    void handleImportScript(script)
+    const info = await handleImportScript(script)
+    if (info) onImported?.()
 
     alertRef.current?.setVisible(false)
   }

@@ -214,6 +214,8 @@ const clipboardWriteText = (str: string) => {
   Clipboard.setString(str)
 }
 
+export const clipboardReadText = async(): Promise<string> => Clipboard.getString()
+
 
 export const checkNotificationPermission = async() => {
   const isHide = await getData(storageDataPrefix.notificationTipEnable)

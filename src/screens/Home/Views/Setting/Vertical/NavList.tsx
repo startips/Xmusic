@@ -434,7 +434,7 @@ const styles = createStyle({
     flexDirection: 'row',
     flexWrap: 'nowrap',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingTop: 2,
     paddingBottom: 6,
   },
@@ -448,7 +448,7 @@ const styles = createStyle({
   },
   listItem: {
     minHeight: 32,
-    paddingHorizontal: 14,
+    paddingHorizontal: 11,
     paddingVertical: 5,
     flexDirection: 'row',
     alignItems: 'center',

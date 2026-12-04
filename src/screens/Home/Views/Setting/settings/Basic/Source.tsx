@@ -4,7 +4,7 @@ import { View } from 'react-native'
 
 import SubTitle from '../../components/SubTitle'
 import CheckBox from '@/components/common/CheckBox'
-import { createStyle } from '@/utils/tools'
+import { createStyle, tipDialog } from '@/utils/tools'
 import { setApiSource } from '@/core/apiSource'
 import { useI18n } from '@/lang'
 import apiSourceInfo from '@/utils/musicSdk/api-source-info'
@@ -12,9 +12,10 @@ import { useSettingValue } from '@/store/setting/hook'
 import { useStatus, useUserApiList } from '@/store/userApi'
 import Button from '../../components/Button'
 import UserApiEditModal, { type UserApiEditModalType } from './UserApiEditModal'
+import ScriptImportExport, { type ScriptImportExportType } from './UserApiEditModal/ScriptImportExport'
+import ScriptImportOnline, { type ScriptImportOnlineType } from './UserApiEditModal/ScriptImportOnline'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
-// import { importUserApi, removeUserApi } from '@/core/userApi'
 
 const apiSourceList = apiSourceInfo.map(api => ({
   id: api.id,
@@ -91,9 +92,33 @@ export default memo(() => {
   }, [userApiListRaw, apiStatus, apiSourceSetting, t])
 
   const modalRef = useRef<UserApiEditModalType>(null)
-  const handleShow = () => {
+  const scriptImportOnlineRef = useRef<ScriptImportOnlineType>(null)
+  const scriptImportExportRef = useRef<ScriptImportExportType>(null)
+
+  const checkImportQuota = useCallback(() => {
+    if (userApiListRaw.length > 20) {
+      void tipDialog({
+        message: t('user_api_max_tip'),
+        btnText: t('ok'),
+      })
+      return false
+    }
+    return true
+  }, [t, userApiListRaw.length])
+
+  const handleImportOnline = useCallback(() => {
+    if (!checkImportQuota()) return
+    scriptImportOnlineRef.current?.show()
+  }, [checkImportQuota])
+
+  const handleImportLocal = useCallback(() => {
+    if (!checkImportQuota()) return
+    scriptImportExportRef.current?.import()
+  }, [checkImportQuota])
+
+  const handleShow = useCallback(() => {
     modalRef.current?.show()
-  }
+  }, [])
 
   return (
     <SubTitle title={t('setting_basic_source')}>
@@ -106,8 +131,12 @@ export default memo(() => {
         }
       </View>
       <View style={styles.btn}>
-        <Button onPress={handleShow}>{t('setting_basic_source_user_api_btn')}</Button>
+        <Button onPress={handleImportOnline}>{t('user_api_btn_import_online')}</Button>
+        <Button onPress={handleImportLocal}>{t('user_api_btn_import_local')}</Button>
+        <Button onPress={handleShow}>{t('setting_basic_source_manage')}</Button>
       </View>
+      <ScriptImportOnline ref={scriptImportOnlineRef} />
+      <ScriptImportExport ref={scriptImportExportRef} />
       <UserApiEditModal ref={modalRef} />
     </SubTitle>
   )
@@ -123,6 +152,8 @@ const styles = createStyle({
   btn: {
     marginTop: 10,
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   sourceLabel: {
 

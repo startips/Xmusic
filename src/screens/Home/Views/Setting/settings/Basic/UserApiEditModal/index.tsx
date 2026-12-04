@@ -1,13 +1,15 @@
 import { useRef, useImperativeHandle, forwardRef, useState } from 'react'
 import Text from '@/components/common/Text'
 import { View, TouchableOpacity } from 'react-native'
-import { createStyle, openUrl } from '@/utils/tools'
+import { createStyle, openUrl, tipDialog } from '@/utils/tools'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
+import { state } from '@/store/userApi'
 import Dialog, { type DialogType } from '@/components/common/Dialog'
 import Button from '@/components/common/Button'
 import List from './List'
-import ImportBtn from './ImportBtn'
+import ScriptImportExport, { type ScriptImportExportType } from './ScriptImportExport'
+import ScriptImportOnline, { type ScriptImportOnlineType } from './ScriptImportOnline'
 
 // interface UrlInputType {
 //   setText: (text: string) => void
@@ -63,6 +65,8 @@ export interface UserApiEditModalType {
 
 export default forwardRef<UserApiEditModalType, {}>((props, ref) => {
   const dialogRef = useRef<DialogType>(null)
+  const scriptImportExportRef = useRef<ScriptImportExportType>(null)
+  const scriptImportOnlineRef = useRef<ScriptImportOnlineType>(null)
   // const sourceSelectorRef = useRef<SourceSelectorType>(null)
   // const inputRef = useRef<UrlInputType>(null)
   const [visible, setVisible] = useState(false)
@@ -71,13 +75,6 @@ export default forwardRef<UserApiEditModalType, {}>((props, ref) => {
 
   const handleShow = () => {
     dialogRef.current?.setVisible(true)
-    // requestAnimationFrame(() => {
-    // inputRef.current?.setText('')
-    // sourceSelectorRef.current?.setSource(source)
-    // setTimeout(() => {
-    //   inputRef.current?.focus()
-    // }, 300)
-    // })
   }
   useImperativeHandle(ref, () => ({
     show() {
@@ -93,6 +90,27 @@ export default forwardRef<UserApiEditModalType, {}>((props, ref) => {
 
   const handleCancel = () => {
     dialogRef.current?.setVisible(false)
+  }
+
+  const ensureImportQuota = () => {
+    if (state.list.length > 20) {
+      void tipDialog({
+        message: t('user_api_max_tip'),
+        btnText: t('ok'),
+      })
+      return false
+    }
+    return true
+  }
+
+  const handleImportOnline = () => {
+    if (!ensureImportQuota()) return
+    scriptImportOnlineRef.current?.show()
+  }
+
+  const handleImportLocal = () => {
+    if (!ensureImportQuota()) return
+    scriptImportExportRef.current?.import()
   }
 
   const openFAQPage = () => {
@@ -120,11 +138,18 @@ export default forwardRef<UserApiEditModalType, {}>((props, ref) => {
               </View>
             </View>
             <View style={styles.btns}>
+              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleImportOnline}>
+                <Text size={14} color={theme['c-button-font']}>{t('user_api_btn_import_online')}</Text>
+              </Button>
+              <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleImportLocal}>
+                <Text size={14} color={theme['c-button-font']}>{t('user_api_btn_import_local')}</Text>
+              </Button>
               <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleCancel}>
                 <Text size={14} color={theme['c-button-font']}>{t('close')}</Text>
               </Button>
-              <ImportBtn btnStyle={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} />
             </View>
+            <ScriptImportExport ref={scriptImportExportRef} />
+            <ScriptImportOnline ref={scriptImportOnlineRef} />
           </Dialog>
         ) : null
   )

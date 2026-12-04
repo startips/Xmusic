@@ -3,7 +3,6 @@ import { TouchableOpacity, View } from 'react-native'
 
 import Section from '../../components/Section'
 import SubTitle from '../../components/SubTitle'
-import CheckBoxItem from '../../components/CheckBoxItem'
 import Button from '../../components/Button'
 import EqualizerModal, { type EqualizerModalType } from '@/components/EqualizerModal'
 import Text from '@/components/common/Text'
@@ -12,7 +11,7 @@ import { useI18n } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { M3Radius } from '@/theme/m3'
-import { hapticConfirm, hapticTick } from '@/utils/haptics'
+import { hapticTick } from '@/utils/haptics'
 import { createStyle } from '@/utils/tools'
 
 const CROSSFADE_OPTIONS = [0, 1, 2, 3, 5] as const
@@ -25,7 +24,6 @@ export default memo(() => {
   const eqEnabled = useSettingValue('player.eqEnabled')
   const eqPreset = useSettingValue('player.eqPreset')
   const crossfadeDuration = useSettingValue('player.crossfadeDuration')
-  const enableHaptics = useSettingValue('common.enableHaptics')
 
   return (
     <Section title={t('setting_audio_enhance')}>
@@ -75,15 +73,6 @@ export default memo(() => {
           })}
         </View>
       </SubTitle>
-
-      <CheckBoxItem
-        check={enableHaptics}
-        label={t('setting_common_enable_haptics')}
-        onChange={(val) => {
-          updateSetting({ 'common.enableHaptics': val })
-          if (val) hapticConfirm()
-        }}
-      />
 
       <EqualizerModal ref={eqModalRef} />
     </Section>
