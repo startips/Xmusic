@@ -26,7 +26,7 @@
 ## 下载与支持
 
 - **系统要求**：Android 5.0 及以上（`minSdkVersion = 21`，`targetSdkVersion = 35`），专注于 Android 平台，暂无 iOS 或 HarmonyOS NEXT 计划。
-- **架构选择**：`arm64-v8a`（现代 64 位设备推荐）/ `armeabi-v7a`（老旧 32 位设备）/ `universal`（全架构通用包）。
+- **架构选择**：仅构建 `arm64-v8a`（适用于现代 64 位 Android 设备）。
 - **相关链接**：[GitHub Releases](https://github.com/startips/Xmusic/releases) · [更新日志](./CHANGELOG.md) · [问题反馈](https://github.com/startips/Xmusic/issues) · [原版常见问题](https://lyswhut.github.io/lx-music-doc/mobile/faq)
 
 ---

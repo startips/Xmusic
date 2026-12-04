@@ -94,7 +94,7 @@ def jscFlavor = 'org.webkit:android-jsc:+'
  */
 def reactNativeArchitectures() {
     def value = project.getProperties().get("reactNativeArchitectures")
-    return value ? value.split(",") : ["armeabi-v7a", "arm64-v8a"]
+    return value ? value.split(",") : ["arm64-v8a"]
 }
 
 // Get version number
@@ -138,7 +138,7 @@ android {
         abi {
             reset()
             enable enableSeparateBuildPerCPUArchitecture
-            universalApk true  // If true, also generate a universal APK
+            universalApk false
             include (*reactNativeArchitectures())
         }
     }

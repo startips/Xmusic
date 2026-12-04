@@ -113,7 +113,7 @@ jobs:
             echo ""
             echo "### File MD5"
             echo '```'
-            (cd android/app/build/outputs/apk/release && md5sum "xmusic-v${FULL_VERSION}-arm64-v8a.apk" "xmusic-v${FULL_VERSION}-armeabi-v7a.apk" "xmusic-v${FULL_VERSION}-universal.apk")
+            (cd android/app/build/outputs/apk/release && md5sum "xmusic-v${FULL_VERSION}-arm64-v8a.apk")
             echo '```'
             echo ""
             echo "> 仅向设置中开启「开发版」更新通道的用户推送，不影响正式版（稳定版）更新。"
@@ -130,7 +130,5 @@ jobs:
           draft: false
           files: |
             android/app/build/outputs/apk/release/xmusic-v${{ env.FULL_VERSION }}-arm64-v8a.apk
-            android/app/build/outputs/apk/release/xmusic-v${{ env.FULL_VERSION }}-armeabi-v7a.apk
-            android/app/build/outputs/apk/release/xmusic-v${{ env.FULL_VERSION }}-universal.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
