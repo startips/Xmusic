@@ -10,8 +10,6 @@ const FORK_REPO = 'Xmusic'
 
 const abis = [
   'arm64-v8a',
-  'armeabi-v7a',
-  'universal',
 ]
 
 const JSDELIVR_HOSTS = [
@@ -227,7 +225,7 @@ export const downloadNewVersion = async(version, onDownload = noop, assets = nul
   const abi = await getTargetAbi()
   const templateUrl = `https://github.com/${FORK_OWNER}/${FORK_REPO}/releases/download/v${version}/${name}-v${version}-${abi}.apk`
   const hasAssets = assets && typeof assets === 'object' && Object.keys(assets).length > 0
-  const url = (hasAssets && (assets[abi] || assets.universal)) || templateUrl
+  const url = (hasAssets && (assets[abi] || assets['arm64-v8a'])) || templateUrl
   let savePath = temporaryDirectoryPath + '/xmusic-mobile.apk'
 
   if (downloadJobId) stopDownload(downloadJobId)
