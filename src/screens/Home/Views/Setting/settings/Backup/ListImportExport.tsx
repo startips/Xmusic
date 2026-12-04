@@ -1,28 +1,17 @@
 import ChoosePath, { type ChoosePathType } from '@/components/common/ChoosePath'
 import { LXM_FILE_EXT_RXP } from '@/config/constant'
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
-import { handleExportList, handleImportList } from './actions'
+import { handleExportAll, handleExportList, handleImportList } from './actions'
 
 export interface SelectInfo {
-  // listInfo: LX.List.MyListInfo
-  // selectedList: LX.Music.MusicInfo[]
-  // index: number
-  // listId: string
-  // single: boolean
-  action: 'import' | 'export'
+  action: 'import' | 'export' | 'export_all'
 }
 const initSelectInfo = {}
 
-// export interface ListImportExportProps {
-//   // onRename: (listInfo: LX.List.UserListInfo) => void
-//   // onImport: (index: number) => void
-//   // onExport: (listInfo: LX.List.MyListInfo) => void
-//   // onSync: (listInfo: LX.List.UserListInfo) => void
-//   // onRemove: (listInfo: LX.List.MyListInfo) => void
-// }
 export interface ListImportExportType {
   import: () => void
   export: () => void
+  exportAll: () => void
 }
 
 export default forwardRef<ListImportExportType, {}>((props, ref) => {
@@ -70,6 +59,25 @@ export default forwardRef<ListImportExportType, {}>((props, ref) => {
         })
       }
     },
+    exportAll() {
+      selectInfoRef.current.action = 'export_all'
+      if (visible) {
+        choosePathRef.current?.show({
+          title: global.i18n.t('setting_backup_all_export_desc'),
+          dirOnly: true,
+          filter: LXM_FILE_EXT_RXP,
+        })
+      } else {
+        setVisible(true)
+        requestAnimationFrame(() => {
+          choosePathRef.current?.show({
+            title: global.i18n.t('setting_backup_all_export_desc'),
+            dirOnly: true,
+            filter: LXM_FILE_EXT_RXP,
+          })
+        })
+      }
+    },
   }))
 
 
@@ -80,6 +88,9 @@ export default forwardRef<ListImportExportType, {}>((props, ref) => {
         break
       case 'export':
         handleExportList(path)
+        break
+      case 'export_all':
+        handleExportAll(path)
         break
     }
   }

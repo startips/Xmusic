@@ -12,8 +12,10 @@ import playerState from '@/store/player/state'
 
 const STORAGE_KEY = '@xmusic_listening_stats_v1'
 export const SMART_TOP50_LIST_ID = 'userlist_xmusic_top50'
+export const RECENT_PLAY_LIST_ID = 'userlist_xmusic_recent'
 const MAX_STORED_TRACKS = 300
-const MAX_STORED_DAYS = 35
+const MAX_STORED_DAYS = 60
+const MAX_RECENT_HISTORY = 100
 const CHECKPOINT_INTERVAL_MS = 60_000
 const PERSIST_MIN_INTERVAL_MS = 60_000
 const MAX_SINGLE_FLUSH_SEC = 600
@@ -25,11 +27,33 @@ export interface TrackListenEntry {
   lastPlayedAt: number
 }
 
-interface PersistedListeningStats {
+export interface RecentPlayRecord {
+  musicInfo: LX.Music.MusicInfo
+  playedAt: number
+}
+
+export interface DailyTrendPoint {
+  dateKey: string
+  label: string
+  seconds: number
+}
+
+export type ActivePeriodKey = 'night' | 'morning' | 'afternoon' | 'evening'
+
+export interface PeriodSecondsMap {
+  night: number
+  morning: number
+  afternoon: number
+  evening: number
+}
+
+export interface PersistedListeningStats {
   totalSeconds: number
   totalPlays: number
   dailySeconds: Record<string, number>
+  hourlySeconds: number[]
   tracks: Record<string, TrackListenEntry>
+  recentHistory: RecentPlayRecord[]
 }
 
 export interface ArtistStatItem {
@@ -43,9 +67,16 @@ export interface ListeningStatsSnapshot {
   totalPlays: number
   todaySeconds: number
   weekSeconds: number
+  streakDays: number
+  dailyTrend7: DailyTrendPoint[]
+  dailyTrend30: DailyTrendPoint[]
+  hourlySeconds: number[]
+  periodSeconds: PeriodSecondsMap
+  peakPeriod: ActivePeriodKey | null
   topArtists: ArtistStatItem[]
   topTracks: TrackListenEntry[]
   allTracks: TrackListenEntry[]
+  recentHistory: RecentPlayRecord[]
 }
 
 export const extractSingers = (rawSinger?: string): string[] => {
@@ -79,11 +110,25 @@ export const getArtistTop50ListId = (singer: string): string => {
   return `userlist_xmusic_top50_artist_${(hash >>> 0).toString(16).padStart(8, '0')}`
 }
 
+const createEmptyHourly = (): number[] => Array.from({ length: 24 }, () => 0)
+
+const normalizeHourly = (raw?: unknown): number[] => {
+  const out = createEmptyHourly()
+  if (!Array.isArray(raw)) return out
+  for (let i = 0; i < 24; i++) {
+    const val = Number(raw[i])
+    out[i] = Number.isFinite(val) && val > 0 ? val : 0
+  }
+  return out
+}
+
 const memStats: PersistedListeningStats = {
   totalSeconds: 0,
   totalPlays: 0,
   dailySeconds: {},
+  hourlySeconds: createEmptyHourly(),
   tracks: {},
+  recentHistory: [],
 }
 
 let loaded = false
@@ -130,6 +175,23 @@ const pruneStatsInPlace = () => {
     }
     memStats.tracks = nextTracks
   }
+
+  if (memStats.recentHistory.length > MAX_RECENT_HISTORY) {
+    memStats.recentHistory = memStats.recentHistory.slice(0, MAX_RECENT_HISTORY)
+  }
+}
+
+const recordRecentPlay = (musicInfo: LX.Music.MusicInfo, now: number) => {
+  const top = memStats.recentHistory[0]
+  if (top && top.musicInfo.id === musicInfo.id && now - top.playedAt < 10 * 60_000) {
+    top.playedAt = now
+    top.musicInfo = musicInfo
+    return
+  }
+  memStats.recentHistory.unshift({ musicInfo, playedAt: now })
+  if (memStats.recentHistory.length > MAX_RECENT_HISTORY) {
+    memStats.recentHistory.length = MAX_RECENT_HISTORY
+  }
 }
 
 const persistStats = (force = false) => {
@@ -171,8 +233,11 @@ const flushSessionElapsed = (now = Date.now(), forcePersist = false, minPlayCoun
     sessionStartMs = rawDeltaSec > MAX_SINGLE_FLUSH_SEC ? now : sessionStartMs + rawDeltaSec * 1000
     sessionAccumSec += deltaSec
     memStats.totalSeconds += deltaSec
-    const today = getDateKey(new Date(now))
+    const date = new Date(now)
+    const today = getDateKey(date)
     memStats.dailySeconds[today] = (memStats.dailySeconds[today] ?? 0) + deltaSec
+    const hour = date.getHours()
+    memStats.hourlySeconds[hour] = (memStats.hourlySeconds[hour] ?? 0) + deltaSec
     const entry = ensureTrackEntry(track, now)
     entry.seconds += deltaSec
     dirty = true
@@ -181,6 +246,7 @@ const flushSessionElapsed = (now = Date.now(), forcePersist = false, minPlayCoun
       sessionCountedPlay = true
       entry.count += 1
       memStats.totalPlays += 1
+      recordRecentPlay(track, now)
       notifyListeners()
     }
   } else if (rawDeltaSec < 0) {
@@ -191,20 +257,81 @@ const flushSessionElapsed = (now = Date.now(), forcePersist = false, minPlayCoun
   persistStats(forcePersist)
 }
 
+const buildDailyTrend = (days: number, now: number): DailyTrendPoint[] => {
+  const result: DailyTrendPoint[] = []
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now - i * 86_400_000)
+    const dateKey = getDateKey(d)
+    result.push({
+      dateKey,
+      label: `${d.getMonth() + 1}/${d.getDate()}`,
+      seconds: memStats.dailySeconds[dateKey] ?? 0,
+    })
+  }
+  return result
+}
+
+const computeStreakDays = (now: number): number => {
+  const todayKey = getDateKey(new Date(now))
+  let offset = (memStats.dailySeconds[todayKey] ?? 0) > 0 ? 0 : 1
+  if (offset === 1) {
+    const yesterdayKey = getDateKey(new Date(now - 86_400_000))
+    if ((memStats.dailySeconds[yesterdayKey] ?? 0) <= 0) return 0
+  }
+  let streak = 0
+  for (; offset < MAX_STORED_DAYS; offset++) {
+    const key = getDateKey(new Date(now - offset * 86_400_000))
+    if ((memStats.dailySeconds[key] ?? 0) > 0) streak++
+    else break
+  }
+  return streak
+}
+
+const computePeriodStats = (hourly: number[]): { periodSeconds: PeriodSecondsMap, peakPeriod: ActivePeriodKey | null } => {
+  const periodSeconds: PeriodSecondsMap = {
+    night: 0,
+    morning: 0,
+    afternoon: 0,
+    evening: 0,
+  }
+  for (let h = 0; h < 24; h++) {
+    const sec = hourly[h] ?? 0
+    if (h < 6) periodSeconds.night += sec
+    else if (h < 12) periodSeconds.morning += sec
+    else if (h < 18) periodSeconds.afternoon += sec
+    else periodSeconds.evening += sec
+  }
+  let peakPeriod: ActivePeriodKey | null = null
+  let peakVal = 0
+  for (const key of ['morning', 'afternoon', 'evening', 'night'] as ActivePeriodKey[]) {
+    if (periodSeconds[key] > peakVal) {
+      peakVal = periodSeconds[key]
+      peakPeriod = key
+    }
+  }
+  return { periodSeconds, peakPeriod }
+}
+
 export const buildListeningStatsSnapshot = (): ListeningStatsSnapshot => {
   if (playerState.isPlay && sessionStartMs != null) {
     flushSessionElapsed(Date.now(), false)
   }
 
-  const todayKey = getDateKey()
+  const now = Date.now()
+  const todayKey = getDateKey(new Date(now))
   const todaySeconds = memStats.dailySeconds[todayKey] ?? 0
 
   let weekSeconds = 0
-  const now = Date.now()
   for (let i = 0; i < 7; i++) {
     const k = getDateKey(new Date(now - i * 86_400_000))
     weekSeconds += memStats.dailySeconds[k] ?? 0
   }
+
+  const dailyTrend7 = buildDailyTrend(7, now)
+  const dailyTrend30 = buildDailyTrend(30, now)
+  const streakDays = computeStreakDays(now)
+  const hourlySeconds = [...memStats.hourlySeconds]
+  const { periodSeconds, peakPeriod } = computePeriodStats(hourlySeconds)
 
   const trackEntries = Object.values(memStats.tracks).sort((a, b) => {
     const scoreA = a.count * 120 + a.seconds
@@ -236,14 +363,29 @@ export const buildListeningStatsSnapshot = (): ListeningStatsSnapshot => {
     .sort((a, b) => (b.plays * 90 + b.seconds) - (a.plays * 90 + a.seconds))
     .slice(0, 12)
 
+  const recentHistory = memStats.recentHistory.length > 0
+    ? [...memStats.recentHistory]
+    : [...trackEntries]
+        .filter(item => item.lastPlayedAt > 0)
+        .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
+        .slice(0, MAX_RECENT_HISTORY)
+        .map(item => ({ musicInfo: item.musicInfo, playedAt: item.lastPlayedAt }))
+
   return {
     totalSeconds: memStats.totalSeconds,
     totalPlays: memStats.totalPlays,
     todaySeconds,
     weekSeconds,
+    streakDays,
+    dailyTrend7,
+    dailyTrend30,
+    hourlySeconds,
+    periodSeconds,
+    peakPeriod,
     topArtists,
     topTracks: trackEntries.slice(0, 50),
     allTracks: trackEntries,
+    recentHistory,
   }
 }
 
@@ -309,6 +451,40 @@ export const playTop50SmartPlaylist = async(index = 0, singer?: string | null): 
   return true
 }
 
+export const playRecentHistory = async(index = 0): Promise<boolean> => {
+  const musics = buildListeningStatsSnapshot().recentHistory.map(r => r.musicInfo)
+  if (!musics.length) return false
+  await setTempList(RECENT_PLAY_LIST_ID, musics)
+  await playList(LIST_IDS.TEMP, Math.max(0, Math.min(index, musics.length - 1)))
+  return true
+}
+
+export const exportListeningStatsData = (): PersistedListeningStats => {
+  if (playerState.isPlay && sessionStartMs != null) {
+    flushSessionElapsed(Date.now(), false)
+  }
+  pruneStatsInPlace()
+  return JSON.parse(JSON.stringify(memStats)) as PersistedListeningStats
+}
+
+export const importListeningStatsData = async(saved?: Partial<PersistedListeningStats> | null): Promise<void> => {
+  if (!saved || typeof saved !== 'object') return
+  memStats.totalSeconds = Math.max(0, Number(saved.totalSeconds) || 0)
+  memStats.totalPlays = Math.max(0, Number(saved.totalPlays) || 0)
+  memStats.dailySeconds = saved.dailySeconds && typeof saved.dailySeconds === 'object' ? { ...saved.dailySeconds } : {}
+  memStats.hourlySeconds = normalizeHourly(saved.hourlySeconds)
+  memStats.tracks = saved.tracks && typeof saved.tracks === 'object' ? { ...saved.tracks } : {}
+  memStats.recentHistory = Array.isArray(saved.recentHistory)
+    ? saved.recentHistory.filter(item => item && typeof item === 'object' && item.musicInfo?.id && Number.isFinite(item.playedAt))
+    : []
+  pruneStatsInPlace()
+  loaded = true
+  dirty = false
+  lastPersistMs = Date.now()
+  await saveData(STORAGE_KEY, memStats)
+  notifyListeners()
+}
+
 export const initListeningStats = async() => {
   if (loaded) return
   loaded = true
@@ -318,7 +494,11 @@ export const initListeningStats = async() => {
       memStats.totalSeconds = Number(saved.totalSeconds) || 0
       memStats.totalPlays = Number(saved.totalPlays) || 0
       memStats.dailySeconds = saved.dailySeconds && typeof saved.dailySeconds === 'object' ? saved.dailySeconds : {}
+      memStats.hourlySeconds = normalizeHourly(saved.hourlySeconds)
       memStats.tracks = saved.tracks && typeof saved.tracks === 'object' ? saved.tracks : {}
+      memStats.recentHistory = Array.isArray(saved.recentHistory)
+        ? saved.recentHistory.filter(item => item && typeof item === 'object' && item.musicInfo?.id)
+        : []
     }
   } catch {}
 
@@ -372,6 +552,7 @@ export const initListeningStats = async() => {
       const entry = ensureTrackEntry(current, now)
       entry.count += 1
       memStats.totalPlays += 1
+      recordRecentPlay(current, now)
       dirty = true
       notifyListeners()
     }
