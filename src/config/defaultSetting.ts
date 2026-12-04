@@ -50,7 +50,7 @@ const defaultSetting: LX.AppSetting = {
   'playDetail.visualizerMode': 'ambient',
 
   'search.isShowHotSearch': true,
-  'search.isShowHistorySearch': false,
+  'search.isShowHistorySearch': true,
 
   'list.isClickPlayList': false,
   'list.isShowAlbumName': false,

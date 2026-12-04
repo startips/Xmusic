@@ -87,13 +87,14 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
 
 
 export const buildLyricInfo = async(lyricInfo: MakeOptional<LX.Player.LyricInfo, 'rawlrcInfo'>): Promise<LX.Player.LyricInfo> => {
-  if (!settingState.setting['player.isS2t']) {
+  const shouldS2t = settingState.setting['common.langId'] === 'zh_tw' || global.i18n.locale === 'zh_tw'
+  if (!shouldS2t) {
     // @ts-expect-error
     if (lyricInfo.rawlrcInfo) return lyricInfo
     return { ...lyricInfo, rawlrcInfo: { ...lyricInfo } }
   }
 
-  if (settingState.setting['player.isS2t']) {
+  if (shouldS2t) {
     const tasks = [
       lyricInfo.lyric ? langS2T(lyricInfo.lyric) : Promise.resolve(''),
       lyricInfo.tlyric ? langS2T(lyricInfo.tlyric) : Promise.resolve(''),

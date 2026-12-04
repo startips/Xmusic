@@ -15,13 +15,21 @@ import playerState from '@/store/player/state'
 export default memo(() => {
   const t = useI18n()
   const isShowBluetoothLyric = useSettingValue('player.isShowBluetoothLyric')
-  const setShowBluetoothLyric = async(isShowBluetoothLyric: boolean) => {
-    if (isShowBluetoothLyric) {
+  const setShowBluetoothLyric = async(enabled: boolean) => {
+    if (enabled) {
       await remoteLyricTip()
     }
-    updateSetting({ 'player.isShowBluetoothLyric': isShowBluetoothLyric })
-    if (isShowBluetoothLyric) {
+    updateSetting({
+      'player.isShowBluetoothLyric': enabled,
+      'player.isShowBluetoothFullLyric': enabled,
+    })
+    if (enabled) {
       void showRemoteLyric(true)
+      if (playerState.musicInfo.lrc) {
+        void updateNowPlayingTitles({
+          lyric: playerState.musicInfo.lrc,
+        })
+      }
     } else {
       setLastLyric()
       void updateNowPlayingTitles({

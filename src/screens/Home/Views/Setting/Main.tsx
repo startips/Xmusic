@@ -2,8 +2,6 @@ import { forwardRef, memo, useImperativeHandle, useState } from 'react'
 
 import Basic from './settings/Basic'
 import Player from './settings/Player'
-import Lyric from './settings/Lyric'
-import List from './settings/List'
 import Sync from './settings/Sync'
 import Backup from './settings/Backup'
 import Other from './settings/Other'
@@ -13,8 +11,6 @@ import About from './settings/About'
 export const SETTING_SCREENS = [
   'basic',
   'player',
-  'lyric',
-  'list',
   'sync_backup',
   'about',
 ] as const
@@ -32,10 +28,6 @@ export const SettingGroupContent = memo(({ id }: { id: SettingScreenIds }) => {
   switch (id) {
     case 'player':
       return <Player />
-    case 'lyric':
-      return <Lyric />
-    case 'list':
-      return <List />
     case 'sync_backup':
       return (
         <>
@@ -46,8 +38,8 @@ export const SettingGroupContent = memo(({ id }: { id: SettingScreenIds }) => {
     case 'about':
       return (
         <>
-          <Version />
           <Other />
+          <Version />
           <About />
         </>
       )
