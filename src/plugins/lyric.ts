@@ -123,6 +123,8 @@ export const useLrcPlay = (autoUpdate = true) => {
   return lrcInfo
 }
 
+export const getCurrentLrcLines = (): Lines => lrcTools.currentLines
+
 // on lyric set hook
 export const useLrcSet = () => {
   const [lines, setLines] = useState<Lines>(lrcTools.currentLines)

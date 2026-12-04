@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 import Popup, { type PopupType, type PopupProps } from '@/components/common/Popup'
 import { SegmentedCardGroup, SegmentedCardItem } from '@/components/common/m3e/SegmentedCard'
@@ -58,8 +58,7 @@ const getOptionDescKey = (q: LX.Quality) => {
   }
 }
 
-export default forwardRef<QualityPopupType, QualityPopupProps>((props, ref) => {
-  const [visible, setVisible] = useState(false)
+const QualityPopupBody = forwardRef<PopupType, QualityPopupProps>((props, forwardedRef) => {
   const [switchingQuality, setSwitchingQuality] = useState<LX.Quality | null>(null)
   const popupRef = useRef<PopupType>(null)
   const theme = useTheme()
@@ -69,32 +68,18 @@ export default forwardRef<QualityPopupType, QualityPopupProps>((props, ref) => {
   const playQualityInfo = usePlayQualityInfo()
   const sourceNames = useSourceNames()
 
-  const syncNativeFormat = useCallback(() => {
+  useImperativeHandle(forwardedRef, () => ({
+    setVisible(val: boolean) {
+      popupRef.current?.setVisible(val)
+    },
+  }))
+
+  useEffect(() => {
     if (isEmpty()) return
     void getAudioFormat().then((fmt) => {
       if (fmt) setPlayAudioFormat(fmt)
     }).catch(() => {})
   }, [])
-
-  useImperativeHandle(ref, () => ({
-    show() {
-      syncNativeFormat()
-      if (visible) popupRef.current?.setVisible(true)
-      else {
-        setVisible(true)
-        requestAnimationFrame(() => {
-          popupRef.current?.setVisible(true)
-        })
-      }
-    },
-  }))
-
-  const { onHide: propOnHide } = props
-  const handleHide = useCallback(() => {
-    setVisible(false)
-    setSwitchingQuality(null)
-    propOnHide?.()
-  }, [propOnHide])
 
   const musicInfo = playMusicInfo.musicInfo
   const onlineInfo = useMemo(() => extractOnlineMusicInfo(musicInfo), [musicInfo])
@@ -147,9 +132,8 @@ export default forwardRef<QualityPopupType, QualityPopupProps>((props, ref) => {
 
   const isSwitching = playQualityInfo.isSwitching || switchingQuality != null
 
-  return visible
-    ? (
-        <Popup ref={popupRef} title={t('quality_popup_title')} {...props} onHide={handleHide}>
+  return (
+        <Popup ref={popupRef} title={t('quality_popup_title')} {...props}>
           <ScrollView showsVerticalScrollIndicator={false}>
             <View style={styles.sheetBody} onStartShouldSetResponder={() => true}>
               <View
@@ -418,7 +402,33 @@ export default forwardRef<QualityPopupType, QualityPopupProps>((props, ref) => {
             </View>
           </ScrollView>
         </Popup>
-      )
+  )
+})
+
+export default forwardRef<QualityPopupType, QualityPopupProps>((props, ref) => {
+  const [visible, setVisible] = useState(false)
+  const popupRef = useRef<PopupType>(null)
+
+  useImperativeHandle(ref, () => ({
+    show() {
+      if (visible) popupRef.current?.setVisible(true)
+      else {
+        setVisible(true)
+        requestAnimationFrame(() => {
+          popupRef.current?.setVisible(true)
+        })
+      }
+    },
+  }))
+
+  const { onHide: propOnHide } = props
+  const handleHide = useCallback(() => {
+    setVisible(false)
+    propOnHide?.()
+  }, [propOnHide])
+
+  return visible
+    ? <QualityPopupBody {...props} ref={popupRef} onHide={handleHide} />
     : null
 })
 

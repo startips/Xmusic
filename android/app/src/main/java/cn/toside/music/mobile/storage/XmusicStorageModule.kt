@@ -210,4 +210,14 @@ class XmusicStorageModule(
       null
     }
   }
+
+  @ReactMethod
+  fun searchPlaylistTracks(listId: String, keyword: String, promise: Promise) {
+    launchRead(promise, "ERR_PLAYLIST_SEARCH") {
+      val ids = engine.searchPlaylistTracks(listId, keyword)
+      Arguments.createArray().apply {
+        for (id in ids) pushString(id)
+      }
+    }
+  }
 }

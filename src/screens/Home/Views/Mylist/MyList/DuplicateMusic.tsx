@@ -1,4 +1,4 @@
-import { useRef, useImperativeHandle, forwardRef, useState, useCallback, memo, useEffect } from 'react'
+import { useRef, useImperativeHandle, forwardRef, useState, useCallback, memo, useEffect, useMemo } from 'react'
 import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
 import Dialog, { type DialogType } from '@/components/common/Dialog'
@@ -38,16 +38,15 @@ const Empty = () => {
   )
 }
 
-const ListItem = memo(({ info, index, onRemove, onPlay, selectedList, onPress }: {
+const ListItem = memo(({ info, index, onRemove, onPlay, isSelected, onPress }: {
   info: DuplicateMusicItem
   index: number
-  selectedList: DuplicateMusicItem[]
+  isSelected: boolean
   onPlay: (info: DuplicateMusicItem) => void
   onRemove: (idx: number) => void
   onPress: (info: DuplicateMusicItem) => void
 }) => {
   const theme = useTheme()
-  const isSelected = selectedList.includes(info)
 
   return (
     <View style={{ ...styles.listItem, height: ITEM_HEIGHT, backgroundColor: isSelected ? theme['c-primary-background-hover'] : 'rgba(0,0,0,0)' }} onStartShouldSetResponder={() => true}>
@@ -84,7 +83,7 @@ const ListItem = memo(({ info, index, onRemove, onPlay, selectedList, onPress }:
 }, (prevProps, nextProps) => {
   return prevProps.info === nextProps.info &&
   prevProps.index === nextProps.index &&
-  nextProps.selectedList.includes(nextProps.info) == prevProps.selectedList.includes(nextProps.info)
+  prevProps.isSelected === nextProps.isSelected
 })
 
 const handleRemoveList = (list: DuplicateMusicItem[], index: number) => {
@@ -173,11 +172,13 @@ const List = ({ listId }: { listId: string }) => {
     })
   }, [])
 
+  const selectedSet = useMemo(() => new Set(selectedList), [selectedList])
+
   useEffect(handleFilterList, [handleFilterList])
 
   const renderItem = useCallback(({ item, index }: { item: DuplicateMusicItem, index: number }) => {
-    return <ListItem info={item} index={index} onPlay={handlePlay} onRemove={handleRemovePress} selectedList={selectedList} onPress={handleSelect} />
-  }, [handlePlay, handleRemovePress, handleSelect, selectedList])
+    return <ListItem info={item} index={index} onPlay={handlePlay} onRemove={handleRemovePress} isSelected={selectedSet.has(item)} onPress={handleSelect} />
+  }, [handlePlay, handleRemovePress, handleSelect, selectedSet])
   const getkey = useCallback<NonNullable<FlatListProps['keyExtractor']>>(item => item.id, [])
   const getItemLayout = useCallback<NonNullable<FlatListProps['getItemLayout']>>((data, index) => {
     return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }

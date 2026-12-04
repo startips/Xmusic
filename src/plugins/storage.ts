@@ -17,6 +17,7 @@ interface NativeXmusicStorageSpec {
   updatePlaylistTracks: (updatesJsonArray: string) => Promise<void>
   reorderPlaylistTracks: (listId: string, orderedTrackIds: string[]) => Promise<void>
   clearPlaylistTracks: (listIds: string[]) => Promise<void>
+  searchPlaylistTracks: (listId: string, keyword: string) => Promise<string[]>
 }
 
 const nativeStorage = NativeModules.XmusicStorageModule as NativeXmusicStorageSpec
@@ -172,6 +173,16 @@ export const clearPlaylistTracks = async(listIds: string[]) => {
     await nativeStorage.clearPlaylistTracks(listIds)
   } catch (e: any) {
     log.error('storage error[clearPlaylistTracks]:', e.message)
+    throw e
+  }
+}
+
+export const searchPlaylistTracks = async(listId: string, keyword: string): Promise<string[]> => {
+  if (!listId || !keyword.trim()) return []
+  try {
+    return await nativeStorage.searchPlaylistTracks(listId, keyword)
+  } catch (e: any) {
+    log.error('storage error[searchPlaylistTracks]:', listId, e.message)
     throw e
   }
 }

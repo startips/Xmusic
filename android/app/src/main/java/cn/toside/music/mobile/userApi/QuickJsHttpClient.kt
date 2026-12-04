@@ -1,6 +1,7 @@
 package cn.toside.music.mobile.userApi
 
 import android.util.Base64
+import cn.toside.music.mobile.net.XmusicHttpClients
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -98,13 +99,6 @@ class QuickJsHttpClient {
     }
   }
 
-  private val baseClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-      .followRedirects(true)
-      .followSslRedirects(true)
-      .build()
-  }
-
   private val activeCalls = ConcurrentHashMap<String, Call>()
 
   fun execute(
@@ -150,7 +144,7 @@ class QuickJsHttpClient {
           .method(method, requestBody)
           .build()
 
-        val client = baseClient.newBuilder()
+        val client = XmusicHttpClients.quickJsClient.newBuilder()
           .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
           .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
           .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)

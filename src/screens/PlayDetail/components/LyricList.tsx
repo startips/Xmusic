@@ -442,6 +442,10 @@ export default memo(({
   }, [isShowLyricProgressSetting])
 
   const handleScrollToIndexFailed: FlatListType['onScrollToIndexFailed'] = (info) => {
+    try {
+      const roughOffset = Math.max(0, info.averageItemLength * info.index)
+      flatListRef.current?.scrollToOffset({ offset: roughOffset, animated: false })
+    } catch {}
     void wait().then(() => {
       handleScrollToActive(info.index)
     })
@@ -566,7 +570,9 @@ export default memo(({
         onScrollEndDrag={onScrollEndDrag}
         onMomentumScrollEnd={onScrollEndDrag}
         fadingEdgeLength={100}
-        initialNumToRender={Math.max(line + 10, 12)}
+        initialNumToRender={16}
+        maxToRenderPerBatch={8}
+        windowSize={7}
         onScrollToIndexFailed={handleScrollToIndexFailed}
         onScroll={handleScroll}
       />

@@ -179,6 +179,7 @@ class XmusicPlaybackService : Service() {
   override fun onTaskRemoved(rootIntent: Intent?) {
     super.onTaskRemoved(rootIntent)
     val ctrl = controller
+    ctrl?.persistRecoveryPosition()
     if (ctrl == null || ctrl.shouldStopWithApp()) {
       ctrl?.stop()
       ctrl?.destroy()

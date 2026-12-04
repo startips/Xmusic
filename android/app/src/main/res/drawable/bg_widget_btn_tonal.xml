@@ -2,5 +2,5 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
   android:shape="rectangle">
   <corners android:radius="999dp" />
-  <solid android:color="#21FFFFFF" />
+  <solid android:color="@color/widget_btn_tonal" />
 </shape>

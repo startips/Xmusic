@@ -103,9 +103,8 @@ export const initSetting = async() => {
     }
   }
 
-  // console.log(setting)
   const updatedSetting = updateSetting(setting, true)
-  Object.assign(updatedSetting.setting, {
+  const enforcedSettings: Partial<LX.AppSetting> = {
     'common.sourceNameType': 'alias',
     'common.shareType': 'system',
     'common.autoHidePlayBar': true,
@@ -117,8 +116,17 @@ export const initSetting = async() => {
     'player.isSoftPlayPause': true,
     'player.isShowNotificationImage': true,
     'player.isAutoCleanPlayedList': false,
-  })
-  void saveData(storageDataPrefix.setting, updatedSetting.setting)
+  }
+  let changed = updatedSetting.updatedSettingKeys.length > 0 || !setting || Object.keys(setting).length == 0
+  for (const [key, val] of Object.entries(enforcedSettings) as Array<[keyof LX.AppSetting, any]>) {
+    if (updatedSetting.setting[key] !== val) {
+      ;(updatedSetting.setting as Record<string, any>)[key] = val
+      changed = true
+    }
+  }
+  if (changed) {
+    void saveData(storageDataPrefix.setting, updatedSetting.setting)
+  }
 
   return updatedSetting
 }

@@ -8,9 +8,10 @@ import { Icon } from '@/components/common/Icon'
 import { XmusicMark } from '@/components/common/XmusicMark'
 import LinearGradientOverlay from '@/components/common/LinearGradientOverlay'
 import { useI18n } from '@/lang'
-import { useLrcSet, type Line } from '@/plugins/lyric'
-import { usePlayerMusicInfo } from '@/store/player/hook'
-import { useCoverPalette, useTheme } from '@/store/theme/hook'
+import { getCurrentLrcLines, type Line } from '@/plugins/lyric'
+import playerState from '@/store/player/state'
+import { useTheme } from '@/store/theme/hook'
+import themeState from '@/store/theme/state'
 import { blendRgb, M3Radius, parseColorToRgb, withAlpha } from '@/theme/m3'
 import { hapticConfirm, hapticTick } from '@/utils/haptics'
 import { captureViewToPng, saveImageToGallery, shareImage } from '@/utils/nativeModules/utils'
@@ -32,15 +33,17 @@ const rgbToHex = (r: number, g: number, b: number): string => {
 const LyricShareBody = memo(({ initialLine }: { initialLine: number }) => {
   const t = useI18n()
   const theme = useTheme()
-  const liveCoverPalette = useCoverPalette()
-  const liveMusicInfo = usePlayerMusicInfo()
-  const liveAllLines = useLrcSet()
-  // Freeze a static snapshot when opened so track changes in background never mutate the card mid-selection
-  const [snapshot] = useState(() => ({
-    musicInfo: { ...liveMusicInfo },
-    allLines: liveAllLines.map(l => ({ ...l, extendedLyrics: [...l.extendedLyrics] })),
-    coverPalette: liveCoverPalette ? [...liveCoverPalette] : null,
-  }))
+  // Read a one-shot snapshot when opened so track/lyric changes never subscribe or mutate the card while hidden
+  const [snapshot] = useState(() => {
+    const liveMusicInfo = playerState.musicInfo
+    const liveAllLines = getCurrentLrcLines()
+    const liveCoverPalette = themeState.coverPalette
+    return {
+      musicInfo: { ...liveMusicInfo },
+      allLines: liveAllLines.map(l => ({ ...l, extendedLyrics: [...l.extendedLyrics] })),
+      coverPalette: liveCoverPalette ? [...liveCoverPalette] : null,
+    }
+  })
   const { musicInfo, allLines, coverPalette } = snapshot
 
   const posterRef = useRef<View>(null)
@@ -327,9 +330,15 @@ export default forwardRef<LyricShareModalType, LyricShareModalProps>((props, ref
     },
   }))
 
+  const { onHide: propOnHide, ...restProps } = props
+  const handleHide = useCallback(() => {
+    setVisible(false)
+    propOnHide?.()
+  }, [propOnHide])
+
   return visible
     ? (
-        <Popup ref={popupRef} title={t('lyric_poster_title')} {...props}>
+        <Popup ref={popupRef} title={t('lyric_poster_title')} {...restProps} onHide={handleHide}>
           <LyricShareBody key={openKey} initialLine={seedLine} />
         </Popup>
       )

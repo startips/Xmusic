@@ -9,10 +9,18 @@ export default async(setting: LX.AppSetting) => {
   if (!info?.listId || info.index < 0) return
 
   const list = await getListMusics(info.listId)
-  if (!list[info.index]) return
-  global.lx.restorePlayInfo = info
+  let targetIndex = info.index
+  if (info.musicId) {
+    if (list[targetIndex]?.id !== info.musicId) {
+      targetIndex = list.findIndex(m => m.id === info.musicId)
+      if (targetIndex < 0) return
+    }
+  } else if (!list[targetIndex]) {
+    return
+  }
+  global.lx.restorePlayInfo = targetIndex === info.index ? info : { ...info, index: targetIndex }
 
-  await playList(info.listId, info.index)
+  await playList(info.listId, targetIndex)
 
   if (setting['player.startupAutoPlay']) setTimeout(play)
 

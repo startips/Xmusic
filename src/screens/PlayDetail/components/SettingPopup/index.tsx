@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from '
 import { ScrollView, View } from 'react-native'
 import Popup, { type PopupType, type PopupProps } from '@/components/common/Popup'
 import { SegmentedCardGroup } from '@/components/common/m3e/SegmentedCard'
-import TimeoutExitEditModal, { type TimeoutExitEditModalType, useTimeInfo } from '@/components/TimeoutExitEditModal'
+import TimeoutExitEditModal, { type TimeoutExitEditModalType } from '@/components/TimeoutExitEditModal'
 import EqualizerModal, { type EqualizerModalType } from '@/components/EqualizerModal'
 import { useI18n } from '@/lang'
 import { createStyle } from '@/utils/tools'
@@ -30,7 +30,6 @@ export default forwardRef<SettingPopupType, SettingPopupProps>(({ direction, ...
   const timeoutModalRef = useRef<TimeoutExitEditModalType>(null)
   const eqModalRef = useRef<EqualizerModalType>(null)
   const pendingModalRef = useRef<'eq' | 'timeout' | null>(null)
-  const timeInfo = useTimeInfo()
   const t = useI18n()
 
   useImperativeHandle(ref, () => ({
@@ -101,7 +100,7 @@ export default forwardRef<SettingPopupType, SettingPopupProps>(({ direction, ...
             </Popup>
           )
         : null}
-      <TimeoutExitEditModal ref={timeoutModalRef} timeInfo={timeInfo} />
+      <TimeoutExitEditModal ref={timeoutModalRef} />
       <EqualizerModal ref={eqModalRef} position={props.position} />
     </>
   )

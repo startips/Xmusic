@@ -282,9 +282,14 @@ export default forwardRef<StatsPosterModalType, {}>((_props, ref) => {
     },
   }))
 
+  const handleHide = useCallback(() => {
+    setVisible(false)
+    setSnapshot(null)
+  }, [])
+
   return visible && snapshot
     ? (
-        <Popup ref={popupRef} title={t('stats_poster_title')}>
+        <Popup ref={popupRef} title={t('stats_poster_title')} onHide={handleHide}>
           <PosterBody snap={snapshot} />
         </Popup>
       )

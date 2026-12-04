@@ -1,4 +1,4 @@
-import { buildM3ThemeColors, withAlpha } from './m3'
+import { buildM3ThemeColors, withAlpha, type M3SemanticColors } from './m3'
 
 export interface ThemeSeedOption {
   id: LX.ThemeSeedId
@@ -36,8 +36,7 @@ export const getThemeSeedOption = (seedId?: string): ThemeSeedOption => {
   return XMUSIC_THEME_SEEDS.find(item => item.id === seedId) ?? XMUSIC_THEME_SEEDS[0]
 }
 
-const buildLegacyAliases = (isDark: boolean, seed: string): LX.LegacyThemeColors => {
-  const m3 = buildM3ThemeColors(seed, isDark)
+const buildLegacyAliases = (isDark: boolean, m3: M3SemanticColors): LX.LegacyThemeColors => {
   const primary = m3['m3-primary']
 
   const surface = m3['m3-surface']
@@ -145,6 +144,9 @@ const buildLegacyAliases = (isDark: boolean, seed: string): LX.LegacyThemeColors
   }
 }
 
+const ACTIVE_THEME_CACHE_LIMIT = 16
+const activeThemeCache = new Map<string, LX.ActiveTheme>()
+
 export const createActiveTheme = (
   isDark: boolean,
   seedId: LX.ThemeSeedId = XMUSIC_THEME_ID,
@@ -152,14 +154,29 @@ export const createActiveTheme = (
 ): LX.ActiveTheme => {
   const seedOption = getThemeSeedOption(seedId)
   const effectiveSeed = customSeed?.trim() ? customSeed.trim() : seedOption.seed
-  return {
+  const cacheKey = `${isDark ? 1 : 0}|${seedOption.id}|${effectiveSeed}`
+  const cached = activeThemeCache.get(cacheKey)
+  if (cached) {
+    activeThemeCache.delete(cacheKey)
+    activeThemeCache.set(cacheKey, cached)
+    return cached
+  }
+
+  const m3 = buildM3ThemeColors(effectiveSeed, isDark)
+  const active: LX.ActiveTheme = {
     id: seedOption.id,
     name: XMUSIC_THEME_NAME,
     seedColor: effectiveSeed,
     isDark,
-    ...buildM3ThemeColors(effectiveSeed, isDark),
-    ...buildLegacyAliases(isDark, effectiveSeed),
+    ...m3,
+    ...buildLegacyAliases(isDark, m3),
     'bg-image-position': 'center',
     'bg-image-size': 'cover',
   }
+  activeThemeCache.set(cacheKey, active)
+  if (activeThemeCache.size > ACTIVE_THEME_CACHE_LIMIT) {
+    const oldestKey = activeThemeCache.keys().next().value
+    if (oldestKey != null) activeThemeCache.delete(oldestKey)
+  }
+  return active
 }

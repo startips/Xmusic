@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="widget_capsule_bg">#F5F7F7FA</color>
+  <color name="widget_card_start">#F7FFFFFF</color>
+  <color name="widget_card_end">#F5EEF1F6</color>
+  <color name="widget_stroke">#1A1B1E24</color>
+  <color name="widget_btn_tonal">#141B1E24</color>
+  <color name="widget_lyric_pill">#101B1E24</color>
+  <color name="widget_text_primary">#F216171C</color>
+  <color name="widget_text_secondary">#A616171C</color>
+  <color name="widget_brand">#7816171C</color>
+  <color name="widget_icon_primary">#E616171C</color>
+  <color name="widget_icon_secondary">#B816171C</color>
+  <color name="widget_disc_outer">#1C16171C</color>
+  <color name="widget_disc_inner">#3D16171C</color>
+  <color name="widget_lyric_accent">#E62E7D5B</color>
+</resources>

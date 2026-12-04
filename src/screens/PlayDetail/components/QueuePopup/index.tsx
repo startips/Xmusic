@@ -447,8 +447,9 @@ const QueueBody = () => {
                   maybeInitialScroll()
                 }}
                 initialNumToRender={12}
-                maxToRenderPerBatch={10}
+                maxToRenderPerBatch={8}
                 windowSize={7}
+                removeClippedSubviews={true}
                 showsVerticalScrollIndicator={false}
                 style={styles.list}
                 contentContainerStyle={styles.listContent}

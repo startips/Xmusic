@@ -68,6 +68,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   const prevSelectIndexRef = useRef(-1)
   const [selectedList, setSelectedList] = useState<LX.List.ListMusics>([])
   const selectedListRef = useRef<LX.List.ListMusics>([])
+  const selectedSet = useMemo(() => new Set(selectedList), [selectedList])
   const currentListIdRef = useRef('')
   const waitJumpListPositionRef = useRef(false)
   const windowSize = useWindowSize()
@@ -320,7 +321,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
         onPress={handlePress}
         onLongPress={handleLongPress}
         onShowMenu={onShowMenu}
-        selectedList={selectedList}
+        isSelected={selectedSet.has(item)}
         rowInfo={rowInfo}
         isShowAlbumName={isShowAlbumName}
         isShowInterval={isShowInterval}
@@ -332,6 +333,11 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   const getItemLayout: FlatListType['getItemLayout'] = (data, index) => {
     return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }
   }
+  const extraData = useMemo(() => ({
+    activeIndex,
+    searchVersion: searchState.version,
+    selectedSet,
+  }), [activeIndex, searchState.version, selectedSet])
 
   return (
     <FlatList
@@ -350,7 +356,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       initialNumToRender={12}
       renderItem={renderItem}
       keyExtractor={getkey}
-      extraData={`${activeIndex}_${searchState.version}`}
+      extraData={extraData}
       getItemLayout={getItemLayout}
     />
   )

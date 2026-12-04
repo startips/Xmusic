@@ -156,36 +156,22 @@ export const useTimeInfo = () => {
 export interface TimeoutExitEditModalType {
   show: () => void
 }
-interface TimeoutExitEditModalProps {
-  timeInfo: ReturnType<typeof useTimeInfo>
-}
 
-export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>(({ timeInfo }, ref) => {
-  const alertRef = useRef<ConfirmAlertType>(null)
+const TimeoutExitEditModalBody = forwardRef<ConfirmAlertType, { onHide: () => void, onCloseRequest: () => void }>(({ onHide, onCloseRequest }, ref) => {
   const timeInputRef = useRef<TimeInputType>(null)
-  const [visible, setVisible] = useState(false)
+  const timeInfo = useTimeInfo()
   const t = useI18n()
 
-  const handleShow = () => {
-    alertRef.current?.setVisible(true)
-    requestAnimationFrame(() => {
-      if (settingState.setting['player.timeoutExit']) timeInputRef.current?.setText(settingState.setting['player.timeoutExit'])
-      //   setTimeout(() => {
-      //     timeInputRef.current?.focus()
-      //   }, 300)
-    })
-  }
-  useImperativeHandle(ref, () => ({
-    show() {
-      if (visible) handleShow()
-      else {
-        setVisible(true)
-        requestAnimationFrame(() => {
-          handleShow()
-        })
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      if (settingState.setting['player.timeoutExit']) {
+        timeInputRef.current?.setText(settingState.setting['player.timeoutExit'])
       }
-    },
-  }))
+    })
+    return () => {
+      cancelAnimationFrame(id)
+    }
+  }, [])
 
   const handleCancel = () => {
     if (timeInfo.isPlayedStop) {
@@ -196,14 +182,13 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>((
     stopTimeoutExit()
     toast(t('timeout_exit_tip_cancel'))
   }
+
   const handleConfirm = () => {
     let timeStr = timeInputRef.current?.getText() ?? ''
     if (rxp.test(timeStr)) {
-      // if (timeStr != RegExp.$1) toast(t('input_error'))
       timeStr = RegExp.$1
       if (parseInt(timeStr) > MAX_MIN) {
         toast(t('timeout_exit_tip_max', { num: MAX_MIN }))
-        // timeStr = timeStr.substring(0, timeStr.length - 1)
         return
       }
     } else {
@@ -216,27 +201,55 @@ export default forwardRef<TimeoutExitEditModalType, TimeoutExitEditModalProps>((
     startTimeoutExit(time * 60)
     toast(t('timeout_exit_tip_on', { time: formatTime(getTimeoutExitTime()) }))
     updateSetting({ 'player.timeoutExit': String(time) })
-    alertRef.current?.setVisible(false)
+    onCloseRequest()
   }
 
   return (
+    <ConfirmAlert
+      ref={ref}
+      cancelText={timeInfo.cancelText}
+      confirmText={timeInfo.confirmText}
+      onCancel={handleCancel}
+      onConfirm={handleConfirm}
+      onHide={onHide}
+    >
+      <View style={styles.alertContent}>
+        <Status />
+        <View style={styles.inputContent}>
+          <TimeInput ref={timeInputRef} />
+          <Text style={styles.inputLabel}>{t('timeout_exit_min')}</Text>
+        </View>
+        <Setting />
+      </View>
+    </ConfirmAlert>
+  )
+})
+
+export default forwardRef<TimeoutExitEditModalType, {}>((_props, ref) => {
+  const alertRef = useRef<ConfirmAlertType>(null)
+  const [visible, setVisible] = useState(false)
+
+  useImperativeHandle(ref, () => ({
+    show() {
+      if (visible) alertRef.current?.setVisible(true)
+      else {
+        setVisible(true)
+        requestAnimationFrame(() => {
+          alertRef.current?.setVisible(true)
+        })
+      }
+    },
+  }))
+
+  return (
     visible
-      ? <ConfirmAlert
-          ref={alertRef}
-          cancelText={timeInfo.cancelText}
-          confirmText={timeInfo.confirmText}
-          onCancel={handleCancel}
-          onConfirm={handleConfirm}
-        >
-          <View style={styles.alertContent}>
-            <Status />
-            <View style={styles.inputContent}>
-              <TimeInput ref={timeInputRef} />
-              <Text style={styles.inputLabel}>{t('timeout_exit_min')}</Text>
-            </View>
-            <Setting />
-          </View>
-        </ConfirmAlert>
+      ? (
+          <TimeoutExitEditModalBody
+            ref={alertRef}
+            onHide={() => { setVisible(false) }}
+            onCloseRequest={() => { alertRef.current?.setVisible(false) }}
+          />
+        )
       : null
   )
 })

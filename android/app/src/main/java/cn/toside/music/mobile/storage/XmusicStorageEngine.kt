@@ -11,6 +11,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -28,7 +29,7 @@ class XmusicStorageEngine private constructor(
   companion object {
     private const val TAG = "XmusicStorageEngine"
     private const val DB_NAME = "xmusic_kv.db"
-    private const val DB_VERSION = 2
+    private const val DB_VERSION = 3
     private const val TABLE_KV = "kv_store"
     private const val TABLE_META = "kv_meta"
     private const val TABLE_PLAYLIST_TRACKS = "playlist_tracks"
@@ -90,6 +91,28 @@ class XmusicStorageEngine private constructor(
         }
       }
       return result
+    }
+
+    internal fun extractSearchFields(obj: JSONObject): Triple<String, String, String> {
+      val name = obj.optString("name", "").lowercase(Locale.ROOT)
+      val singer = obj.optString("singer", "").lowercase(Locale.ROOT)
+      val album = obj.optJSONObject("meta")?.optString("albumName", "")?.lowercase(Locale.ROOT).orEmpty()
+      return Triple(name, singer, album)
+    }
+
+    internal fun escapeLikeTerm(term: String): String {
+      if (term.indexOf('\\') < 0 && term.indexOf('%') < 0 && term.indexOf('_') < 0) return term
+      val sb = StringBuilder(term.length + 4)
+      for (ch in term) {
+        when (ch) {
+          '\\', '%', '_' -> {
+            sb.append('\\')
+            sb.append(ch)
+          }
+          else -> sb.append(ch)
+        }
+      }
+      return sb.toString()
     }
 
     internal fun parsePlaylistJsonEntriesStrict(tracksJsonArray: String): List<Pair<String, String>> {
@@ -178,6 +201,14 @@ class XmusicStorageEngine private constructor(
   }
 
   override fun onCreate(db: SQLiteDatabase) {
+    createBaseTables(db)
+    db.execSQL(
+      "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_search " +
+        "ON $TABLE_PLAYLIST_TRACKS (list_id, search_name)"
+    )
+  }
+
+  private fun createBaseTables(db: SQLiteDatabase) {
     db.execSQL(
       "CREATE TABLE IF NOT EXISTS $TABLE_KV (" +
         "k TEXT PRIMARY KEY NOT NULL, " +
@@ -197,6 +228,9 @@ class XmusicStorageEngine private constructor(
         "track_id TEXT NOT NULL, " +
         "pos INTEGER NOT NULL, " +
         "payload TEXT NOT NULL, " +
+        "search_name TEXT NOT NULL DEFAULT '', " +
+        "search_singer TEXT NOT NULL DEFAULT '', " +
+        "search_album TEXT NOT NULL DEFAULT '', " +
         "PRIMARY KEY (list_id, track_id)" +
         ")"
     )
@@ -207,7 +241,57 @@ class XmusicStorageEngine private constructor(
   }
 
   override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-    onCreate(db)
+    createBaseTables(db)
+    if (oldVersion < 3) {
+      val existingCols = HashSet<String>()
+      db.rawQuery("PRAGMA table_info($TABLE_PLAYLIST_TRACKS)", null).use { cursor ->
+        while (cursor.moveToNext()) {
+          cursor.getString(1)?.let { existingCols.add(it) }
+        }
+      }
+      if ("search_name" !in existingCols) {
+        db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRACKS ADD COLUMN search_name TEXT NOT NULL DEFAULT ''")
+      }
+      if ("search_singer" !in existingCols) {
+        db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRACKS ADD COLUMN search_singer TEXT NOT NULL DEFAULT ''")
+      }
+      if ("search_album" !in existingCols) {
+        db.execSQL("ALTER TABLE $TABLE_PLAYLIST_TRACKS ADD COLUMN search_album TEXT NOT NULL DEFAULT ''")
+      }
+      val backfillRows = ArrayList<Triple<String, String, Triple<String, String, String>>>()
+      db.rawQuery("SELECT list_id, track_id, payload FROM $TABLE_PLAYLIST_TRACKS", null).use { c ->
+        while (c.moveToNext()) {
+          val listId = c.getString(0) ?: continue
+          val trackId = c.getString(1) ?: continue
+          val payload = c.getString(2) ?: continue
+          val obj = try { JSONObject(payload) } catch (_: Exception) { null } ?: continue
+          backfillRows.add(Triple(listId, trackId, extractSearchFields(obj)))
+        }
+      }
+      if (backfillRows.isNotEmpty()) {
+        val stmt = db.compileStatement(
+          "UPDATE $TABLE_PLAYLIST_TRACKS SET search_name = ?, search_singer = ?, search_album = ? " +
+            "WHERE list_id = ? AND track_id = ?"
+        )
+        try {
+          for ((listId, trackId, fields) in backfillRows) {
+            stmt.clearBindings()
+            stmt.bindString(1, fields.first)
+            stmt.bindString(2, fields.second)
+            stmt.bindString(3, fields.third)
+            stmt.bindString(4, listId)
+            stmt.bindString(5, trackId)
+            stmt.executeUpdateDelete()
+          }
+        } finally {
+          stmt.close()
+        }
+      }
+    }
+    db.execSQL(
+      "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_search " +
+        "ON $TABLE_PLAYLIST_TRACKS (list_id, search_name)"
+    )
   }
 
   private fun ensureReady(): SQLiteDatabase {
@@ -395,11 +479,52 @@ class XmusicStorageEngine private constructor(
   fun multiGet(keys: List<String>): List<Pair<String, String?>> {
     if (keys.isEmpty()) return emptyList()
     val db = ensureReady()
-    val results = ArrayList<Pair<String, String?>>(keys.size)
-    for (key in keys) {
-      results.add(key to readEntry(db, key))
+    val uniqueKeys = keys.distinct()
+    val resolvedMap = HashMap<String, String?>(uniqueKeys.size)
+    val chunkSize = 900
+    var offset = 0
+    while (offset < uniqueKeys.size) {
+      val end = minOf(offset + chunkSize, uniqueKeys.size)
+      val chunk = uniqueKeys.subList(offset, end)
+      val placeholders = chunk.joinToString(",") { "?" }
+      val retryBlobKeys = ArrayList<String>()
+      db.rawQuery(
+        "SELECT k, v, blob_file FROM $TABLE_KV WHERE k IN ($placeholders)",
+        chunk.toTypedArray(),
+      ).use { cursor ->
+        while (cursor.moveToNext()) {
+          val k = cursor.getString(0) ?: continue
+          val inlineVal = if (cursor.isNull(1)) null else cursor.getString(1)
+          if (inlineVal != null) {
+            resolvedMap[k] = inlineVal
+            continue
+          }
+          val blobFileName = if (cursor.isNull(2)) null else cursor.getString(2)
+          if (blobFileName.isNullOrEmpty()) {
+            resolvedMap[k] = null
+            continue
+          }
+          val blobFile = File(blobDir, blobFileName)
+          if (!blobFile.exists()) {
+            retryBlobKeys.add(k)
+          } else {
+            resolvedMap[k] = try {
+              blobFile.readText(StandardCharsets.UTF_8)
+            } catch (_: java.io.FileNotFoundException) {
+              retryBlobKeys.add(k)
+              null
+            } catch (_: Exception) {
+              null
+            }
+          }
+        }
+      }
+      for (retryKey in retryBlobKeys) {
+        resolvedMap[retryKey] = readEntry(db, retryKey)
+      }
+      offset = end
     }
-    return results
+    return keys.map { key -> key to resolvedMap[key] }
   }
 
   fun multiSet(entries: List<Pair<String, String>>) {
@@ -504,16 +629,26 @@ class XmusicStorageEngine private constructor(
       val entries = parsePlaylistJsonEntries(rawJson)
       if (entries.isNotEmpty()) {
         val stmt = db.compileStatement(
-          "INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS (list_id, track_id, pos, payload) VALUES (?, ?, ?, ?)"
+          "INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS " +
+            "(list_id, track_id, pos, payload, search_name, search_singer, search_album) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"
         )
         try {
           for (i in entries.indices) {
             val (trackId, payload) = entries[i]
+            val fields = try {
+              extractSearchFields(JSONObject(payload))
+            } catch (_: Exception) {
+              Triple("", "", "")
+            }
             stmt.clearBindings()
             stmt.bindString(1, listId)
             stmt.bindString(2, trackId)
             stmt.bindLong(3, i.toLong())
             stmt.bindString(4, payload)
+            stmt.bindString(5, fields.first)
+            stmt.bindString(6, fields.second)
+            stmt.bindString(7, fields.third)
             stmt.executeInsert()
           }
         } finally {
@@ -557,16 +692,26 @@ class XmusicStorageEngine private constructor(
         removeEntryLocked(db, "$LEGACY_LIST_PREFIX$listId", obsoleteBlobs)
         if (entries.isNotEmpty()) {
           val stmt = db.compileStatement(
-            "INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS (list_id, track_id, pos, payload) VALUES (?, ?, ?, ?)"
+            "INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS " +
+              "(list_id, track_id, pos, payload, search_name, search_singer, search_album) " +
+              "VALUES (?, ?, ?, ?, ?, ?, ?)"
           )
           try {
             for (i in entries.indices) {
               val (trackId, payload) = entries[i]
+              val fields = try {
+                extractSearchFields(JSONObject(payload))
+              } catch (_: Exception) {
+                Triple("", "", "")
+              }
               stmt.clearBindings()
               stmt.bindString(1, listId)
               stmt.bindString(2, trackId)
               stmt.bindLong(3, i.toLong())
               stmt.bindString(4, payload)
+              stmt.bindString(5, fields.first)
+              stmt.bindString(6, fields.second)
+              stmt.bindString(7, fields.third)
               stmt.executeInsert()
             }
           } finally {
@@ -603,16 +748,26 @@ class XmusicStorageEngine private constructor(
         }
         val positions = computeInsertPositions(minPos, maxPos, entries.size, atTop)
         val stmt = db.compileStatement(
-          "INSERT OR IGNORE INTO $TABLE_PLAYLIST_TRACKS (list_id, track_id, pos, payload) VALUES (?, ?, ?, ?)"
+          "INSERT OR IGNORE INTO $TABLE_PLAYLIST_TRACKS " +
+            "(list_id, track_id, pos, payload, search_name, search_singer, search_album) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"
         )
         try {
           for (i in entries.indices) {
             val (trackId, payload) = entries[i]
+            val fields = try {
+              extractSearchFields(JSONObject(payload))
+            } catch (_: Exception) {
+              Triple("", "", "")
+            }
             stmt.clearBindings()
             stmt.bindString(1, listId)
             stmt.bindString(2, trackId)
             stmt.bindLong(3, positions[i])
             stmt.bindString(4, payload)
+            stmt.bindString(5, fields.first)
+            stmt.bindString(6, fields.second)
+            stmt.bindString(7, fields.third)
             stmt.executeInsert()
           }
         } finally {
@@ -671,7 +826,8 @@ class XmusicStorageEngine private constructor(
       db.beginTransaction()
       try {
         val stmt = db.compileStatement(
-          "UPDATE $TABLE_PLAYLIST_TRACKS SET payload = ? WHERE list_id = ? AND track_id = ?"
+          "UPDATE $TABLE_PLAYLIST_TRACKS SET payload = ?, search_name = ?, search_singer = ?, search_album = ? " +
+            "WHERE list_id = ? AND track_id = ?"
         )
         try {
           for (i in 0 until arr.length()) {
@@ -683,10 +839,14 @@ class XmusicStorageEngine private constructor(
             if (migratedLists.add(listId)) {
               migrateLegacyPlaylistInTransaction(db, listId, obsoleteBlobs)
             }
+            val fields = extractSearchFields(musicObj)
             stmt.clearBindings()
             stmt.bindString(1, musicObj.toString())
-            stmt.bindString(2, listId)
-            stmt.bindString(3, trackId)
+            stmt.bindString(2, fields.first)
+            stmt.bindString(3, fields.second)
+            stmt.bindString(4, fields.third)
+            stmt.bindString(5, listId)
+            stmt.bindString(6, trackId)
             stmt.executeUpdateDelete()
           }
         } finally {
@@ -747,6 +907,36 @@ class XmusicStorageEngine private constructor(
       }
       deleteBlobFilesQuietly(obsoleteBlobs)
     }
+  }
+
+  fun searchPlaylistTracks(listId: String, keyword: String): List<String> {
+    val trimmed = keyword.trim().lowercase(Locale.ROOT)
+    if (trimmed.isEmpty()) return emptyList()
+    val db = ensureReady()
+    migrateLegacyPlaylistIfNeeded(db, listId)
+    val terms = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (terms.isEmpty()) return emptyList()
+
+    val where = StringBuilder("list_id = ?")
+    val args = ArrayList<String>(1 + terms.size * 3)
+    args.add(listId)
+    for (term in terms) {
+      val pattern = "%${escapeLikeTerm(term)}%"
+      where.append(" AND (search_name LIKE ? ESCAPE '\\' OR search_singer LIKE ? ESCAPE '\\' OR search_album LIKE ? ESCAPE '\\')")
+      args.add(pattern)
+      args.add(pattern)
+      args.add(pattern)
+    }
+    val ids = ArrayList<String>()
+    db.rawQuery(
+      "SELECT track_id FROM $TABLE_PLAYLIST_TRACKS WHERE $where ORDER BY pos ASC",
+      args.toTypedArray(),
+    ).use { c ->
+      while (c.moveToNext()) {
+        c.getString(0)?.let { ids.add(it) }
+      }
+    }
+    return ids
   }
 
   // ---- Internal KV & Blob Helpers ----
@@ -860,7 +1050,7 @@ class XmusicStorageEngine private constructor(
     val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(StandardCharsets.UTF_8))
     val sb = StringBuilder(bytes.size * 2)
     for (b in bytes) {
-      sb.append(String.format("%02x", b))
+      sb.append(String.format(Locale.US, "%02x", b))
     }
     return sb.toString()
   }

@@ -1,8 +1,6 @@
 package cn.toside.music.mobile.view
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -19,10 +17,8 @@ import android.view.View
 import androidx.annotation.RequiresApi
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -93,38 +89,6 @@ class SpectrumView(context: Context) : View(context) {
         return half4(half3(rgb * alpha), half(alpha));
       }
     """
-
-    @Volatile
-    private var sNoiseShader: BitmapShader? = null
-    private val noiseLock = Any()
-
-    private fun fract(v: Double): Double = v - floor(v)
-
-    private fun ensureNoiseShader() {
-      if (sNoiseShader != null) return
-      synchronized(noiseLock) {
-        if (sNoiseShader != null) return
-        val size = 64
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(size * size)
-        for (y in 0 until size) {
-          for (x in 0 until size) {
-            val inner = 0.06711056 * x + 0.00583715 * y
-            val ign = fract(52.9829189 * fract(inner))
-            val bright = ign >= 0.5
-            val mag = abs(ign - 0.5) * 2.0
-            val alpha = 2 + (mag * 4.0).roundToInt()
-            pixels[y * size + x] = if (bright) {
-              Color.argb(alpha, 255, 255, 255)
-            } else {
-              Color.argb(alpha, 0, 0, 0)
-            }
-          }
-        }
-        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
-        sNoiseShader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-      }
-    }
   }
 
   private val density = context.resources.displayMetrics.density
@@ -195,8 +159,7 @@ class SpectrumView(context: Context) : View(context) {
 
   init {
     refreshPowerSaveState()
-    ensureNoiseShader()
-    sNoiseShader?.let { noisePaint.shader = it }
+    noisePaint.shader = DitherNoiseShader.get()
     setWillNotDraw(false)
   }
 
@@ -719,7 +682,7 @@ class SpectrumView(context: Context) : View(context) {
       alpha = ((110f + 120f * bassDrive) * presence).roundToInt().coerceIn(0, 255),
     )
 
-    if (sNoiseShader != null) {
+    if (noisePaint.shader != null) {
       noisePaint.alpha = (255f * presence).roundToInt().coerceIn(0, 255)
       canvas.drawRect(0f, 0f, w, h, noisePaint)
     }

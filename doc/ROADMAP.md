@@ -65,16 +65,16 @@ Xmusic（v3.1.0）在完成全量 Kotlin + Media3 `1.8.0` 重构后，已经具�
 ## 第三批：性能、架构与工程化跃升
 
 ### 1. Android 平台与原生架构升级
-- **迁移至 Media3 `MediaLibraryService`**：用 `androidx.media3:media3-session` 替换遗留 `MediaSessionCompat`，系统性根治 FGS 生命周期限制与通知栏 768×768 Bitmap 重复 Binder IPC，并原生解锁 **Android Auto 车载浏览、Wear OS 控播、Android 11+ 系统媒体中心持久化恢复（Media Resumption）**。
-- **系统生态细粒度打磨**：新增快捷设置磁贴（Quick Settings Tile）、桌面长按快捷方式（App Shortcuts）、桌面微件 Material You 莫奈动态取色与浅色适配、Android 13+ `AppCompatDelegate.setApplicationLocales()` 应用内语言与系统组件联动、以及 Android 14+ 预测性返回手势支持。
-- **AGSL `RuntimeShader` 与 GPU 渲染减负**：在 API 33+ 将 `FluidBgView` 的 6 次全屏绘制与切歌阶段每帧 4 个 `RadialGradient` 分配合并为单 Pass `RuntimeShader`；消除 `WavyProgressView` 丝带模式每帧 `BlurMaskFilter` 高斯模糊缓存 miss；统一三处重复生成的 64×64 噪点纹理单例；优化 `XmusicSplashOverlay` 退场透明通道为硬件视图 `alpha`。
+- [ ] ~~**迁移至 Media3 `MediaLibraryService`**~~：按需略过（Android Auto / Wear OS 国内场景极少使用，保持稳定的 `XmusicPlaybackService` + `MediaSessionCompat`）。
+- [x] **系统生态细粒度打磨**：完成桌面微件日/夜模式及 Android 12+ Material You 莫奈动态取色与自适应对比度、中英繁三端原生字符串资源与 `Locale.US`/`Locale.ROOT` 格式化修复，并开启 Android 14+ `enableOnBackInvokedCallback` 预测性返回手势支持（按需略过下拉快捷设置磁贴）。
+- [x] **AGSL `RuntimeShader` 与视觉渲染跃升**：API 33+ 将 `FluidBgView` 升级为单 Pass AGSL `RuntimeShader`（解锁高刷平滑域变形 + 无色带微粒 + 零渐变对象分配）；消除 `WavyProgressView` 丝带模式每帧 `BlurMaskFilter` 高斯模糊缓存失效；抽离共享 `DitherNoiseShader` 单例替换 3 处重复生成；`XmusicSplashOverlay` 退场改用硬件 `View.alpha` 与安全异步卸载。
 
-### 2. 网络、图片栈与 SQLite 深层优化
-- **统一 5 套 HTTP 客户端**：收敛 `DefaultHttpDataSource`、`QuickJsHttpClient`（单例池化并正确关闭）、`NativeDownloadHelper`、Glide、RN OkHttp 为共享 `OkHttpClient` + `media3-datasource-okhttp`，并配置分段 `LoadErrorHandlingPolicy`（5xx 退避重试、403/410 过期链接快速失效重拉）。
-- **去除 Glide 重复图片栈**：通知栏与封面取色直接复用 React Native 已内置的 Fresco `ImagePipeline`，消除双份内存/磁盘缓存与冗余包体。
-- **SQLite FTS5 万曲检索 & 恢复状态精准化**：为 `playlist_tracks` 增加 `name`/`singer`/`album`/`source` 索引列及 `FTS5` 虚表支持原生分页搜索排序；`multiGet` 改用批量 `IN (...)` 查询；`SavedPlayInfo` 持久化 `musicId` 防止歌单变动后恢复错歌；将缓存查询与清理迁移至 `Dispatchers.IO`。
+### 2. 网络与 SQLite 深层优化
+- [x] **统一 HTTP 连接池与智能重试策略**：新增 `XmusicHttpClients`（共享 16 连接池与 Dispatcher），统一 Media3（`media3-datasource-okhttp`）、`QuickJsHttpClient`、`NativeDownloadHelper`、Glide 与 RN `OkHttpClientProvider`（保留 `ReactCookieJarContainer`）；新增 `XmusicLoadErrorHandlingPolicy` 对 HTTP 400/401/403/404/410 过期链接快速失败重拉、对 408/429/5xx 保留指数退避重试。
+- [ ] ~~**去除 Glide 重复图片栈**~~：按需略过（保留 Glide 成熟的磁盘/内存缓存与同步 API，风险与收益比更优，改为通过自定义 OkHttp loader 共享连接池）。
+- [x] **SQLite 索引检索与恢复状态精准化**：`DB_VERSION` 升至 3，在 `playlist_tracks` 增加 `search_name`/`search_singer`/`search_album` 索引列与增量/升级回填，配合 `searchPlaylistTracks` 实现跨 API 21–36 及中文子串的极速原生检索；`multiGet` 改用分块 `WHERE k IN (...)` 批量查询；`SavedPlayInfo` 持久化 `musicId` 防止歌单变动后恢复错歌，`XmusicPlayerController` 与 `onTaskRemoved` 定期落盘恢复进度；`XmusicPlayerModule` 缓存查询/清理迁移至 `Dispatchers.IO`。
 
 ### 3. 前端渲染、适配、包体瘦身与质量门禁
-- **降低动态封面色重渲染风暴与列表虚拟化调优**：拆分稳定主题色与动态封面色订阅范围、消除 `createActiveTheme` 重复计算；为 `LyricShareModal`/`ListeningStatsModal`/`TimeoutExitEditModal` 在隐藏态卸载内部高频订阅；补齐 `LyricList`/`QueuePopup`/`SongList` 的 `FlatList` 虚拟化参数并用 `Set` 替换多选 `Array.includes`。
-- **折叠屏/平板断点 & 双语/无障碍完备化**：`isHorizontalMode` 叠加最小宽度阈值（`>= 600dp`），为「我的列表」「歌单广场」补齐平板常驻双栏；彻底清理 `About`/`PactModal`/桌面微件中的硬编码中文与 `Locale.US` 缺失问题；系统性补全无障碍标签与键盘/焦点导航。
-- **R8 深度优化与 CI 质量门禁**：Release 构建开启 `shrinkResources true`、切换 `proguard-android-optimize.txt`、收窄 `player.**`/`view.**` 的 `-keep` 范围释放 DSP/Canvas 内联优化，校验 `.so` 16KB 页对齐；清理 `setting.ts` 僵尸强覆盖设置与废弃历史文件；将 `tsc --noEmit`、`./gradlew testDebugUnitTest` 及 JS 核心单测纳入 `.github/workflows/build-test.yml`。
+- [x] **降低动态封面色重渲染风暴与列表虚拟化调优**：消除 `createActiveTheme` 双次 `buildM3ThemeColors` 计算并增加有界缓存、`syncNativeSplashTheme` 与封面切歌解耦、`init/theme.ts` 去重 `StatusBar`/`mergeOptions` 调用、`ThemeProvider` 按屏可见性延迟后台重渲染；`LyricShareModal`/`ListeningStatsModal`/`StatsPosterModal`/`TimeoutExitEditModal`/`QualityPopup` 隐藏态彻底卸载高频订阅；补齐 `LyricList`/`QueuePopup` 虚拟化参数并在 `OnlineList`/`Mylist`/`DuplicateMusic` 将多选判断改为 O(1) `Set`。
+- [x] **横屏断点、多语言与清理**：`isHorizontalMode` 叠加 `>= 600dp` 最小宽度阈值；完成 `About`、`PactModal` 与桌面微件三端国际化；优化 `setting.ts` 冷启动仅在配置实际变化时落盘，并清理 20 个已废弃历史界面文件。
+- [x] **R8 深度优化与 CI 质量门禁**：Release 开启 `shrinkResources true` 与 `proguard-android-optimize.txt`、收窄 `kotlinx.coroutines` 与 `player.**` `-keep` 规则（RN 0.73 原生 `.so` 16KB 页对齐留待后续升级 RN 底座时一并跟进）；将 3 端语言校验、`tsc --noEmit`、`eslint` 与 `./gradlew testDebugUnitTest` 纳入 `.github/workflows/build-test.yml`。

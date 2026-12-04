@@ -26,6 +26,7 @@ const saveCurrentPlayInfo = () => {
     maxTime: playerState.progress.maxPlayTime,
     listId,
     index,
+    musicId: currentMusicId,
     qualityInfo: getSavedPlayQualityInfo(),
   })
 }
