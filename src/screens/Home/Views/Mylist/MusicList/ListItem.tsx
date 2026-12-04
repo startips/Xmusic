@@ -13,7 +13,7 @@ import { M3Radius, withAlpha } from '@/theme/m3'
 export const ITEM_HEIGHT = scaleSizeH(LIST_ITEM_HEIGHT)
 
 
-export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, selectedList, rowInfo, isShowAlbumName, isShowInterval }: {
+export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, selectedList, rowInfo, isShowAlbumName, isShowInterval, searchHighlight = 0 }: {
   item: LX.Music.MusicInfo
   index: number
   activeIndex: number
@@ -24,6 +24,7 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
   rowInfo: RowInfo
   isShowAlbumName: boolean
   isShowInterval: boolean
+  searchHighlight?: 0 | 1 | 2
 }) => {
   const theme = useTheme()
 
@@ -38,17 +39,39 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
     }
   }
   const active = activeIndex == index
+  const isFocusedMatch = searchHighlight === 2
+  const isMatch = searchHighlight === 1
 
   const singer = `${item.singer}${isShowAlbumName && item.meta.albumName ? ` · ${item.meta.albumName}` : ''}`
   const rowBg = isSelected
     ? theme['m3-primary-container']
-    : active
-      ? withAlpha(theme['m3-primary-container'], 0.65)
-      : 'transparent'
+    : isFocusedMatch
+      ? withAlpha(theme['m3-secondary-container'], 0.92)
+      : active
+        ? withAlpha(theme['m3-primary-container'], 0.65)
+        : isMatch
+          ? withAlpha(theme['m3-secondary-container'], 0.36)
+          : 'transparent'
+
+  const titleColor = isSelected
+    ? theme['m3-on-primary-container']
+    : isFocusedMatch
+      ? theme['m3-primary']
+      : active
+        ? theme['m3-on-primary-container']
+        : theme['m3-on-surface']
 
   return (
     <View style={{ ...styles.listItem, width: rowInfo.rowWidth, height: ITEM_HEIGHT, opacity: isSupported ? 1 : 0.5 }}>
-      <View style={{ ...styles.rowInner, backgroundColor: rowBg }}>
+      <View
+        style={{
+          ...styles.rowInner,
+          backgroundColor: rowBg,
+          ...(isFocusedMatch && !isSelected
+            ? { borderWidth: 1.2, borderColor: withAlpha(theme['m3-primary'], 0.65) }
+            : null),
+        }}
+      >
         <Pressable
           style={styles.listItemLeft}
           android_ripple={{ color: withAlpha(theme['m3-primary'], 0.14) }}
@@ -58,13 +81,13 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
           {
             active
               ? <Icon style={styles.sn} name="play-outline" size={14} color={theme['m3-primary']} />
-              : <Text style={styles.sn} size={13} color={theme['m3-on-surface-variant']}>{index + 1}</Text>
+              : <Text style={styles.sn} size={13} color={isFocusedMatch ? theme['m3-primary'] : theme['m3-on-surface-variant']}>{index + 1}</Text>
           }
           <View style={styles.itemInfo}>
             <Text
               size={15}
-              style={active ? styles.titleActive : styles.titleText}
-              color={isSelected || active ? theme['m3-on-primary-container'] : theme['m3-on-surface']}
+              style={active || isFocusedMatch ? styles.titleActive : styles.titleText}
+              color={titleColor}
               numberOfLines={1}
             >
               {item.name}
@@ -105,6 +128,7 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
     prevProps.rowInfo.rowWidth === nextProps.rowInfo.rowWidth &&
     prevProps.isShowAlbumName === nextProps.isShowAlbumName &&
     prevProps.isShowInterval === nextProps.isShowInterval &&
+    prevProps.searchHighlight === nextProps.searchHighlight &&
     prevProps.activeIndex != nextProps.index &&
     nextProps.activeIndex != nextProps.index &&
     nextProps.selectedList.includes(nextProps.item) == prevProps.selectedList.includes(nextProps.item)

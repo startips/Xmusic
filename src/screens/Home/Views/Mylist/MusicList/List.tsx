@@ -22,6 +22,7 @@ export interface ListProps {
   onShowMenu: (musicInfo: LX.Music.MusicInfo, index: number, position: Position) => void
   onMuiltSelectMode: () => void
   onSelectAll: (isAll: boolean) => void
+  onListDataChanged?: (list: LX.List.ListMusics) => void
 }
 export interface ListType {
   setIsMultiSelectMode: (isMultiSelectMode: boolean) => void
@@ -29,6 +30,10 @@ export interface ListType {
   selectAll: (isAll: boolean) => void
   getSelectedList: () => LX.List.ListMusics
   scrollToInfo: (info: LX.Music.MusicInfo) => void
+  scrollToMatchIndex: (index: number, animated?: boolean) => void
+  setSearchHighlight: (matchedIndices: number[], focusedIndex: number) => void
+  clearSearchHighlight: () => void
+  getCurrentList: () => LX.List.ListMusics
   scrollToTop: () => void
 }
 
@@ -45,10 +50,18 @@ const usePlayIndex = () => {
 }
 
 
-const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, onSelectAll }, ref) => {
+const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, onSelectAll, onListDataChanged }, ref) => {
   // const t = useI18n()
   const flatListRef = useRef<FlatList>(null)
   const [currentList, setList] = useState<LX.List.ListMusics>([])
+  const currentListRef = useRef<LX.List.ListMusics>([])
+  currentListRef.current = currentList
+  const [searchState, setSearchState] = useState<{ matched: Set<number>, focused: number, version: number }>({
+    matched: new Set(),
+    focused: -1,
+    version: 0,
+  })
+  const hasActiveSearchRef = useRef(false)
   const listFirstScrollRef = useRef(false)
   const isMultiSelectModeRef = useRef(false)
   const selectModeRef = useRef<SelectMode>('single')
@@ -66,6 +79,8 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   const isShowInterval = useSettingValue('list.isShowInterval')
   const onSelectAllRef = useRef(onSelectAll)
   onSelectAllRef.current = onSelectAll
+  const onListDataChangedRef = useRef(onListDataChanged)
+  onListDataChangedRef.current = onListDataChanged
   // console.log('render music list')
 
   useImperativeHandle(ref, () => ({
@@ -99,6 +114,29 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
         flatListRef.current?.scrollToIndex({ index: Math.floor(index / rowNumRef.current), viewPosition: 0.3, animated: true })
       })
     },
+    scrollToMatchIndex(index, animated = true) {
+      if (index < 0) return
+      const rowIdx = Math.floor(index / rowNumRef.current)
+      const offset = Math.max(0, (rowIdx - 1) * ITEM_HEIGHT)
+      flatListRef.current?.scrollToOffset({ offset, animated })
+    },
+    setSearchHighlight(matchedIndices, focusedIndex) {
+      hasActiveSearchRef.current = matchedIndices.length > 0 || focusedIndex >= 0
+      setSearchState(prev => ({
+        matched: new Set(matchedIndices),
+        focused: focusedIndex,
+        version: prev.version + 1,
+      }))
+    },
+    clearSearchHighlight() {
+      hasActiveSearchRef.current = false
+      setSearchState(prev => (prev.focused === -1 && prev.matched.size === 0
+        ? prev
+        : { matched: new Set(), focused: -1, version: prev.version + 1 }))
+    },
+    getCurrentList() {
+      return currentListRef.current
+    },
     scrollToTop() {
       flatListRef.current?.scrollToOffset({
         offset: 0,
@@ -122,7 +160,10 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
             setSelectedList([])
             onSelectAllRef.current(false)
           }
-          setList([...list])
+          const next = [...list]
+          currentListRef.current = next
+          setList(next)
+          onListDataChangedRef.current?.(next)
           requestAnimationFrame(() => {
             isUpdateingList = false
             listFirstScrollRef.current = true
@@ -135,7 +176,9 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
                 } catch {}
               }
             }
-            flatListRef.current?.scrollToOffset({ offset: position, animated: false })
+            if (!hasActiveSearchRef.current) {
+              flatListRef.current?.scrollToOffset({ offset: position, animated: false })
+            }
           })
         })
       })
@@ -150,7 +193,10 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
           setSelectedList([])
           onSelectAllRef.current(false)
         }
-        setList([...list])
+        const next = [...list]
+        currentListRef.current = next
+        setList(next)
+        onListDataChangedRef.current?.(next)
       })
     }
 
@@ -262,20 +308,26 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   }
 
 
-  const renderItem: FlatListType['renderItem'] = ({ item, index }) => (
-    <ListItem
-      item={item}
-      index={index}
-      activeIndex={activeIndex}
-      onPress={handlePress}
-      onLongPress={handleLongPress}
-      onShowMenu={onShowMenu}
-      selectedList={selectedList}
-      rowInfo={rowInfo}
-      isShowAlbumName={isShowAlbumName}
-      isShowInterval={isShowInterval}
-    />
-  )
+  const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
+    const searchHighlight: 0 | 1 | 2 = searchState.focused === index
+      ? 2
+      : (searchState.matched.has(index) ? 1 : 0)
+    return (
+      <ListItem
+        item={item}
+        index={index}
+        activeIndex={activeIndex}
+        onPress={handlePress}
+        onLongPress={handleLongPress}
+        onShowMenu={onShowMenu}
+        selectedList={selectedList}
+        rowInfo={rowInfo}
+        isShowAlbumName={isShowAlbumName}
+        isShowInterval={isShowInterval}
+        searchHighlight={searchHighlight}
+      />
+    )
+  }
   const getkey: FlatListType['keyExtractor'] = item => item.id
   const getItemLayout: FlatListType['getItemLayout'] = (data, index) => {
     return { length: ITEM_HEIGHT, offset: ITEM_HEIGHT * index, index }
@@ -286,6 +338,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       key={String(rowInfo.rowNum ?? 1)}
       ref={flatListRef}
       onScroll={handleScroll}
+      keyboardShouldPersistTaps="handled"
       style={styles.list}
       data={currentList}
       maxToRenderPerBatch={4}
@@ -297,7 +350,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       initialNumToRender={12}
       renderItem={renderItem}
       keyExtractor={getkey}
-      extraData={activeIndex}
+      extraData={`${activeIndex}_${searchState.version}`}
       getItemLayout={getItemLayout}
     />
   )
