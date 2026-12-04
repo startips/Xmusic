@@ -73,6 +73,33 @@ export const handleShare = (musicInfo: SelectInfo['musicInfo']) => {
 }
 
 
+export const findListMusicMatchIndices = (list: LX.Music.MusicInfo[], text: string): number[] => {
+  const trimmed = text.trim()
+  if (!trimmed || !list.length) return []
+  const textLower = trimmed.toLowerCase()
+  const substringMatches: number[] = []
+  for (let i = 0; i < list.length; i++) {
+    const mInfo = list[i]
+    if (
+      mInfo.name?.toLowerCase().includes(textLower) ||
+      mInfo.singer?.toLowerCase().includes(textLower) ||
+      mInfo.meta.albumName?.toLowerCase().includes(textLower)
+    ) {
+      substringMatches.push(i)
+    }
+  }
+  if (substringMatches.length > 0) return substringMatches
+
+  const rxp = new RegExp(trimmed.split('').map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*'), 'i')
+  const fuzzyMatches: number[] = []
+  for (let i = 0; i < list.length; i++) {
+    const mInfo = list[i]
+    const str = `${mInfo.name}${mInfo.singer}${mInfo.meta.albumName ? mInfo.meta.albumName : ''}`
+    if (rxp.test(str)) fuzzyMatches.push(i)
+  }
+  return fuzzyMatches
+}
+
 export const searchListMusic = (list: LX.Music.MusicInfo[], text: string) => {
   const fullMathNameResults = new Set<LX.Music.MusicInfo>()
   const fullMathSingerResults = new Set<LX.Music.MusicInfo>()

@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import listState from '@/store/list/state'
 import ListMenu, { type ListMenuType, type Position, type SelectInfo } from './ListMenu'
-import { clearMusicUrl, handleDislikeMusic, handlePlay, handlePlayLater, handleRemove, handleShare, handleShowMusicSourceDetail, handleUpdateMusicInfo, handleUpdateMusicPosition } from './listAction'
+import { clearMusicUrl, findListMusicMatchIndices, handleDislikeMusic, handlePlay, handlePlayLater, handleRemove, handleShare, handleShowMusicSourceDetail, handleUpdateMusicInfo, handleUpdateMusicPosition } from './listAction'
 import List, { type ListType } from './List'
 import ListMusicAdd, { type MusicAddModalType as ListMusicAddType } from '@/components/MusicAddModal'
 import ListMusicMultiAdd, { type MusicMultiAddModalType as ListAddMultiType } from '@/components/MusicMultiAddModal'
+import { debounce } from '@/utils'
 import { createStyle } from '@/utils/tools'
-import { type LayoutChangeEvent, View } from 'react-native'
+import { View } from 'react-native'
 import ActiveList, { type ActiveListType } from './ActiveList'
 import MultipleModeBar, { type SelectMode, type MultipleModeBarType } from './MultipleModeBar'
 import ListSearchBar, { type ListSearchBarType } from './ListSearchBar'
-import ListMusicSearch, { type ListMusicSearchType } from './ListMusicSearch'
 import MusicPositionModal, { type MusicPositionModalType } from './MusicPositionModal'
 import MetadataEditModal, { type MetadataEditType, type MetadataEditProps } from '@/components/MetadataEditModal'
 import MusicToggleModal, { type MusicToggleModalType } from './MusicToggleModal'
@@ -22,7 +22,6 @@ export default () => {
   // const t = useI18n()
   const activeListRef = useRef<ActiveListType>(null)
   const statsModalRef = useRef<ListeningStatsModalType>(null)
-  const listMusicSearchRef = useRef<ListMusicSearchType>(null)
   const listRef = useRef<ListType>(null)
   const multipleModeBarRef = useRef<MultipleModeBarType>(null)
   const listSearchBarRef = useRef<ListSearchBarType>(null)
@@ -32,9 +31,11 @@ export default () => {
   const metadataEditTypeRef = useRef<MetadataEditType>(null)
   const listMenuRef = useRef<ListMenuType>(null)
   const musicToggleModalRef = useRef<MusicToggleModalType>(null)
-  const layoutHeightRef = useRef<number>(0)
   const isShowMultipleModeBar = useRef(false)
   const isShowSearchBarModeBar = useRef(false)
+  const searchKeywordRef = useRef('')
+  const searchMatchesRef = useRef<number[]>([])
+  const searchCursorRef = useRef(-1)
   const selectedInfoRef = useRef<SelectInfo>()
 
   useEffect(() => {
@@ -47,16 +48,86 @@ export default () => {
     }
   }, [])
 
+  const clearSearchState = useCallback(() => {
+    searchKeywordRef.current = ''
+    searchMatchesRef.current = []
+    searchCursorRef.current = -1
+    listRef.current?.clearSearchHighlight()
+    listSearchBarRef.current?.setMatchInfo(0, 0, false)
+  }, [])
+
+  const applySearch = useCallback((keyword: string, list: LX.List.ListMusics, animated = true) => {
+    if (!keyword) {
+      clearSearchState()
+      return
+    }
+    const matches = findListMusicMatchIndices(list, keyword)
+    searchMatchesRef.current = matches
+    if (!matches.length) {
+      searchCursorRef.current = -1
+      listRef.current?.setSearchHighlight([], -1)
+      listSearchBarRef.current?.setMatchInfo(0, 0, true)
+      return
+    }
+    const targetIndex = matches[0]
+    searchCursorRef.current = 0
+    listRef.current?.setSearchHighlight(matches, targetIndex)
+    listSearchBarRef.current?.setMatchInfo(0, matches.length, true)
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToMatchIndex(targetIndex, animated)
+    })
+  }, [clearSearchState])
+
+  const debouncedApplySearch = useMemo(() => debounce((keyword: string) => {
+    if (!isShowSearchBarModeBar.current || searchKeywordRef.current !== keyword) return
+    applySearch(keyword, listRef.current?.getCurrentList() ?? [], true)
+  }, 150), [applySearch])
+
+  const handleSearch = useCallback((keyword: string) => {
+    searchKeywordRef.current = keyword
+    if (!keyword) {
+      clearSearchState()
+      return
+    }
+    debouncedApplySearch(keyword)
+  }, [clearSearchState, debouncedApplySearch])
+
+  const handleStepMatch = useCallback((delta: -1 | 1) => {
+    const matches = searchMatchesRef.current
+    if (!matches.length) return
+    const cur = searchCursorRef.current
+    const nextCursor = cur < 0 ? 0 : (cur + delta + matches.length) % matches.length
+    const targetIndex = matches[nextCursor]
+    searchCursorRef.current = nextCursor
+    listRef.current?.setSearchHighlight(matches, targetIndex)
+    listSearchBarRef.current?.setMatchInfo(nextCursor, matches.length, true)
+    listRef.current?.scrollToMatchIndex(targetIndex, true)
+  }, [])
+
+  const handlePrevMatch = useCallback(() => {
+    handleStepMatch(-1)
+  }, [handleStepMatch])
+
+  const handleNextMatch = useCallback(() => {
+    handleStepMatch(1)
+  }, [handleStepMatch])
+
+  const handleListDataChanged = useCallback((list: LX.List.ListMusics) => {
+    if (isShowSearchBarModeBar.current && searchKeywordRef.current) {
+      applySearch(searchKeywordRef.current, list, false)
+    }
+  }, [applySearch])
+
   const hancelMultiSelect = useCallback(() => {
     if (isShowSearchBarModeBar.current) {
       isShowSearchBarModeBar.current = false
-      listMusicSearchRef.current?.hide()
+      clearSearchState()
       listSearchBarRef.current?.hide()
     } else activeListRef.current?.setVisibleBar(false)
     isShowMultipleModeBar.current = true
     multipleModeBarRef.current?.show()
     listRef.current?.setIsMultiSelectMode(true)
-  }, [])
+  }, [clearSearchState])
   const hancelExitSelect = useCallback(() => {
     if (!isShowSearchBarModeBar.current) {
       activeListRef.current?.setVisibleBar(true)
@@ -84,27 +155,21 @@ export default () => {
   }, [])
   const handleShowSearch = useCallback(() => {
     isShowSearchBarModeBar.current = true
+    clearSearchState()
     if (isShowMultipleModeBar.current) {
       multipleModeBarRef.current?.setVisibleBar(false)
     } else activeListRef.current?.setVisibleBar(false)
     listSearchBarRef.current?.show()
-  }, [])
+  }, [clearSearchState])
   const handleExitSearch = useCallback(() => {
     isShowSearchBarModeBar.current = false
-    listMusicSearchRef.current?.hide()
+    clearSearchState()
     listSearchBarRef.current?.hide()
     // console.log('handleExitSearch', isShowMultipleModeBar.current)
     if (isShowMultipleModeBar.current) {
       multipleModeBarRef.current?.setVisibleBar(true)
     } else activeListRef.current?.setVisibleBar(true)
-  }, [])
-  const handleScrollToInfo = useCallback((info: LX.Music.MusicInfo) => {
-    listRef.current?.scrollToInfo(info)
-    handleExitSearch()
-  }, [handleExitSearch])
-  const onLayout = useCallback((e: LayoutChangeEvent) => {
-    layoutHeightRef.current = e.nativeEvent.layout.height
-  }, [])
+  }, [clearSearchState])
 
   const handleAddMusic = useCallback((info: SelectInfo) => {
     if (info.selectedList.length) {
@@ -168,20 +233,19 @@ export default () => {
         />
         <ListSearchBar
           ref={listSearchBarRef}
-          onSearch={keyword => listMusicSearchRef.current?.search(keyword, layoutHeightRef.current)}
+          onSearch={handleSearch}
+          onPrevMatch={handlePrevMatch}
+          onNextMatch={handleNextMatch}
           onExitSearch={handleExitSearch}
         />
       </View>
-      <View style={{ flex: 1 }} onLayout={onLayout}>
+      <View style={{ flex: 1 }}>
         <List
           ref={listRef}
           onShowMenu={showMenu}
           onMuiltSelectMode={hancelMultiSelect}
           onSelectAll={isAll => multipleModeBarRef.current?.setIsSelectAll(isAll)}
-        />
-        <ListMusicSearch
-          ref={listMusicSearchRef}
-          onScrollToInfo={handleScrollToInfo}
+          onListDataChanged={handleListDataChanged}
         />
       </View>
       <ListMusicAdd ref={listMusicAddRef} onAdded={hancelExitSelect} />
