@@ -35,6 +35,8 @@ const defaultSetting: LX.AppSetting = {
   'player.eqBands': '0,0,0,0,0',
   'player.bassBoost': 0,
   'player.loudnessGain': 0,
+  'player.volumeNorm': false,
+  'player.eqAutoDevice': false,
   'player.isShowLyricTranslation': false,
   'player.isShowLyricRoma': false,
   'player.isShowNotificationImage': true,

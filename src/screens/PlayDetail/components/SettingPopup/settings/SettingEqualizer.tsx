@@ -3,6 +3,7 @@ import { Icon } from '@/components/common/Icon'
 import { ExpressiveButton } from '@/components/common/m3e/ExpressiveButton'
 import { SegmentedCardItem } from '@/components/common/m3e/SegmentedCard'
 import Text from '@/components/common/Text'
+import { getEqPresetDisplayName, useEqStore } from '@/core/audioEffects'
 import { useI18n } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
@@ -17,6 +18,7 @@ export default ({ onOpenModal }: SettingEqualizerProps) => {
   const theme = useTheme()
   const eqEnabled = useSettingValue('player.eqEnabled')
   const eqPreset = useSettingValue('player.eqPreset')
+  const { customProfiles } = useEqStore()
 
   return (
     <SegmentedCardItem index={0} count={2}>
@@ -41,7 +43,7 @@ export default ({ onOpenModal }: SettingEqualizerProps) => {
             {eqEnabled
               ? (
                   <Text size={11.5} color={theme['m3-primary']} numberOfLines={1}>
-                    {t('eq_on')} · {t(`eq_preset_${eqPreset}`)}
+                    {t('eq_on')} · {getEqPresetDisplayName(eqPreset, customProfiles, t)}
                   </Text>
                 )
               : null}

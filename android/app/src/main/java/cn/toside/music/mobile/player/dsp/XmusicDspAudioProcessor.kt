@@ -10,18 +10,19 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tanh
 
 /**
  * In-engine 64-bit internal / 32-bit float DSP processor for ExoPlayer DefaultAudioSink.
- * Runs parametric 5-band EQ, low-shelf bass boost, loudness gain, soft-knee limiter,
- * and a brief sample-accurate de-click micro-fade on flush (track start / seek) without audio-thread allocations.
+ * Runs parametric 5-band EQ, low-shelf bass boost, loudness gain, volume normalization
+ * (ReplayGain + slow adaptive RMS fallback), stereo-linked envelope limiter, and flush de-click fade
+ * without audio-thread allocations.
  */
 @UnstableApi
 class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
@@ -34,6 +35,9 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     private const val BASS_SHELF_HZ = 85.0
     private const val BASS_SHELF_Q = 0.7071067811865476
     private const val FLUSH_DECLICK_MS = 10
+    private const val LIMITER_CEILING = 0.96
+    private const val AGC_TARGET_RMS = 0.18
+    private const val AGC_SILENCE_GATE_SQ = 0.004 * 0.004
 
     val instance: XmusicDspAudioProcessor = XmusicDspAudioProcessor()
   }
@@ -42,9 +46,19 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
   private var appliedConfigVersion = -1
   private var appliedSampleRate = 0
   private var localEnabled = false
+  private var localNormEnabled = false
+  private var localReplayGainDb = Float.NaN
+  private var localReplayPeak = Float.NaN
   private val localBandsSnapshot = IntArray(NUM_EQ_BANDS)
-  private val localExtraSnapshot = IntArray(3)
+  private val localExtraSnapshot = IntArray(4)
+  private val localReplaySnapshot = FloatArray(2)
+  private val frameBuf = DoubleArray(MAX_CHANNELS)
   private var loudnessLinear = 1.0
+
+  private var limiterEnv = 0.0
+  private var limiterGain = 1.0
+  private var currentNormGain = 1.0
+  private var agcRmsSq = AGC_TARGET_RMS * AGC_TARGET_RMS
 
   private val b0 = DoubleArray(NUM_STAGES) { 1.0 }
   private val b1 = DoubleArray(NUM_STAGES)
@@ -84,10 +98,13 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     if (appliedConfigVersion == ver && appliedSampleRate == sampleRate) {
       return
     }
-    ver = XmusicDspConfig.copySnapshot(localBandsSnapshot, localExtraSnapshot)
+    ver = XmusicDspConfig.copySnapshot(localBandsSnapshot, localExtraSnapshot, localReplaySnapshot)
     val en = localExtraSnapshot[0] != 0
     val bass = localExtraSnapshot[1]
     val loud = localExtraSnapshot[2]
+    localNormEnabled = localExtraSnapshot[3] != 0
+    localReplayGainDb = localReplaySnapshot[0]
+    localReplayPeak = localReplaySnapshot[1]
 
     if (!localEnabled && en && wetMix <= 0.001f) {
       zeroDelayLines()
@@ -176,7 +193,12 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     appliedSampleRate = 0
     val initEnabled = XmusicDspConfig.isEnabled()
     localEnabled = initEnabled
+    localNormEnabled = XmusicDspConfig.isVolumeNormEnabled()
     wetMix = if (initEnabled) 1.0f else 0.0f
+    limiterEnv = 0.0
+    limiterGain = 1.0
+    agcRmsSq = AGC_TARGET_RMS * AGC_TARGET_RMS
+    currentNormGain = 1.0
 
     val sr = if (inputAudioFormat.sampleRate > 0) inputAudioFormat.sampleRate else 44100
     rampTotalFrames = max(1, (sr * FLUSH_DECLICK_MS) / 1000)
@@ -188,7 +210,13 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     AudioSpectrumEngine.reset()
     appliedConfigVersion = -1
     appliedSampleRate = 0
+    localEnabled = false
+    localNormEnabled = false
     wetMix = 0.0f
+    limiterEnv = 0.0
+    limiterGain = 1.0
+    agcRmsSq = AGC_TARGET_RMS * AGC_TARGET_RMS
+    currentNormGain = 1.0
     rampTotalFrames = 0
     rampFramesDone = 0
   }
@@ -218,7 +246,9 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     val encoding = fmt.encoding
 
     if (!localEnabled &&
+      !localNormEnabled &&
       wetMix <= 0.0001f &&
+      abs(currentNormGain - 1.0) < 0.001 &&
       rampFramesDone >= rampTotalFrames
     ) {
       if (wetMix > 0.0f) {
@@ -229,6 +259,9 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
         loudnessLinear = 1.0
         zeroDelayLines()
       }
+      currentNormGain = 1.0
+      limiterEnv = 0.0
+      limiterGain = 1.0
       if (tapSpectrum) {
         val startPos = inputBuffer.position()
         val invCh = 1.0f / chCount.toFloat()
@@ -251,6 +284,11 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     val targetWet = if (localEnabled) 1.0f else 0.0f
     val wetStep = 1.0f / max(64.0f, sr * 0.035f)
     val invCh = 1.0 / chCount.toDouble()
+    val srDouble = max(1, sr).toDouble()
+    val limReleaseMul = exp(-1.0 / max(1.0, srDouble * 0.100))
+    val agcAlpha = 1.0 - exp(-1.0 / max(1.0, srDouble * 1.5))
+    val fastNormSlew = 1.0 - exp(-1.0 / max(1.0, srDouble * 0.040))
+    val hasReplayGain = localReplayGainDb.isFinite()
 
     for (f in 0 until frames) {
       if (wetMix < targetWet) {
@@ -269,7 +307,7 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
       }
 
       val runDsp = wetMix > 0.0001f
-      var monoSum = 0.0
+      var frameSqSum = 0.0
 
       for (c in 0 until chCount) {
         val x: Double = readSampleAsFloat(inputBuffer, encoding).toDouble()
@@ -295,18 +333,67 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
             wet = v
           }
           wet *= loudnessLinear
-          val absW = abs(wet)
-          if (absW > 0.85) {
-            val excess = (absW - 0.85) / 0.15
-            val limited = 0.85 + 0.15 * tanh(excess)
-            wet = if (wet >= 0.0) limited else -limited
-          }
           sample = x + (wet - x) * wetMix
         } else {
           sample = x
         }
+        frameBuf[c] = sample
+        frameSqSum += sample * sample
+      }
 
-        var y = sample * env
+      // Volume Normalization (ReplayGain metadata when present, slow RMS AGC fallback for online streams)
+      val runNorm = localNormEnabled || abs(currentNormGain - 1.0) > 0.0005
+      if (runNorm) {
+        val targetNorm = if (!localNormEnabled) {
+          1.0
+        } else if (hasReplayGain) {
+          var g = 10.0.pow(localReplayGainDb.coerceIn(-12f, 6f) / 20.0)
+          if (localReplayPeak.isFinite() && localReplayPeak > 0.01f) {
+            g = min(g, 0.98 / localReplayPeak.toDouble())
+          }
+          g.coerceIn(0.25, 2.5)
+        } else {
+          val frameSq = frameSqSum * invCh
+          if (frameSq > AGC_SILENCE_GATE_SQ) {
+            agcRmsSq += agcAlpha * (frameSq - agcRmsSq)
+          }
+          (AGC_TARGET_RMS / sqrt(max(agcRmsSq, 1e-7))).coerceIn(0.45, 2.0)
+        }
+        val normSlew = if (!localNormEnabled || hasReplayGain) fastNormSlew else agcAlpha
+        currentNormGain += normSlew * (targetNorm - currentNormGain)
+        for (c in 0 until chCount) {
+          frameBuf[c] *= currentNormGain
+        }
+      } else {
+        currentNormGain = 1.0
+      }
+
+      // Stereo-linked peak-hold / smooth-release envelope limiter preserves stereo image with zero hard-clipping
+      if (runDsp || runNorm) {
+        var framePeak = 0.0
+        for (c in 0 until chCount) {
+          val a = abs(frameBuf[c])
+          if (a > framePeak) framePeak = a
+        }
+        limiterEnv = if (framePeak > limiterEnv) {
+          framePeak
+        } else {
+          max(framePeak, limiterEnv * limReleaseMul)
+        }
+        limiterGain = if (limiterEnv > LIMITER_CEILING) LIMITER_CEILING / limiterEnv else 1.0
+        if (limiterGain < 0.9999) {
+          for (c in 0 until chCount) {
+            frameBuf[c] *= limiterGain
+          }
+        }
+      } else {
+        limiterEnv = 0.0
+        limiterGain = 1.0
+      }
+
+      var monoSum = 0.0
+      for (c in 0 until chCount) {
+        var y = frameBuf[c] * env
         if (y > 1.0) y = 1.0 else if (y < -1.0) y = -1.0
         if (tapSpectrum) monoSum += y
 

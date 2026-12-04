@@ -1,4 +1,6 @@
-import { NativeModules } from 'react-native'
+import { NativeEventEmitter, NativeModules, type NativeModule } from 'react-native'
+
+export type AudioOutputDeviceType = 'speaker' | 'wired' | 'bluetooth'
 
 export interface EqBandInfo {
   index: number
@@ -17,6 +19,8 @@ export interface AudioEffectInfo {
 const AudioEffectNative = NativeModules.AudioEffectModule as {
   bindAudioSession?: (sessionId: number) => Promise<number>
   setEffectConfig?: (enabled: boolean, bandLevels: number[], bassStrength: number, loudnessGainMb: number) => Promise<boolean>
+  setVolumeNormEnabled?: (enabled: boolean) => Promise<boolean>
+  getOutputDeviceType?: () => Promise<AudioOutputDeviceType>
   getEffectInfo?: () => Promise<AudioEffectInfo>
 } | undefined
 
@@ -25,8 +29,14 @@ const XmusicPlayerNative = NativeModules.XmusicPlayerModule as {
   getAudioSessionId?: () => Promise<number>
 } | undefined
 
-export const setNativeAudioTransitionConfig = async(softPlayPause: boolean, crossfadeMs: number) => {
-  await XmusicPlayerNative?.setAudioTransitionConfig?.(softPlayPause, crossfadeMs)
+const AudioEffectEventModule = NativeModules.AudioEffectModule as NativeModule | undefined
+
+const audioEffectEmitter = AudioEffectEventModule
+  ? new NativeEventEmitter(AudioEffectEventModule)
+  : null
+
+export const setNativeAudioTransitionConfig = async(softPlayPause: boolean, crossfadeMs: boolean | number) => {
+  await XmusicPlayerNative?.setAudioTransitionConfig?.(Boolean(softPlayPause), Number(crossfadeMs))
 }
 
 export const syncNativeAudioSession = async() => {
@@ -43,6 +53,30 @@ export const setNativeEffectConfig = async(
   loudnessGainMb: number,
 ) => {
   await AudioEffectNative?.setEffectConfig?.(enabled, bandLevels, bassStrength, loudnessGainMb)
+}
+
+export const setNativeVolumeNorm = async(enabled: boolean) => {
+  await AudioEffectNative?.setVolumeNormEnabled?.(enabled)
+}
+
+export const getNativeOutputDeviceType = async(): Promise<AudioOutputDeviceType> => {
+  const dev = await AudioEffectNative?.getOutputDeviceType?.()
+  if (dev === 'wired' || dev === 'bluetooth') return dev
+  return 'speaker'
+}
+
+export const subscribeOutputDeviceChange = (
+  listener: (deviceType: AudioOutputDeviceType) => void,
+): (() => void) => {
+  if (!audioEffectEmitter) return () => {}
+  const sub = audioEffectEmitter.addListener('audio-output-device-changed', (dev: AudioOutputDeviceType) => {
+    if (dev === 'speaker' || dev === 'wired' || dev === 'bluetooth') {
+      listener(dev)
+    }
+  })
+  return () => {
+    sub.remove()
+  }
 }
 
 export const getNativeEffectInfo = async(): Promise<AudioEffectInfo> => {

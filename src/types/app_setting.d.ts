@@ -174,7 +174,7 @@ declare global {
       /**
        * 均衡器预设
        */
-      'player.eqPreset': 'flat' | 'pop' | 'rock' | 'classical' | 'jazz' | 'vocal' | 'bass' | 'custom'
+      'player.eqPreset': string
 
       /**
        * 均衡器各频段增益（mB 逗号分隔）
@@ -190,6 +190,16 @@ declare global {
        * 响度增强增益（mB，0-1000）
        */
       'player.loudnessGain': number
+
+      /**
+       * 是否开启音量均衡（ReplayGain / 自适应响度）
+       */
+      'player.volumeNorm': boolean
+
+      /**
+       * 是否按输出设备自动记住均衡器配置
+       */
+      'player.eqAutoDevice': boolean
 
       /**
        * 是否显示歌词翻译

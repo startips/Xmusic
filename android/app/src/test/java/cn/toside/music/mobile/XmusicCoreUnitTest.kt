@@ -5,7 +5,13 @@ import cn.toside.music.mobile.lyric.LyricPlayer
 import cn.toside.music.mobile.player.PlaybackRecoveryStore
 import cn.toside.music.mobile.player.cache.PlayerMediaCache
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
+import cn.toside.music.mobile.player.dsp.XmusicDspAudioProcessor
 import cn.toside.music.mobile.player.dsp.XmusicDspConfig
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
 import cn.toside.music.mobile.player.session.XmusicMediaNotificationManager
 import cn.toside.music.mobile.splash.SplashTimingPolicy
 import cn.toside.music.mobile.storage.XmusicStorageEngine
@@ -486,6 +492,7 @@ class XmusicCoreUnitTest {
 
   @Test
   fun dspConfig_notifiesOnEnabledChangedOnlyOnTransitions() {
+    XmusicDspConfig.updateVolumeNorm(false)
     XmusicDspConfig.updateConfig(false, intArrayOf(0, 0, 0, 0, 0), 0, 0)
     val events = mutableListOf<Boolean>()
     XmusicDspConfig.onEnabledChanged = { events.add(it) }
@@ -497,6 +504,91 @@ class XmusicCoreUnitTest {
       assertEquals(listOf(true, false), events)
     } finally {
       XmusicDspConfig.onEnabledChanged = null
+      XmusicDspConfig.updateVolumeNorm(false)
+    }
+  }
+
+  @Test
+  fun dspConfig_replayGainAndR128ParsersHandleValidAndInvalidInputs() {
+    assertEquals(-6.42f, XmusicDspConfig.parseReplayGainDb("-6.42 dB"), 0.001f)
+    assertEquals(3.5f, XmusicDspConfig.parseReplayGainDb("+3.5dB"), 0.001f)
+    assertTrue(XmusicDspConfig.parseReplayGainDb("invalid").isNaN())
+
+    assertEquals(0.985f, XmusicDspConfig.parseReplayPeak("0.985000"), 0.0001f)
+    assertTrue(XmusicDspConfig.parseReplayPeak("0").isNaN())
+    assertTrue(XmusicDspConfig.parseReplayPeak("abc").isNaN())
+
+    assertEquals(5.0f, XmusicDspConfig.parseR128GainDb("0"), 0.001f)
+    assertEquals(3.0f, XmusicDspConfig.parseR128GainDb("-512"), 0.001f)
+    assertTrue(XmusicDspConfig.parseR128GainDb("bad").isNaN())
+  }
+
+  @Test
+  fun dspConfig_volumeNormTracksCombinedDspActiveState() {
+    XmusicDspConfig.updateVolumeNorm(false)
+    XmusicDspConfig.updateConfig(false, intArrayOf(0, 0, 0, 0, 0), 0, 0)
+    assertFalse(XmusicDspConfig.isDspActive())
+
+    val events = mutableListOf<Boolean>()
+    XmusicDspConfig.onEnabledChanged = { events.add(it) }
+    try {
+      XmusicDspConfig.updateVolumeNorm(true)
+      assertTrue(XmusicDspConfig.isDspActive())
+      XmusicDspConfig.updateConfig(true, intArrayOf(0, 0, 0, 0, 0), 0, 0)
+      XmusicDspConfig.updateConfig(false, intArrayOf(0, 0, 0, 0, 0), 0, 0)
+      assertTrue(XmusicDspConfig.isDspActive())
+      XmusicDspConfig.updateVolumeNorm(false)
+      assertFalse(XmusicDspConfig.isDspActive())
+      assertEquals(listOf(true, false), events)
+    } finally {
+      XmusicDspConfig.onEnabledChanged = null
+      XmusicDspConfig.updateVolumeNorm(false)
+      XmusicDspConfig.updateConfig(false, intArrayOf(0, 0, 0, 0, 0), 0, 0)
+    }
+  }
+
+  @Test
+  fun dspAudioProcessor_stereoLinkedLimiterClampsHighGainAndPreservesBalance() {
+    val proc = XmusicDspAudioProcessor.instance
+    try {
+      XmusicDspConfig.clearTrackReplayGain()
+      XmusicDspConfig.updateVolumeNorm(false)
+      // +12dB loudness gain on a 0.9 amplitude L / 0.45 amplitude R stereo signal would clip to >3.5 without limiter
+      XmusicDspConfig.updateConfig(true, intArrayOf(0, 0, 0, 0, 0), 0, 1200)
+      proc.configure(AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+      proc.flush()
+
+      val frames = 2048
+      val inBuf = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.nativeOrder())
+      for (i in 0 until frames) {
+        val phase = 2.0 * PI * 440.0 * i / 48000.0
+        val left = (0.9 * sin(phase) * 32767.0).toInt().toShort()
+        val right = (0.45 * sin(phase) * 32767.0).toInt().toShort()
+        inBuf.putShort(left)
+        inBuf.putShort(right)
+      }
+      inBuf.flip()
+      proc.queueInput(inBuf)
+      val outBuf = proc.output.order(ByteOrder.nativeOrder())
+      assertEquals(frames * 4, outBuf.remaining())
+
+      // Skip first 512 frames (~10ms de-click + 1ms limiter attack settle), check steady-state envelope & 2:1 L/R ratio
+      outBuf.position(512 * 4)
+      var peakL = 0
+      var peakR = 0
+      while (outBuf.hasRemaining()) {
+        val l = abs(outBuf.short.toInt())
+        val r = abs(outBuf.short.toInt())
+        if (l > peakL) peakL = l
+        if (r > peakR) peakR = r
+      }
+      // Limiter ceiling is 0.96 -> steady peak should be near ~31457, strictly under hard clipping (32767)
+      assertTrue("Expected limited left peak <= 32500, got $peakL", peakL in 25000..32500)
+      val ratio = peakL.toDouble() / peakR.toDouble()
+      assertTrue("Expected stereo L/R ratio preserved near 2.0, got $ratio", ratio in 1.85..2.15)
+    } finally {
+      XmusicDspConfig.updateConfig(false, intArrayOf(0, 0, 0, 0, 0), 0, 0)
+      proc.reset()
     }
   }
 

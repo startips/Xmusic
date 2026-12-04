@@ -1,6 +1,11 @@
 import { LIST_IDS } from '@/config/constant'
 import defaultSetting from '@/config/defaultSetting'
 import { setLanguage, updateSetting } from '@/core/common'
+import {
+  exportEqProfilesData,
+  importEqProfilesData,
+  type PersistedEqStore,
+} from '@/core/audioEffects'
 import { overwirteDislikeInfo } from '@/core/dislikeList'
 import { getListMusics, overwriteListFull, overwriteListMusics } from '@/core/list'
 import {
@@ -27,6 +32,7 @@ export interface XmusicFullBackup {
   setting: Partial<LX.AppSetting>
   dislikeRules: string
   listeningStats: PersistedListeningStats
+  eqProfiles?: PersistedEqStore
 }
 
 export interface RestoreOptions {
@@ -112,6 +118,7 @@ export const buildFullBackupData = async(): Promise<XmusicFullBackup> => {
     setting: { ...settingState.setting },
     dislikeRules: dislikeState.dislikeInfo.rules ?? '',
     listeningStats: exportListeningStatsData(),
+    eqProfiles: exportEqProfilesData(),
   })) as XmusicFullBackup
 }
 
@@ -188,5 +195,9 @@ export const restoreFullBackupData = async(
 
   if (restoreStats && raw.listeningStats && typeof raw.listeningStats === 'object') {
     await importListeningStatsData(raw.listeningStats as Partial<PersistedListeningStats>)
+  }
+
+  if (restoreSetting && raw.eqProfiles && typeof raw.eqProfiles === 'object') {
+    await importEqProfilesData(raw.eqProfiles as Partial<PersistedEqStore>)
   }
 }
