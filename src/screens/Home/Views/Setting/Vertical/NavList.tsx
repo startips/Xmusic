@@ -202,7 +202,7 @@ const ListItem = memo(({
   }
 
   return (
-    <View onLayout={handleLayout}>
+    <View onLayout={handleLayout} style={styles.itemSlot}>
       <Pressable
         onPress={handlePress}
         onPressIn={() => { M3Motion.pressSpring(pressScale, 0.93).start() }}
@@ -434,11 +434,13 @@ const styles = createStyle({
     flexDirection: 'row',
     flexWrap: 'nowrap',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    minWidth: '100%',
+    paddingHorizontal: 15,
     paddingTop: 2,
     paddingBottom: 6,
   },
   track: {
+    flexGrow: 1,
     flexDirection: 'row',
     alignItems: 'center',
     position: 'relative',
@@ -446,9 +448,13 @@ const styles = createStyle({
     borderRadius: M3Radius.full,
     overflow: 'hidden',
   },
+  itemSlot: {
+    flexGrow: 1,
+    flexShrink: 0,
+  },
   listItem: {
     minHeight: 32,
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
     paddingVertical: 5,
     flexDirection: 'row',
     alignItems: 'center',

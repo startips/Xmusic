@@ -97,9 +97,6 @@ export default memo(() => {
           options={channelOptions}
           style={styles.channelGroup}
         />
-        <Text size={12.5} color={updateChannel === 'dev' ? theme['m3-primary'] : theme['m3-on-surface-variant']} style={styles.channelTip}>
-          {t(updateChannel === 'dev' ? 'setting_version_channel_dev_tip' : 'setting_version_channel_stable_tip')}
-        </Text>
       </SubTitle>
       <SubTitle title={title}>
         {hasNewVersion && versionInfo.newVersion?.version
@@ -223,10 +220,6 @@ const styles = createStyle({
   channelGroup: {
     maxWidth: 280,
     marginTop: 4,
-  },
-  channelTip: {
-    marginTop: 8,
-    lineHeight: 18,
   },
   verLine: {
     flexDirection: 'row',

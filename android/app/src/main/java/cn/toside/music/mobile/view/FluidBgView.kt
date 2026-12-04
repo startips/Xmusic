@@ -140,6 +140,8 @@ class FluidBgView(context: Context) : View(context) {
 
   private var accumulatedPhaseSec = 0.0
   private var lastFrameNs = 0L
+  private var stableWidth = 0
+  private var stableHeight = 0
 
   init {
     refreshPowerSaveState()
@@ -339,6 +341,14 @@ class FluidBgView(context: Context) : View(context) {
     val w = width
     val h = height
     if (w <= 0 || h <= 0) return
+    if (w != stableWidth) {
+      stableWidth = w
+      stableHeight = h
+    } else if (h > stableHeight) {
+      stableHeight = h
+    }
+    // Keep fluid orb coordinates anchored to full pre-IME height during soft-keyboard adjustResize
+    val renderH = max(h, stableHeight)
 
     val nowNs = System.nanoTime()
     var dtSec = 0.033f
@@ -396,7 +406,7 @@ class FluidBgView(context: Context) : View(context) {
       if (!isAgslActive()) rebuildOrbShaders()
     }
 
-    val maxDim = max(w, h).toFloat()
+    val maxDim = max(w, renderH).toFloat()
     val t = accumulatedPhaseSec
 
     val bassDrive = (smoothBass * 0.65f + bassPunch * 0.80f).coerceIn(0f, 1f)
@@ -406,19 +416,19 @@ class FluidBgView(context: Context) : View(context) {
     val midScale = if (audioReactive) 0.88f + midDrive * 0.32f + trebleDrive * 0.12f else 1.0f
 
     val orb0X = w * (0.20f + 0.16f * sin(t * 0.27 + 0.4).toFloat())
-    val orb0Y = h * (0.18f + 0.13f * cos(t * 0.21 + 0.2).toFloat())
+    val orb0Y = renderH * (0.18f + 0.13f * cos(t * 0.21 + 0.2).toFloat())
     val orb0R = maxDim * (0.78f + 0.05f * sin(t * 0.33).toFloat()) * bassScale
 
     val orb1X = w * (0.82f + 0.14f * cos(t * 0.23 + 1.7).toFloat())
-    val orb1Y = h * (0.30f + 0.15f * sin(t * 0.19 + 1.1).toFloat())
+    val orb1Y = renderH * (0.30f + 0.15f * sin(t * 0.19 + 1.1).toFloat())
     val orb1R = maxDim * (0.74f + 0.05f * cos(t * 0.29 + 0.8).toFloat()) * midScale
 
     val orb2X = w * (0.26f + 0.18f * cos(t * 0.18 + 3.1).toFloat())
-    val orb2Y = h * (0.68f + 0.14f * sin(t * 0.24 + 2.4).toFloat())
+    val orb2Y = renderH * (0.68f + 0.14f * sin(t * 0.24 + 2.4).toFloat())
     val orb2R = maxDim * (0.72f + 0.04f * sin(t * 0.25 + 2.0).toFloat()) * midScale
 
     val orb3X = w * (0.78f + 0.15f * sin(t * 0.20 + 4.5).toFloat())
-    val orb3Y = h * (0.82f + 0.12f * cos(t * 0.16 + 3.8).toFloat())
+    val orb3Y = renderH * (0.82f + 0.12f * cos(t * 0.16 + 3.8).toFloat())
     val orb3R = maxDim * (0.80f + 0.05f * cos(t * 0.22 + 3.1).toFloat()) * bassScale
 
     val bassAlphaScale = if (audioReactive) (155f + bassDrive * 100f).coerceIn(155f, 255f) / 255f else 1.0f
@@ -426,7 +436,7 @@ class FluidBgView(context: Context) : View(context) {
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !agslFailed) {
       val rendered = drawFluidAgsl(
-        canvas, w.toFloat(), h.toFloat(), t.toFloat(),
+        canvas, w.toFloat(), h.toFloat(), renderH.toFloat(), t.toFloat(),
         orb0X, orb0Y, orb0R, bassAlphaScale,
         orb1X, orb1Y, orb1R, midAlphaScale,
         orb2X, orb2Y, orb2R, midAlphaScale,
@@ -469,6 +479,7 @@ class FluidBgView(context: Context) : View(context) {
     canvas: Canvas,
     w: Float,
     h: Float,
+    renderH: Float,
     timeSec: Float,
     x0: Float, y0: Float, r0: Float, a0: Float,
     x1: Float, y1: Float, r1: Float, a1: Float,
@@ -486,7 +497,7 @@ class FluidBgView(context: Context) : View(context) {
       return false
     }
 
-    shader.setFloatUniform("uResolution", w, h)
+    shader.setFloatUniform("uResolution", w, renderH)
     shader.setFloatUniform("uTime", timeSec)
     shader.setFloatUniform(
       "uBase",

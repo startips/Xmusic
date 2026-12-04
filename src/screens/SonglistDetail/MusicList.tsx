@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react'
 import OnlineList, { type OnlineListType, type OnlineListProps } from '@/components/OnlineList'
 import { clearListDetail, getListDetail, setListDetail, setListDetailInfo } from '@/core/songlist'
 import songlistState from '@/store/songlist/state'
@@ -116,8 +116,12 @@ export default forwardRef<MusicListType, MusicListProps>(({ componentId, onBack,
     })
   }
 
+  const handleStartMultiSelect = useCallback(() => {
+    listRef.current?.enterMultiSelectMode()
+  }, [])
+
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const header = useMemo(() => <Header ref={headerRef} componentId={componentId} onBack={onBack} />, [onBack])
+  const header = useMemo(() => <Header ref={headerRef} componentId={componentId} onBack={onBack} onStartMultiSelect={handleStartMultiSelect} />, [handleStartMultiSelect, onBack])
 
   return <OnlineList
     ref={listRef}

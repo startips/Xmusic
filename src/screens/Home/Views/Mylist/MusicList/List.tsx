@@ -11,7 +11,6 @@ import ListItem, { ITEM_HEIGHT } from './ListItem'
 import { createStyle, getRowInfo } from '@/utils/tools'
 import { usePlayInfo, usePlayMusicInfo } from '@/store/player/hook'
 import type { Position } from './ListMenu'
-import type { SelectMode } from './MultipleModeBar'
 import { useActiveListId } from '@/store/list/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useWindowSize } from '@/utils/hooks'
@@ -22,11 +21,11 @@ export interface ListProps {
   onShowMenu: (musicInfo: LX.Music.MusicInfo, index: number, position: Position) => void
   onMuiltSelectMode: () => void
   onSelectAll: (isAll: boolean) => void
+  onSelectedCountChange: (count: number) => void
   onListDataChanged?: (list: LX.List.ListMusics) => void
 }
 export interface ListType {
   setIsMultiSelectMode: (isMultiSelectMode: boolean) => void
-  setSelectMode: (mode: SelectMode) => void
   selectAll: (isAll: boolean) => void
   getSelectedList: () => LX.List.ListMusics
   scrollToInfo: (info: LX.Music.MusicInfo) => void
@@ -50,7 +49,7 @@ const usePlayIndex = () => {
 }
 
 
-const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, onSelectAll, onListDataChanged }, ref) => {
+const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, onSelectAll, onSelectedCountChange, onListDataChanged }, ref) => {
   // const t = useI18n()
   const flatListRef = useRef<FlatList>(null)
   const [currentList, setList] = useState<LX.List.ListMusics>([])
@@ -64,8 +63,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   const hasActiveSearchRef = useRef(false)
   const listFirstScrollRef = useRef(false)
   const isMultiSelectModeRef = useRef(false)
-  const selectModeRef = useRef<SelectMode>('single')
-  const prevSelectIndexRef = useRef(-1)
+  const [visibleMultiSelect, setVisibleMultiSelect] = useState(false)
   const [selectedList, setSelectedList] = useState<LX.List.ListMusics>([])
   const selectedListRef = useRef<LX.List.ListMusics>([])
   const selectedSet = useMemo(() => new Set(selectedList), [selectedList])
@@ -80,6 +78,8 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   const isShowInterval = useSettingValue('list.isShowInterval')
   const onSelectAllRef = useRef(onSelectAll)
   onSelectAllRef.current = onSelectAll
+  const onSelectedCountChangeRef = useRef(onSelectedCountChange)
+  onSelectedCountChangeRef.current = onSelectedCountChange
   const onListDataChangedRef = useRef(onListDataChanged)
   onListDataChangedRef.current = onListDataChanged
   // console.log('render music list')
@@ -87,13 +87,10 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
   useImperativeHandle(ref, () => ({
     setIsMultiSelectMode(isMultiSelectMode) {
       isMultiSelectModeRef.current = isMultiSelectMode
+      setVisibleMultiSelect(isMultiSelectMode)
       if (!isMultiSelectMode) {
-        prevSelectIndexRef.current = -1
         handleUpdateSelectedList([])
       }
-    },
-    setSelectMode(mode) {
-      selectModeRef.current = mode
     },
     selectAll(isAll) {
       let list: LX.List.ListMusics
@@ -104,6 +101,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       }
       selectedListRef.current = list
       setSelectedList(list)
+      onSelectedCountChangeRef.current(list.length)
     },
     getSelectedList() {
       return selectedListRef.current
@@ -160,6 +158,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
             selectedListRef.current = []
             setSelectedList([])
             onSelectAllRef.current(false)
+            onSelectedCountChangeRef.current(0)
           }
           const next = [...list]
           currentListRef.current = next
@@ -193,6 +192,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
           selectedListRef.current = []
           setSelectedList([])
           onSelectAllRef.current(false)
+          onSelectedCountChangeRef.current(0)
         }
         const next = [...list]
         currentListRef.current = next
@@ -247,34 +247,16 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     else if (selectedListRef.current.length == currentList.length) onSelectAll(false)
     selectedListRef.current = newList
     setSelectedList(newList)
+    onSelectedCountChangeRef.current(newList.length)
   }
-  const handleSelect = (item: LX.Music.MusicInfo, pressIndex: number) => {
+  const handleSelect = (item: LX.Music.MusicInfo) => {
     let newList: LX.List.ListMusics
-    if (selectModeRef.current == 'single') {
-      prevSelectIndexRef.current = pressIndex
-      const index = selectedListRef.current.indexOf(item)
-      if (index < 0) {
-        newList = [...selectedListRef.current, item]
-      } else {
-        newList = [...selectedListRef.current]
-        newList.splice(index, 1)
-      }
+    const index = selectedListRef.current.indexOf(item)
+    if (index < 0) {
+      newList = [...selectedListRef.current, item]
     } else {
-      if (selectedListRef.current.length) {
-        const prevIndex = prevSelectIndexRef.current
-        const currentIndex = pressIndex
-        if (prevIndex == currentIndex) {
-          newList = []
-        } else if (currentIndex > prevIndex) {
-          newList = currentList.slice(prevIndex, currentIndex + 1)
-        } else {
-          newList = currentList.slice(currentIndex, prevIndex + 1)
-          newList.reverse()
-        }
-      } else {
-        newList = [item]
-        prevSelectIndexRef.current = pressIndex
-      }
+      newList = [...selectedListRef.current]
+      newList.splice(index, 1)
     }
 
     handleUpdateSelectedList(newList)
@@ -286,16 +268,15 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
       // console.log(global.lx.homePagerIdle)
       if (!global.lx.homePagerIdle) return
       if (isMultiSelectModeRef.current) {
-        handleSelect(item, index)
+        handleSelect(item)
       } else {
         handlePlay(index)
       }
     })
   }
 
-  const handleLongPress = (item: LX.Music.MusicInfo, index: number) => {
+  const handleLongPress = (item: LX.Music.MusicInfo) => {
     if (isMultiSelectModeRef.current) return
-    prevSelectIndexRef.current = index
     handleUpdateSelectedList([item])
     onMuiltSelectMode()
   }
@@ -322,6 +303,7 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
         onLongPress={handleLongPress}
         onShowMenu={onShowMenu}
         isSelected={selectedSet.has(item)}
+        isMultiSelectMode={visibleMultiSelect}
         rowInfo={rowInfo}
         isShowAlbumName={isShowAlbumName}
         isShowInterval={isShowInterval}
@@ -337,7 +319,8 @@ const List = forwardRef<ListType, ListProps>(({ onShowMenu, onMuiltSelectMode, o
     activeIndex,
     searchVersion: searchState.version,
     selectedSet,
-  }), [activeIndex, searchState.version, selectedSet])
+    visibleMultiSelect,
+  }), [activeIndex, searchState.version, selectedSet, visibleMultiSelect])
 
   return (
     <FlatList

@@ -87,6 +87,7 @@ export default forwardRef<InputType, InputProps>(({ onChangeText, onClearText, c
     <View style={styles.content}>
       <TextInput
         autoCapitalize="none"
+        underlineColorAndroid="transparent"
         onChangeText={changeText}
         autoComplete="off"
         value={value}

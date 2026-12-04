@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useState } from 'react'
-import { TouchableOpacity, View } from 'react-native'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { Keyboard, View } from 'react-native'
 
 import SubTitle from '../../components/SubTitle'
 import Button from '../../components/Button'
+import Input, { type InputType } from '@/components/common/Input'
 import Text from '@/components/common/Text'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
@@ -12,7 +13,6 @@ import { useTheme } from '@/store/theme/hook'
 import { M3Radius } from '@/theme/m3'
 import { sizeFormate } from '@/utils'
 import { clearLyric, clearMusicUrl, clearOtherSource, getMetaCache } from '@/utils/data'
-import { hapticTick } from '@/utils/haptics'
 import { clearAppCache, getAppCacheSize } from '@/utils/nativeModules/cache'
 import {
   confirmDialog,
@@ -22,17 +22,16 @@ import {
   toast,
 } from '@/utils/tools'
 
-const CACHE_LIMIT_OPTIONS = [
-  { id: '0', label: 'Off' },
-  { id: '512', label: '512M' },
-  { id: '1024', label: '1G' },
-  { id: '2048', label: '2G' },
-  { id: '4096', label: '4G' },
-] as const
+const MAX_CACHE_GB = 64
+
+const mbToGbInt = (raw: string): number => {
+  const mb = Number.parseInt(raw, 10)
+  if (!Number.isFinite(mb) || mb <= 0) return 0
+  return Math.min(MAX_CACHE_GB, Math.max(1, Math.round(mb / 1024)))
+}
 
 interface CacheState {
   size: string | null
-  metaCount: number
   otherSourceKeys: string[]
   lyricKeys: string[]
 }
@@ -41,21 +40,31 @@ export default memo(() => {
   const t = useI18n()
   const theme = useTheme()
   const rawCacheSize = useSettingValue('player.cacheSize')
-  const activeLimit = rawCacheSize === '' ? '0' : rawCacheSize
+  const storedGb = String(mbToGbInt(rawCacheSize))
+  const [gbInput, setGbInput] = useState(storedGb)
+  const gbInputRef = useRef(storedGb)
+  const storedGbRef = useRef(storedGb)
+  storedGbRef.current = storedGb
+  const rawCacheSizeRef = useRef(rawCacheSize)
+  rawCacheSizeRef.current = rawCacheSize
+  const inputRef = useRef<InputType>(null)
   const [cleaning, setCleaning] = useState(false)
   const [cacheState, setCacheState] = useState<CacheState>({
     size: null,
-    metaCount: 0,
     otherSourceKeys: [],
     lyricKeys: [],
   })
+
+  useEffect(() => {
+    setGbInput(storedGb)
+    gbInputRef.current = storedGb
+  }, [storedGb])
 
   const refreshCacheStats = useCallback(() => {
     void Promise.all([getAppCacheSize(), getCacheSize(), getMetaCache()]).then(
       ([appBytes, playerBytes, metaInfo]) => {
         setCacheState({
           size: sizeFormate(appBytes + playerBytes),
-          metaCount: metaInfo.otherSourceKeys.length + metaInfo.lyricKeys.length,
           otherSourceKeys: metaInfo.otherSourceKeys,
           lyricKeys: metaInfo.lyricKeys,
         })
@@ -67,12 +76,46 @@ export default memo(() => {
     refreshCacheStats()
   }, [refreshCacheStats])
 
-  const handleSelectLimit = useCallback((value: string) => {
-    if (activeLimit == value) return
-    hapticTick()
-    updateSetting({ 'player.cacheSize': value })
+  const commitGbValue = useCallback(() => {
+    const trimmed = gbInputRef.current.trim()
+    if (!trimmed) {
+      setGbInput(storedGbRef.current)
+      gbInputRef.current = storedGbRef.current
+      return
+    }
+    const parsed = Number.parseInt(trimmed, 10)
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setGbInput(storedGbRef.current)
+      gbInputRef.current = storedGbRef.current
+      return
+    }
+    const clampedGb = Math.min(MAX_CACHE_GB, Math.max(0, parsed))
+    const canonicalGb = String(clampedGb)
+    setGbInput(canonicalGb)
+    gbInputRef.current = canonicalGb
+
+    const nextMb = String(clampedGb * 1024)
+    if (nextMb === rawCacheSizeRef.current) return
+    updateSetting({ 'player.cacheSize': nextMb })
     toast(t('setting_play_cache_size_save_tip'))
-  }, [activeLimit, t])
+  }, [t])
+
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidHide', () => {
+      if (!inputRef.current?.isFocused()) return
+      inputRef.current.blur()
+      commitGbValue()
+    })
+    return () => {
+      sub.remove()
+    }
+  }, [commitGbValue])
+
+  const handleChangeText = useCallback((val: string) => {
+    const digitsOnly = val.replace(/[^0-9]/g, '')
+    setGbInput(digitsOnly)
+    gbInputRef.current = digitsOnly
+  }, [])
 
   const handleCleanAll = useCallback(() => {
     if (cacheState.size == null) return
@@ -109,34 +152,25 @@ export default memo(() => {
       <SubTitle title={t('setting_storage_cache_limit')}>
         <View
           style={{
-            ...styles.segmented,
-            backgroundColor: theme['m3-surface-container-low'],
+            ...styles.inputBox,
+            backgroundColor: theme['m3-surface-container-high'],
             borderColor: theme['m3-outline-variant'],
           }}
         >
-          {CACHE_LIMIT_OPTIONS.map((opt) => {
-            const active = activeLimit == opt.id
-            const label = opt.id === '0' ? t('setting_storage_cache_off') : opt.label
-            return (
-              <TouchableOpacity
-                key={opt.id}
-                activeOpacity={0.75}
-                style={{
-                  ...styles.segBtn,
-                  backgroundColor: active ? theme['m3-secondary-container'] : 'transparent',
-                }}
-                onPress={() => { handleSelectLimit(opt.id) }}
-              >
-                <Text
-                  size={12.5}
-                  style={{ fontWeight: active ? '700' : '500' }}
-                  color={active ? theme['m3-on-secondary-container'] : theme['m3-on-surface-variant']}
-                >
-                  {label}
-                </Text>
-              </TouchableOpacity>
-            )
-          })}
+          <Input
+            ref={inputRef}
+            value={gbInput}
+            onChangeText={handleChangeText}
+            onBlur={commitGbValue}
+            onSubmitEditing={commitGbValue}
+            keyboardType="number-pad"
+            maxLength={2}
+            placeholder="1"
+            style={styles.input}
+          />
+          <Text size={13} style={styles.unitText} color={theme['m3-on-surface-variant']}>
+            GB
+          </Text>
         </View>
       </SubTitle>
 
@@ -145,7 +179,7 @@ export default memo(() => {
           <Text>
             {cacheState.size == null
               ? t('setting_other_cache_getting')
-              : t('setting_storage_cache_summary', { size: cacheState.size, metaCount: cacheState.metaCount })}
+              : t('setting_storage_cache_summary', { size: cacheState.size })}
           </Text>
         </View>
         <View style={styles.clearBtn}>
@@ -159,22 +193,25 @@ export default memo(() => {
 })
 
 const styles = createStyle({
-  segmented: {
+  inputBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: M3Radius.full,
-    borderWidth: 0.6,
-    padding: 3,
-    gap: 4,
-    maxWidth: 360,
+    maxWidth: 180,
+    height: 42,
+    borderRadius: M3Radius.md,
+    borderWidth: 0.8,
+    paddingHorizontal: 10,
   },
-  segBtn: {
-    flex: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    borderRadius: M3Radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
+  input: {
+    flexGrow: 1,
+    flexShrink: 1,
+    paddingVertical: 0,
+    paddingHorizontal: 2,
+    height: 36,
+  },
+  unitText: {
+    fontWeight: '600',
+    marginLeft: 6,
   },
   summary: {
     marginBottom: 8,

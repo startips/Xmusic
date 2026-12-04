@@ -1,16 +1,18 @@
 import { memo } from 'react'
 import { View } from 'react-native'
-import { ExpressiveButton } from '@/components/common/m3e/ExpressiveButton'
+import { ExpressiveButton, ExpressiveIconButton } from '@/components/common/m3e/ExpressiveButton'
 import { createStyle } from '@/utils/tools'
 import { pop } from '@/navigation'
 import commonState from '@/store/common/state'
 import { handleCollect, handlePlay } from './listAction'
 import songlistState from '@/store/songlist/state'
 import { useI18n } from '@/lang'
+import { useTheme } from '@/store/theme/hook'
 import { useListInfo } from './state'
 
-export default memo(({ onBack }: { onBack?: () => void }) => {
+export default memo(({ onBack, onStartMultiSelect }: { onBack?: () => void, onStartMultiSelect?: () => void }) => {
   const t = useI18n()
+  const theme = useTheme()
   const info = useListInfo()
 
   const back = () => {
@@ -74,6 +76,18 @@ export default memo(({ onBack }: { onBack?: () => void }) => {
           {t('play_all')}
         </ExpressiveButton>
       </View>
+      {onStartMultiSelect
+        ? (
+            <ExpressiveIconButton
+              size={38}
+              icon="checkbox-marked"
+              iconSize={15}
+              backgroundColor={theme['m3-surface-container-high']}
+              color={theme['m3-on-surface']}
+              onPress={onStartMultiSelect}
+            />
+          )
+        : null}
     </View>
   )
 })

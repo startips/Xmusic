@@ -5,7 +5,6 @@ import { FlatList, type FlatListProps, RefreshControl, View } from 'react-native
 import ListItem, { ITEM_HEIGHT } from './ListItem'
 import { createStyle, getRowInfo, type RowInfoType } from '@/utils/tools'
 import type { Position } from './ListMenu'
-import type { SelectMode } from './MultipleModeBar'
 import { useTheme } from '@/store/theme/hook'
 import settingState from '@/store/setting/state'
 import { MULTI_SELECT_BAR_OFFSET } from './MultipleModeBar'
@@ -25,6 +24,7 @@ export interface ListProps {
   onShowMenu: (musicInfo: LX.Music.MusicInfoOnline, index: number, position: Position) => void
   onMuiltSelectMode: () => void
   onSelectAll: (isAll: boolean) => void
+  onSelectedCountChange: (count: number) => void
   onRefresh: () => void
   onLoadMore: () => void
   onPlayList?: (index: number) => void
@@ -36,7 +36,6 @@ export interface ListProps {
 export interface ListType {
   setList: (list: LX.Music.MusicInfoOnline[], isAppend: boolean, showSource: boolean) => void
   setIsMultiSelectMode: (isMultiSelectMode: boolean) => void
-  setSelectMode: (mode: SelectMode) => void
   selectAll: (isAll: boolean) => void
   getSelectedList: () => LX.Music.MusicInfoOnline[]
   getList: () => LX.Music.MusicInfoOnline[]
@@ -49,6 +48,7 @@ const List = forwardRef<ListType, ListProps>(({
   onShowMenu,
   onMuiltSelectMode,
   onSelectAll,
+  onSelectedCountChange,
   onRefresh,
   onLoadMore,
   onPlayList,
@@ -63,8 +63,6 @@ const List = forwardRef<ListType, ListProps>(({
   const [currentList, setList] = useState<LX.Music.MusicInfoOnline[]>([])
   const [showSource, setShowSource] = useState(false)
   const isMultiSelectModeRef = useRef(false)
-  const selectModeRef = useRef<SelectMode>('single')
-  const prevSelectIndexRef = useRef(-1)
   const [selectedList, setSelectedList] = useState<LX.Music.MusicInfoOnline[]>([])
   const selectedListRef = useRef<LX.Music.MusicInfoOnline[]>([])
   const selectedSet = useMemo(() => new Set(selectedList), [selectedList])
@@ -83,20 +81,18 @@ const List = forwardRef<ListType, ListProps>(({
       setList(list)
       setShowSource(showSource)
       if (!isAppend && selectedListRef.current.length) {
-        setSelectedList(selectedListRef.current = [])
+        selectedListRef.current = []
+        setSelectedList([])
         onSelectAll(false)
+        onSelectedCountChange(0)
       }
     },
     setIsMultiSelectMode(isMultiSelectMode) {
       isMultiSelectModeRef.current = isMultiSelectMode
       if (!isMultiSelectMode) {
-        prevSelectIndexRef.current = -1
         handleUpdateSelectedList([])
       }
       setVisibleMultiSelect(isMultiSelectMode)
-    },
-    setSelectMode(mode) {
-      selectModeRef.current = mode
     },
     selectAll(isAll) {
       let list: LX.Music.MusicInfoOnline[]
@@ -107,6 +103,7 @@ const List = forwardRef<ListType, ListProps>(({
       }
       selectedListRef.current = list
       setSelectedList(list)
+      onSelectedCountChange(list.length)
     },
     getSelectedList() {
       return selectedListRef.current
@@ -125,34 +122,16 @@ const List = forwardRef<ListType, ListProps>(({
     else if (selectedListRef.current.length == currentList.length) onSelectAll(false)
     selectedListRef.current = newList
     setSelectedList(newList)
+    onSelectedCountChange(newList.length)
   }
-  const handleSelect = (item: LX.Music.MusicInfoOnline, pressIndex: number) => {
+  const handleSelect = (item: LX.Music.MusicInfoOnline) => {
     let newList: LX.Music.MusicInfoOnline[]
-    if (selectModeRef.current == 'single') {
-      prevSelectIndexRef.current = pressIndex
-      const index = selectedListRef.current.indexOf(item)
-      if (index < 0) {
-        newList = [...selectedListRef.current, item]
-      } else {
-        newList = [...selectedListRef.current]
-        newList.splice(index, 1)
-      }
+    const index = selectedListRef.current.indexOf(item)
+    if (index < 0) {
+      newList = [...selectedListRef.current, item]
     } else {
-      if (selectedListRef.current.length) {
-        const prevIndex = prevSelectIndexRef.current
-        const currentIndex = pressIndex
-        if (prevIndex == currentIndex) {
-          newList = []
-        } else if (currentIndex > prevIndex) {
-          newList = currentList.slice(prevIndex, currentIndex + 1)
-        } else {
-          newList = currentList.slice(currentIndex, prevIndex + 1)
-          newList.reverse()
-        }
-      } else {
-        newList = [item]
-        prevSelectIndexRef.current = pressIndex
-      }
+      newList = [...selectedListRef.current]
+      newList.splice(index, 1)
     }
 
     handleUpdateSelectedList(newList)
@@ -162,7 +141,7 @@ const List = forwardRef<ListType, ListProps>(({
     requestAnimationFrame(() => {
       if (checkHomePagerIdle && !global.lx.homePagerIdle) return
       if (isMultiSelectModeRef.current) {
-        handleSelect(item, index)
+        handleSelect(item)
       } else {
         if (settingState.setting['list.isClickPlayList'] && onPlayList != null) {
           onPlayList(index)
@@ -174,9 +153,8 @@ const List = forwardRef<ListType, ListProps>(({
     })
   }
 
-  const handleLongPress = (item: LX.Music.MusicInfoOnline, index: number) => {
+  const handleLongPress = (item: LX.Music.MusicInfoOnline) => {
     if (isMultiSelectModeRef.current) return
-    prevSelectIndexRef.current = index
     handleUpdateSelectedList([item])
     onMuiltSelectMode()
   }
@@ -196,6 +174,7 @@ const List = forwardRef<ListType, ListProps>(({
       onLongPress={handleLongPress}
       onShowMenu={onShowMenu}
       isSelected={selectedSet.has(item)}
+      isMultiSelectMode={visibleMultiSelect}
       rowInfo={rowInfo}
       isShowAlbumName={isShowAlbumName}
       isShowInterval={isShowInterval}
@@ -239,6 +218,11 @@ const List = forwardRef<ListType, ListProps>(({
     )
   }, [onLoadMore, status, visibleMultiSelect])
 
+  const extraData = useMemo(() => ({
+    selectedSet,
+    visibleMultiSelect,
+  }), [selectedSet, visibleMultiSelect])
+
   return (
     <FlatList
       key={String(rowInfo.rowNum ?? 1)}
@@ -255,7 +239,7 @@ const List = forwardRef<ListType, ListProps>(({
       renderItem={renderItem}
       keyExtractor={getkey}
       getItemLayout={ListHeaderComponent ? undefined : getItemLayout}
-      extraData={selectedSet}
+      extraData={extraData}
       // onRefresh={onRefresh}
       // refreshing={refreshing}
       onEndReachedThreshold={0.5}

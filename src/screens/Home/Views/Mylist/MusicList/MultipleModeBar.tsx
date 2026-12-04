@@ -1,12 +1,10 @@
 import { forwardRef } from 'react'
-import MultiSelectBar, { type MultiSelectBarType, type SelectMode } from '@/components/common/MultiSelectBar'
+import MultiSelectBar, { type MultiSelectBarType } from '@/components/common/MultiSelectBar'
 import { createStyle } from '@/utils/tools'
 
-export type { SelectMode }
 export type MultipleModeBarType = MultiSelectBarType
 
 export interface MultipleModeBarProps {
-  onSwitchMode: (mode: SelectMode) => void
   onSelectAll: (isAll: boolean) => void
   onExitSelectMode: () => void
   onPlayLater?: () => void

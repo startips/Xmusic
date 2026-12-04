@@ -18,8 +18,8 @@ const noop = () => {}
 
 const Component = <T extends ItemT<T>>({ onPressBg = noop, ...props }: SearchTipListProps<T>, ref: Ref<SearchTipListType<T>>) => {
   const drawerBg = useDrawerSurfaceColor()
-  const translateY = useRef(new Animated.Value(0)).current
-  const scaleY = useRef(new Animated.Value(0)).current
+  const translateY = useRef(new Animated.Value(-8)).current
+  const animOpacity = useRef(new Animated.Value(0)).current
   const [visible, setVisible] = useState(false)
   const [animatePlayed, setAnimatPlayed] = useState(true)
   const listRef = useRef<ListType<T>>(null)
@@ -43,52 +43,40 @@ const Component = <T extends ItemT<T>>({ onPressBg = noop, ...props }: SearchTip
 
 
   const handleShow = useCallback(() => {
-    // console.log('handleShow', height, visible)
     if (!heightRef.current) return
+    translateY.setValue(-8)
+    animOpacity.setValue(0)
     setVisible(true)
     setAnimatPlayed(false)
     requestAnimationFrame(() => {
-      translateY.setValue(-heightRef.current / 2)
-      scaleY.setValue(0)
-
       Animated.parallel([
-      // Animated.timing(fade, {
-      //   toValue: 1,
-      //   duration: 300,
-      //   useNativeDriver: true,
-      // }),
-        Animated.timing(translateY, {
-          toValue: 0,
-          duration: 300,
+        Animated.timing(animOpacity, {
+          toValue: 1,
+          duration: 180,
           useNativeDriver: true,
         }),
-        Animated.timing(scaleY, {
-          toValue: 1,
-          duration: 300,
+        Animated.timing(translateY, {
+          toValue: 0,
+          duration: 200,
           useNativeDriver: true,
         }),
       ]).start(() => {
         setAnimatPlayed(true)
       })
     })
-  }, [translateY, scaleY])
+  }, [animOpacity, translateY])
 
   const handleHide = useCallback(() => {
     setAnimatPlayed(false)
     Animated.parallel([
-      // Animated.timing(fade, {
-      //   toValue: 0,
-      //   duration: 200,
-      //   useNativeDriver: true,
-      // }),
-      Animated.timing(translateY, {
-        toValue: -heightRef.current / 2,
-        duration: 300,
+      Animated.timing(animOpacity, {
+        toValue: 0,
+        duration: 150,
         useNativeDriver: true,
       }),
-      Animated.timing(scaleY, {
-        toValue: 0,
-        duration: 300,
+      Animated.timing(translateY, {
+        toValue: -8,
+        duration: 150,
         useNativeDriver: true,
       }),
     ]).start(({ finished }) => {
@@ -96,7 +84,7 @@ const Component = <T extends ItemT<T>>({ onPressBg = noop, ...props }: SearchTip
       setVisible(false)
       setAnimatPlayed(true)
     })
-  }, [translateY, scaleY])
+  }, [animOpacity, translateY])
 
 
   const component = useMemo(() => (
@@ -104,9 +92,9 @@ const Component = <T extends ItemT<T>>({ onPressBg = noop, ...props }: SearchTip
       pointerEvents={visible ? 'auto' : 'none'}
       style={{
         ...styles.anima,
+        opacity: animOpacity,
         transform: [
           { translateY },
-          { scaleY },
         ],
       }}>
       <View style={{ ...styles.container, backgroundColor: drawerBg }}>
@@ -114,7 +102,7 @@ const Component = <T extends ItemT<T>>({ onPressBg = noop, ...props }: SearchTip
       </View>
       <View style={styles.blank} onTouchStart={onPressBg}></View>
     </Animated.View>
-  ), [drawerBg, onPressBg, props, scaleY, translateY, visible])
+  ), [animOpacity, drawerBg, onPressBg, props, translateY, visible])
 
   return !visible && animatePlayed ? null : component
 }

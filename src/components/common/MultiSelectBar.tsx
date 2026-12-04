@@ -11,10 +11,7 @@ import { useBackHandler } from '@/utils/hooks/useBackHandler'
 import { createStyle } from '@/utils/tools'
 import { M3Motion, M3Radius, withAlpha } from '@/theme/m3'
 
-export type SelectMode = 'single' | 'range'
-
 export interface MultiSelectBarProps {
-  onSwitchMode: (mode: SelectMode) => void
   onSelectAll: (isAll: boolean) => void
   onExitSelectMode: () => void
   onPlayLater?: () => void
@@ -31,15 +28,12 @@ export interface MultiSelectBarType {
   show: () => void
   setVisibleBar: (visible: boolean) => void
   setIsSelectAll: (isAll: boolean) => void
-  setSwitchMode: (mode: SelectMode) => void
+  setSelectedCount: (count: number) => void
   exitSelectMode: () => void
 }
 
-const MODES: readonly SelectMode[] = ['single', 'range']
-
 export default forwardRef<MultiSelectBarType, MultiSelectBarProps>(({
   onSelectAll,
-  onSwitchMode,
   onExitSelectMode,
   onPlayLater,
   onAdd,
@@ -55,7 +49,7 @@ export default forwardRef<MultiSelectBarType, MultiSelectBarProps>(({
   const animFade = useRef(new Animated.Value(0)).current
   const animTranslateY = useRef(new Animated.Value(0)).current
   const rafRef = useRef<number | null>(null)
-  const [selectMode, setSelectMode] = useState<SelectMode>('single')
+  const [selectedCount, setSelectedCount] = useState(0)
   const [isSelectAll, setIsSelectAll] = useState(false)
   const [visibleBar, setVisibleBar] = useState(true)
   const theme = useTheme()
@@ -128,6 +122,8 @@ export default forwardRef<MultiSelectBarType, MultiSelectBarProps>(({
     ]).start(res => {
       if (!res.finished) return
       setVisible(false)
+      setSelectedCount(0)
+      setIsSelectAll(false)
       setAnimatePlayed(true)
     })
   }, [animFade, animTranslateY, slideFrom])
@@ -142,8 +138,8 @@ export default forwardRef<MultiSelectBarType, MultiSelectBarProps>(({
     setIsSelectAll(isAll) {
       setIsSelectAll(isAll)
     },
-    setSwitchMode(mode: SelectMode) {
-      setSelectMode(mode)
+    setSelectedCount(count: number) {
+      setSelectedCount(count)
     },
     exitSelectMode() {
       handleHide()
@@ -169,41 +165,21 @@ export default forwardRef<MultiSelectBarType, MultiSelectBarProps>(({
 
   if (!visible && animatePlayed) return null
 
+  const hasSelection = selectedCount > 0
+
   return (
     <View style={{ ...styles.overlayWrap, ...wrapperStyle }} pointerEvents={visibleBar ? 'box-none' : 'none'}>
       <Animated.View style={animatedStyle} pointerEvents={visibleBar ? 'auto' : 'none'}>
         <View style={styles.leftGroup}>
-          <View style={{ ...styles.segmentedGroup, backgroundColor: theme['m3-surface-container'] }}>
-            {MODES.map((mode) => {
-              const active = selectMode === mode
-              const label = t(mode === 'single' ? 'list_select_single' : 'list_select_range')
-              return (
-                <Pressable
-                  key={mode}
-                  onPress={() => { onSwitchMode(mode) }}
-                  android_ripple={{ color: rippleColor }}
-                  style={{
-                    ...styles.segmentBtn,
-                    backgroundColor: active ? theme['m3-secondary-container'] : 'transparent',
-                  }}
-                >
-                  <Text
-                    size={12}
-                    style={active ? styles.activeText : styles.inactiveText}
-                    color={active ? theme['m3-on-secondary-container'] : theme['m3-on-surface-variant']}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              )
-            })}
-          </View>
+          <Text size={13} numberOfLines={1} style={styles.countText} color={theme['m3-on-surface']}>
+            {t('list_select_count', { count: selectedCount })}
+          </Text>
         </View>
         <View style={styles.actions}>
           {onPlayLater
             ? (
-                <View style={styles.iconActionWrap}>
-                  <Pressable onPress={onPlayLater} android_ripple={{ color: rippleColor }} style={styles.iconActionBtn}>
+                <View style={{ ...styles.iconActionWrap, opacity: hasSelection ? 1 : 0.35 }}>
+                  <Pressable disabled={!hasSelection} onPress={onPlayLater} android_ripple={{ color: rippleColor }} style={styles.iconActionBtn}>
                     <Icon name="play-outline" size={14} color={theme['m3-on-surface']} />
                   </Pressable>
                 </View>
@@ -211,8 +187,8 @@ export default forwardRef<MultiSelectBarType, MultiSelectBarProps>(({
             : null}
           {onAdd
             ? (
-                <View style={styles.iconActionWrap}>
-                  <Pressable onPress={onAdd} android_ripple={{ color: rippleColor }} style={styles.iconActionBtn}>
+                <View style={{ ...styles.iconActionWrap, opacity: hasSelection ? 1 : 0.35 }}>
+                  <Pressable disabled={!hasSelection} onPress={onAdd} android_ripple={{ color: rippleColor }} style={styles.iconActionBtn}>
                     <Icon name="add-music" size={14} color={theme['m3-on-surface']} />
                   </Pressable>
                 </View>
@@ -220,8 +196,8 @@ export default forwardRef<MultiSelectBarType, MultiSelectBarProps>(({
             : null}
           {onRemove
             ? (
-                <View style={styles.iconActionWrap}>
-                  <Pressable onPress={onRemove} android_ripple={{ color: rippleColor }} style={styles.iconActionBtn}>
+                <View style={{ ...styles.iconActionWrap, opacity: hasSelection ? 1 : 0.35 }}>
+                  <Pressable disabled={!hasSelection} onPress={onRemove} android_ripple={{ color: rippleColor }} style={styles.iconActionBtn}>
                     <Icon name="remove" size={13} color={theme['m3-error']} />
                   </Pressable>
                 </View>
@@ -275,20 +251,10 @@ const styles = createStyle({
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 1,
+    paddingLeft: 10,
   },
-  segmentedGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 3,
-    borderRadius: M3Radius.full,
-  },
-  segmentBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: M3Radius.full,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
+  countText: {
+    fontWeight: '600',
   },
   actions: {
     flexDirection: 'row',
