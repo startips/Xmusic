@@ -49,17 +49,18 @@ export default () => {
 
   const hancelMultiSelect = useCallback(() => {
     if (isShowSearchBarModeBar.current) {
-      multipleModeBarRef.current?.setVisibleBar(false)
+      isShowSearchBarModeBar.current = false
+      listMusicSearchRef.current?.hide()
+      listSearchBarRef.current?.hide()
     } else activeListRef.current?.setVisibleBar(false)
     isShowMultipleModeBar.current = true
     multipleModeBarRef.current?.show()
     listRef.current?.setIsMultiSelectMode(true)
   }, [])
   const hancelExitSelect = useCallback(() => {
-    if (isShowSearchBarModeBar.current) {
-      multipleModeBarRef.current?.setVisibleBar(true)
-    } else activeListRef.current?.setVisibleBar(true)
-    // console.log('hancelExitSelect', isShowSearchBarModeBar.current)
+    if (!isShowSearchBarModeBar.current) {
+      activeListRef.current?.setVisibleBar(true)
+    }
     multipleModeBarRef.current?.exitSelectMode()
     listRef.current?.setIsMultiSelectMode(false)
     isShowMultipleModeBar.current = false

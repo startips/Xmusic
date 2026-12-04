@@ -16,13 +16,18 @@ object XmusicDspConfig {
   @Volatile
   private var configVersion: Int = 1
 
+  @Volatile
+  var onEnabledChanged: ((Boolean) -> Unit)? = null
+
   fun updateConfig(
     isEnabled: Boolean,
     nextBandsMb: IntArray?,
     nextBassStrength: Int,
     nextLoudnessGainMb: Int,
   ) {
+    val enabledChanged: Boolean
     synchronized(lock) {
+      enabledChanged = enabled != isEnabled
       enabled = isEnabled
       for (i in 0 until NUM_EQ_BANDS) {
         val v = if (nextBandsMb != null && i < nextBandsMb.size) nextBandsMb[i] else 0
@@ -31,6 +36,9 @@ object XmusicDspConfig {
       bassStrength = nextBassStrength.coerceIn(0, 1000)
       loudnessGainMb = nextLoudnessGainMb.coerceIn(0, 1200)
       configVersion++
+    }
+    if (enabledChanged) {
+      onEnabledChanged?.invoke(isEnabled)
     }
   }
 

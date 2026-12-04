@@ -3,6 +3,7 @@ import { type TextStyle } from 'react-native'
 
 import Text from '@/components/common/Text'
 import playerState from '@/store/player/state'
+import settingState from '@/store/setting/state'
 import { useTheme } from '@/store/theme/hook'
 import { blendRgb, parseColorToRgb, withAlpha } from '@/theme/m3'
 import { type KaraokeToken } from '@/utils/karaokeLyric'
@@ -33,7 +34,7 @@ export default memo(({ tokens, lineStartMs, size, style, numberOfLines, ellipsiz
     mediaMs: playerState.progress.nowPlayTime * 1000,
     wallMs: Date.now(),
     isPlay: playerState.isPlay,
-    rate: playerState.playRate || 1,
+    rate: settingState.setting['player.playbackRate'] || 1,
   })
 
   const computeSignature = (elapsedInLineMs: number): string => {
@@ -65,7 +66,7 @@ export default memo(({ tokens, lineStartMs, size, style, numberOfLines, ellipsiz
       mediaMs: playerState.progress.nowPlayTime * 1000,
       wallMs: Date.now(),
       isPlay: playerState.isPlay,
-      rate: playerState.playRate || 1,
+      rate: settingState.setting['player.playbackRate'] || 1,
     }
 
     let rafId: number | null = null
@@ -107,7 +108,7 @@ export default memo(({ tokens, lineStartMs, size, style, numberOfLines, ellipsiz
       const now = Date.now()
       anchorRef.current.mediaMs = prog.nowPlayTime * 1000
       anchorRef.current.wallMs = now
-      anchorRef.current.rate = playerState.playRate || 1
+      anchorRef.current.rate = settingState.setting['player.playbackRate'] || 1
       updateOnce(now)
     }
 
@@ -116,7 +117,7 @@ export default memo(({ tokens, lineStartMs, size, style, numberOfLines, ellipsiz
       anchorRef.current.mediaMs = playerState.progress.nowPlayTime * 1000
       anchorRef.current.wallMs = now
       anchorRef.current.isPlay = playing
-      anchorRef.current.rate = playerState.playRate || 1
+      anchorRef.current.rate = settingState.setting['player.playbackRate'] || 1
       updateOnce(now)
       if (playing) startLoopIfPlaying()
       else if (rafId != null) {
@@ -125,16 +126,30 @@ export default memo(({ tokens, lineStartMs, size, style, numberOfLines, ellipsiz
       }
     }
 
+    const handleConfigUpdated = (keys: Array<keyof LX.AppSetting>) => {
+      if (!keys.includes('player.playbackRate')) return
+      const now = Date.now()
+      const a = anchorRef.current
+      if (a.isPlay) {
+        a.mediaMs = a.mediaMs + (now - a.wallMs) * a.rate
+      }
+      a.wallMs = now
+      a.rate = settingState.setting['player.playbackRate'] || 1
+      updateOnce(now)
+    }
+
     updateOnce(Date.now())
     startLoopIfPlaying()
 
     global.state_event.on('playProgressChanged', handleProgress)
     global.state_event.on('playStateChanged', handlePlayState)
+    global.state_event.on('configUpdated', handleConfigUpdated)
 
     return () => {
       if (rafId != null) cancelAnimationFrame(rafId)
       global.state_event.off('playProgressChanged', handleProgress)
       global.state_event.off('playStateChanged', handlePlayState)
+      global.state_event.off('configUpdated', handleConfigUpdated)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineStartMs, tokens])

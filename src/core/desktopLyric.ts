@@ -7,9 +7,7 @@ import {
   toggleTranslation,
   toggleRoma,
 } from '@/utils/nativeModules/lyricDesktop'
-import settingState from '@/store/setting/state'
 import playerState from '@/store/player/state'
-import { tranditionalize } from '@/utils/simplify-chinese-main'
 import { getPosition } from '@/plugins/player'
 
 export {
@@ -26,13 +24,9 @@ export const toggleDesktopLyricRoma = toggleRoma
 export const showRemoteLyric = async(isSend: boolean) => {
   await setSendLyricTextEvent(isSend)
   if (isSend) {
-    let lrc = playerState.musicInfo.lrc ?? ''
-    let tlrc = playerState.musicInfo.tlrc ?? ''
-    let rlrc = playerState.musicInfo.rlrc ?? ''
-    if (settingState.setting['player.isS2t']) {
-      lrc = tranditionalize(lrc)
-      tlrc = tranditionalize(tlrc)
-    }
+    const lrc = playerState.musicInfo.lrc ?? ''
+    const tlrc = playerState.musicInfo.tlrc ?? ''
+    const rlrc = playerState.musicInfo.rlrc ?? ''
     await setLyric(lrc, tlrc, rlrc)
     if (playerState.isPlay && !global.lx.gettingUrlId) {
       void getPosition().then(position => {

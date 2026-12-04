@@ -227,6 +227,17 @@ class SpectrumView(context: Context) : View(context) {
     }
     if (this.mode == next) return
     this.mode = next
+    if (next == MODE_AMBIENT) {
+      rawBands.fill(0f)
+      smoothBands.fill(0f)
+      displayBands.fill(0f)
+    } else {
+      smoothBass = 0f
+      slowBass = 0f
+      bassPunch = 0f
+      smoothMid = 0f
+      smoothTreble = 0f
+    }
     shadersDirty = true
     invalidate()
   }
@@ -381,7 +392,10 @@ class SpectrumView(context: Context) : View(context) {
   }
 
   private fun maxDisplayEnergy(): Float {
-    var m = max(smoothBass, max(smoothMid, smoothTreble))
+    if (mode == MODE_AMBIENT) {
+      return max(smoothBass, max(smoothMid, smoothTreble))
+    }
+    var m = 0f
     for (i in 0 until BANDS) {
       if (smoothBands[i] > m) m = smoothBands[i]
     }

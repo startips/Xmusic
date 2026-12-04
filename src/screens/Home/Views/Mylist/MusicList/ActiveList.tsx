@@ -5,8 +5,7 @@ import { Icon } from '@/components/common/Icon'
 import { ExpressiveIconButton } from '@/components/common/m3e/ExpressiveButton'
 import { useTheme } from '@/store/theme/hook'
 import { M3Radius } from '@/theme/m3'
-import { useActiveListId, useListFetching } from '@/store/list/hook'
-import listState from '@/store/list/state'
+import { useActiveListId, useListFetching, useMyList } from '@/store/list/hook'
 import { createStyle } from '@/utils/tools'
 import { getListPrevSelectId } from '@/utils/data'
 import { setActiveList } from '@/core/list'
@@ -26,6 +25,7 @@ export interface ActiveListType {
 export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, onScrollToTop }, ref) => {
   const theme = useTheme()
   const currentListId = useActiveListId()
+  const myList = useMyList()
   const fetching = useListFetching(currentListId)
   const langId = useSettingValue('common.langId')
   const currentListName = useMemo(() => {
@@ -37,10 +37,10 @@ export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, o
       case LIST_IDS.LOVE:
         return global.i18n.t('list_name_love')
       default:
-        return listState.allList.find(l => l.id === currentListId)?.name ?? ''
+        return myList.find(l => l.id === currentListId)?.name ?? ''
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentListId, langId])
+  }, [currentListId, langId, myList])
   const [visibleBar, setVisibleBar] = useState(true)
 
   useImperativeHandle(ref, () => ({

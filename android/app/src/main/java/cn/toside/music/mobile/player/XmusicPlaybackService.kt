@@ -53,7 +53,9 @@ class XmusicPlaybackService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val action = intent?.action
     val startedAsFgs = intent?.getBooleanExtra("started_as_fgs", false) == true
-    if (startedAsFgs) {
+    val needsForegroundPromotion = startedAsFgs ||
+      (action == Intent.ACTION_MEDIA_BUTTON && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+    if (needsForegroundPromotion) {
       val ctrl = ensureController()
       if (!ctrl.notificationManager.session.isActive) {
         promotePlaceholderIfStartedForeground()
@@ -151,6 +153,12 @@ class XmusicPlaybackService : Service() {
   private fun stopIfColdStart() {
     val active = controller?.notificationManager?.session?.isActive == true
     if (!active) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+      } else {
+        @Suppress("DEPRECATION")
+        stopForeground(true)
+      }
       stopSelf()
     }
   }

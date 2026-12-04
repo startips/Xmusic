@@ -17,7 +17,7 @@ import { useTheme } from '@/store/theme/hook'
 import { M3Radius, withAlpha } from '@/theme/m3'
 import { hapticConfirm, hapticLight, hapticTick } from '@/utils/haptics'
 import { scaleSizeH } from '@/utils/pixelRatio'
-import { createStyle, toast } from '@/utils/tools'
+import { confirmDialog, createStyle, toast } from '@/utils/tools'
 import { usePlayModeAction } from '../actionHooks'
 
 const ITEM_HEIGHT = scaleSizeH(54)
@@ -296,8 +296,14 @@ const QueueBody = () => {
   const handleRemoveItem = useCallback((item: LX.Music.MusicInfo) => {
     if (!listId) return
     hapticTick()
-    void removeListMusics(listId, [item.id])
-  }, [listId])
+    void confirmDialog({
+      message: t('list_remove_tip', { name: item.name }),
+      confirmButtonText: t('list_remove_tip_button'),
+    }).then((confirmed) => {
+      if (!confirmed) return
+      void removeListMusics(listId, [item.id])
+    })
+  }, [listId, t])
 
   const handlePlayTempNow = useCallback((index: number) => {
     hapticLight()

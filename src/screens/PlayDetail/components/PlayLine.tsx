@@ -38,7 +38,8 @@ export default forwardRef<PlayLineType, PlayLineProps>(({ onPlayLine }, ref) => 
       toValue: visible ? 1 : 0,
       duration: ANIMATION_DURATION,
       useNativeDriver: true,
-    }).start(() => {
+    }).start(({ finished }) => {
+      if (!finished) return
       if (!visible) setVisible(false)
     })
   }

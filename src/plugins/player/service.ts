@@ -82,7 +82,6 @@ const registerPlaybackService = () => {
       default:
         break
     }
-    if (global.lx.isPlayedStop) void handleExitApp('Timeout Exit')
   })
 
   addPlayerEventListener<{ trackId: string }>(PlayerEvent.PlaybackTrackAutoAdvanced, async({ trackId }) => {

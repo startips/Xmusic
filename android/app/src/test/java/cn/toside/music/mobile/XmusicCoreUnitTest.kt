@@ -19,12 +19,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.json.JSONException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.sin
@@ -456,5 +458,72 @@ class XmusicCoreUnitTest {
       assertTrue("Expected value in [0,1]: $cur", cur in 0f..1f)
       prev = cur
     }
+  }
+
+  @Test
+  fun lyricPlayer_parsesLeadingZeroCentisecondsAndMatchesTranslations() {
+    var parsed: List<LyricLine> = emptyList()
+    val player = object : LyricPlayer() {
+      override fun onSetLyric(lines: List<LyricLine>) {
+        parsed = lines
+      }
+    }
+    val lrc = """
+      [00:01.05]Line A
+      [00:02.5]Line B
+      [00:03.005]Line C
+    """.trimIndent()
+    val trans = "[0:1.050]第一行"
+
+    player.setLyric(lrc, listOf(trans))
+    assertEquals(3, parsed.size)
+    assertEquals(1050, parsed[0].time)
+    assertEquals("Line A", parsed[0].text)
+    assertEquals(listOf("第一行"), parsed[0].extendedLyrics)
+    assertEquals(2500, parsed[1].time)
+    assertEquals(3005, parsed[2].time)
+  }
+
+  @Test
+  fun dspConfig_notifiesOnEnabledChangedOnlyOnTransitions() {
+    XmusicDspConfig.updateConfig(false, intArrayOf(0, 0, 0, 0, 0), 0, 0)
+    val events = mutableListOf<Boolean>()
+    XmusicDspConfig.onEnabledChanged = { events.add(it) }
+    try {
+      XmusicDspConfig.updateConfig(false, intArrayOf(100, 0, 0, 0, 0), 0, 0)
+      XmusicDspConfig.updateConfig(true, intArrayOf(100, 0, 0, 0, 0), 0, 0)
+      XmusicDspConfig.updateConfig(true, intArrayOf(200, 0, 0, 0, 0), 100, 50)
+      XmusicDspConfig.updateConfig(false, intArrayOf(0, 0, 0, 0, 0), 0, 0)
+      assertEquals(listOf(true, false), events)
+    } finally {
+      XmusicDspConfig.onEnabledChanged = null
+    }
+  }
+
+  @Test
+  fun storageEngine_strictPlaylistParserRejectsMalformedJson() {
+    assertTrue(XmusicStorageEngine.parsePlaylistJsonEntriesStrict("").isEmpty())
+    assertTrue(XmusicStorageEngine.parsePlaylistJsonEntriesStrict("[]").isEmpty())
+    val valid = XmusicStorageEngine.parsePlaylistJsonEntriesStrict("""[{"id":"t1","name":"One"}]""")
+    assertEquals(1, valid.size)
+    assertEquals("t1", valid[0].first)
+    try {
+      XmusicStorageEngine.parsePlaylistJsonEntriesStrict("{broken")
+      fail("Expected JSONException for malformed playlist JSON")
+    } catch (_: JSONException) {
+    }
+  }
+
+  @Test
+  fun audioSpectrumEngine_defaultTimestampSamplesWithoutExplicitNowNs() {
+    AudioSpectrumEngine.reset()
+    val sr = 48000
+    val bands = FloatArray(AudioSpectrumEngine.BAND_COUNT)
+    val energies = FloatArray(3)
+    for (i in 0 until AudioSpectrumEngine.FFT_SIZE * 2) {
+      val s = (0.5 * sin(2.0 * PI * 220.0 * i / sr)).toFloat()
+      AudioSpectrumEngine.pushMonoSample(s, sr)
+    }
+    assertTrue(AudioSpectrumEngine.sampleSpectrum(bands, energies))
   }
 }

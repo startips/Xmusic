@@ -114,6 +114,21 @@ object PlaybackRecoveryStore {
     }
   }
 
+  fun saveCacheSizeKb(context: Context, maxCacheSizeKb: Long) {
+    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+      .putLong("maxCacheSizeKb", maxCacheSizeKb.coerceAtLeast(0L))
+      .apply()
+  }
+
+  fun loadCacheSizeKb(context: Context, defaultKb: Long = 1024L * 1024L): Long {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return if (prefs.contains("maxCacheSizeKb")) {
+      prefs.getLong("maxCacheSizeKb", defaultKb).coerceAtLeast(0L)
+    } else {
+      defaultKb
+    }
+  }
+
   fun load(context: Context): RecoverablePlaybackTrack? {
     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val url = prefs.getString("url", "").orEmpty()
