@@ -19,6 +19,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -26,6 +27,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.container.MdtaMetadataEntry
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -33,6 +35,8 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.extractor.metadata.flac.VorbisComment as FlacVorbisComment
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import cn.toside.music.mobile.player.cache.PlayerMediaCache
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
 import cn.toside.music.mobile.player.dsp.XmusicDspAudioProcessor
@@ -164,7 +168,7 @@ class XmusicPlayerController(
   }
 
   private fun applyAudioOffloadPreference(exo: ExoPlayer) {
-    val mode = if (requestedAudioOffload && !AudioSpectrumEngine.hasConsumers() && !XmusicDspConfig.isEnabled()) {
+    val mode = if (requestedAudioOffload && !AudioSpectrumEngine.hasConsumers() && !XmusicDspConfig.isDspActive()) {
       TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
     } else {
       TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -288,6 +292,7 @@ class XmusicPlayerController(
     rampFactor = 1.0f
 
     val uri = Uri.parse(url)
+    XmusicDspConfig.clearTrackReplayGain()
     currentTrackId = trackId
     currentTrackUrl = url
     currentAudioFormat = null
@@ -747,6 +752,7 @@ class XmusicPlayerController(
     val nextId = queuedNextTrackId ?: return
     if (mediaItem.mediaId != nextId) return
 
+    XmusicDspConfig.clearTrackReplayGain()
     currentTrackId = nextId
     currentTrackUrl = queuedNextUrl
     currentTrackIsLocal = queuedNextIsLocal
@@ -796,6 +802,73 @@ class XmusicPlayerController(
     refreshAudioFormat(tracks)
   }
 
+  override fun onMetadata(metadata: Metadata) {
+    extractAndApplyReplayGain(metadata)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun extractAndApplyReplayGain(metadata: Metadata?) {
+    if (metadata == null) return
+    var gainDb = Float.NaN
+    var peak = Float.NaN
+    for (i in 0 until metadata.length()) {
+      val entry = metadata.get(i)
+      when (entry) {
+        is FlacVorbisComment -> {
+          when (entry.key.uppercase()) {
+            "REPLAYGAIN_TRACK_GAIN" -> {
+              val parsed = XmusicDspConfig.parseReplayGainDb(entry.value)
+              if (parsed.isFinite()) gainDb = parsed
+            }
+            "REPLAYGAIN_TRACK_PEAK" -> {
+              val parsed = XmusicDspConfig.parseReplayPeak(entry.value)
+              if (parsed.isFinite()) peak = parsed
+            }
+            "R128_TRACK_GAIN" -> if (!gainDb.isFinite()) {
+              val parsed = XmusicDspConfig.parseR128GainDb(entry.value)
+              if (parsed.isFinite()) gainDb = parsed
+            }
+          }
+        }
+        is TextInformationFrame -> {
+          val idUpper = entry.id.uppercase()
+          val descUpper = entry.description?.uppercase() ?: ""
+          val rawVal = entry.values.firstOrNull()
+          if (idUpper == "TXXX" || descUpper.contains("REPLAYGAIN")) {
+            when (descUpper) {
+              "REPLAYGAIN_TRACK_GAIN" -> {
+                val parsed = XmusicDspConfig.parseReplayGainDb(rawVal)
+                if (parsed.isFinite()) gainDb = parsed
+              }
+              "REPLAYGAIN_TRACK_PEAK" -> {
+                val parsed = XmusicDspConfig.parseReplayPeak(rawVal)
+                if (parsed.isFinite()) peak = parsed
+              }
+            }
+          }
+        }
+        is MdtaMetadataEntry -> {
+          if (entry.typeIndicator == MdtaMetadataEntry.TYPE_INDICATOR_STRING) {
+            val rawVal = String(entry.value, Charsets.UTF_8)
+            when (entry.key.uppercase()) {
+              "REPLAYGAIN_TRACK_GAIN" -> {
+                val parsed = XmusicDspConfig.parseReplayGainDb(rawVal)
+                if (parsed.isFinite()) gainDb = parsed
+              }
+              "REPLAYGAIN_TRACK_PEAK" -> {
+                val parsed = XmusicDspConfig.parseReplayPeak(rawVal)
+                if (parsed.isFinite()) peak = parsed
+              }
+            }
+          }
+        }
+      }
+    }
+    if (gainDb.isFinite() || peak.isFinite()) {
+      XmusicDspConfig.setTrackReplayGain(gainDb, peak)
+    }
+  }
+
   override fun onPlaybackStateChanged(playbackState: Int) {
     handlePlaybackStateChange()
     if (playbackState == Player.STATE_READY) {
@@ -831,6 +904,7 @@ class XmusicPlayerController(
       }
     }
     val decoderFmt = p.audioFormat
+    extractAndApplyReplayGain(trackFmt?.metadata ?: decoderFmt?.metadata)
     val primary = trackFmt ?: decoderFmt ?: return
 
     val mimeType = primary.sampleMimeType ?: decoderFmt?.sampleMimeType ?: ""

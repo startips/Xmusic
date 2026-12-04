@@ -1,5 +1,10 @@
 import { LIST_IDS } from '@/config/constant'
-import { syncAudioEffectsFromSetting, syncAudioTransitionFromSetting } from '@/core/audioEffects'
+import {
+  initAudioEffectsDeviceSync,
+  recordCurrentDeviceEqProfile,
+  syncAudioEffectsFromSetting,
+  syncAudioTransitionFromSetting,
+} from '@/core/audioEffects'
 import { syncNativeAudioSession } from '@/utils/nativeModules/audioEffect'
 import { syncCurrentTrackFavoriteNotification } from '@/core/player/favoriteSync'
 import { addPlayedList, clearPlayedList } from '@/core/player/playedList'
@@ -17,10 +22,11 @@ import settingState from '@/store/setting/state'
 export default async(setting: LX.AppSetting) => {
   syncAudioTransitionFromSetting(setting)
   syncAudioEffectsFromSetting(setting)
+  void initAudioEffectsDeviceSync()
 
   const setPlayStatus = () => {
     setIsPlay(true)
-    if (settingState.setting['player.eqEnabled']) {
+    if (settingState.setting['player.eqEnabled'] || settingState.setting['player.volumeNorm']) {
       void syncNativeAudioSession()
     }
     scheduleNextMusicPrefetch()
@@ -84,11 +90,23 @@ export default async(setting: LX.AppSetting) => {
     }
     if (
       keys.includes('player.eqEnabled') ||
+      keys.includes('player.eqPreset') ||
       keys.includes('player.eqBands') ||
       keys.includes('player.bassBoost') ||
-      keys.includes('player.loudnessGain')
+      keys.includes('player.loudnessGain') ||
+      keys.includes('player.volumeNorm') ||
+      keys.includes('player.eqAutoDevice')
     ) {
       syncAudioEffectsFromSetting(settingState.setting)
+      if (keys.includes('player.eqAutoDevice') ||
+        keys.includes('player.eqEnabled') ||
+        keys.includes('player.eqPreset') ||
+        keys.includes('player.eqBands') ||
+        keys.includes('player.bassBoost') ||
+        keys.includes('player.loudnessGain')
+      ) {
+        recordCurrentDeviceEqProfile(settingState.setting)
+      }
     }
   }
 

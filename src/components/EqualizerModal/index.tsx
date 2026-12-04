@@ -1,6 +1,9 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { ScrollView, TouchableOpacity, View } from 'react-native'
 
+import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
+import { Icon } from '@/components/common/Icon'
+import Input, { type InputType } from '@/components/common/Input'
 import Popup, { type PopupProps, type PopupType } from '@/components/common/Popup'
 import { ExpressiveButton } from '@/components/common/m3e/ExpressiveButton'
 import ExpressiveSwitch from '@/components/common/m3e/ExpressiveSwitch'
@@ -9,9 +12,14 @@ import Text from '@/components/common/Text'
 import {
   EQ_PRESET_LEVELS,
   EQ_PRESET_LIST,
+  deleteCustomEqProfile,
+  getEqPresetDisplayName,
   parseEqBands,
+  saveCustomEqProfile,
   serializeEqBands,
-  type EqPresetId,
+  useEqStore,
+  type BuiltinEqPresetId,
+  type SavedEqProfile,
 } from '@/core/audioEffects'
 import { updateSetting } from '@/core/common'
 import { useI18n } from '@/lang'
@@ -20,7 +28,7 @@ import { useTheme } from '@/store/theme/hook'
 import { M3Radius, withAlpha } from '@/theme/m3'
 import { hapticTick } from '@/utils/haptics'
 import { getNativeEffectInfo, syncNativeAudioSession, type EqBandInfo } from '@/utils/nativeModules/audioEffect'
-import { createStyle } from '@/utils/tools'
+import { createStyle, toast } from '@/utils/tools'
 
 export interface EqualizerModalType {
   show: () => void
@@ -101,6 +109,16 @@ const EqualizerBody = () => {
   const eqBandsRaw = useSettingValue('player.eqBands')
   const bassBoost = useSettingValue('player.bassBoost')
   const loudnessGain = useSettingValue('player.loudnessGain')
+  const volumeNorm = useSettingValue('player.volumeNorm')
+  const eqAutoDevice = useSettingValue('player.eqAutoDevice')
+  const { customProfiles, currentDevice } = useEqStore()
+
+  const pickerPopupRef = useRef<PopupType>(null)
+  const [pickerVisible, setPickerVisible] = useState(false)
+  const saveAlertRef = useRef<ConfirmAlertType>(null)
+  const saveInputRef = useRef<InputType>(null)
+  const [saveVisible, setSaveVisible] = useState(false)
+  const [saveName, setSaveName] = useState('')
 
   const [bandDefs, setBandDefs] = useState<EqBandInfo[]>([
     { index: 0, centerFreqHz: 60, level: 0 },
@@ -131,17 +149,14 @@ const EqualizerBody = () => {
   }, [])
 
   const levels = parseEqBands(eqBandsRaw, bandDefs.length)
+  const activePresetLabel = getEqPresetDisplayName(eqPreset, customProfiles, t)
 
   const handleToggleEnable = (nextEnabled: boolean) => {
     updateSetting({ 'player.eqEnabled': nextEnabled })
   }
 
-  const handleSelectPreset = (preset: EqPresetId) => {
+  const handleSelectBuiltinPreset = (preset: BuiltinEqPresetId) => {
     hapticTick()
-    if (preset == 'custom') {
-      updateSetting({ 'player.eqEnabled': true, 'player.eqPreset': 'custom' })
-      return
-    }
     const base = EQ_PRESET_LEVELS[preset]
     const mapped = bandDefs.map((_, idx) => base[Math.min(idx, base.length - 1)] ?? 0)
     updateSetting({
@@ -149,6 +164,62 @@ const EqualizerBody = () => {
       'player.eqPreset': preset,
       'player.eqBands': serializeEqBands(mapped),
     })
+    pickerPopupRef.current?.setVisible(false)
+  }
+
+  const handleSelectCustomProfile = (profile: SavedEqProfile) => {
+    hapticTick()
+    updateSetting({
+      'player.eqEnabled': true,
+      'player.eqPreset': profile.id,
+      'player.eqBands': profile.bands,
+      'player.bassBoost': profile.bassBoost,
+      'player.loudnessGain': profile.loudnessGain,
+    })
+    pickerPopupRef.current?.setVisible(false)
+  }
+
+  const handleDeleteCustomProfile = (profile: SavedEqProfile) => {
+    hapticTick()
+    deleteCustomEqProfile(profile.id)
+    toast(t('eq_deleted_toast'))
+  }
+
+  const handleOpenPicker = () => {
+    hapticTick()
+    setPickerVisible(true)
+    requestAnimationFrame(() => {
+      pickerPopupRef.current?.setVisible(true)
+    })
+  }
+
+  const handleOpenSaveDialog = () => {
+    hapticTick()
+    const activeCustom = customProfiles.find(p => p.id == eqPreset)
+    setSaveName(activeCustom ? activeCustom.name : '')
+    setSaveVisible(true)
+    requestAnimationFrame(() => {
+      saveAlertRef.current?.setVisible(true)
+    })
+  }
+
+  const handleConfirmSave = () => {
+    const trimmed = saveName.trim()
+    if (!trimmed) {
+      toast(t('eq_save_empty_tip'))
+      return
+    }
+    const saved = saveCustomEqProfile(trimmed, {
+      bands: eqBandsRaw,
+      bassBoost,
+      loudnessGain,
+    })
+    updateSetting({
+      'player.eqEnabled': true,
+      'player.eqPreset': saved.id,
+    })
+    saveAlertRef.current?.setVisible(false)
+    toast(t('eq_saved_toast'))
   }
 
   const handleBandCommit = useCallback((idx: number, nextMb: number) => {
@@ -163,7 +234,8 @@ const EqualizerBody = () => {
   }, [bandDefs.length, eqBandsRaw])
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} style={styles.scroll}>
+    <>
+      <ScrollView showsVerticalScrollIndicator={false} style={styles.scroll}>
       <View style={styles.container} onStartShouldSetResponder={() => true}>
         <View
           style={{
@@ -174,9 +246,23 @@ const EqualizerBody = () => {
           }}
         >
           <View style={styles.masterInfo}>
-            <Text size={14.5} color={theme['m3-on-surface']} style={styles.masterTitle}>
-              {t('eq_enable_label')}
-            </Text>
+            <View style={styles.masterHeaderRow}>
+              <Text size={14.5} color={theme['m3-on-surface']} style={styles.masterTitle}>
+                {t('eq_enable_label')}
+              </Text>
+              <View
+                style={{
+                  ...styles.deviceBadge,
+                  backgroundColor: eqEnabled
+                    ? withAlpha(theme['m3-primary'], 0.14)
+                    : theme['m3-surface-container'],
+                }}
+              >
+                <Text size={11} color={eqEnabled ? theme['m3-primary'] : theme['m3-on-surface-variant']} style={styles.deviceBadgeText}>
+                  {t(`eq_device_${currentDevice}`)}
+                </Text>
+              </View>
+            </View>
             <Text size={12} color={theme['m3-on-surface-variant']}>
               {t('eq_enable_desc')}
             </Text>
@@ -187,26 +273,33 @@ const EqualizerBody = () => {
         <Text size={13} color={theme['m3-on-surface-variant']} style={styles.sectionTitle}>
           {t('eq_presets')}
         </Text>
-        <View style={styles.presetWrap}>
-          {EQ_PRESET_LIST.map((preset) => {
-            const active = eqPreset == preset
-            return (
-              <ExpressiveButton
-                key={preset}
-                size="sm"
-                variant={active ? 'tonal' : 'surface'}
-                leftRadius={active ? 16 : 10}
-                rightRadius={active ? 16 : 10}
-                pressRadius={8}
-                textSize={12.5}
-                onPress={() => { handleSelectPreset(preset) }}
-                style={{ paddingHorizontal: 13, paddingVertical: 6 }}
-                textStyle={{ fontWeight: active ? '700' : '500' }}
-              >
-                {t(`eq_preset_${preset}`)}
-              </ExpressiveButton>
-            )
-          })}
+        <View style={styles.schemeBar}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={handleOpenPicker}
+            style={{
+              ...styles.schemeDropdown,
+              backgroundColor: theme['m3-surface-container'],
+              borderColor: eqEnabled ? theme['m3-primary'] : theme['m3-outline-variant'],
+            }}
+          >
+            <Text size={13.5} color={theme['m3-on-surface']} style={styles.schemeDropdownText} numberOfLines={1}>
+              {activePresetLabel}
+            </Text>
+            <Text size={13} color={theme['m3-on-surface-variant']}>▾</Text>
+          </TouchableOpacity>
+          <ExpressiveButton
+            size="sm"
+            variant="tonal"
+            leftRadius={12}
+            rightRadius={12}
+            pressRadius={8}
+            textSize={13}
+            onPress={handleOpenSaveDialog}
+            style={styles.saveBtn}
+          >
+            {t('eq_save_btn')}
+          </ExpressiveButton>
         </View>
 
         <Text size={13} color={theme['m3-on-surface-variant']} style={styles.sectionTitle}>
@@ -250,7 +343,11 @@ const EqualizerBody = () => {
               onSlidingComplete={(val) => {
                 setBassSliding(false)
                 hapticTick()
-                updateSetting({ 'player.bassBoost': Math.round(val) })
+                const isCustom = customProfiles.some(p => p.id == eqPreset)
+                updateSetting({
+                  'player.bassBoost': Math.round(val),
+                  ...(isCustom ? { 'player.eqPreset': 'custom' } : null),
+                })
               }}
             />
           </View>
@@ -275,13 +372,173 @@ const EqualizerBody = () => {
               onSlidingComplete={(val) => {
                 setLoudSliding(false)
                 hapticTick()
-                updateSetting({ 'player.loudnessGain': Math.round(val) })
+                const isCustom = customProfiles.some(p => p.id == eqPreset)
+                updateSetting({
+                  'player.loudnessGain': Math.round(val),
+                  ...(isCustom ? { 'player.eqPreset': 'custom' } : null),
+                })
+              }}
+            />
+          </View>
+        </View>
+
+        <View style={{ ...styles.card, ...styles.optionCard, backgroundColor: theme['m3-surface-container'] }}>
+          <View style={styles.optionRow}>
+            <View style={styles.optionInfo}>
+              <Text size={13.5} color={theme['m3-on-surface']} style={styles.optionTitle}>
+                {t('eq_volume_norm_label')}
+              </Text>
+              <Text size={11.5} color={theme['m3-on-surface-variant']}>
+                {t('eq_volume_norm_desc')}
+              </Text>
+            </View>
+            <ExpressiveSwitch
+              value={volumeNorm}
+              onValueChange={(val) => {
+                hapticTick()
+                updateSetting({ 'player.volumeNorm': val })
+              }}
+            />
+          </View>
+
+          <View style={{ ...styles.optionDivider, backgroundColor: theme['m3-outline-variant'] }} />
+
+          <View style={styles.optionRow}>
+            <View style={styles.optionInfo}>
+              <Text size={13.5} color={theme['m3-on-surface']} style={styles.optionTitle}>
+                {t('eq_auto_device_label')}
+              </Text>
+              <Text size={11.5} color={theme['m3-on-surface-variant']}>
+                {t('eq_auto_device_desc')}
+              </Text>
+            </View>
+            <ExpressiveSwitch
+              value={eqAutoDevice}
+              onValueChange={(val) => {
+                hapticTick()
+                updateSetting({ 'player.eqAutoDevice': val })
               }}
             />
           </View>
         </View>
       </View>
-    </ScrollView>
+      </ScrollView>
+
+      {pickerVisible && (
+        <Popup
+          ref={pickerPopupRef}
+          title={t('eq_picker_title')}
+          onHide={() => { setPickerVisible(false) }}
+        >
+          <ScrollView showsVerticalScrollIndicator={false} style={styles.pickerScroll}>
+            <View style={styles.pickerContainer} onStartShouldSetResponder={() => true}>
+              {customProfiles.length > 0 && (
+                <>
+                  <Text size={12.5} color={theme['m3-on-surface-variant']} style={styles.pickerSectionTitle}>
+                    {t('eq_picker_custom_section')}
+                  </Text>
+                  <View style={{ ...styles.pickerGroupCard, backgroundColor: theme['m3-surface-container'] }}>
+                    {customProfiles.map((profile, idx) => {
+                      const active = eqPreset == profile.id
+                      return (
+                        <View
+                          key={profile.id}
+                          style={{
+                            ...styles.pickerRow,
+                            ...(idx > 0
+                              ? { borderTopWidth: 0.5, borderTopColor: withAlpha(theme['m3-outline-variant'], 0.6) }
+                              : null),
+                          }}
+                        >
+                          <TouchableOpacity
+                            activeOpacity={0.75}
+                            style={styles.pickerRowMain}
+                            onPress={() => { handleSelectCustomProfile(profile) }}
+                          >
+                            <Text
+                              size={14}
+                              color={active ? theme['m3-primary'] : theme['m3-on-surface']}
+                              style={{ fontWeight: active ? '700' : '500' }}
+                              numberOfLines={1}
+                            >
+                              {profile.name}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            activeOpacity={0.65}
+                            onPress={() => { handleDeleteCustomProfile(profile) }}
+                            style={styles.pickerDeleteBtn}
+                          >
+                            <Icon name="remove" size={16} color={theme['m3-on-surface-variant']} />
+                          </TouchableOpacity>
+                        </View>
+                      )
+                    })}
+                  </View>
+                </>
+              )}
+
+              <Text size={12.5} color={theme['m3-on-surface-variant']} style={styles.pickerSectionTitle}>
+                {t('eq_picker_builtin_section')}
+              </Text>
+              <View style={{ ...styles.pickerGroupCard, backgroundColor: theme['m3-surface-container'] }}>
+                {EQ_PRESET_LIST.map((preset, idx) => {
+                  const active = eqPreset == preset
+                  return (
+                    <TouchableOpacity
+                      key={preset}
+                      activeOpacity={0.75}
+                      onPress={() => { handleSelectBuiltinPreset(preset) }}
+                      style={{
+                        ...styles.pickerRow,
+                        ...(idx > 0
+                          ? { borderTopWidth: 0.5, borderTopColor: withAlpha(theme['m3-outline-variant'], 0.6) }
+                          : null),
+                      }}
+                    >
+                      <Text
+                        size={14}
+                        color={active ? theme['m3-primary'] : theme['m3-on-surface']}
+                        style={{ fontWeight: active ? '700' : '500' }}
+                      >
+                        {t(`eq_preset_${preset}`)}
+                      </Text>
+                    </TouchableOpacity>
+                  )
+                })}
+              </View>
+            </View>
+          </ScrollView>
+        </Popup>
+      )}
+
+      {saveVisible && (
+        <ConfirmAlert
+          ref={saveAlertRef}
+          title={t('eq_save_modal_title')}
+          confirmText={t('eq_save_btn')}
+          onHide={() => { setSaveVisible(false) }}
+          onConfirm={handleConfirmSave}
+        >
+          <View
+            style={{
+              ...styles.saveInputWrap,
+              backgroundColor: theme['m3-surface-container-highest'],
+            }}
+          >
+            <Input
+              ref={saveInputRef}
+              value={saveName}
+              onChangeText={setSaveName}
+              placeholder={t('eq_save_placeholder')}
+              maxLength={28}
+              returnKeyType="done"
+              onSubmitEditing={handleConfirmSave}
+            />
+          </View>
+        </ConfirmAlert>
+      )}
+    </>
   )
 }
 
@@ -338,18 +595,113 @@ const styles = createStyle({
     flex: 1,
     gap: 2,
   },
+  masterHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
   masterTitle: {
     fontWeight: '700',
+  },
+  deviceBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: M3Radius.sm,
+  },
+  deviceBadgeText: {
+    fontWeight: '600',
   },
   sectionTitle: {
     fontWeight: '600',
     marginTop: 14,
     marginBottom: 8,
   },
-  presetWrap: {
+  schemeBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
+  schemeDropdown: {
+    flex: 1,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: M3Radius.md,
+    borderWidth: 1,
     gap: 8,
+  },
+  schemeDropdownText: {
+    flex: 1,
+    fontWeight: '600',
+  },
+  saveBtn: {
+    paddingHorizontal: 16,
+    minHeight: 40,
+  },
+  optionCard: {
+    marginTop: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  optionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  optionInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  optionTitle: {
+    fontWeight: '600',
+  },
+  optionDivider: {
+    height: 0.5,
+    opacity: 0.4,
+  },
+  pickerScroll: {
+    maxHeight: 420,
+  },
+  pickerContainer: {
+    paddingHorizontal: 14,
+    paddingBottom: 16,
+  },
+  pickerSectionTitle: {
+    fontWeight: '600',
+    marginTop: 8,
+    marginBottom: 6,
+    paddingHorizontal: 4,
+  },
+  pickerGroupCard: {
+    borderRadius: M3Radius.lg,
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 46,
+    paddingHorizontal: 14,
+  },
+  pickerRowMain: {
+    flex: 1,
+    paddingVertical: 12,
+    justifyContent: 'center',
+  },
+  pickerDeleteBtn: {
+    padding: 8,
+    marginLeft: 4,
+  },
+  saveInputWrap: {
+    borderRadius: M3Radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   card: {
     borderRadius: M3Radius.lg,
