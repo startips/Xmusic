@@ -50,13 +50,14 @@ const HeaderItem = ({ id, label, isActive, onPress }: {
   return components
 }
 
-const HotCommentPage = memo(({ activeId, musicInfo, onUpdateTotal }: {
+const HotCommentPage = memo(({ activeId, musicInfo, refreshTick, onUpdateTotal }: {
   activeId: ActiveId
   musicInfo: LX.Music.MusicInfoOnline
+  refreshTick: number
   onUpdateTotal: (total: number) => void
 }) => {
   const initedRef = useRef(false)
-  const comment = useMemo(() => <CommentHot musicInfo={musicInfo} onUpdateTotal={onUpdateTotal} />, [musicInfo, onUpdateTotal])
+  const comment = useMemo(() => <CommentHot musicInfo={musicInfo} refreshTick={refreshTick} onUpdateTotal={onUpdateTotal} />, [musicInfo, refreshTick, onUpdateTotal])
   switch (activeId) {
     case 'hot':
       if (!initedRef.current) initedRef.current = true
@@ -66,13 +67,14 @@ const HotCommentPage = memo(({ activeId, musicInfo, onUpdateTotal }: {
   }
 })
 
-const NewCommentPage = memo(({ activeId, musicInfo, onUpdateTotal }: {
+const NewCommentPage = memo(({ activeId, musicInfo, refreshTick, onUpdateTotal }: {
   activeId: ActiveId
   musicInfo: LX.Music.MusicInfoOnline
+  refreshTick: number
   onUpdateTotal: (total: number) => void
 }) => {
   const initedRef = useRef(false)
-  const comment = useMemo(() => <CommentNew musicInfo={musicInfo} onUpdateTotal={onUpdateTotal} />, [musicInfo, onUpdateTotal])
+  const comment = useMemo(() => <CommentNew musicInfo={musicInfo} refreshTick={refreshTick} onUpdateTotal={onUpdateTotal} />, [musicInfo, refreshTick, onUpdateTotal])
   switch (activeId) {
     case 'new':
       if (!initedRef.current) initedRef.current = true
@@ -99,6 +101,7 @@ export default memo(({ componentId }: {
   const t = useI18n()
   const theme = useTheme()
   const [total, setTotal] = useState({ hot: 0, new: 0 })
+  const [refreshTick, setRefreshTick] = useState(0)
   const isDismissingRef = useRef(false)
 
   useEffect(() => {
@@ -143,6 +146,7 @@ export default memo(({ componentId }: {
 
     if (musicInfo && musicInfo.id == playerMusicInfo.id) {
       toast(t('comment_refresh', { name: musicInfo.name }))
+      setRefreshTick(v => v + 1)
       return
     }
     setTotal({ hot: 0, new: 0 })
@@ -178,15 +182,15 @@ export default memo(({ componentId }: {
           style={styles.pagerView}
         >
           <View collapsable={false} style={styles.pageStyle}>
-            <HotCommentPage activeId={activeId} musicInfo={musicInfo as LX.Music.MusicInfoOnline} onUpdateTotal={setHotTotal} />
+            <HotCommentPage activeId={activeId} musicInfo={musicInfo as LX.Music.MusicInfoOnline} refreshTick={refreshTick} onUpdateTotal={setHotTotal} />
           </View>
           <View collapsable={false} style={styles.pageStyle}>
-            <NewCommentPage activeId={activeId} musicInfo={musicInfo as LX.Music.MusicInfoOnline} onUpdateTotal={setNewTotal} />
+            <NewCommentPage activeId={activeId} musicInfo={musicInfo as LX.Music.MusicInfoOnline} refreshTick={refreshTick} onUpdateTotal={setNewTotal} />
           </View>
         </PagerView>
       </View>
     )
-  }, [activeId, musicInfo, onPageSelected, refreshComment, setHotTotal, setNewTotal, tabs, theme, toggleTab])
+  }, [activeId, musicInfo, onPageSelected, refreshComment, refreshTick, setHotTotal, setNewTotal, tabs, theme, toggleTab])
 
   return (
     <EdgeSwipeContainer

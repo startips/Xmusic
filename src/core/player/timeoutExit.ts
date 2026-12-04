@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import BackgroundTimer from 'react-native-background-timer'
 import { exitApp } from '@/core/common'
+import { clearQueuedNextTrack } from '@/plugins/player/utils'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 
@@ -15,6 +16,7 @@ const timeoutTools = {
   exit() {
     if (settingState.setting['player.timeoutExitPlayed'] && playerState.isPlay) {
       global.lx.isPlayedStop = true
+      void clearQueuedNextTrack()
       this.callHooks()
     } else {
       exitApp('Timeout Exit')
@@ -30,7 +32,7 @@ const timeoutTools = {
     }
   },
   clearTimeout() {
-    if (!this.bgTimeout) return
+    if (this.bgTimeout == null) return
     BackgroundTimer.clearTimeout(this.bgTimeout)
     if (this.timeout != null) clearInterval(this.timeout as unknown as number)
     this.bgTimeout = null

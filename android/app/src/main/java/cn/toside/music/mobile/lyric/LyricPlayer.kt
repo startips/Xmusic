@@ -13,14 +13,9 @@ data class LyricLine(
 open class LyricPlayer {
   private val timeFieldExp = "^(?:\\[[\\d:.]+])+"
   private val timeExp = "\\d{1,3}(:\\d{1,3}){0,2}(?:\\.\\d{1,3})"
-  private val msTimeRxp = "\\[\\d{1,3}(:\\d{1,3}){0,2}\\.\\d{3}]"
-
-  private val timeFieldPattern = Pattern.compile(timeFieldExp)
-  private val timePattern = Pattern.compile(timeExp)
-  private val msTimePattern = Pattern.compile(msTimeRxp)
   private val tagPattern = Pattern.compile("\\[(ti|ar|al|offset|by):([^\\]]*)]")
 
-  private val timeoutHandler: Handler by lazy(LazyThreadSafetyMode.NONE) {
+  private val timeoutHandler: Handler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
     Handler(Looper.getMainLooper())
   }
   private var pendingTimeoutTask: Runnable? = null
@@ -36,7 +31,7 @@ open class LyricPlayer {
   private var curLineNum: Int = 0
   private var maxLine: Int = 0
   private val offset: Int = 150
-  private var performanceTime: Int = 0
+  private var performanceTime: Long = 0L
   private var startPlayTime: Int = 0
 
   private fun startTimeout(delayMs: Long, action: () -> Unit) {
@@ -51,7 +46,10 @@ open class LyricPlayer {
     pendingTimeoutTask = null
   }
 
-  private fun getNow(): Int = (System.nanoTime() / 1_000_000L).toInt()
+  private val timeFieldPattern = Pattern.compile(timeFieldExp)
+  private val timePattern = Pattern.compile(timeExp)
+
+  private fun getNow(): Long = System.nanoTime() / 1_000_000L
 
   private fun getCurrentTime(): Int =
     ((getNow() - performanceTime) * playbackRate).toInt() + startPlayTime
@@ -72,14 +70,51 @@ open class LyricPlayer {
     }
   }
 
-  private val tRxp1 = Regex("^0+(\\d+)")
-  private val tRxp2 = Regex(":0+(\\d+)")
-  private val tRxp3 = Regex("\\.0+(\\d+)")
+  private fun parseTimeLabelMs(rawLabel: String): Int? {
+    val parts = rawLabel.split(':')
+    val hoursStr: String
+    val minutesStr: String
+    var secondsPart: String
+    when (parts.size) {
+      3 -> {
+        hoursStr = parts[0]
+        minutesStr = parts[1]
+        secondsPart = parts[2]
+      }
+      2 -> {
+        hoursStr = "0"
+        minutesStr = parts[0]
+        secondsPart = parts[1]
+      }
+      1 -> {
+        hoursStr = "0"
+        minutesStr = "0"
+        secondsPart = parts[0]
+      }
+      else -> return null
+    }
+    var ms = 0
+    val dotIdx = secondsPart.indexOf('.')
+    if (dotIdx >= 0) {
+      val frac = secondsPart.substring(dotIdx + 1)
+      secondsPart = secondsPart.substring(0, dotIdx)
+      if (frac.isNotEmpty()) {
+        val clipped = if (frac.length > 3) frac.substring(0, 3) else frac
+        val rawNum = clipped.toIntOrNull() ?: return null
+        ms = when (clipped.length) {
+          1 -> rawNum * 100
+          2 -> rawNum * 10
+          else -> rawNum
+        }
+      }
+    }
+    val hours = hoursStr.toIntOrNull() ?: return null
+    val minutes = minutesStr.toIntOrNull() ?: return null
+    val seconds = secondsPart.toIntOrNull() ?: return null
+    return hours * 3_600_000 + minutes * 60_000 + seconds * 1_000 + ms
+  }
 
-  private fun formatTimeLabel(label: String): String =
-    label.replace(tRxp1, "$1").replace(tRxp2, ":$1").replace(tRxp3, ".$1")
-
-  private fun parseExtendedLyric(linesMap: Map<String, LyricLine>, extendedLyric: String) {
+  private fun parseExtendedLyric(linesMap: Map<Int, LyricLine>, extendedLyric: String) {
     val extendedLyricLines = extendedLyric.split(Regex("\r\n|\n|\r"))
     for (translationLine in extendedLyricLines) {
       val line = translationLine.trim()
@@ -90,8 +125,8 @@ open class LyricPlayer {
         if (text.isNotEmpty()) {
           val timeMatchResult = timePattern.matcher(timeField)
           while (timeMatchResult.find()) {
-            val timeStr = formatTimeLabel(timeMatchResult.group())
-            linesMap[timeStr]?.extendedLyrics?.add(text)
+            val timeMs = parseTimeLabelMs(timeMatchResult.group()) ?: continue
+            linesMap[timeMs]?.extendedLyrics?.add(text)
           }
         }
       }
@@ -99,10 +134,8 @@ open class LyricPlayer {
   }
 
   private fun initLines() {
-    val isMsTime = msTimePattern.matcher(lyric).find()
     val linesStr = lyric.split(Regex("\r\n|\n|\r"))
-    val linesMap = HashMap<String, LyricLine>()
-    val timeMap = HashMap<String, Int>()
+    val linesMap = HashMap<Int, LyricLine>()
     val timeFieldRegex = Regex(timeFieldExp)
 
     for (lineStr in linesStr) {
@@ -114,51 +147,13 @@ open class LyricPlayer {
         if (text.isNotEmpty()) {
           val timeMatchResult = timePattern.matcher(timeField)
           while (timeMatchResult.find()) {
-            val timeStr = formatTimeLabel(timeMatchResult.group())
-            val existing = linesMap[timeStr]
+            val time = parseTimeLabelMs(timeMatchResult.group()) ?: continue
+            val existing = linesMap[time]
             if (existing != null) {
               existing.extendedLyrics.add(text)
               continue
             }
-            val timeArr = timeStr.split(":")
-            val hours: String
-            val minutes: String
-            var seconds: String
-            var milliseconds = "0"
-            when (timeArr.size) {
-              3 -> {
-                hours = timeArr[0]
-                minutes = timeArr[1]
-                seconds = timeArr[2]
-              }
-              2 -> {
-                hours = "0"
-                minutes = timeArr[0]
-                seconds = timeArr[1]
-              }
-              1 -> {
-                hours = "0"
-                minutes = "0"
-                seconds = timeArr[0]
-              }
-              else -> continue
-            }
-            if (seconds.contains(".")) {
-              val secParts = seconds.split(".")
-              seconds = secParts[0]
-              if (secParts.size > 1) {
-                var msStr = secParts[1]
-                if (msStr.length > 3) msStr = msStr.substring(0, 3)
-                if (!isMsTime) msStr = msStr.padEnd(3, '0')
-                milliseconds = msStr
-              }
-            }
-            val time = hours.toInt() * 60 * 60 * 1000 +
-              minutes.toInt() * 60 * 1000 +
-              seconds.toInt() * 1000 +
-              milliseconds.toInt()
-            linesMap[timeStr] = LyricLine(time, text, ArrayList(extendedLyrics.size))
-            timeMap[timeStr] = time
+            linesMap[time] = LyricLine(time, text, ArrayList(extendedLyrics.size))
           }
         }
       }
@@ -168,10 +163,10 @@ open class LyricPlayer {
       parseExtendedLyric(linesMap, ext)
     }
 
-    val sortedEntries = timeMap.entries.sortedBy { it.value }
+    val sortedEntries = linesMap.entries.sortedBy { it.key }
     val resultLines = ArrayList<LyricLine>(sortedEntries.size)
     for (entry in sortedEntries) {
-      linesMap[entry.key]?.let { resultLines.add(it) }
+      resultLines.add(entry.value)
     }
     lines = resultLines
     maxLine = lines.size - 1
@@ -264,7 +259,7 @@ open class LyricPlayer {
   }
 
   fun setPlaybackRate(playbackRate: Float) {
-    this.playbackRate = playbackRate
+    this.playbackRate = playbackRate.coerceIn(0.25f, 4.0f)
     if (lines.isEmpty() || !isPlay) return
     play(getCurrentTime())
   }

@@ -85,8 +85,7 @@ object AudioSpectrumEngine {
   @Volatile
   private var writeSeq: Long = 0L
 
-  @Volatile
-  private var resetEpoch: Int = 0
+  private val resetEpoch = AtomicInteger(0)
   private var audioThreadEpoch: Int = 0
 
   fun hasConsumers(): Boolean = activeConsumers.get() > 0
@@ -116,15 +115,15 @@ object AudioSpectrumEngine {
    * Reset spectrum state on track flush/seek/reset to clear stale frames.
    */
   fun reset() {
-    resetEpoch++
+    resetEpoch.incrementAndGet()
     writeSeq = 0L
   }
 
   /**
    * Push one mono downmixed sample in [-1f, 1f] from the audio thread.
    */
-  fun pushMonoSample(sample: Float, sampleRate: Int, nowNs: Long = System.nanoTime()) {
-    val epoch = resetEpoch
+  fun pushMonoSample(sample: Float, sampleRate: Int, nowNs: Long = -1L) {
+    val epoch = resetEpoch.get()
     if (audioThreadEpoch != epoch) {
       audioThreadEpoch = epoch
       pcmRing.fill(0f)
@@ -139,7 +138,8 @@ object AudioSpectrumEngine {
 
     if (samplesAccumulated >= HOP_SIZE) {
       samplesAccumulated = 0
-      computeFrame(sampleRate, nowNs)
+      val frameTs = if (nowNs >= 0L) nowNs else System.nanoTime()
+      computeFrame(sampleRate, frameTs)
     }
   }
 
@@ -272,6 +272,7 @@ object AudioSpectrumEngine {
     slotTreble[slot] = (0.55f * trebleMax + 0.45f * (trebleSum / (BAND_COUNT - 19).toFloat())).coerceIn(0f, 1f)
     slotTimestampsNs[slot] = nowNs
 
+    if (audioThreadEpoch != resetEpoch.get()) return
     writeSeq = nextSeq
   }
 

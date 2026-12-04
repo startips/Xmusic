@@ -20,8 +20,9 @@ export default memo(() => {
       await remoteLyricTip()
     }
     updateSetting({ 'player.isShowBluetoothLyric': isShowBluetoothLyric })
-    void showRemoteLyric(isShowBluetoothLyric)
-    if (!isShowBluetoothLyric) {
+    if (isShowBluetoothLyric) {
+      void showRemoteLyric(true)
+    } else {
       setLastLyric()
       void updateNowPlayingTitles({
         title: playerState.musicInfo.name,

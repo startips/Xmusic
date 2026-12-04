@@ -1,7 +1,7 @@
 import { init as initLyricPlayer, toggleTranslation, toggleRoma, play, pause, stop, setLyric, setPlaybackRate } from '@/core/lyric'
-import { updateSetting } from '@/core/common'
 import { onLyricLinePlay, showRemoteLyric } from '@/core/desktopLyric'
 import playerState from '@/store/player/state'
+import settingState from '@/store/setting/state'
 import { updateNowPlayingTitles } from '@/plugins/player/utils'
 import { setLastLyric } from '@/core/player/playInfo'
 
@@ -30,12 +30,11 @@ export default async(setting: LX.AppSetting) => {
     toggleRoma(setting['player.isShowLyricRoma']),
   ])
 
-  if (setting['player.isShowBluetoothLyric']) {
-    showRemoteLyric(true).catch(() => {
-      updateSetting({ 'player.isShowBluetoothLyric': false })
-    })
-  }
+  // Keep native lyric line events active for desktop widgets; only push to MediaSession when Bluetooth lyric is enabled.
+  void showRemoteLyric(true).catch(() => {})
+
   onLyricLinePlay(({ text }) => {
+    if (!settingState.setting['player.isShowBluetoothLyric']) return
     if (!text && !playerState.isPlay) {
       void updateRemoteLyric()
     } else {

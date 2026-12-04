@@ -11,6 +11,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   const nativeFuncNames = [
     '__lx_native_call__set_timeout',
     '__lx_native_call__utils_str2b64',
+    '__lx_native_call__utils_hex2b64',
     '__lx_native_call__utils_b642buf',
     '__lx_native_call__utils_str2md5',
     '__lx_native_call__utils_aes_encrypt',
@@ -382,7 +383,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   const handleShowUpdateAlert = (data, resolve, reject) => {
     if (!data || typeof data != 'object') return reject(new Error('parameter format error.'))
     if (!data.log || typeof data.log != 'string') return reject(new Error('log is required.'))
-    if (data.updateUrl && !/^https?:\/\/[^\s$.?#].[^\s]*$/.test(data.updateUrl) && data.updateUrl.length > 1024) delete data.updateUrl
+    if (data.updateUrl && (!/^https?:\/\/[^\s$.?#].[^\s]*$/.test(data.updateUrl) || data.updateUrl.length > 1024)) delete data.updateUrl
     if (data.log.length > 1024) data.log = data.log.substring(0, 1024) + '...'
     nativeCall(NATIVE_EVENTS_NAMES.showUpdateAlert, { log: data.log, updateUrl: data.updateUrl, name })
     resolve()
@@ -436,8 +437,10 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
               throw new Error('Binary encoding is not supported for input strings')
             case 'base64':
               return new Uint8Array(JSON.parse(nativeFuncs.utils_b642buf(input)))
-            case 'hex':
-              return new Uint8Array(input.match(/.{1,2}/g).map(byte => parseInt(byte, 16)))
+            case 'hex': {
+              const matched = input.match(/.{1,2}/g)
+              return new Uint8Array(matched ? matched.map(byte => parseInt(byte, 16)) : [])
+            }
             default:
               return new Uint8Array(stringToBytes(input))
           }
@@ -456,8 +459,15 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
               return buf
             case 'hex':
               return new Uint8Array(buf).reduce((str, byte) => str + byte.toString(16).padStart(2, '0'), '')
-            case 'base64':
-              return nativeFuncs.utils_str2b64(bytesToString(Array.from(buf)))
+            case 'base64': {
+              const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
+              if (bytes.length === 0) return ''
+              let hex = ''
+              for (let i = 0; i < bytes.length; i++) {
+                hex += bytes[i].toString(16).padStart(2, '0')
+              }
+              return nativeFuncs.utils_hex2b64(hex)
+            }
             case 'utf8':
             case 'utf-8':
             default:
@@ -598,13 +608,21 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       throw new Error('Dynamic code execution is not allowed.')
     },
   })
-  // eslint-disable-next-line no-extend-native
-  Object.defineProperty(Function.prototype, 'constructor', {
-    value: proxyFunctionConstructor,
-    writable: false,
-    configurable: false,
-    enumerable: false,
-  })
+  const sealFunctionPrototype = (proto) => {
+    if (!proto) return
+    try {
+      Object.defineProperty(proto, 'constructor', {
+        value: proxyFunctionConstructor,
+        writable: false,
+        configurable: false,
+        enumerable: false,
+      })
+    } catch {}
+  }
+  sealFunctionPrototype(Function.prototype)
+  sealFunctionPrototype(Object.getPrototypeOf(async function() {}))
+  sealFunctionPrototype(Object.getPrototypeOf(function * () {}))
+  sealFunctionPrototype(Object.getPrototypeOf(async function * () {}))
   globalThis.Function = proxyFunctionConstructor
   // globalThis.Function = function() {
   //   throw new Error('Function is not available')

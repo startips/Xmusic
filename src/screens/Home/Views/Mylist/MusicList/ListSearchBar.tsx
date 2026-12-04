@@ -90,7 +90,7 @@ export default forwardRef<ListSearchBarType, ListSearchBarProps>(({ onSearch, on
         duration: 160,
         useNativeDriver: true,
       }),
-    ]).start(finished => {
+    ]).start(({ finished }) => {
       if (!finished) return
       setVisible(false)
       setAnimatPlayed(true)

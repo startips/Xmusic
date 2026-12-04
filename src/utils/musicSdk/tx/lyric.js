@@ -108,7 +108,7 @@ const parseTools = {
     let arr = interval.split(/:|\./)
     while (arr.length < 3) arr.unshift('0')
     const [m, s, ms] = arr
-    return parseInt(m) * 3600000 + parseInt(s) * 1000 + parseInt(ms)
+    return parseInt(m) * 60000 + parseInt(s) * 1000 + parseInt(ms)
   },
   fixRlrcTimeTag(rlrc, lrc) {
     // console.log(lrc)
@@ -207,11 +207,18 @@ export default {
     if (songIdMap.has(songmid)) return songIdMap.get(songmid)
     if (promises.has(songmid)) return (await promises.get(songmid)).songId
     const promise = getMusicInfo(songmid)
-    promises.set(promise)
-    const info = await promise
-    songIdMap.set(songmid, info.songId)
-    promises.delete(songmid)
-    return info.songId
+    promises.set(songmid, promise)
+    try {
+      const info = await promise
+      if (songIdMap.size > 500) {
+        const oldestKey = songIdMap.keys().next().value
+        if (oldestKey !== undefined) songIdMap.delete(oldestKey)
+      }
+      songIdMap.set(songmid, info.songId)
+      return info.songId
+    } finally {
+      promises.delete(songmid)
+    }
   },
   async parseLyric(lrc, tlrc, rlrc) {
     const { lyric, tlyric, rlyric } = await decodeLyric(lrc, tlrc, rlrc)
@@ -224,7 +231,12 @@ export default {
     return parseTools.parse(lyric, tlyric, rlyric)
   },
   getLyric(mInfo, retryNum = 0) {
-    if (retryNum > 3) return Promise.reject(new Error('Get lyric failed'))
+    if (retryNum > 3) {
+      return {
+        cancelHttp() {},
+        promise: Promise.reject(new Error('Get lyric failed')),
+      }
+    }
 
     return {
       cancelHttp() {
@@ -267,7 +279,7 @@ export default {
         })
         return requestObj.promise.then(({ body }) => {
           // console.log(body)
-          if (body.code != this.successCode || body.req.code != this.successCode) return this.getLyric(songId, ++retryNum)
+          if (body.code != this.successCode || body.req.code != this.successCode) return this.getLyric(mInfo, ++retryNum).promise
           const data = body.req.data
           return this.parseLyric(data.lyric, data.trans, data.roma)
         })

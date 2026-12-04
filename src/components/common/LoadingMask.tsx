@@ -48,7 +48,7 @@ export default forwardRef<LoadingMaskType, {}>((props, ref) => {
         duration: 300,
         useNativeDriver: true,
       }),
-    ]).start((finished) => {
+    ]).start(({ finished }) => {
       // console.log(finished)
       if (!finished) return
       setMaskVisible(false)

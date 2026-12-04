@@ -92,23 +92,27 @@ class XmusicStorageEngine private constructor(
       return result
     }
 
+    internal fun parsePlaylistJsonEntriesStrict(tracksJsonArray: String): List<Pair<String, String>> {
+      if (tracksJsonArray.isBlank()) return emptyList()
+      val arr = JSONArray(tracksJsonArray)
+      val out = ArrayList<Pair<String, String>>(arr.length())
+      val seen = HashSet<String>(arr.length())
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val id = obj.optString("id", "")
+        if (id.isEmpty() || !seen.add(id)) continue
+        out.add(id to obj.toString())
+      }
+      return out
+    }
+
     /**
      * Extract ordered (trackId, rawJsonPayload) pairs from a serialized JSON array of tracks.
      * Pure helper exposed for unit testing.
      */
     internal fun parsePlaylistJsonEntries(tracksJsonArray: String): List<Pair<String, String>> {
-      if (tracksJsonArray.isBlank()) return emptyList()
       return try {
-        val arr = JSONArray(tracksJsonArray)
-        val out = ArrayList<Pair<String, String>>(arr.length())
-        val seen = HashSet<String>(arr.length())
-        for (i in 0 until arr.length()) {
-          val obj = arr.optJSONObject(i) ?: continue
-          val id = obj.optString("id", "")
-          if (id.isEmpty() || !seen.add(id)) continue
-          out.add(id to obj.toString())
-        }
-        out
+        parsePlaylistJsonEntriesStrict(tracksJsonArray)
       } catch (e: Exception) {
         Log.w(TAG, "Failed parsing playlist JSON array: ${e.message}")
         emptyList()
@@ -168,7 +172,8 @@ class XmusicStorageEngine private constructor(
     super.onConfigure(db)
     db.enableWriteAheadLogging()
     try {
-      db.rawQuery("PRAGMA synchronous = NORMAL", null).use { }
+      db.rawQuery("PRAGMA synchronous = NORMAL", null).use { it.moveToFirst() }
+      db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
     } catch (_: Exception) {}
   }
 
@@ -245,19 +250,25 @@ class XmusicStorageEngine private constructor(
     if (rawLegacy.isNotEmpty()) {
       val assembled = reassembleLegacyEntries(rawLegacy)
       val obsoleteBlobs = ArrayList<String>()
+      val createdBlobs = ArrayList<String>()
+      var committed = false
       db.beginTransaction()
       try {
         for ((k, v) in assembled) {
-          writeEntryLocked(db, k, v, obsoleteBlobs)
+          writeEntryLocked(db, k, v, obsoleteBlobs, createdBlobs)
         }
         markLegacyMigrated(db)
         db.setTransactionSuccessful()
+        committed = true
         Log.i(TAG, "Migrated ${assembled.size} entries from legacy AsyncStorage")
       } catch (e: Exception) {
         Log.e(TAG, "Legacy migration failed; will retry on next launch", e)
         throw e
       } finally {
         db.endTransaction()
+        if (!committed) {
+          deleteBlobFilesQuietly(createdBlobs)
+        }
       }
       deleteBlobFilesQuietly(obsoleteBlobs)
     } else {
@@ -338,12 +349,18 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(1)
+      val createdBlobs = ArrayList<String>(1)
+      var committed = false
       db.beginTransaction()
       try {
-        writeEntryLocked(db, key, value, obsoleteBlobs)
+        writeEntryLocked(db, key, value, obsoleteBlobs, createdBlobs)
         db.setTransactionSuccessful()
+        committed = true
       } finally {
         db.endTransaction()
+        if (!committed) {
+          deleteBlobFilesQuietly(createdBlobs)
+        }
       }
       deleteBlobFilesQuietly(obsoleteBlobs)
     }
@@ -390,14 +407,20 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>()
+      val createdBlobs = ArrayList<String>()
+      var committed = false
       db.beginTransaction()
       try {
         for ((k, v) in entries) {
-          writeEntryLocked(db, k, v, obsoleteBlobs)
+          writeEntryLocked(db, k, v, obsoleteBlobs, createdBlobs)
         }
         db.setTransactionSuccessful()
+        committed = true
       } finally {
         db.endTransaction()
+        if (!committed) {
+          deleteBlobFilesQuietly(createdBlobs)
+        }
       }
       deleteBlobFilesQuietly(obsoleteBlobs)
     }
@@ -524,7 +547,7 @@ class XmusicStorageEngine private constructor(
   }
 
   fun overwritePlaylistTracks(listId: String, tracksJsonArray: String) {
-    val entries = parsePlaylistJsonEntries(tracksJsonArray)
+    val entries = parsePlaylistJsonEntriesStrict(tracksJsonArray)
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(1)
@@ -729,23 +752,35 @@ class XmusicStorageEngine private constructor(
   // ---- Internal KV & Blob Helpers ----
 
   private fun readEntry(db: SQLiteDatabase, key: String): String? {
-    db.rawQuery(
-      "SELECT v, blob_file FROM $TABLE_KV WHERE k = ?",
-      arrayOf(key),
-    ).use { cursor ->
-      if (!cursor.moveToFirst()) return null
-      val inlineVal = if (cursor.isNull(0)) null else cursor.getString(0)
-      if (inlineVal != null) return inlineVal
-      val blobFileName = if (cursor.isNull(1)) null else cursor.getString(1)
-      if (blobFileName.isNullOrEmpty()) return null
-      val blobFile = File(blobDir, blobFileName)
-      if (!blobFile.exists()) return null
-      return try {
-        blobFile.readText(StandardCharsets.UTF_8)
-      } catch (_: Exception) {
-        null
+    for (attempt in 0..1) {
+      var missingBlob = false
+      val value = db.rawQuery(
+        "SELECT v, blob_file FROM $TABLE_KV WHERE k = ?",
+        arrayOf(key),
+      ).use { cursor ->
+        if (!cursor.moveToFirst()) return null
+        val inlineVal = if (cursor.isNull(0)) null else cursor.getString(0)
+        if (inlineVal != null) return inlineVal
+        val blobFileName = if (cursor.isNull(1)) null else cursor.getString(1)
+        if (blobFileName.isNullOrEmpty()) return null
+        val blobFile = File(blobDir, blobFileName)
+        if (!blobFile.exists()) {
+          missingBlob = true
+          null
+        } else {
+          try {
+            blobFile.readText(StandardCharsets.UTF_8)
+          } catch (_: java.io.FileNotFoundException) {
+            missingBlob = true
+            null
+          } catch (_: Exception) {
+            null
+          }
+        }
       }
+      if (value != null || !missingBlob) return value
     }
+    return null
   }
 
   private fun writeEntryLocked(
@@ -753,6 +788,7 @@ class XmusicStorageEngine private constructor(
     key: String,
     value: String,
     obsoleteBlobs: MutableList<String>,
+    createdBlobs: MutableList<String>? = null,
   ) {
     val existingBlob = db.rawQuery(
       "SELECT blob_file FROM $TABLE_KV WHERE k = ?",
@@ -783,6 +819,7 @@ class XmusicStorageEngine private constructor(
         tmpFile.delete()
         throw IllegalStateException("Failed to write storage blob for key: $key")
       }
+      createdBlobs?.add(fileName)
       val cv = ContentValues().apply {
         put("k", key)
         putNull("v")

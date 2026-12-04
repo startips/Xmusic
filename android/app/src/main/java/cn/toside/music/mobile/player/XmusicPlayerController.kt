@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import cn.toside.music.mobile.player.cache.PlayerMediaCache
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
 import cn.toside.music.mobile.player.dsp.XmusicDspAudioProcessor
+import cn.toside.music.mobile.player.dsp.XmusicDspConfig
 import cn.toside.music.mobile.player.session.NowPlayingTrackMetadata
 import cn.toside.music.mobile.player.session.PlaybackSnapshotForSession
 import cn.toside.music.mobile.player.session.XmusicMediaNotificationManager
@@ -89,6 +90,9 @@ class XmusicPlayerController(
   // Native Gapless next-track queue state
   private var queuedNextTrackId: String? = null
   private var queuedNextUrl: String = ""
+  private var queuedNextUserAgent: String? = null
+  private var queuedNextHeaders: Map<String, String>? = null
+  private var queuedNextCacheKey: String? = null
   private var queuedNextIsLocal: Boolean = false
   private var queuedNextDurationMs: Long = 0L
 
@@ -152,10 +156,15 @@ class XmusicPlayerController(
         player?.let { applyAudioOffloadPreference(it) }
       }
     }
+    XmusicDspConfig.onEnabledChanged = {
+      mainHandler.post {
+        player?.let { applyAudioOffloadPreference(it) }
+      }
+    }
   }
 
   private fun applyAudioOffloadPreference(exo: ExoPlayer) {
-    val mode = if (requestedAudioOffload && !AudioSpectrumEngine.hasConsumers()) {
+    val mode = if (requestedAudioOffload && !AudioSpectrumEngine.hasConsumers() && !XmusicDspConfig.isEnabled()) {
       TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
     } else {
       TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
@@ -178,6 +187,7 @@ class XmusicPlayerController(
     audioOffload: Boolean,
   ) {
     destroyPlayerOnly()
+    PlaybackRecoveryStore.saveCacheSizeKb(service, maxCacheSizeKb)
     PlayerMediaCache.init(service, maxCacheSizeKb * 1024L)
 
     val maxBufferMs = (maxBufferSec * 1000.0).toInt().coerceIn(180_000, 600_000)
@@ -338,6 +348,9 @@ class XmusicPlayerController(
     p.addMediaSource(nextSource)
     queuedNextTrackId = trackId
     queuedNextUrl = url
+    queuedNextUserAgent = userAgent
+    queuedNextHeaders = headers
+    queuedNextCacheKey = cacheKey
     queuedNextIsLocal = PlayerMediaCache.isLocalUri(uri)
     queuedNextDurationMs = if (durationSec > 0.0) (durationSec * 1000.0).toLong() else 0L
   }
@@ -353,6 +366,9 @@ class XmusicPlayerController(
   private fun clearQueuedNextStateOnly() {
     queuedNextTrackId = null
     queuedNextUrl = ""
+    queuedNextUserAgent = null
+    queuedNextHeaders = null
+    queuedNextCacheKey = null
     queuedNextIsLocal = false
     queuedNextDurationMs = 0L
   }
@@ -635,12 +651,13 @@ class XmusicPlayerController(
    * by a desktop widget or Bluetooth media key without an active RN JS instance.
    */
   fun tryResumeFromRecovery(): Boolean {
-    PlayerMediaCache.init(service, 512L * 1024L * 1024L)
+    val savedCacheKb = PlaybackRecoveryStore.loadCacheSizeKb(service)
+    PlayerMediaCache.init(service, savedCacheKb * 1024L)
     val track = PlaybackRecoveryStore.load(service) ?: return false
     if (!PlaybackRecoveryStore.canResumeNatively(service, track)) return false
     if (player == null) {
       setupPlayer(
-        maxCacheSizeKb = 512L * 1024L,
+        maxCacheSizeKb = savedCacheKb,
         maxBufferSec = 300.0,
         handleAudioFocus = true,
         audioOffload = false,
@@ -678,6 +695,7 @@ class XmusicPlayerController(
 
   fun destroy() {
     AudioSpectrumEngine.onConsumerPresenceChanged = null
+    XmusicDspConfig.onEnabledChanged = null
     AudioSpectrumEngine.reset()
     destroyPlayerOnly()
     notificationManager.destroy()
@@ -733,10 +751,24 @@ class XmusicPlayerController(
     currentTrackUrl = queuedNextUrl
     currentTrackIsLocal = queuedNextIsLocal
     explicitDurationMs = queuedNextDurationMs
+    val nextCacheKey = queuedNextCacheKey
+    val nextUserAgent = queuedNextUserAgent
+    val nextHeaders = queuedNextHeaders
     currentAudioFormat = null
     freshTrack = false
     eofFactor = 1.0f
     clearQueuedNextStateOnly()
+
+    PlaybackRecoveryStore.saveTrackSource(
+      context = service,
+      trackId = nextId,
+      url = currentTrackUrl,
+      cacheKey = nextCacheKey,
+      userAgent = nextUserAgent,
+      headers = nextHeaders,
+      durationMs = explicitDurationMs,
+      isLocal = currentTrackIsLocal,
+    )
 
     val p = player
     if (p != null && p.currentMediaItemIndex > 0) {

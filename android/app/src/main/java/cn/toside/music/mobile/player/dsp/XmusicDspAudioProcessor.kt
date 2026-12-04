@@ -98,10 +98,13 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     appliedConfigVersion = ver
 
     if (!en || sampleRate <= 0) {
-      for (s in 0 until NUM_STAGES) {
-        setIdentityStage(s)
+      // Keep existing filter coeffs & loudness gain while wetMix fades out to avoid an abrupt gain step.
+      if (sampleRate <= 0 || wetMix <= 0.0001f) {
+        for (s in 0 until NUM_STAGES) {
+          setIdentityStage(s)
+        }
+        loudnessLinear = 1.0
       }
-      loudnessLinear = 1.0
       return
     }
 
@@ -218,7 +221,14 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
       wetMix <= 0.0001f &&
       rampFramesDone >= rampTotalFrames
     ) {
-      wetMix = 0.0f
+      if (wetMix > 0.0f) {
+        wetMix = 0.0f
+        for (s in 0 until NUM_STAGES) {
+          setIdentityStage(s)
+        }
+        loudnessLinear = 1.0
+        zeroDelayLines()
+      }
       if (tapSpectrum) {
         val startPos = inputBuffer.position()
         val invCh = 1.0f / chCount.toFloat()

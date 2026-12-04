@@ -14,6 +14,7 @@ import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -68,6 +69,7 @@ class QuickJsEngine(
   private val httpClient = QuickJsHttpClient()
 
   private val destroyed = AtomicBoolean(false)
+  private val timeoutJobs = HashMap<String, Job>()
   private var jsContext: QuickJSContext? = null
   private var key: String = ""
   private var inited: Boolean = false
@@ -99,6 +101,7 @@ class QuickJsEngine(
     scope.cancel()
     try {
       executor.execute {
+        cancelAllTimeoutJobs()
         try {
           jsContext?.destroy()
         } catch (e: Exception) {
@@ -113,12 +116,21 @@ class QuickJsEngine(
     }
   }
 
+  private fun cancelAllTimeoutJobs() {
+    if (timeoutJobs.isEmpty()) return
+    for (job in timeoutJobs.values) {
+      job.cancel()
+    }
+    timeoutJobs.clear()
+  }
+
   private fun evaluateScriptOnJsThread(info: UserApiScriptInfo): String {
     if (!loaderInitialized) {
       QuickJSLoader.init()
       loaderInitialized = true
     }
     httpClient.cancelAll()
+    cancelAllTimeoutJobs()
     key = UUID.randomUUID().toString()
     inited = false
 
@@ -249,6 +261,27 @@ class QuickJsEngine(
       }
     })
 
+    global.setProperty("__lx_native_call__utils_hex2b64", JSCallFunction { args ->
+      try {
+        val hex = args?.getOrNull(0) as? String ?: ""
+        if (hex.isEmpty()) return@JSCallFunction ""
+        val len = hex.length and -2
+        val bytes = ByteArray(len / 2)
+        var i = 0
+        while (i < len) {
+          val hi = Character.digit(hex[i], 16)
+          val lo = Character.digit(hex[i + 1], 16)
+          if (hi < 0 || lo < 0) return@JSCallFunction ""
+          bytes[i / 2] = ((hi shl 4) or lo).toByte()
+          i += 2
+        }
+        String(Base64.encode(bytes, Base64.NO_WRAP), StandardCharsets.UTF_8)
+      } catch (e: Exception) {
+        Log.e("UserApi [utils]", "utils_hex2b64 error: ${e.message}")
+        ""
+      }
+    })
+
     global.setProperty("__lx_native_call__utils_b642buf", JSCallFunction { args ->
       try {
         val input = args?.getOrNull(0) as? String ?: ""
@@ -318,12 +351,19 @@ class QuickJsEngine(
     global.setProperty("__lx_native_call__set_timeout", JSCallFunction { args ->
       val delayMs = ((args?.getOrNull(1) as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
       val idArg = args?.getOrNull(0)
-      scope.launch {
-        if (delayMs > 0L) delay(delayMs)
-        if (!destroyed.get() && jsContext != null) {
-          callJsOnJsThread("__set_timeout__", idArg)
+      val activeKey = key
+      val jobId = "${activeKey}_${idArg}_${UUID.randomUUID()}"
+      val job = scope.launch {
+        try {
+          if (delayMs > 0L) delay(delayMs)
+          if (!destroyed.get() && jsContext != null && key == activeKey) {
+            callJsOnJsThread("__set_timeout__", idArg)
+          }
+        } finally {
+          timeoutJobs.remove(jobId)
         }
       }
+      timeoutJobs[jobId] = job
       null
     })
   }

@@ -1,5 +1,7 @@
 package cn.toside.music.mobile.lyric
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -10,6 +12,7 @@ class LyricModule(
   private val reactAppContext: ReactApplicationContext,
 ) : ReactContextBaseJavaModule(reactAppContext) {
 
+  private val mainHandler = Handler(Looper.getMainLooper())
   private var lyric: Lyric? = null
   private var isShowTranslation: Boolean = false
   private var isShowRoma: Boolean = false
@@ -19,8 +22,10 @@ class LyricModule(
   override fun getName(): String = "LyricModule"
 
   override fun invalidate() {
-    lyric?.destroy()
-    lyric = null
+    mainHandler.post {
+      lyric?.destroy()
+      lyric = null
+    }
     super.invalidate()
   }
 
@@ -40,48 +45,62 @@ class LyricModule(
 
   @ReactMethod
   fun setSendLyricTextEvent(isSend: Boolean, promise: Promise) {
-    ensureLyric().setSendLyricTextEvent(isSend)
-    promise.resolve(null)
+    mainHandler.post {
+      ensureLyric().setSendLyricTextEvent(isSend)
+      promise.resolve(null)
+    }
   }
 
   @ReactMethod
   fun setLyric(lyricText: String?, translation: String?, romaLyric: String?, promise: Promise) {
-    lyric?.setLyric(lyricText, translation, romaLyric)
-    promise.resolve(null)
+    mainHandler.post {
+      ensureLyric().setLyric(lyricText, translation, romaLyric)
+      promise.resolve(null)
+    }
   }
 
   @ReactMethod
   fun setPlaybackRate(playbackRate: Float, promise: Promise) {
-    this.playbackRate = playbackRate
-    lyric?.setPlaybackRate(playbackRate)
-    promise.resolve(null)
+    mainHandler.post {
+      this.playbackRate = playbackRate
+      lyric?.setPlaybackRate(playbackRate)
+      promise.resolve(null)
+    }
   }
 
   @ReactMethod
   fun toggleTranslation(isShowTranslation: Boolean, promise: Promise) {
-    this.isShowTranslation = isShowTranslation
-    lyric?.toggleTranslation(isShowTranslation)
-    promise.resolve(null)
+    mainHandler.post {
+      this.isShowTranslation = isShowTranslation
+      lyric?.toggleTranslation(isShowTranslation)
+      promise.resolve(null)
+    }
   }
 
   @ReactMethod
   fun toggleRoma(isShowRoma: Boolean, promise: Promise) {
-    this.isShowRoma = isShowRoma
-    lyric?.toggleRoma(isShowRoma)
-    promise.resolve(null)
+    mainHandler.post {
+      this.isShowRoma = isShowRoma
+      lyric?.toggleRoma(isShowRoma)
+      promise.resolve(null)
+    }
   }
 
   @ReactMethod
   fun play(time: Int, promise: Promise) {
-    Log.d("Lyric", "play lyric: $time")
-    lyric?.play(time)
-    promise.resolve(null)
+    mainHandler.post {
+      Log.d("Lyric", "play lyric: $time")
+      lyric?.play(time)
+      promise.resolve(null)
+    }
   }
 
   @ReactMethod
   fun pause(promise: Promise) {
-    Log.d("Lyric", "play pause")
-    lyric?.pauseLyric()
-    promise.resolve(null)
+    mainHandler.post {
+      Log.d("Lyric", "play pause")
+      lyric?.pauseLyric()
+      promise.resolve(null)
+    }
   }
 }

@@ -167,11 +167,14 @@ const blobToBuffer = (blob) => {
 }
 
 const fetchData = (url, { timeout = 15000, ...options }) => {
-  console.log('---start---', url)
+  // console.log('---start---', url)
 
   const controller = new global.AbortController()
+  let isCancelled = false
+  let isTimedOut = false
   let id = BackgroundTimer.setTimeout(() => {
     id = null
+    isTimedOut = true
     controller.abort()
   }, timeout)
 
@@ -202,15 +205,22 @@ const fetchData = (url, { timeout = 15000, ...options }) => {
           } catch {}
           return resp
         }
-      }).catch(err => {
-        // console.log(err, err.code, err.message)
-        return Promise.reject(err)
-      }).finally(() => {
-        if (id == null) return
-        BackgroundTimer.clearTimeout(id)
       })
+    }).catch(err => {
+      if (isCancelled) return Promise.reject(new Error(requestMsg.cancelRequest))
+      if (isTimedOut) return Promise.reject(new Error(requestMsg.timeout))
+      return Promise.reject(err)
+    }).finally(() => {
+      if (id == null) return
+      BackgroundTimer.clearTimeout(id)
+      id = null
     }),
     abort() {
+      isCancelled = true
+      if (id != null) {
+        BackgroundTimer.clearTimeout(id)
+        id = null
+      }
       controller.abort()
     },
   }

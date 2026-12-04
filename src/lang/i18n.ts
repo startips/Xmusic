@@ -32,10 +32,11 @@ const hookTools = {
     this.hooks.push(hook)
   },
   remove(hook: Hook) {
-    this.hooks.splice(this.hooks.indexOf(hook), 1)
+    const idx = this.hooks.indexOf(hook)
+    if (idx > -1) this.hooks.splice(idx, 1)
   },
   update(locale: Parameters<Hook>[0]) {
-    for (const hook of this.hooks) hook(locale)
+    for (const hook of [...this.hooks]) hook(locale)
   },
 }
 
@@ -76,7 +77,7 @@ const createI18n = (_locale: Langs = locale): I18n => {
     },
     fillMessage(message: string, vals: TranslateValues): string {
       for (const [key, val] of Object.entries(vals)) {
-        message = message.replace(new RegExp('{' + key + '}', 'g'), String(val))
+        message = message.replace(new RegExp('{' + key + '}', 'g'), () => String(val))
       }
       return message
     },
