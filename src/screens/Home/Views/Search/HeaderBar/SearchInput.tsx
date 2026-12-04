@@ -2,6 +2,7 @@ import { useCallback, useRef, forwardRef, useImperativeHandle, useState } from '
 // import { StyleSheet } from 'react-native'
 import Input, { type InputType, type InputProps } from '@/components/common/Input'
 import { useI18n } from '@/lang'
+import { notifyImeDismissed, notifyImeOpening } from '@/utils/hooks/useKeyboard'
 
 export interface SearchInputProps {
   onChangeText: (text: string) => void
@@ -52,6 +53,20 @@ export default forwardRef<SearchInputType, SearchInputProps>(({ onChangeText, on
     onSubmit(text)
   }, [onSubmit])
 
+  const handleFocus = useCallback(() => {
+    notifyImeOpening()
+  }, [])
+
+  const handleBlur = useCallback(() => {
+    notifyImeDismissed()
+    onBlur()
+  }, [onBlur])
+
+  const handleTouchStart = useCallback(() => {
+    notifyImeOpening()
+    onTouchStart()
+  }, [onTouchStart])
+
   return (
     <Input
       ref={inputRef}
@@ -60,10 +75,11 @@ export default forwardRef<SearchInputType, SearchInputProps>(({ onChangeText, on
       onChangeText={handleChangeText}
       // style={{ ...styles.input, backgroundColor: theme['c-primary-input-background'] }}
       style={{ height: 46 }}
-      onBlur={onBlur}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
       onSubmitEditing={handleSubmit}
       onClearText={handleClearText}
-      onTouchStart={onTouchStart}
+      onTouchStart={handleTouchStart}
       clearBtn
     />
   )

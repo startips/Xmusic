@@ -42,7 +42,6 @@ export default memo(() => {
         </View>
         <View style={styles.info}>
           <Text size={15} color={theme['m3-on-surface']} style={styles.name}>{`${theme.name} · ${modeLabel}`}</Text>
-          <Text size={12} color={theme['m3-on-surface-variant']} numberOfLines={2}>{t('setting_basic_theme_desc')}</Text>
         </View>
       </View>
 
@@ -105,7 +104,6 @@ const styles = createStyle({
   },
   name: {
     fontWeight: '700',
-    marginBottom: 4,
   },
   seedRow: {
     marginTop: 10,

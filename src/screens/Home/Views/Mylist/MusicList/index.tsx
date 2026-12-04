@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import listState from '@/store/list/state'
 import { searchPlaylistTracks } from '@/plugins/storage'
 import ListMenu, { type ListMenuType, type Position, type SelectInfo } from './ListMenu'
-import { clearMusicUrl, findListMusicMatchIndices, handleDislikeMusic, handlePlay, handlePlayLater, handleRemove, handleShare, handleShowMusicSourceDetail, handleUpdateMusicInfo, handleUpdateMusicPosition } from './listAction'
+import { findListMusicMatchIndices, handlePlayLater, handleRemove, handleUpdateMusicInfo, handleUpdateMusicPosition } from './listAction'
 import List, { type ListType } from './List'
 import ListMusicAdd, { type MusicAddModalType as ListMusicAddType } from '@/components/MusicAddModal'
 import ListMusicMultiAdd, { type MusicMultiAddModalType as ListAddMultiType } from '@/components/MusicMultiAddModal'
@@ -11,7 +11,7 @@ import { debounce } from '@/utils'
 import { createStyle } from '@/utils/tools'
 import { View } from 'react-native'
 import ActiveList, { type ActiveListType } from './ActiveList'
-import MultipleModeBar, { type SelectMode, type MultipleModeBarType } from './MultipleModeBar'
+import MultipleModeBar, { type MultipleModeBarType } from './MultipleModeBar'
 import ListSearchBar, { type ListSearchBarType } from './ListSearchBar'
 import MusicPositionModal, { type MusicPositionModalType } from './MusicPositionModal'
 import MetadataEditModal, { type MetadataEditType, type MetadataEditProps } from '@/components/MetadataEditModal'
@@ -161,10 +161,10 @@ export default () => {
     listRef.current?.setIsMultiSelectMode(false)
     isShowMultipleModeBar.current = false
   }, [])
-  const hancelSwitchSelectMode = useCallback((mode: SelectMode) => {
-    multipleModeBarRef.current?.setSwitchMode(mode)
-    listRef.current?.setSelectMode(mode)
-  }, [])
+  const handleStartMultiSelect = useCallback(() => {
+    multipleModeBarRef.current?.setSelectedCount(0)
+    hancelMultiSelect()
+  }, [hancelMultiSelect])
   const hancelScrollToTop = useCallback(() => {
     listRef.current?.scrollToTop()
   }, [])
@@ -245,11 +245,11 @@ export default () => {
         <ActiveList
           ref={activeListRef}
           onShowSearchBar={handleShowSearch}
+          onStartMultiSelect={handleStartMultiSelect}
           onScrollToTop={hancelScrollToTop}
         />
         <MultipleModeBar
           ref={multipleModeBarRef}
-          onSwitchMode={hancelSwitchSelectMode}
           onSelectAll={isAll => listRef.current?.selectAll(isAll)}
           onExitSelectMode={hancelExitSelect}
           onPlayLater={handleBatchPlayLater}
@@ -270,6 +270,7 @@ export default () => {
           onShowMenu={showMenu}
           onMuiltSelectMode={hancelMultiSelect}
           onSelectAll={isAll => multipleModeBarRef.current?.setIsSelectAll(isAll)}
+          onSelectedCountChange={count => multipleModeBarRef.current?.setSelectedCount(count)}
           onListDataChanged={handleListDataChanged}
         />
       </View>
@@ -279,18 +280,13 @@ export default () => {
         onUpdatePosition={(info, postion) => { handleUpdateMusicPosition(postion, info.listId, info.musicInfo, info.selectedList, hancelExitSelect) }} />
       <ListMenu
         ref={listMenuRef}
-        onPlay={info => { handlePlay(info.listId, info.index) }}
         onPlayLater={info => { handlePlayLater(info.listId, info.musicInfo, info.selectedList, hancelExitSelect) }}
         onRemove={info => { handleRemove(info.listId, info.musicInfo, info.selectedList, hancelExitSelect) }}
-        onDislikeMusic={info => { void handleDislikeMusic(info.musicInfo) }}
-        onCopyName={info => { handleShare(info.musicInfo) }}
-        onMusicSourceDetail={info => { void handleShowMusicSourceDetail(info.musicInfo) }}
         onAdd={handleAddMusic}
         onMove={handleMoveMusic}
         onEditMetadata={handleEditMetadata}
         onChangePosition={info => musicPositionModalRef.current?.show(info)}
         onToggleSource={info => musicToggleModalRef.current?.show(info)}
-        onRemoveCache={info => { void clearMusicUrl(info.musicInfo) }}
       />
       <MetadataEditModal
         ref={metadataEditTypeRef}

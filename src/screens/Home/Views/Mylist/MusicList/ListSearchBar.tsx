@@ -8,6 +8,7 @@ import { Icon } from '@/components/common/Icon'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { hapticTick } from '@/utils/haptics'
+import { notifyImeDismissed, notifyImeOpening } from '@/utils/hooks/useKeyboard'
 import { createStyle } from '@/utils/tools'
 import { M3Motion, M3Radius, withAlpha } from '@/theme/m3'
 
@@ -78,17 +79,19 @@ export default forwardRef<ListSearchBarType, ListSearchBarProps>(({ onSearch, on
   const [animatePlayed, setAnimatPlayed] = useState(true)
   const [matchInfo, setMatchInfo] = useState({ current: 0, total: 0, hasKeyword: false })
   const animFade = useRef(new Animated.Value(0)).current
-  const animTranslateY = useRef(new Animated.Value(0)).current
+  const animTranslateY = useRef(new Animated.Value(-14)).current
   const searchInputRef = useRef<SearchInputType>(null)
 
   const theme = useTheme()
 
   const handleShow = useCallback(() => {
+    animFade.stopAnimation()
+    animTranslateY.stopAnimation()
+    animFade.setValue(0)
+    animTranslateY.setValue(-14)
     setVisible(true)
     setAnimatPlayed(false)
     requestAnimationFrame(() => {
-      animTranslateY.setValue(-18)
-
       Animated.parallel([
         Animated.timing(animFade, {
           toValue: 1,
@@ -106,6 +109,7 @@ export default forwardRef<ListSearchBarType, ListSearchBarProps>(({ onSearch, on
   }, [animFade, animTranslateY])
 
   const handleHide = useCallback(() => {
+    notifyImeDismissed()
     setAnimatPlayed(false)
     searchInputRef.current?.blur()
     searchInputRef.current?.clear()
@@ -117,7 +121,7 @@ export default forwardRef<ListSearchBarType, ListSearchBarProps>(({ onSearch, on
         useNativeDriver: true,
       }),
       Animated.timing(animTranslateY, {
-        toValue: -18,
+        toValue: -14,
         duration: 160,
         useNativeDriver: true,
       }),
@@ -130,6 +134,7 @@ export default forwardRef<ListSearchBarType, ListSearchBarProps>(({ onSearch, on
 
   useImperativeHandle(ref, () => ({
     show() {
+      notifyImeOpening()
       handleShow()
       requestAnimationFrame(() => {
         searchInputRef.current?.focus()

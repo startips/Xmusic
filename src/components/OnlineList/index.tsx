@@ -5,8 +5,8 @@ import List, { type ListProps, type ListType, type Status, type RowInfoType } fr
 import ListMenu, { type ListMenuType, type Position, type SelectInfo } from './ListMenu'
 import ListMusicMultiAdd, { type MusicMultiAddModalType as ListAddMultiType } from '@/components/MusicMultiAddModal'
 import ListMusicAdd, { type MusicAddModalType as ListMusicAddType } from '@/components/MusicAddModal'
-import MultipleModeBar, { type MultipleModeBarType, type SelectMode } from './MultipleModeBar'
-import { clearMusicUrl, handleDislikeMusic, handlePlay, handlePlayLater, handleShare, handleShowMusicSourceDetail } from './listAction'
+import MultipleModeBar, { type MultipleModeBarType } from './MultipleModeBar'
+import { handleDislikeMusic, handlePlayLater, handleShare } from './listAction'
 import { createStyle } from '@/utils/tools'
 import { type COMPONENT_IDS } from '@/config/constant'
 import { type InitState as CommonState } from '@/store/common/state'
@@ -26,6 +26,7 @@ export interface OnlineListProps {
 export interface OnlineListType {
   setList: (list: LX.Music.MusicInfoOnline[], isAppend?: boolean, showSource?: boolean) => void
   setStatus: (val: Status) => void
+  enterMultiSelectMode: () => void
   exitSelectMode: () => void
 }
 
@@ -53,10 +54,6 @@ export default forwardRef<OnlineListType, OnlineListProps>(({
     listRef.current?.setIsMultiSelectMode(true)
     onMultiSelectChange?.(true)
   }
-  const hancelSwitchSelectMode = (mode: SelectMode) => {
-    multipleModeBarRef.current?.setSwitchMode(mode)
-    listRef.current?.setSelectMode(mode)
-  }
   const hancelExitSelect = () => {
     multipleModeBarRef.current?.exitSelectMode()
     listRef.current?.setIsMultiSelectMode(false)
@@ -67,9 +64,14 @@ export default forwardRef<OnlineListType, OnlineListProps>(({
     setList(list, isAppend = false, showSource = false) {
       listRef.current?.setList(list, isAppend, showSource)
       multipleModeBarRef.current?.setIsSelectAll(false)
+      multipleModeBarRef.current?.setSelectedCount(0)
     },
     setStatus(val) {
       listRef.current?.setStatus(val)
+    },
+    enterMultiSelectMode() {
+      multipleModeBarRef.current?.setSelectedCount(0)
+      hancelMultiSelect()
     },
     exitSelectMode() {
       hancelExitSelect()
@@ -111,6 +113,7 @@ export default forwardRef<OnlineListType, OnlineListProps>(({
           onShowMenu={showMenu}
           onMuiltSelectMode={hancelMultiSelect}
           onSelectAll={isAll => multipleModeBarRef.current?.setIsSelectAll(isAll)}
+          onSelectedCountChange={count => multipleModeBarRef.current?.setSelectedCount(count)}
           onRefresh={onRefresh}
           onLoadMore={onLoadMore}
           onPlayList={onPlayList}
@@ -123,7 +126,6 @@ export default forwardRef<OnlineListType, OnlineListProps>(({
           ref={multipleModeBarRef}
           activeTabId={activeTabId}
           hostScreen={hostScreen}
-          onSwitchMode={hancelSwitchSelectMode}
           onSelectAll={isAll => listRef.current?.selectAll(isAll)}
           onExitSelectMode={hancelExitSelect}
           onPlayLater={handleBatchPlayLater}
@@ -134,12 +136,9 @@ export default forwardRef<OnlineListType, OnlineListProps>(({
       <ListMusicMultiAdd ref={listMusicMultiAddRef} onAdded={() => { hancelExitSelect() }} />
       <ListMenu
         ref={listMenuRef}
-        onPlay={info => { handlePlay(info.musicInfo) }}
         onPlayLater={info => { handlePlayLater(info.musicInfo, info.selectedList, hancelExitSelect) }}
         onCopyName={info => { handleShare(info.musicInfo) }}
         onAdd={handleAddMusic}
-        onMusicSourceDetail={info => { void handleShowMusicSourceDetail(info.musicInfo) }}
-        onRemoveCache={info => { void clearMusicUrl(info.musicInfo) }}
         onDislikeMusic={info => { void handleDislikeMusic(info.musicInfo) }}
       />
       {/* <LoadingMask ref={loadingMaskRef} /> */}

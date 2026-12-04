@@ -79,6 +79,7 @@ export default forwardRef<TipListType, TipListProps>(({ onSearch }, ref) => {
       }
     },
     show(height) {
+      if (!searchState.tipListInfo.list.length) return
       visibleListRef.current = true
       if (visible) handleShowList(height)
       else {

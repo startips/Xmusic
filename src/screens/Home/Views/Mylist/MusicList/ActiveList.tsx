@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from 'react'
-import { TouchableOpacity } from 'react-native'
+import { TouchableOpacity, View } from 'react-native'
 
 import { Icon } from '@/components/common/Icon'
 import { ExpressiveIconButton } from '@/components/common/m3e/ExpressiveButton'
@@ -16,13 +16,14 @@ import { useSettingValue } from '@/store/setting/hook'
 
 export interface ActiveListProps {
   onShowSearchBar: () => void
+  onStartMultiSelect: () => void
   onScrollToTop: () => void
 }
 export interface ActiveListType {
   setVisibleBar: (visible: boolean) => void
 }
 
-export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, onScrollToTop }, ref) => {
+export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, onStartMultiSelect, onScrollToTop }, ref) => {
   const theme = useTheme()
   const currentListId = useActiveListId()
   const myList = useMyList()
@@ -67,22 +68,32 @@ export default forwardRef<ActiveListType, ActiveListProps>(({ onShowSearchBar, o
       activeOpacity={0.78}
       style={{
         ...styles.currentList,
-        opacity: visibleBar ? 1 : 0,
         backgroundColor: theme['m3-surface-container'],
       }}
     >
       <Icon style={styles.currentListIcon} color={theme['m3-on-surface-variant']} name="chevron-right" size={12} />
       {fetching ? <Loading color={theme['m3-primary']} style={styles.loading} /> : null}
       <Text style={styles.currentListText} size={14} numberOfLines={1} color={theme['m3-on-surface']}>{currentListName}</Text>
-      <ExpressiveIconButton
-        size={32}
-        icon="search-2"
-        iconSize={14}
-        disabled={!visibleBar}
-        backgroundColor={theme['m3-secondary-container']}
-        color={theme['m3-on-secondary-container']}
-        onPress={onShowSearchBar}
-      />
+      <View style={styles.actionRow}>
+        <ExpressiveIconButton
+          size={32}
+          icon="checkbox-marked"
+          iconSize={14}
+          disabled={!visibleBar}
+          backgroundColor={theme['m3-surface-container-high']}
+          color={theme['m3-on-surface-variant']}
+          onPress={onStartMultiSelect}
+        />
+        <ExpressiveIconButton
+          size={32}
+          icon="search-2"
+          iconSize={14}
+          disabled={!visibleBar}
+          backgroundColor={theme['m3-secondary-container']}
+          color={theme['m3-on-secondary-container']}
+          onPress={onShowSearchBar}
+        />
+      </View>
     </TouchableOpacity>
   )
 })
@@ -109,5 +120,10 @@ const styles = createStyle({
   },
   loading: {
     marginRight: 5,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
 })

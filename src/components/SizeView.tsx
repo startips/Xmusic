@@ -64,10 +64,14 @@ export default memo(() => {
       if (commonState.navigationBarHeight != navHeight) {
         setNavigationBarHeight(navHeight)
       }
-      // Do not overwrite window aspect ratio with IME-shrunk height when keyboard is open
+      // Do not overwrite window aspect ratio with IME-shrunk height when keyboard is open or opening
       const kbVisible = typeof Keyboard.isVisible === 'function' ? Keyboard.isVisible() : false
-      if (!kbVisible) {
-        const currentSize = windowSizeTools.getSize()
+      const currentSize = windowSizeTools.getSize()
+      const isLikelyImeShrink = currentSize.width > 0 &&
+        Math.abs(layoutWidth - currentSize.width) < 1 &&
+        size.height > 0 &&
+        layoutHeight < size.height - 100
+      if (!kbVisible && !isLikelyImeShrink) {
         if (currentSize.width != Math.round(layoutWidth) || currentSize.height != Math.round(layoutHeight)) {
           windowSizeTools.setWindowSize(layoutWidth, layoutHeight)
         }

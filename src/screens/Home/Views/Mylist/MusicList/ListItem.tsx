@@ -13,7 +13,7 @@ import { M3Radius, withAlpha } from '@/theme/m3'
 export const ITEM_HEIGHT = scaleSizeH(LIST_ITEM_HEIGHT)
 
 
-export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, isSelected, rowInfo, isShowAlbumName, isShowInterval, searchHighlight = 0 }: {
+export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPress, isSelected, isMultiSelectMode, rowInfo, isShowAlbumName, isShowInterval, searchHighlight = 0 }: {
   item: LX.Music.MusicInfo
   index: number
   activeIndex: number
@@ -21,6 +21,7 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
   onLongPress: (item: LX.Music.MusicInfo, index: number) => void
   onShowMenu: (item: LX.Music.MusicInfo, index: number, position: { x: number, y: number, w: number, h: number }) => void
   isSelected: boolean
+  isMultiSelectMode: boolean
   rowInfo: RowInfo
   isShowAlbumName: boolean
   isShowInterval: boolean
@@ -110,13 +111,29 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
           }
         </Pressable>
         <View ref={moreButtonRef} collapsable={false} style={styles.moreButtonWrap}>
-          <Pressable
-            onPress={handleShowMenu}
-            android_ripple={{ color: withAlpha(theme['m3-on-surface'], 0.12), borderless: true }}
-            style={styles.moreButton}
-          >
-            <Icon name="dots-vertical" style={{ color: isSelected || active ? theme['m3-on-primary-container'] : theme['m3-on-surface-variant'] }} size={13} />
-          </Pressable>
+          {isMultiSelectMode
+            ? (
+                <Pressable
+                  onPress={() => { onPress(item, index) }}
+                  android_ripple={{ color: withAlpha(theme['m3-primary'], 0.14), borderless: true }}
+                  style={styles.moreButton}
+                >
+                  <Icon
+                    name={isSelected ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                    color={isSelected ? theme['m3-primary'] : theme['m3-on-surface-variant']}
+                    size={17}
+                  />
+                </Pressable>
+              )
+            : (
+                <Pressable
+                  onPress={handleShowMenu}
+                  android_ripple={{ color: withAlpha(theme['m3-on-surface'], 0.12), borderless: true }}
+                  style={styles.moreButton}
+                >
+                  <Icon name="dots-vertical" color={isSelected || active ? theme['m3-on-primary-container'] : theme['m3-on-surface-variant']} size={13} />
+                </Pressable>
+              )}
         </View>
       </View>
     </View>
@@ -128,6 +145,7 @@ export default memo(({ item, index, activeIndex, onPress, onShowMenu, onLongPres
     prevProps.isShowAlbumName === nextProps.isShowAlbumName &&
     prevProps.isShowInterval === nextProps.isShowInterval &&
     prevProps.searchHighlight === nextProps.searchHighlight &&
+    prevProps.isMultiSelectMode === nextProps.isMultiSelectMode &&
     (prevProps.activeIndex === prevProps.index) === (nextProps.activeIndex === nextProps.index) &&
     prevProps.isSelected === nextProps.isSelected
   )

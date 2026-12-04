@@ -1,17 +1,14 @@
 import { forwardRef, useImperativeHandle, useRef } from 'react'
-import MultiSelectBar, { type MultiSelectBarType, type SelectMode } from '@/components/common/MultiSelectBar'
+import MultiSelectBar, { type MultiSelectBarType } from '@/components/common/MultiSelectBar'
 import { createStyle } from '@/utils/tools'
 import { scaleSizeH } from '@/utils/pixelRatio'
 import { type COMPONENT_IDS } from '@/config/constant'
 import { type InitState as CommonState } from '@/store/common/state'
 
-export type { SelectMode }
-
 export const MULTI_SELECT_BAR_HEIGHT = scaleSizeH(44)
 export const MULTI_SELECT_BAR_OFFSET = MULTI_SELECT_BAR_HEIGHT + scaleSizeH(12)
 
 export interface MultipleModeBarProps {
-  onSwitchMode: (mode: SelectMode) => void
   onSelectAll: (isAll: boolean) => void
   onExitSelectMode: () => void
   onPlayLater?: () => void
@@ -23,7 +20,7 @@ export interface MultipleModeBarProps {
 export interface MultipleModeBarType {
   show: () => void
   setIsSelectAll: (isAll: boolean) => void
-  setSwitchMode: (mode: SelectMode) => void
+  setSelectedCount: (count: number) => void
   exitSelectMode: () => void
 }
 
@@ -37,8 +34,8 @@ export default forwardRef<MultipleModeBarType, MultipleModeBarProps>((props, ref
     setIsSelectAll(isAll) {
       barRef.current?.setIsSelectAll(isAll)
     },
-    setSwitchMode(mode) {
-      barRef.current?.setSwitchMode(mode)
+    setSelectedCount(count) {
+      barRef.current?.setSelectedCount(count)
     },
     exitSelectMode() {
       barRef.current?.exitSelectMode()
