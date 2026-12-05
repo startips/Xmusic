@@ -26,6 +26,7 @@
 | `V4-03` | 中英双语切换 (`Language`) | 在 `compact_360dp`、`flagship_411dp`、`landscape_851dp` 下分别切 `English` (`lang_en_us`) 与 `简体中文` (`lang_zh_cn`) | 主导航文案实时切换（`Search`/`Playlists`/`Charts`/`Your Library` ↔ `搜索`/`歌单`/`排行榜`/`我的列表`），无截断重叠 |
 | `V4-04` | 首页 - 搜索与热搜 (`SearchScreen`) | 切至 `nav_search`（必要时清空输入） | `source_chip_all` / `source_chip_wy` 音源切换条、`search_input` 与热门搜索词标签（`search_hot_word_0`）完整渲染 |
 | `V4-05` | 首页 - 聚合搜索与点播 (`SearchScreen`) | 在 `source_chip_all` 下于 `search_input` 输入 `Mojito` 提交，等待 `track_item_0`，收藏首曲（首次）并点击播放 | 展示多源聚合搜索结果与音源角标，`player_bar` 更新为当前曲目并触发加载/自动换源 |
+| `V4-05B` | 弹窗 - 单曲菜单与评论 (`TrackActionSheet` / `CommentsSheet`) | 在 `compact_360dp` 与 `flagship_411dp` 点击 `track_more_0` 打开单曲菜单，校验菜单项后点击 `action_comments` | 弹出 `track_action_sheet`（下一首、收藏、评论、换源、分享），进入 `comments_sheet` 并渲染热门/最新评论区 |
 | `V4-06` | 首页 - 歌单广场 (`SongListScreen`) | 切至 `nav_songlist` | 分类标签与自适应封面网格（`songlist_card_0`）正常渲染 |
 | `V4-07` | 弹窗 - 歌单详情 (`ModalBottomSheet`) | 点击 `songlist_card_0` 打开 `songlist_detail_sheet` | 歌单封面、标题、`songlist_detail_play_all` 及歌曲列表正常显示（横屏无高度溢出） |
 | `V4-08` | 首页 - 排行榜 (`LeaderboardScreen`) | 切至 `nav_top` | 音源切换条、榜单切换条、`leaderboard_play_all` 与榜单曲目（`track_item_0`）正常展示 |
@@ -33,6 +34,7 @@
 | `V4-09` | 首页 - 我的列表 (`MyLibraryScreen`) | 切至 `nav_love` | `library_header` 与已收藏曲目列表正常展示 |
 | `V4-10` | 播放详情页 - 实时在线播放 (`PlayDetailOverlay`) | 点击 `player_bar` 进入 `play_detail_root`，间隔 4.0s 采样 `play_detail_position` | 播放秒数真实推进（`t2 > t1`），显示解码/音质徽章（`play_detail_format_badge`）且无报错条 |
 | `V4-11` | 播放详情页 - 歌词视图 (`SyncedLyricList`) | 竖屏点击 `play_detail_lyrics_toggle`（横屏直接验证右侧分栏 `play_detail_lyrics_list`） | 歌词列表正常渲染，竖屏可切回封面视图 |
-| `V4-12` | 弹窗 - 播放队列 (`QueueSheet`) | 点击 `play_detail_queue_btn` 打开 `play_detail_queue_sheet` | 队列弹窗正常弹出与关闭，随后正常关闭 `play_detail_close` |
+| `V4-12` | 弹窗 - 播放队列 (`QueueSheet`) | 点击 `play_detail_queue_btn` 打开 `play_detail_queue_sheet` | 队列弹窗正常弹出与关闭 |
+| `V4-12B` | 弹窗 - 定时关闭 (`SleepTimerSheet`) | 在 `compact_360dp` 与 `flagship_411dp` 关闭队列后点击 `play_detail_sleep_btn`，点击 `sleep_preset_15` 后再取消 | 弹出 `sleep_timer_sheet`，倒计时激活并可正常取消 (`sleep_timer_cancel`)，随后返回首页 |
 | `V4-13` | 设置与深色主题切换 (`SettingsSheet`) | 暂停播放，打开设置切换音质为 `FLAC` (`quality_flac`)、切换暗色模式（`theme_dark`）截图验收后再恢复跟随系统（`theme_system`） | 设置弹窗与首页深色模式 M3E 配色渲染正常，无纯黑底/对比度异常 |
 | `V4-14` | 冷重启持久化 (`flagship_411dp`) | `am force-stop` 后重新 `am start -W` | 无崩溃、保持 `zh_cn` 语言、`api_status_pill` 10s 内恢复就绪、`nav_love` 保留收藏、设置保留 `quality_flac` |

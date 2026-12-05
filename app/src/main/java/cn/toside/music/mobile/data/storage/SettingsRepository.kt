@@ -39,6 +39,8 @@ data class AppSettings(
   val apiSource: String = "",
   val playQuality: String = "320k",
   val showLyricTranslation: Boolean = true,
+  val showLyricRoma: Boolean = false,
+  val visualizerMode: String = "off",
 )
 
 /**
@@ -74,6 +76,13 @@ class SettingsRepository(
         apiSource = obj.optString("common.apiSource", ""),
         playQuality = obj.optString("player.playQuality", "320k").ifBlank { "320k" },
         showLyricTranslation = obj.optBoolean("player.isShowLyricTranslation", true),
+        showLyricRoma = obj.optBoolean("player.isShowLyricRoma", false),
+        visualizerMode = obj.optString("playDetail.visualizerMode", "off").let { mode ->
+          when (mode) {
+            "ambient", "bars", "ribbon" -> mode
+            else -> "off"
+          }
+        },
       )
     }
 
@@ -104,6 +113,8 @@ class SettingsRepository(
       obj.put("common.apiSource", settings.apiSource)
       obj.put("player.playQuality", settings.playQuality)
       obj.put("player.isShowLyricTranslation", settings.showLyricTranslation)
+      obj.put("player.isShowLyricRoma", settings.showLyricRoma)
+      obj.put("playDetail.visualizerMode", settings.visualizerMode)
       return obj.toString()
     }
   }

@@ -637,7 +637,7 @@ class UiTestRunnerV4:
             if find_by_res_id(ns, "settings_sheet") is not None:
                 self.close_settings(profile, ns)
                 continue
-            if find_by_res_id(ns, "play_detail_queue_sheet") is not None or find_by_res_id(ns, "songlist_detail_sheet") is not None:
+            if find_by_res_id(ns, "play_detail_queue_sheet") is not None or find_by_res_id(ns, "songlist_detail_sheet") is not None or find_by_res_id(ns, "track_action_sheet") is not None or find_by_res_id(ns, "comments_sheet") is not None or find_by_res_id(ns, "sleep_timer_sheet") is not None:
                 self.adb.key(4)
                 time.sleep(0.5)
                 continue
@@ -812,6 +812,18 @@ class UiTestRunnerV4:
             lambda ns: find_by_res_id(ns, "search_hot_word_0"),
             timeout_s=8.0,
         )
+        if hot_hit is None:
+            lst = find_by_res_id(hot_nodes, "search_results_list")
+            if lst is not None:
+                for i in range(2):
+                    start_y = max(lst.bounds[1] + 30, lst.bounds[3] - 30)
+                    end_y = lst.bounds[1] + 20
+                    self.adb.swipe(lst.cx, start_y, lst.cx, end_y, 300)
+                    time.sleep(0.8)
+                    _, hot_nodes = self.dump_nodes(profile, f"_V4-04_scroll_{i}")
+                    hot_hit = find_by_res_id(hot_nodes, "search_hot_word_0")
+                    if hot_hit is not None:
+                        break
         chip_all = find_by_res_id(hot_nodes, "source_chip_all")
         chip_wy = find_by_res_id(hot_nodes, "source_chip_wy")
         hot_texts = collect_descendant_texts(hot_nodes, hot_hit.idx) if hot_hit else []
@@ -875,6 +887,56 @@ class UiTestRunnerV4:
             t0,
             notes=search_notes,
         )
+
+        # V4-05B: TrackActionSheet & CommentsSheet (on compact_360dp and flagship_411dp)
+        if profile.id in {"compact_360dp", "flagship_411dp"}:
+            t0_ac = time.time()
+            action_ok = False
+            comments_ok = False
+            ac_notes: List[str] = []
+            _, sr_nodes = self.dump_nodes(profile, "_V4-05B_src")
+            more0 = find_by_res_id(sr_nodes, "track_more_0")
+            if more0:
+                tm = find_clickable_ancestor(sr_nodes, more0)
+                self.adb.tap(tm.cx, tm.cy)
+                act_sheet, act_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-05B_action",
+                    lambda ns: find_by_res_id(ns, "track_action_sheet"),
+                    timeout_s=6.0,
+                )
+                if act_sheet is not None:
+                    has_next = find_by_res_id(act_nodes, "action_play_next") is not None
+                    has_src = find_by_res_id(act_nodes, "action_toggle_source") is not None
+                    cmt_btn = find_by_res_id(act_nodes, "action_comments")
+                    action_ok = has_next and has_src and cmt_btn is not None
+                    if cmt_btn is not None:
+                        tc = find_clickable_ancestor(act_nodes, cmt_btn)
+                        self.adb.tap(tc.cx, tc.cy)
+                        cmt_sheet, cmt_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-05B_cmt",
+                            lambda ns: find_by_res_id(ns, "comments_sheet"),
+                            timeout_s=6.0,
+                        )
+                        if cmt_sheet is not None:
+                            hit_body, cmt_body_nodes, _ = self.wait_until(
+                                profile,
+                                "V4-05B_cmt_body",
+                                lambda ns: find_by_res_id(ns, "comments_list") or find_by_texts(ns, ["暂时无法获取该歌曲的评论", "Unable to get comments", "暂无内容", "No item"], exact=False),
+                                timeout_s=10.0,
+                            )
+                            comments_ok = hit_body is not None and find_by_res_id(cmt_body_nodes, "comments_tab_hot") is not None
+                            ac_notes.append(f"comments_list={find_by_res_id(cmt_body_nodes, 'comments_list') is not None}")
+            self.capture_and_audit(
+                profile,
+                "V4-05B_track_action_and_comments",
+                "弹窗 - 单曲菜单与评论",
+                action_ok and comments_ok,
+                t0_ac,
+                notes=ac_notes,
+            )
+            self.ensure_on_home(profile)
 
         # V4-06: Songlist Grid
         t0 = time.time()
@@ -1137,6 +1199,65 @@ class UiTestRunnerV4:
             queue_ok,
             t0,
         )
+
+        # V4-12B: SleepTimerSheet inside PlayDetail (compact_360dp & flagship_411dp)
+        if pd_entered and profile.id in {"compact_360dp", "flagship_411dp"}:
+            t0_slp = time.time()
+            sleep_ok = False
+            self.adb.key(4)  # Dismiss QueueSheet back to PlayDetailOverlay
+            sleep_btn, pd_s_nodes, _ = self.wait_until(
+                profile,
+                "V4-12B_wait_btn",
+                lambda ns: find_by_res_id(ns, "play_detail_sleep_btn") if find_by_res_id(ns, "play_detail_queue_sheet") is None else None,
+                timeout_s=5.0,
+            )
+            if sleep_btn is not None:
+                ts = find_clickable_ancestor(pd_s_nodes, sleep_btn)
+                self.adb.tap(ts.cx, ts.cy)
+                slp_sheet, slp_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-12B_sheet",
+                    lambda ns: find_by_res_id(ns, "sleep_timer_sheet"),
+                    timeout_s=5.0,
+                )
+                p15 = find_by_res_id(slp_nodes, "sleep_preset_15") if slp_sheet else None
+                if p15 is not None:
+                    tp = find_clickable_ancestor(slp_nodes, p15)
+                    self.adb.tap(tp.cx, tp.cy)
+                    cancel_btn, slp_active_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-12B_active",
+                        lambda ns: find_by_res_id(ns, "sleep_timer_cancel"),
+                        timeout_s=5.0,
+                    )
+                    sleep_ok = cancel_btn is not None
+                    self.capture_and_audit(
+                        profile,
+                        "V4-12B_play_detail_sleep_timer",
+                        "弹窗 - 定时关闭",
+                        sleep_ok,
+                        t0_slp,
+                    )
+                    if cancel_btn is not None:
+                        tc = find_clickable_ancestor(slp_active_nodes, cancel_btn)
+                        self.adb.tap(tc.cx, tc.cy)
+                        time.sleep(0.4)
+                else:
+                    self.capture_and_audit(
+                        profile,
+                        "V4-12B_play_detail_sleep_timer",
+                        "弹窗 - 定时关闭",
+                        False,
+                        t0_slp,
+                    )
+            else:
+                self.capture_and_audit(
+                    profile,
+                    "V4-12B_play_detail_sleep_timer",
+                    "弹窗 - 定时关闭",
+                    False,
+                    t0_slp,
+                )
         self.ensure_on_home(profile)
 
         # Pause playback before settings & dark theme checks
@@ -1153,7 +1274,7 @@ class UiTestRunnerV4:
                 self.adb.tap(find_clickable_ancestor(q_nodes, q_node).cx, find_clickable_ancestor(q_nodes, q_node).cy)
                 self.pre_restart_quality_flac = True
                 time.sleep(0.4)
-            d_node, d_nodes = self.scroll_settings_until(profile, "theme_dark", direction="down", max_swipes=4)
+            d_node, d_nodes = self.scroll_settings_until(profile, "theme_dark", direction="down", max_swipes=6)
             if d_node:
                 self.adb.tap(find_clickable_ancestor(d_nodes, d_node).cx, find_clickable_ancestor(d_nodes, d_node).cy)
                 time.sleep(0.8)

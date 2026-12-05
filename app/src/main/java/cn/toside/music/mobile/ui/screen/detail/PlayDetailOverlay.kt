@@ -36,8 +36,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -50,6 +52,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -71,6 +74,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -83,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
 import cn.toside.music.mobile.data.player.PlayMode
@@ -101,6 +106,7 @@ import cn.toside.music.mobile.ui.theme.XmusicMotion
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.utils.HapticType
+import cn.toside.music.mobile.view.SpectrumView
 import coil3.compose.AsyncImage
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -109,6 +115,8 @@ fun PlayDetailOverlay(
   state: PlaybackUiState,
   dynamicBg: Boolean,
   showTranslation: Boolean,
+  showRoma: Boolean,
+  visualizerMode: String,
   isFavorite: Boolean,
   onDismiss: () -> Unit,
   onTogglePlayPause: () -> Unit,
@@ -118,6 +126,9 @@ fun PlayDetailOverlay(
   onCyclePlayMode: () -> Unit,
   onToggleFavorite: () -> Unit,
   onPlayQueueIndex: (Int) -> Unit,
+  onOpenComments: () -> Unit,
+  onOpenSleepTimer: () -> Unit,
+  onCycleVisualizerMode: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
   BackHandler(enabled = true) { onDismiss() }
@@ -147,6 +158,27 @@ fun PlayDetailOverlay(
       coverPaletteColors = state.coverPaletteColors,
       modifier = Modifier.fillMaxSize(),
     )
+
+    if (visualizerMode != "off") {
+      val pColor = scheme.primary.toArgb()
+      val sColor = scheme.secondary.toArgb()
+      val tColor = scheme.tertiary.toArgb()
+      AndroidView(
+        factory = { ctx -> SpectrumView(ctx) },
+        update = { view ->
+          view.setMode(visualizerMode)
+          view.setPrimaryColorValue(pColor)
+          view.setSecondaryColorValue(sColor)
+          view.setTertiaryColorValue(tColor)
+          view.setIntensityValue(0.85f)
+          view.setPlaying(state.isPlaying && !showQueueSheet)
+        },
+        modifier = Modifier.fillMaxSize(),
+      )
+    }
+
+    val timerActive = state.sleepTimerRemainingSec != null
+    val visualizerActive = visualizerMode != "off"
 
     Column(
       modifier = Modifier
@@ -232,6 +264,44 @@ fun PlayDetailOverlay(
           }
         }
 
+        if (isLandscape) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(end = 6.dp),
+          ) {
+            ExpressiveIconButton(
+              onClick = onOpenComments,
+              size = 36.dp,
+              backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = scheme.onSurfaceVariant,
+              icon = Icons.AutoMirrored.Rounded.Chat,
+              iconSize = 18.dp,
+              modifier = Modifier.testTag("play_detail_comments_btn"),
+            )
+            ExpressiveIconButton(
+              onClick = onOpenSleepTimer,
+              active = timerActive,
+              size = 36.dp,
+              backgroundColor = if (timerActive) scheme.primaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = if (timerActive) scheme.primary else scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Timer,
+              iconSize = 18.dp,
+              modifier = Modifier.testTag("play_detail_sleep_btn"),
+            )
+            ExpressiveIconButton(
+              onClick = onCycleVisualizerMode,
+              active = visualizerActive,
+              size = 36.dp,
+              backgroundColor = if (visualizerActive) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = if (visualizerActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Equalizer,
+              iconSize = 18.dp,
+              modifier = Modifier.testTag("play_detail_visualizer_btn"),
+            )
+          }
+        }
+
         ExpressiveIconButton(
           onClick = {
             haptics.perform(HapticType.HEART)
@@ -273,8 +343,10 @@ fun PlayDetailOverlay(
           }
           SyncedLyricList(
             lyrics = state.lyrics,
+            romaLyrics = state.romaLyrics,
             activeIndex = state.activeLyricIndex,
             showTranslation = showTranslation,
+            showRoma = showRoma,
             onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
             modifier = Modifier
               .weight(1.1f)
@@ -298,8 +370,10 @@ fun PlayDetailOverlay(
             if (isLyrics) {
               SyncedLyricList(
                 lyrics = state.lyrics,
+                romaLyrics = state.romaLyrics,
                 activeIndex = state.activeLyricIndex,
                 showTranslation = showTranslation,
+                showRoma = showRoma,
                 onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
                 modifier = Modifier
                   .fillMaxSize()
@@ -351,22 +425,68 @@ fun PlayDetailOverlay(
                     overflow = TextOverflow.Ellipsis,
                   )
                 }
+                val romaText = if (showRoma && activeLine != null) state.romaLyrics[activeLine.time] else null
+                if (!romaText.isNullOrBlank()) {
+                  Spacer(Modifier.height(2.dp))
+                  Text(
+                    text = romaText,
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
             }
           }
 
-          ExpressiveIconButton(
-            onClick = { showLyricsPage = !showLyricsPage },
-            active = showLyricsPage,
-            size = 34.dp,
-            backgroundColor = if (showLyricsPage) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.7f),
-            contentColor = if (showLyricsPage) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-            icon = Icons.Rounded.Lyrics,
-            iconSize = 17.dp,
-            modifier = Modifier
-              .align(Alignment.BottomEnd)
-              .testTag("play_detail_lyrics_toggle"),
-          )
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.align(Alignment.BottomEnd),
+          ) {
+            ExpressiveIconButton(
+              onClick = onOpenComments,
+              size = 34.dp,
+              backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = scheme.onSurfaceVariant,
+              icon = Icons.AutoMirrored.Rounded.Chat,
+              iconSize = 17.dp,
+              modifier = Modifier.testTag("play_detail_comments_btn"),
+            )
+            ExpressiveIconButton(
+              onClick = onOpenSleepTimer,
+              active = timerActive,
+              size = 34.dp,
+              backgroundColor = if (timerActive) scheme.primaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = if (timerActive) scheme.primary else scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Timer,
+              iconSize = 17.dp,
+              modifier = Modifier.testTag("play_detail_sleep_btn"),
+            )
+            ExpressiveIconButton(
+              onClick = onCycleVisualizerMode,
+              active = visualizerActive,
+              size = 34.dp,
+              backgroundColor = if (visualizerActive) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = if (visualizerActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Equalizer,
+              iconSize = 17.dp,
+              modifier = Modifier.testTag("play_detail_visualizer_btn"),
+            )
+            ExpressiveIconButton(
+              onClick = { showLyricsPage = !showLyricsPage },
+              active = showLyricsPage,
+              size = 34.dp,
+              backgroundColor = if (showLyricsPage) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.7f),
+              contentColor = if (showLyricsPage) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Lyrics,
+              iconSize = 17.dp,
+              modifier = Modifier.testTag("play_detail_lyrics_toggle"),
+            )
+          }
         }
       }
 
@@ -620,8 +740,10 @@ private fun AlbumArtCard(
 @Composable
 private fun SyncedLyricList(
   lyrics: List<LyricLine>,
+  romaLyrics: Map<Int, String>,
   activeIndex: Int,
   showTranslation: Boolean,
+  showRoma: Boolean,
   onSeekLine: (LyricLine) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -679,6 +801,17 @@ private fun SyncedLyricList(
             text = ext,
             color = if (active) scheme.onSurface.copy(alpha = 0.9f) else scheme.onSurfaceVariant.copy(alpha = 0.62f),
             fontSize = if (active) 14.5.sp else 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+          )
+        }
+        val roma = if (showRoma) romaLyrics[line.time] else null
+        if (!roma.isNullOrBlank()) {
+          Spacer(Modifier.height(2.dp))
+          Text(
+            text = roma,
+            color = if (active) scheme.onSurface.copy(alpha = 0.78f) else scheme.onSurfaceVariant.copy(alpha = 0.52f),
+            fontSize = if (active) 13.sp else 11.5.sp,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
           )

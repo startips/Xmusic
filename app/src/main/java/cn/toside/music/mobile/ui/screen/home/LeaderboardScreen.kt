@@ -53,6 +53,7 @@ fun LeaderboardScreen(
   favoriteIds: Set<String>,
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
+  onOpenTrackActions: (MusicTrack) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -213,6 +214,7 @@ fun LeaderboardScreen(
               onClick = { onPlayTrack(track, tracks) },
               onToggleFavorite = { onToggleFavorite(track) },
               showCover = false,
+              onMoreClick = { onOpenTrackActions(track) },
             )
           }
         }
