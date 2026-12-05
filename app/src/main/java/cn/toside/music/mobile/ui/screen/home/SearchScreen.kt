@@ -43,6 +43,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -130,9 +135,13 @@ fun SearchScreen(
     ) {
       Icon(
         imageVector = Icons.Rounded.Search,
-        contentDescription = null,
+        contentDescription = stringResource(R.string.nav_search),
         tint = scheme.onSurfaceVariant,
-        modifier = Modifier.size(19.dp),
+        modifier = Modifier
+          .size(19.dp)
+          .clip(CircleShape)
+          .clickable { performSearch(query, 1) }
+          .testTag("search_submit_btn"),
       )
       Box(
         modifier = Modifier
@@ -162,6 +171,14 @@ fun SearchScreen(
           keyboardActions = KeyboardActions(onSearch = { performSearch(query, 1) }),
           modifier = Modifier
             .fillMaxWidth()
+            .onPreviewKeyEvent {
+              if (it.type == KeyEventType.KeyUp && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+                performSearch(query, 1)
+                true
+              } else {
+                false
+              }
+            }
             .testTag("search_input"),
         )
       }
@@ -173,7 +190,9 @@ fun SearchScreen(
             results = emptyList()
             errorMsg = null
           },
-          modifier = Modifier.size(36.dp),
+          modifier = Modifier
+            .size(36.dp)
+            .testTag("search_clear_btn"),
         ) {
           Icon(
             imageVector = Icons.Rounded.Close,
@@ -190,7 +209,9 @@ fun SearchScreen(
     when {
       submittedQuery.isEmpty() -> {
         LazyColumn(
-          modifier = Modifier.fillMaxSize(),
+          modifier = Modifier
+            .fillMaxSize()
+            .testTag("search_results_list"),
           contentPadding = PaddingValues(bottom = XmusicSpacing.md),
         ) {
           if (hotWords.isNotEmpty()) {
@@ -209,7 +230,7 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
               ) {
-                hotWords.take(18).forEach { word ->
+                hotWords.take(18).forEachIndexed { idx, word ->
                   Box(
                     modifier = Modifier
                       .clip(RoundedCornerShape(XmusicRadius.full))
@@ -218,6 +239,7 @@ fun SearchScreen(
                         query = word
                         performSearch(word, 1)
                       }
+                      .testTag("search_hot_word_$idx")
                       .padding(horizontal = 12.dp, vertical = 7.dp),
                   ) {
                     Text(
@@ -271,7 +293,9 @@ fun SearchScreen(
 
       else -> {
         LazyColumn(
-          modifier = Modifier.fillMaxSize(),
+          modifier = Modifier
+            .fillMaxSize()
+            .testTag("search_results_list"),
           contentPadding = PaddingValues(bottom = XmusicSpacing.md),
         ) {
           itemsIndexed(

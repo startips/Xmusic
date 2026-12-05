@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -88,6 +89,7 @@ fun TrackListItem(
     modifier = modifier
       .fillMaxWidth()
       .height(62.dp)
+      .testTag("track_item_$index")
       .clip(RoundedCornerShape(XmusicRadius.sm))
       .background(bgColor)
       .clickable(onClick = onClick)
@@ -184,7 +186,9 @@ fun TrackListItem(
         haptics.perform(HapticType.HEART)
         onToggleFavorite()
       },
-      modifier = Modifier.size(44.dp),
+      modifier = Modifier
+        .size(44.dp)
+        .testTag("track_fav_$index"),
     ) {
       Icon(
         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

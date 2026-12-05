@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,12 +66,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -97,7 +101,7 @@ import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.utils.HapticType
 import coil3.compose.AsyncImage
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun PlayDetailOverlay(
   state: PlaybackUiState,
@@ -128,6 +132,7 @@ fun PlayDetailOverlay(
   BoxWithConstraints(
     modifier = Modifier
       .fillMaxSize()
+      .testTag("play_detail_root")
       .background(scheme.background),
   ) {
     val isLandscape = maxWidth >= 600.dp && (maxWidth / maxHeight) > 1.15f
@@ -204,6 +209,7 @@ fun PlayDetailOverlay(
                   fontSize = 9.sp,
                   fontWeight = FontWeight.SemiBold,
                   maxLines = 1,
+                  modifier = Modifier.testTag("play_detail_format_badge"),
                 )
               }
             }
@@ -221,6 +227,7 @@ fun PlayDetailOverlay(
           contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
           icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
           iconSize = 19.dp,
+          modifier = Modifier.testTag("play_detail_fav"),
         )
       }
 
@@ -255,7 +262,8 @@ fun PlayDetailOverlay(
             onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
             modifier = Modifier
               .weight(1.1f)
-              .fillMaxHeight(),
+              .fillMaxHeight()
+              .testTag("play_detail_lyrics_list"),
           )
         }
       } else {
@@ -279,6 +287,7 @@ fun PlayDetailOverlay(
                 onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
                 modifier = Modifier
                   .fillMaxSize()
+                  .testTag("play_detail_lyrics_list")
                   .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -337,7 +346,9 @@ fun PlayDetailOverlay(
             contentColor = if (showLyricsPage) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
             icon = Icons.Rounded.Lyrics,
             iconSize = 17.dp,
-            modifier = Modifier.align(Alignment.BottomEnd),
+            modifier = Modifier
+              .align(Alignment.BottomEnd)
+              .testTag("play_detail_lyrics_toggle"),
           )
         }
       }
@@ -426,6 +437,7 @@ fun PlayDetailOverlay(
           fontSize = 11.sp,
           style = TextStyle(fontFeatureSettings = "tnum"),
           maxLines = 1,
+          modifier = Modifier.testTag("play_detail_position"),
         )
         Text(
           text = formatPlayTime(duration),
@@ -433,6 +445,7 @@ fun PlayDetailOverlay(
           fontSize = 11.sp,
           style = TextStyle(fontFeatureSettings = "tnum"),
           maxLines = 1,
+          modifier = Modifier.testTag("play_detail_duration"),
         )
       }
 
@@ -461,6 +474,7 @@ fun PlayDetailOverlay(
             PlayMode.SINGLE_LOOP -> Icons.Rounded.RepeatOne
           },
           iconSize = 20.dp,
+          modifier = Modifier.testTag("play_detail_mode"),
         )
 
         Row(
@@ -472,6 +486,7 @@ fun PlayDetailOverlay(
             leftRadius = XmusicRadius.full,
             rightRadius = 18.dp,
             onClick = onPrev,
+            modifier = Modifier.testTag("play_detail_prev"),
           )
           TogglePlayMorphButton(
             isPlaying = state.isPlaying,
@@ -482,6 +497,7 @@ fun PlayDetailOverlay(
             leftRadius = 18.dp,
             rightRadius = XmusicRadius.full,
             onClick = onNext,
+            modifier = Modifier.testTag("play_detail_next"),
           )
         }
 
@@ -492,6 +508,7 @@ fun PlayDetailOverlay(
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.AutoMirrored.Rounded.QueueMusic,
           iconSize = 20.dp,
+          modifier = Modifier.testTag("play_detail_queue_btn"),
         )
       }
     }
@@ -508,6 +525,8 @@ fun PlayDetailOverlay(
         Column(
           modifier = Modifier
             .fillMaxWidth()
+            .semantics { testTagsAsResourceId = true }
+            .testTag("play_detail_queue_sheet")
             .padding(horizontal = XmusicSpacing.md),
         ) {
           Text(
@@ -520,7 +539,7 @@ fun PlayDetailOverlay(
           LazyColumn(
             modifier = Modifier
               .fillMaxWidth()
-              .height(380.dp),
+              .heightIn(min = 160.dp, max = 380.dp),
             contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
           ) {
             itemsIndexed(
@@ -654,6 +673,7 @@ private fun WingTransportButton(
   leftRadius: Dp,
   rightRadius: Dp,
   onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
@@ -669,7 +689,7 @@ private fun WingTransportButton(
   )
 
   Box(
-    modifier = Modifier
+    modifier = modifier
       .size(width = 60.dp, height = 54.dp)
       .graphicsLayer {
         scaleX = animScale
