@@ -9,6 +9,7 @@ import java.util.Locale
 data class QualityInfo(
   val type: String,
   val size: String? = null,
+  val hash: String? = null,
 )
 
 @Immutable
@@ -32,6 +33,14 @@ data class MusicTrack(
   val durationSec: Double = 0.0,
   val img: String? = null,
   val qualities: List<QualityInfo> = emptyList(),
+  val hash: String? = null,
+  val strMediaMid: String? = null,
+  val albumMid: String? = null,
+  val txSongId: String? = null,
+  val copyrightId: String? = null,
+  val lrcUrl: String? = null,
+  val mrcUrl: String? = null,
+  val trcUrl: String? = null,
 ) {
   fun bestQualityBadge(): QualityBadge? {
     val types = qualities.mapTo(HashSet()) { it.type }
@@ -53,9 +62,11 @@ data class MusicTrack(
       typesArr.put(JSONObject().apply {
         put("type", q.type)
         put("size", q.size ?: JSONObject.NULL)
+        if (!q.hash.isNullOrBlank()) put("hash", q.hash)
       })
       typesMap.put(q.type, JSONObject().apply {
         put("size", q.size ?: JSONObject.NULL)
+        if (!q.hash.isNullOrBlank()) put("hash", q.hash)
       })
     }
     val numericId = songId.toLongOrNull()
@@ -63,7 +74,11 @@ data class MusicTrack(
       put("name", name)
       put("singer", singer)
       put("source", source)
-      if (numericId != null) put("songmid", numericId) else put("songmid", songId)
+      if ((source == "wy" || source == "kw") && numericId != null) {
+        put("songmid", numericId)
+      } else {
+        put("songmid", songId)
+      }
       put("interval", interval)
       put("albumName", albumName)
       put("albumId", albumId ?: "")
@@ -71,6 +86,20 @@ data class MusicTrack(
       put("types", typesArr)
       put("_types", typesMap)
       put("typeUrl", JSONObject())
+      when (source) {
+        "kg" -> put("hash", hash ?: "")
+        "tx" -> {
+          put("strMediaMid", strMediaMid ?: "")
+          put("albumMid", albumMid ?: "")
+          put("songId", txSongId?.toLongOrNull() ?: (txSongId ?: ""))
+        }
+        "mg" -> {
+          put("copyrightId", copyrightId ?: "")
+          put("lrcUrl", lrcUrl ?: "")
+          put("mrcUrl", mrcUrl ?: "")
+          put("trcUrl", trcUrl ?: "")
+        }
+      }
     }
   }
 
@@ -84,9 +113,11 @@ data class MusicTrack(
       qualitysArr.put(JSONObject().apply {
         put("type", q.type)
         put("size", q.size ?: JSONObject.NULL)
+        if (!q.hash.isNullOrBlank()) put("hash", q.hash)
       })
       qualitysMap.put(q.type, JSONObject().apply {
         put("size", q.size ?: JSONObject.NULL)
+        if (!q.hash.isNullOrBlank()) put("hash", q.hash)
       })
     }
     val meta = JSONObject().apply {
@@ -96,6 +127,20 @@ data class MusicTrack(
       put("albumId", albumId ?: JSONObject.NULL)
       put("qualitys", qualitysArr)
       put("_qualitys", qualitysMap)
+      when (source) {
+        "kg" -> if (!hash.isNullOrBlank()) put("hash", hash)
+        "tx" -> {
+          if (!strMediaMid.isNullOrBlank()) put("strMediaMid", strMediaMid)
+          if (!albumMid.isNullOrBlank()) put("albumMid", albumMid)
+          if (!txSongId.isNullOrBlank()) put("id", txSongId)
+        }
+        "mg" -> {
+          if (!copyrightId.isNullOrBlank()) put("copyrightId", copyrightId)
+          if (!lrcUrl.isNullOrBlank()) put("lrcUrl", lrcUrl)
+          if (!mrcUrl.isNullOrBlank()) put("mrcUrl", mrcUrl)
+          if (!trcUrl.isNullOrBlank()) put("trcUrl", trcUrl)
+        }
+      }
     }
     return JSONObject().apply {
       put("id", id)
@@ -127,23 +172,30 @@ data class MusicTrack(
       if (qArr != null) {
         for (i in 0 until qArr.length()) {
           val qObj = qArr.optJSONObject(i) ?: continue
-          val qType = qObj.optString("type", "").trim()
+          var qType = qObj.optString("type", "").trim()
           if (qType.isEmpty()) continue
+          if (qType == "flac32bit") qType = "flac24bit"
           val qSize = qObj.opt("size")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
-          qualities.add(QualityInfo(qType, qSize))
+          val qHash = qObj.opt("hash")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
+          qualities.add(QualityInfo(qType, qSize, qHash))
         }
       } else {
         val qMap = meta?.optJSONObject("_qualitys")
         if (qMap != null) {
           val keys = qMap.keys()
           while (keys.hasNext()) {
-            val qType = keys.next()
-            val qObj = qMap.optJSONObject(qType)
+            val rawType = keys.next()
+            val qType = if (rawType == "flac32bit") "flac24bit" else rawType
+            val qObj = qMap.optJSONObject(rawType)
             val qSize = qObj?.opt("size")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
-            qualities.add(QualityInfo(qType, qSize))
+            val qHash = qObj?.opt("hash")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
+            qualities.add(QualityInfo(qType, qSize, qHash))
           }
         }
       }
+
+      fun optMetaStr(key: String): String? =
+        meta?.opt(key)?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
 
       return MusicTrack(
         id = id,
@@ -157,6 +209,14 @@ data class MusicTrack(
         durationSec = parseIntervalToSeconds(interval),
         img = picUrl,
         qualities = qualities,
+        hash = optMetaStr("hash"),
+        strMediaMid = optMetaStr("strMediaMid"),
+        albumMid = optMetaStr("albumMid"),
+        txSongId = optMetaStr("id"),
+        copyrightId = optMetaStr("copyrightId"),
+        lrcUrl = optMetaStr("lrcUrl"),
+        mrcUrl = optMetaStr("mrcUrl"),
+        trcUrl = optMetaStr("trcUrl"),
       )
     }
   }
@@ -295,9 +355,9 @@ interface MusicPlatformSdk {
   suspend fun getSongLists(sortId: String = "hot", tagId: String = "", page: Int = 1): SongListPageResult
   suspend fun getSongListDetail(id: String, page: Int = 1): SongListDetailResult
   suspend fun searchSongLists(keyword: String, page: Int = 1, limit: Int = 20): SongListPageResult
-  suspend fun getLyric(songId: String): LyricInfo
-  suspend fun getComments(songId: String, page: Int = 1, limit: Int = 20): CommentPageResult
-  suspend fun getHotComments(songId: String, page: Int = 1, limit: Int = 100): CommentPageResult
+  suspend fun getLyric(track: MusicTrack): LyricInfo
+  suspend fun getComments(track: MusicTrack, page: Int = 1, limit: Int = 20): CommentPageResult
+  suspend fun getHotComments(track: MusicTrack, page: Int = 1, limit: Int = 100): CommentPageResult
   suspend fun getPicUrl(track: MusicTrack): String?
 }
 

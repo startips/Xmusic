@@ -11,11 +11,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.media3.common.util.UnstableApi
 import cn.toside.music.mobile.artwork.CoverArtworkRepository
+import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
-import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.SettingsRepository
+import cn.toside.music.mobile.data.userapi.ResolvedMusicUrl
 import cn.toside.music.mobile.data.userapi.UserApiRepository
+import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.lyric.LyricPlayer
 import cn.toside.music.mobile.player.AudioFormatSnapshot
@@ -57,6 +59,8 @@ data class PlaybackUiState(
   val isBuffering: Boolean = false,
   val isLoadingUrl: Boolean = false,
   val activeQuality: String? = null,
+  val resolvedSource: String? = null,
+  val statusHint: String? = null,
   val errorMessage: String? = null,
   val positionSec: Double = 0.0,
   val durationSec: Double = 0.0,
@@ -75,7 +79,7 @@ class PlaybackManager(
   private val settingsRepository: SettingsRepository,
   private val userApiRepository: UserApiRepository,
   private val playlistRepository: PlaylistRepository,
-  private val wySdk: WyMusicSdk,
+  private val musicSdkRegistry: MusicSdkRegistry,
 ) {
   private val appContext = context.applicationContext
 
@@ -166,6 +170,8 @@ class PlaybackManager(
         currentIndex = index,
         currentTrack = track,
         isLoadingUrl = true,
+        resolvedSource = track.source,
+        statusHint = null,
         errorMessage = null,
         positionSec = 0.0,
         durationSec = track.durationSec,
@@ -173,6 +179,8 @@ class PlaybackManager(
         audioFormat = null,
         lyrics = emptyList(),
         activeLyricIndex = -1,
+        coverSeedColor = null,
+        coverPaletteColors = null,
       )
     }
 
@@ -187,11 +195,12 @@ class PlaybackManager(
       try {
         val ctrl = awaitController()
         val preferredQuality = settingsRepository.settings.value.playQuality
-        val resolved = userApiRepository.resolveMusicUrl(
+        val (resolved, effectiveTrack) = resolveWithCrossSourceFallback(
           track = track,
           preferredQuality = preferredQuality,
           forceRefresh = forceRefreshUrl,
         )
+        val artUrl = track.img?.takeIf { it.isNotBlank() } ?: effectiveTrack.img
 
         withContext(Dispatchers.Main) {
           if (_state.value.currentTrack?.id != track.id) return@withContext
@@ -199,7 +208,7 @@ class PlaybackManager(
             url = resolved.url,
             userAgent = null,
             headers = null,
-            cacheKey = "${track.id}_${resolved.actualQuality}",
+            cacheKey = "${effectiveTrack.id}_${resolved.actualQuality}",
             durationSec = track.durationSec,
             startTimeSec = 0.0,
             autoPlay = true,
@@ -210,7 +219,7 @@ class PlaybackManager(
               title = track.name,
               artist = track.singer,
               album = track.albumName.takeIf { it.isNotBlank() },
-              artwork = track.img,
+              artwork = artUrl,
               durationMs = (track.durationSec * 1000.0).toLong(),
               lyric = null,
             ),
@@ -218,11 +227,24 @@ class PlaybackManager(
           )
           ctrl.setFavoriteState(playlistRepository.isFavorite(track.id))
           _state.update {
+            val updatedTrack = if (it.currentTrack?.id == track.id && it.currentTrack.img.isNullOrBlank() && !artUrl.isNullOrBlank()) {
+              it.currentTrack.copy(img = artUrl)
+            } else {
+              it.currentTrack
+            }
             it.copy(
+              currentTrack = updatedTrack,
               isLoadingUrl = false,
               activeQuality = resolved.actualQuality,
+              resolvedSource = effectiveTrack.source,
+              statusHint = if (effectiveTrack.source != track.source) "${track.source} -> ${effectiveTrack.source}" else null,
               errorMessage = null,
             )
+          }
+        }
+        if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) {
+          scope.launch(Dispatchers.IO) {
+            loadCoverPaletteForTrack(track.copy(img = artUrl))
           }
         }
       } catch (ce: CancellationException) {
@@ -240,12 +262,61 @@ class PlaybackManager(
     }
   }
 
+  private suspend fun resolveWithCrossSourceFallback(
+    track: MusicTrack,
+    preferredQuality: String,
+    forceRefresh: Boolean,
+  ): Pair<ResolvedMusicUrl, MusicTrack> {
+    val firstError = try {
+      val primary = userApiRepository.resolveMusicUrl(
+        track = track,
+        preferredQuality = preferredQuality,
+        forceRefresh = forceRefresh,
+      )
+      return primary to track
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (e: Exception) {
+      e
+    }
+
+    val status = userApiRepository.status.value
+    val allowedOtherSources = if (status is UserApiStatus.Ready) {
+      status.sources.filterValues { "musicUrl" in it.actions }.keys.filter { it != track.source }.toSet()
+    } else {
+      emptySet()
+    }
+    if (allowedOtherSources.isEmpty()) throw firstError
+
+    val alternatives = try {
+      musicSdkRegistry.findOtherSources(track, allowedSources = allowedOtherSources)
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Exception) {
+      emptyList()
+    }
+
+    for (alt in alternatives) {
+      try {
+        val altResolved = userApiRepository.resolveMusicUrl(
+          track = alt,
+          preferredQuality = preferredQuality,
+          forceRefresh = forceRefresh,
+        )
+        return altResolved to alt
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        // Try next matched source
+      }
+    }
+    throw firstError
+  }
+
   private suspend fun loadLyricsForTrack(track: MusicTrack) {
     try {
-      val info = when (track.source) {
-        "wy" -> wySdk.getLyric(track.songId)
-        else -> return
-      }
+      val sdk = musicSdkRegistry.get(track.source) ?: return
+      val info = sdk.getLyric(track)
       val parsed = parseLyricLines(info.lyric, info.tlyric)
       if (_state.value.currentTrack?.id == track.id) {
         _state.update { it.copy(lyrics = parsed) }
@@ -255,7 +326,39 @@ class PlaybackManager(
   }
 
   private suspend fun loadCoverPaletteForTrack(track: MusicTrack) {
-    val img = track.img
+    var img = track.img
+    if (img.isNullOrBlank()) {
+      img = try {
+        musicSdkRegistry.get(track.source)?.getPicUrl(track)
+      } catch (_: Exception) {
+        null
+      }
+      if (!img.isNullOrBlank() && _state.value.currentTrack?.id == track.id) {
+        _state.update { state ->
+          if (state.currentTrack?.id == track.id && state.currentTrack.img.isNullOrBlank()) {
+            state.copy(currentTrack = state.currentTrack.copy(img = img))
+          } else {
+            state
+          }
+        }
+        scope.launch(Dispatchers.Main) {
+          val cur = _state.value.currentTrack ?: return@launch
+          if (cur.id == track.id) {
+            binder?.controller?.updateMetadata(
+              meta = NowPlayingTrackMetadata(
+                title = cur.name,
+                artist = cur.singer,
+                album = cur.albumName.takeIf { it.isNotBlank() },
+                artwork = img,
+                durationMs = (cur.durationSec * 1000.0).toLong(),
+                lyric = null,
+              ),
+              isPlayingOverride = _state.value.isPlaying,
+            )
+          }
+        }
+      }
+    }
     if (img.isNullOrBlank()) {
       _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
       return

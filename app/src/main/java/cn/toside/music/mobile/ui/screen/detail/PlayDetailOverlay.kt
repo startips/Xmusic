@@ -88,6 +88,7 @@ import cn.toside.music.mobile.data.player.PlayMode
 import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.ui.components.list.TrackListItem
+import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
@@ -195,7 +196,16 @@ fun PlayDetailOverlay(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false),
             )
-            val formatBadge = buildFormatLabel(state)
+            val baseFormat = buildFormatLabel(state)
+            val fallbackSource = state.resolvedSource?.takeIf {
+              track != null && it.isNotBlank() && it != track.source
+            }
+            val fallbackLabel = fallbackSource?.let { stringResource(sourceDisplayNameRes(it)) }
+            val formatBadge = when {
+              baseFormat != null && fallbackLabel != null -> "$baseFormat · $fallbackLabel"
+              fallbackLabel != null -> fallbackLabel
+              else -> baseFormat
+            }
             if (formatBadge != null) {
               Box(
                 modifier = Modifier
@@ -209,6 +219,8 @@ fun PlayDetailOverlay(
                   fontSize = 9.sp,
                   fontWeight = FontWeight.SemiBold,
                   maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
                   modifier = Modifier.testTag("play_detail_format_badge"),
                 )
               }

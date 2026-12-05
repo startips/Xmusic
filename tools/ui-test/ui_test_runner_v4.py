@@ -607,12 +607,13 @@ class UiTestRunnerV4:
         profile: Profile,
         target_tag: str,
         direction: str = "down",
-        max_swipes: int = 5,
+        max_swipes: int = 8,
     ) -> Tuple[Optional[Node], List[Node]]:
+        safe_bottom = profile.height - max(80, int(profile.density * 68 / 160))
         for i in range(max_swipes + 1):
             _, ns = self.dump_nodes(profile, f"_scroll_set_{target_tag}_{i}")
             hit = find_by_res_id(ns, target_tag)
-            if hit is not None and 20 <= hit.cy <= profile.height - 20:
+            if hit is not None and 40 <= hit.cy <= safe_bottom:
                 return hit, ns
             sheet = find_by_res_id(ns, "settings_sheet")
             if sheet is None:
@@ -811,14 +812,19 @@ class UiTestRunnerV4:
             lambda ns: find_by_res_id(ns, "search_hot_word_0"),
             timeout_s=8.0,
         )
+        chip_all = find_by_res_id(hot_nodes, "source_chip_all")
+        chip_wy = find_by_res_id(hot_nodes, "source_chip_wy")
         hot_texts = collect_descendant_texts(hot_nodes, hot_hit.idx) if hot_hit else []
         self.capture_and_audit(
             profile,
             "V4-04_search_hot",
             "首页 - 搜索与热搜",
-            nav_ok and hot_hit is not None,
+            nav_ok and hot_hit is not None and chip_all is not None and chip_wy is not None,
             t0,
-            notes=[f"hot0={hot_texts[0]!r}" if hot_texts else "hot0 missing"],
+            notes=[
+                f"hot0={hot_texts[0]!r}" if hot_texts else "hot0 missing",
+                f"source_chips={'ok' if (chip_all and chip_wy) else 'missing'}",
+            ],
         )
 
         # V4-05: Search keyword 'Mojito' & trigger playback
@@ -925,6 +931,51 @@ class UiTestRunnerV4:
             nav_top and top0 is not None,
             t0,
         )
+
+        # V4-08B: Switch leaderboard across built-in non-WY sources (kw + tx)
+        if profile.id in {"flagship_411dp", "compact_360dp"}:
+            t0_ms = time.time()
+            kw_ok = False
+            tx_ok = False
+            ms_notes: List[str] = []
+            _, lb_nodes = self.dump_nodes(profile, "_V4-08B_init")
+            kw_chip = find_by_res_id(lb_nodes, "source_chip_kw")
+            if kw_chip:
+                tk = find_clickable_ancestor(lb_nodes, kw_chip)
+                self.adb.tap(tk.cx, tk.cy)
+                time.sleep(0.5)
+                kw_hit, kw_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-08B_kw",
+                    lambda ns: find_by_res_id(ns, "track_item_0") if find_by_res_id(ns, "leaderboard_list") is not None else None,
+                    timeout_s=12.0,
+                )
+                kw_ok = kw_hit is not None
+                kw_txt = collect_descendant_texts(kw_nodes, kw_hit.idx) if kw_hit else []
+                ms_notes.append(f"kw0={kw_txt[0]!r}" if kw_txt else "kw missing")
+            _, lb_nodes2 = self.dump_nodes(profile, "_V4-08B_mid")
+            tx_chip = find_by_res_id(lb_nodes2, "source_chip_tx")
+            if tx_chip:
+                ttx = find_clickable_ancestor(lb_nodes2, tx_chip)
+                self.adb.tap(ttx.cx, ttx.cy)
+                time.sleep(0.5)
+                tx_hit, tx_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-08B_tx",
+                    lambda ns: find_by_res_id(ns, "track_item_0") if find_by_res_id(ns, "leaderboard_list") is not None else None,
+                    timeout_s=12.0,
+                )
+                tx_ok = tx_hit is not None
+                tx_txt = collect_descendant_texts(tx_nodes, tx_hit.idx) if tx_hit else []
+                ms_notes.append(f"tx0={tx_txt[0]!r}" if tx_txt else "tx missing")
+            self.capture_and_audit(
+                profile,
+                "V4-08B_leaderboard_multi_source",
+                "首页 - 排行榜多音源切换 (KW/TX)",
+                kw_ok and tx_ok,
+                t0_ms,
+                notes=ms_notes,
+            )
 
         # V4-09: My Library
         t0 = time.time()
