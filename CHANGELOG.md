@@ -6,6 +6,34 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [3.2.0](https://github.com/startips/Xmusic/compare/v3.1.0...v3.2.0) - 2026-12-05
+
+### 新增
+
+- 全新 2 秒冷启动“破水而出”Logo 动效启动页，并支持与播放器封面主题自然衔接
+- 播放器进度条新增 **LED 点阵频谱** 样式（替代原丝带样式），实时响应音频节奏
+- 新增 **听歌统计与分享海报**，支持查看听歌时长、高频曲目与导出海报
+- 新增 **本地完整备份恢复** 与 **WebDAV 云同步**（支持歌单、收藏与设置同步）
+- 新增音频 **真包络限幅器（Limiter）**、**音量标准化（ReplayGain/Normalization）** 以及 **可命名自定义均衡器预设**
+- 歌单内搜索支持点击结果直接定位并滚动至目标曲目
+- 自定义源管理支持一键 URL 导入与剪贴板识别
+
+### 优化
+
+- 升级播放器背景为 **AGSL RuntimeShader** 流体渐变渲染，提升动态流畅度与视觉层次
+- 底层架构重构：统一 `OkHttpClient` 连接池与 Media3 网络数据源；升级歌单数据库至 `SQLite v3` 索引搜索；启用 R8 资源压缩并仅构建 `arm64-v8a` 精简安装包（约 9.6 MB）
+- 设置页精简重组为 4 个对齐分组（`常规` / `播放与音效` / `同步与缓存` / `更新关于`），精简冗余说明文案
+- 缓存上限简化为单一整数 `GB` 输入框（默认 `1 GB`）；播放倍速精简为 `0.5x / 1x / 1.5x / 2x` 四档刻度；淡入淡出简化为一键开关（内置 `2s`）
+- 重构歌单与曲目操作菜单，精简重复入口，支持勾选框多选批量操作（`已选 N 首`）
+- 完善中英双语（`zh_cn` / `en_us`）词条覆盖与排版适配
+
+### 修复
+
+- 修复搜索框与设置页输入框获焦弹出键盘时底部导航栏/列表短暂闪烁的问题
+- 修复播放状态持久化恢复异常（补充 `SavedPlayInfo.musicId` 校验）及切歌/暂停偶发状态不同步
+- 修复自定义源管理页与外层导入入口重复的问题
+- 修复多项音频 DSP、自定义源沙箱及歌词渲染稳定性问题
+
 ## [3.1.0](https://github.com/startips/Xmusic/compare/v3.0.2...v3.1.0) - 2026-12-01
 
 ### 新增
