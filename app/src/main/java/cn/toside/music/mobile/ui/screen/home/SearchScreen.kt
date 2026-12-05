@@ -60,7 +60,9 @@ import androidx.compose.ui.unit.sp
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
+import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
@@ -81,6 +83,8 @@ fun SearchScreen(
   val scope = rememberCoroutineScope()
   val keyboard = LocalSoftwareKeyboardController.current
 
+  val sourceChoices = remember { listOf("all") + AppGraph.musicSdkRegistry.orderedSources }
+  var selectedSource by rememberSaveable { mutableStateOf("all") }
   var query by rememberSaveable { mutableStateOf("") }
   var submittedQuery by rememberSaveable { mutableStateOf("") }
   var hotWords by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -90,14 +94,23 @@ fun SearchScreen(
   var isLoading by remember { mutableStateOf(false) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(Unit) {
-    try {
-      hotWords = AppGraph.wySdk.getHotSearch()
+  LaunchedEffect(selectedSource) {
+    val target = if (selectedSource == "all") "wy" else selectedSource
+    val fetched = try {
+      AppGraph.musicSdkRegistry.get(target)?.getHotSearch().orEmpty()
     } catch (_: Exception) {
+      emptyList()
+    }
+    hotWords = fetched.ifEmpty {
+      try {
+        AppGraph.wySdk.getHotSearch()
+      } catch (_: Exception) {
+        emptyList()
+      }
     }
   }
 
-  fun performSearch(keyword: String, targetPage: Int) {
+  fun performSearch(keyword: String, targetPage: Int, targetSource: String = selectedSource) {
     val clean = keyword.trim()
     if (clean.isEmpty()) return
     keyboard?.hide()
@@ -106,14 +119,25 @@ fun SearchScreen(
     errorMsg = null
     scope.launch {
       try {
-        val res = AppGraph.wySdk.searchMusic(clean, page = targetPage)
-        results = if (targetPage == 1) res.list else results + res.list
-        page = targetPage
-        hasMore = targetPage < res.allPage && res.list.isNotEmpty()
+        val res = if (targetSource == "all") {
+          AppGraph.musicSdkRegistry.searchAggregated(clean, page = targetPage)
+        } else {
+          AppGraph.musicSdkRegistry.get(targetSource)?.searchMusic(clean, page = targetPage)
+            ?: AppGraph.wySdk.searchMusic(clean, page = targetPage)
+        }
+        if (targetSource == selectedSource) {
+          results = if (targetPage == 1) res.list else results + res.list
+          page = targetPage
+          hasMore = targetPage < res.allPage && res.list.isNotEmpty()
+        }
       } catch (e: Exception) {
-        errorMsg = e.message ?: "Search failed"
+        if (targetSource == selectedSource) {
+          errorMsg = e.message ?: "Search failed"
+        }
       } finally {
-        isLoading = false
+        if (targetSource == selectedSource) {
+          isLoading = false
+        }
       }
     }
   }
@@ -151,7 +175,7 @@ fun SearchScreen(
       ) {
         if (query.isEmpty()) {
           Text(
-            text = stringResource(R.string.nav_search) + " (WY Music)",
+            text = "${stringResource(R.string.nav_search)} (${stringResource(sourceDisplayNameRes(selectedSource))})",
             color = scheme.onSurfaceVariant,
             fontSize = 14.sp,
             maxLines = 1,
@@ -204,7 +228,22 @@ fun SearchScreen(
       }
     }
 
-    Spacer(Modifier.height(XmusicSpacing.sm))
+    Spacer(Modifier.height(6.dp))
+    SourceSelectorRow(
+      sources = sourceChoices,
+      selectedSource = selectedSource,
+      onSelect = { src ->
+        selectedSource = src
+        if (submittedQuery.isNotBlank()) {
+          performSearch(submittedQuery, 1, src)
+        } else if (query.isNotBlank()) {
+          performSearch(query, 1, src)
+        }
+      },
+      modifier = Modifier.fillMaxWidth(),
+      contentPadding = PaddingValues(horizontal = 0.dp),
+    )
+    Spacer(Modifier.height(XmusicSpacing.xs))
 
     when {
       submittedQuery.isEmpty() -> {
@@ -310,6 +349,7 @@ fun SearchScreen(
               isFavorite = track.id in favoriteIds,
               onClick = { onPlayTrack(track, results) },
               onToggleFavorite = { onToggleFavorite(track) },
+              showSourceBadge = selectedSource == "all",
             )
           }
           if (hasMore) {

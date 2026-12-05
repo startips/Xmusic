@@ -24,11 +24,12 @@
 | `V4-01` | 启动与首页 (`XmusicApp`) | 重置显示参数与 `gfxinfo`，清 logcat 后 `am start -W` 拉起应用 | 无启动崩溃，`nav_search` 等主导航与 `FloatingPlayerBar` 正常渲染 |
 | `V4-02` | 导入并激活自定义源 (`UserApi`) | 点右上 `btn_settings` 打开设置弹窗，若未就绪则点击 `btn_test_source`（或填入 URL 点 `btn_import_source`）并轮询等待 | `settings_api_status` 变为 `初始化成功` / `Successfully initialized` |
 | `V4-03` | 中英双语切换 (`Language`) | 在 `compact_360dp`、`flagship_411dp`、`landscape_851dp` 下分别切 `English` (`lang_en_us`) 与 `简体中文` (`lang_zh_cn`) | 主导航文案实时切换（`Search`/`Playlists`/`Charts`/`Your Library` ↔ `搜索`/`歌单`/`排行榜`/`我的列表`），无截断重叠 |
-| `V4-04` | 首页 - 搜索与热搜 (`SearchScreen`) | 切至 `nav_search`（必要时清空输入） | `search_input` 与热门搜索词标签（`search_hot_word_0`）完整渲染 |
-| `V4-05` | 首页 - 搜索结果与点播 (`SearchScreen`) | 在 `search_input` 输入 `Mojito` 提交，等待 `track_item_0`，收藏首曲（首次）并点击播放 | 展示搜索结果列表，`player_bar` 更新为当前曲目并触发加载 |
+| `V4-04` | 首页 - 搜索与热搜 (`SearchScreen`) | 切至 `nav_search`（必要时清空输入） | `source_chip_all` / `source_chip_wy` 音源切换条、`search_input` 与热门搜索词标签（`search_hot_word_0`）完整渲染 |
+| `V4-05` | 首页 - 聚合搜索与点播 (`SearchScreen`) | 在 `source_chip_all` 下于 `search_input` 输入 `Mojito` 提交，等待 `track_item_0`，收藏首曲（首次）并点击播放 | 展示多源聚合搜索结果与音源角标，`player_bar` 更新为当前曲目并触发加载/自动换源 |
 | `V4-06` | 首页 - 歌单广场 (`SongListScreen`) | 切至 `nav_songlist` | 分类标签与自适应封面网格（`songlist_card_0`）正常渲染 |
 | `V4-07` | 弹窗 - 歌单详情 (`ModalBottomSheet`) | 点击 `songlist_card_0` 打开 `songlist_detail_sheet` | 歌单封面、标题、`songlist_detail_play_all` 及歌曲列表正常显示（横屏无高度溢出） |
-| `V4-08` | 首页 - 排行榜 (`LeaderboardScreen`) | 切至 `nav_top` | 榜单切换条、`leaderboard_play_all` 与榜单曲目（`track_item_0`）正常展示 |
+| `V4-08` | 首页 - 排行榜 (`LeaderboardScreen`) | 切至 `nav_top` | 音源切换条、榜单切换条、`leaderboard_play_all` 与榜单曲目（`track_item_0`）正常展示 |
+| `V4-08B` | 排行榜 - 多音源切换 (`LeaderboardScreen`) | 在 `flagship_411dp` 与 `compact_360dp` 下依次点击 `source_chip_kw` 与 `source_chip_tx` | 非 WY 原生 Kotlin SDK（酷我、QQ 音乐）实时拉取榜单与曲目并渲染 `track_item_0` |
 | `V4-09` | 首页 - 我的列表 (`MyLibraryScreen`) | 切至 `nav_love` | `library_header` 与已收藏曲目列表正常展示 |
 | `V4-10` | 播放详情页 - 实时在线播放 (`PlayDetailOverlay`) | 点击 `player_bar` 进入 `play_detail_root`，间隔 4.0s 采样 `play_detail_position` | 播放秒数真实推进（`t2 > t1`），显示解码/音质徽章（`play_detail_format_badge`）且无报错条 |
 | `V4-11` | 播放详情页 - 歌词视图 (`SyncedLyricList`) | 竖屏点击 `play_detail_lyrics_toggle`（横屏直接验证右侧分栏 `play_detail_lyrics_list`） | 歌词列表正常渲染，竖屏可切回封面视图 |

@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -62,6 +63,7 @@ import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
 import cn.toside.music.mobile.data.musicsdk.common.SongListTag
+import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
@@ -83,6 +85,7 @@ fun SongListScreen(
   val scheme = MaterialTheme.colorScheme
   val scope = rememberCoroutineScope()
 
+  var selectedSource by rememberSaveable { mutableStateOf("wy") }
   var hotTags by remember { mutableStateOf<List<SongListTag>>(emptyList()) }
   var selectedTagId by remember { mutableStateOf("") }
   var playlists by remember { mutableStateOf<List<SongListItem>>(emptyList()) }
@@ -96,20 +99,27 @@ fun SongListScreen(
   var detailLoading by remember { mutableStateOf(false) }
   var detailError by remember { mutableStateOf<String?>(null) }
 
-  fun loadPlaylists(tagId: String, targetPage: Int) {
+  fun loadPlaylists(tagId: String, targetPage: Int, targetSource: String = selectedSource) {
     selectedTagId = tagId
     isLoading = true
     errorMsg = null
     scope.launch {
       try {
-        val res = AppGraph.wySdk.getSongLists(sortId = "hot", tagId = tagId, page = targetPage)
-        playlists = if (targetPage == 1) res.list else playlists + res.list
-        page = targetPage
-        hasMore = playlists.size < res.total && res.list.isNotEmpty()
+        val sdk = AppGraph.musicSdkRegistry.get(targetSource) ?: AppGraph.wySdk
+        val res = sdk.getSongLists(sortId = "hot", tagId = tagId, page = targetPage)
+        if (targetSource == selectedSource) {
+          playlists = if (targetPage == 1) res.list else playlists + res.list
+          page = targetPage
+          hasMore = playlists.size < res.total && res.list.isNotEmpty()
+        }
       } catch (e: Exception) {
-        errorMsg = e.message ?: "Failed to load playlists"
+        if (targetSource == selectedSource) {
+          errorMsg = e.message ?: "Failed to load playlists"
+        }
       } finally {
-        isLoading = false
+        if (targetSource == selectedSource) {
+          isLoading = false
+        }
       }
     }
   }
@@ -121,7 +131,8 @@ fun SongListScreen(
     detailError = null
     scope.launch {
       try {
-        detailResult = AppGraph.wySdk.getSongListDetail(item.id, page = 1)
+        val sdk = AppGraph.musicSdkRegistry.get(item.source) ?: AppGraph.wySdk
+        detailResult = sdk.getSongListDetail(item.id, page = 1)
       } catch (e: Exception) {
         detailError = e.message ?: "Failed to load playlist detail"
       } finally {
@@ -130,17 +141,33 @@ fun SongListScreen(
     }
   }
 
-  LaunchedEffect(Unit) {
+  LaunchedEffect(selectedSource) {
+    val src = selectedSource
+    hotTags = emptyList()
+    playlists = emptyList()
+    selectedTagId = ""
     launch {
       try {
-        hotTags = AppGraph.wySdk.getSongListTags().hotTags
+        val tags = (AppGraph.musicSdkRegistry.get(src) ?: AppGraph.wySdk).getSongListTags().hotTags
+        if (src == selectedSource) hotTags = tags
       } catch (_: Exception) {
       }
     }
-    loadPlaylists("", 1)
+    loadPlaylists("", 1, src)
   }
 
   Column(modifier = modifier.fillMaxSize()) {
+    SourceSelectorRow(
+      sources = AppGraph.musicSdkRegistry.orderedSources,
+      selectedSource = selectedSource,
+      onSelect = { src ->
+        if (src != selectedSource) {
+          selectedSource = src
+        }
+      },
+      modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(6.dp))
     LazyRow(
       contentPadding = PaddingValues(horizontal = XmusicSpacing.md),
       horizontalArrangement = Arrangement.spacedBy(8.dp),

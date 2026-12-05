@@ -599,7 +599,9 @@ class WyMusicSdk : MusicPlatformSdk {
     return trimmed
   }
 
-  override suspend fun getLyric(songId: String): LyricInfo {
+  override suspend fun getLyric(track: MusicTrack): LyricInfo = getLyric(track.songId)
+
+  suspend fun getLyric(songId: String): LyricInfo {
     val payload = JSONObject().apply {
       put("id", songId.toLongOrNull() ?: songId)
       put("cp", false)
@@ -625,7 +627,10 @@ class WyMusicSdk : MusicPlatformSdk {
     return info
   }
 
-  override suspend fun getComments(songId: String, page: Int, limit: Int): CommentPageResult {
+  override suspend fun getComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult =
+    getComments(track.songId, page, limit)
+
+  suspend fun getComments(songId: String, page: Int = 1, limit: Int = 20): CommentPageResult {
     val rid = "R_SO_4_$songId"
     val state = commentCursors.getOrPut(songId) { CursorState() }
     val orderType: Int
@@ -695,7 +700,10 @@ class WyMusicSdk : MusicPlatformSdk {
     )
   }
 
-  override suspend fun getHotComments(songId: String, page: Int, limit: Int): CommentPageResult {
+  override suspend fun getHotComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult =
+    getHotComments(track.songId, page, limit)
+
+  suspend fun getHotComments(songId: String, page: Int = 1, limit: Int = 100): CommentPageResult {
     val rid = "R_SO_4_$songId"
     val payload = JSONObject().apply {
       put("rid", rid)

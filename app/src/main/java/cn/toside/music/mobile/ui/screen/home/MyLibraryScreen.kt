@@ -112,6 +112,7 @@ fun MyLibraryScreen(
             isFavorite = true,
             onClick = { onPlayTrack(track, favoriteTracks) },
             onToggleFavorite = { onToggleFavorite(track) },
+            showSourceBadge = true,
           )
         }
       }

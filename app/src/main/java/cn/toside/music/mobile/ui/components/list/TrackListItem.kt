@@ -77,6 +77,7 @@ fun TrackListItem(
   onToggleFavorite: () -> Unit,
   modifier: Modifier = Modifier,
   showCover: Boolean = true,
+  showSourceBadge: Boolean = false,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
@@ -149,6 +150,9 @@ fun TrackListItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        if (showSourceBadge && track.source.isNotBlank()) {
+          SourceTagBadge(track.source)
+        }
         track.bestQualityBadge()?.let { badge ->
           QualityTagBadge(badge)
         }

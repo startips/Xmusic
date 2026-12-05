@@ -1,6 +1,7 @@
 package cn.toside.music.mobile.core
 
 import android.content.Context
+import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
 import cn.toside.music.mobile.data.player.PlaybackManager
 import cn.toside.music.mobile.data.storage.PlaylistRepository
@@ -37,8 +38,10 @@ object AppGraph {
     private set
   lateinit var userApiRepository: UserApiRepository
     private set
-  lateinit var wySdk: WyMusicSdk
+  lateinit var musicSdkRegistry: MusicSdkRegistry
     private set
+  val wySdk: WyMusicSdk
+    get() = musicSdkRegistry.wy
   lateinit var playbackManager: PlaybackManager
     private set
   lateinit var downloadHelper: NativeDownloadHelper
@@ -62,14 +65,14 @@ object AppGraph {
       playlistRepository = PlaylistRepository(storageEngine, appScope)
       quickJsEngine = QuickJsEngine(ctx)
       userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope)
-      wySdk = WyMusicSdk()
+      musicSdkRegistry = MusicSdkRegistry()
       playbackManager = PlaybackManager(
         context = ctx,
         scope = appScope,
         settingsRepository = settingsRepository,
         userApiRepository = userApiRepository,
         playlistRepository = playlistRepository,
-        wySdk = wySdk,
+        musicSdkRegistry = musicSdkRegistry,
       )
       downloadHelper = NativeDownloadHelper()
       permissionHelper = DevicePermissionHelper(ctx)
