@@ -41,6 +41,7 @@ data class AppSettings(
   val showLyricTranslation: Boolean = true,
   val showLyricRoma: Boolean = false,
   val visualizerMode: String = "off",
+  val cacheMaxSizeMb: Int = 1024,
 )
 
 /**
@@ -63,6 +64,8 @@ class SettingsRepository(
       }
       val langRaw = obj.opt("common.langId")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
       val customSeedRaw = obj.opt("theme.customSeed")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
+      val cacheRaw = obj.opt("player.cacheSize")?.takeIf { it !== JSONObject.NULL }?.toString()?.trim()
+      val cacheMaxSizeMb = cacheRaw?.toIntOrNull()?.coerceIn(0, 65_536) ?: 1024
       return AppSettings(
         themeMode = ThemeMode.fromSetting(obj.optString("common.themeMode", "system")),
         themeSeedId = obj.optString("theme.id", "xmusic").ifBlank { "xmusic" },
@@ -83,6 +86,7 @@ class SettingsRepository(
             else -> "off"
           }
         },
+        cacheMaxSizeMb = cacheMaxSizeMb,
       )
     }
 
@@ -115,6 +119,7 @@ class SettingsRepository(
       obj.put("player.isShowLyricTranslation", settings.showLyricTranslation)
       obj.put("player.isShowLyricRoma", settings.showLyricRoma)
       obj.put("playDetail.visualizerMode", settings.visualizerMode)
+      obj.put("player.cacheSize", settings.cacheMaxSizeMb.coerceIn(0, 65_536).toString())
       return obj.toString()
     }
   }

@@ -23,11 +23,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -73,10 +81,17 @@ import kotlinx.coroutines.launch
 fun TrackActionSheet(
   track: MusicTrack,
   isFavorite: Boolean,
+  isDownloaded: Boolean = false,
+  activePlaylistId: String? = null,
   onPlayNext: (MusicTrack) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenComments: (MusicTrack) -> Unit,
   onSwitchSource: (original: MusicTrack, target: MusicTrack) -> Unit,
+  onAddToPlaylist: ((MusicTrack) -> Unit)? = null,
+  onDownload: ((MusicTrack) -> Unit)? = null,
+  onEditTags: ((MusicTrack) -> Unit)? = null,
+  onMoveTrackOrder: ((track: MusicTrack, delta: Int) -> Unit)? = null,
+  onRemoveFromPlaylist: ((MusicTrack) -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -178,40 +193,83 @@ fun TrackActionSheet(
         "${stringResource(R.string.collect_songlist)} · ${stringResource(R.string.list_name_love)}"
       }
 
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
-          ActionSheetRow(
-            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-            label = stringResource(R.string.play_later),
-            testTag = "action_play_next",
+      data class ActionEntry(
+        val icon: ImageVector,
+        val label: String,
+        val testTag: String,
+        val tintPrimary: Boolean = false,
+        val onClick: () -> Unit,
+      )
+
+      val entries = ArrayList<ActionEntry>(10)
+      entries.add(
+        ActionEntry(
+          icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+          label = stringResource(R.string.play_later),
+          testTag = "action_play_next",
+          onClick = {
+            onPlayNext(track)
+            onDismiss()
+          },
+        ),
+      )
+      entries.add(
+        ActionEntry(
+          icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+          label = favLabel,
+          testTag = "action_toggle_fav",
+          tintPrimary = isFavorite,
+          onClick = {
+            onToggleFavorite(track)
+            onDismiss()
+          },
+        ),
+      )
+      if (onAddToPlaylist != null) {
+        entries.add(
+          ActionEntry(
+            icon = Icons.Rounded.LibraryAdd,
+            label = stringResource(R.string.library_add_to_playlist),
+            testTag = "action_add_to_playlist",
+            onClick = { onAddToPlaylist(track) },
+          ),
+        )
+      }
+      if (!track.isLocal && onDownload != null) {
+        entries.add(
+          ActionEntry(
+            icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+            label = stringResource(if (isDownloaded) R.string.library_downloaded_badge else R.string.library_download_track),
+            testTag = "action_download_track",
+            tintPrimary = isDownloaded,
             onClick = {
-              onPlayNext(track)
+              onDownload(track)
               onDismiss()
             },
-          )
-        }
-        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
-          ActionSheetRow(
-            icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            label = favLabel,
-            testTag = "action_toggle_fav",
-            tintPrimary = isFavorite,
-            onClick = {
-              onToggleFavorite(track)
-              onDismiss()
-            },
-          )
-        }
-        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
-          ActionSheetRow(
+          ),
+        )
+      }
+      if ((track.isLocal || isDownloaded) && onEditTags != null) {
+        entries.add(
+          ActionEntry(
+            icon = Icons.Rounded.Edit,
+            label = stringResource(R.string.library_edit_tags),
+            testTag = "action_edit_tags",
+            onClick = { onEditTags(track) },
+          ),
+        )
+      }
+      if (track.source != "local") {
+        entries.add(
+          ActionEntry(
             icon = Icons.AutoMirrored.Rounded.Chat,
             label = stringResource(R.string.comment_title).replace("{name}", track.name),
             testTag = "action_comments",
             onClick = { onOpenComments(track) },
-          )
-        }
-        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
-          ActionSheetRow(
+          ),
+        )
+        entries.add(
+          ActionEntry(
             icon = Icons.Rounded.SwapHoriz,
             label = stringResource(R.string.toggle_source),
             testTag = "action_toggle_source",
@@ -230,19 +288,99 @@ fun TrackActionSheet(
                 }
               }
             },
+          ),
+        )
+      }
+      entries.add(
+        ActionEntry(
+          icon = Icons.Rounded.ContentCopy,
+          label = if (copied) stringResource(R.string.copy_name_tip) else stringResource(R.string.copy_name),
+          testTag = "action_copy_name",
+          onClick = {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("track", "${track.name} - ${track.singer}"))
+            copied = true
+          },
+        ),
+      )
+
+      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
+        entries.forEachIndexed { idx, entry ->
+          SegmentedCardItem(index = idx, count = entries.size, modifier = Modifier.fillMaxWidth()) {
+            ActionSheetRow(
+              icon = entry.icon,
+              label = entry.label,
+              testTag = entry.testTag,
+              tintPrimary = entry.tintPrimary,
+              onClick = entry.onClick,
+            )
+          }
+        }
+      }
+
+      if (activePlaylistId != null && (onMoveTrackOrder != null || onRemoveFromPlaylist != null)) {
+        Spacer(Modifier.height(XmusicSpacing.sm))
+        val playlistActions = ArrayList<ActionEntry>(4)
+        if (onMoveTrackOrder != null) {
+          playlistActions.add(
+            ActionEntry(
+              icon = Icons.Rounded.VerticalAlignTop,
+              label = stringResource(R.string.library_playlist_move_top),
+              testTag = "action_move_top",
+              onClick = {
+                onMoveTrackOrder(track, Int.MIN_VALUE)
+                onDismiss()
+              },
+            ),
+          )
+          playlistActions.add(
+            ActionEntry(
+              icon = Icons.Rounded.ArrowUpward,
+              label = stringResource(R.string.library_playlist_move_up),
+              testTag = "action_move_up",
+              onClick = {
+                onMoveTrackOrder(track, -1)
+                onDismiss()
+              },
+            ),
+          )
+          playlistActions.add(
+            ActionEntry(
+              icon = Icons.Rounded.ArrowDownward,
+              label = stringResource(R.string.library_playlist_move_down),
+              testTag = "action_move_down",
+              onClick = {
+                onMoveTrackOrder(track, 1)
+                onDismiss()
+              },
+            ),
           )
         }
-        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
-          ActionSheetRow(
-            icon = Icons.Rounded.ContentCopy,
-            label = if (copied) stringResource(R.string.copy_name_tip) else stringResource(R.string.copy_name),
-            testTag = "action_copy_name",
-            onClick = {
-              val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-              cm?.setPrimaryClip(ClipData.newPlainText("track", "${track.name} - ${track.singer}"))
-              copied = true
-            },
+        if (onRemoveFromPlaylist != null) {
+          playlistActions.add(
+            ActionEntry(
+              icon = Icons.Rounded.DeleteOutline,
+              label = stringResource(R.string.list_remove),
+              testTag = "action_remove_from_list",
+              onClick = {
+                onRemoveFromPlaylist(track)
+                onDismiss()
+              },
+            ),
           )
+        }
+        SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
+          playlistActions.forEachIndexed { idx, entry ->
+            SegmentedCardItem(index = idx, count = playlistActions.size, modifier = Modifier.fillMaxWidth()) {
+              ActionSheetRow(
+                icon = entry.icon,
+                label = entry.label,
+                testTag = entry.testTag,
+                tintPrimary = entry.tintPrimary,
+                onClick = entry.onClick,
+              )
+            }
+          }
         }
       }
 

@@ -1,7 +1,9 @@
 package cn.toside.music.mobile.ui.components.list
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,10 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -70,6 +74,7 @@ fun QualityTagBadge(badge: QualityBadge) {
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackListItem(
   track: MusicTrack,
@@ -82,10 +87,18 @@ fun TrackListItem(
   showCover: Boolean = true,
   showSourceBadge: Boolean = false,
   onMoreClick: (() -> Unit)? = null,
+  selectionMode: Boolean = false,
+  isSelected: Boolean = false,
+  isDownloaded: Boolean = false,
+  onLongClick: (() -> Unit)? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
-  val bgColor = if (isPlayingTrack) scheme.primaryContainer.copy(alpha = 0.72f) else androidx.compose.ui.graphics.Color.Transparent
+  val bgColor = when {
+    selectionMode && isSelected -> scheme.secondaryContainer.copy(alpha = 0.65f)
+    isPlayingTrack -> scheme.primaryContainer.copy(alpha = 0.72f)
+    else -> androidx.compose.ui.graphics.Color.Transparent
+  }
   val titleColor = if (isPlayingTrack) scheme.onPrimaryContainer else scheme.onSurface
   val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
   val isTop3 = index < 3
@@ -97,10 +110,26 @@ fun TrackListItem(
       .testTag("track_item_$index")
       .clip(RoundedCornerShape(XmusicRadius.sm))
       .background(bgColor)
-      .clickable(onClick = onClick)
+      .then(
+        if (onLongClick != null) {
+          Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        } else {
+          Modifier.clickable(onClick = onClick)
+        },
+      )
       .padding(horizontal = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    if (selectionMode) {
+      Checkbox(
+        checked = isSelected,
+        onCheckedChange = { onClick() },
+        modifier = Modifier
+          .size(34.dp)
+          .testTag("track_select_$index"),
+      )
+      Spacer(Modifier.width(4.dp))
+    }
     if (showCover && !track.img.isNullOrBlank()) {
       Box(
         modifier = Modifier
@@ -181,6 +210,17 @@ fun TrackListItem(
       }
     }
 
+    if (isDownloaded) {
+      Icon(
+        imageVector = Icons.Rounded.DownloadDone,
+        contentDescription = null,
+        tint = scheme.primary,
+        modifier = Modifier
+          .padding(start = 6.dp)
+          .size(15.dp),
+      )
+    }
+
     if (track.interval.isNotBlank()) {
       Text(
         text = track.interval,
@@ -193,35 +233,37 @@ fun TrackListItem(
       )
     }
 
-    IconButton(
-      onClick = {
-        haptics.perform(HapticType.HEART)
-        onToggleFavorite()
-      },
-      modifier = Modifier
-        .size(38.dp)
-        .testTag("track_fav_$index"),
-    ) {
-      Icon(
-        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-        contentDescription = null,
-        tint = if (isFavorite) scheme.primary else subColor.copy(alpha = 0.72f),
-        modifier = Modifier.size(18.dp),
-      )
-    }
-    if (onMoreClick != null) {
+    if (!selectionMode) {
       IconButton(
-        onClick = onMoreClick,
+        onClick = {
+          haptics.perform(HapticType.HEART)
+          onToggleFavorite()
+        },
         modifier = Modifier
           .size(38.dp)
-          .testTag("track_more_$index"),
+          .testTag("track_fav_$index"),
       ) {
         Icon(
-          imageVector = Icons.Rounded.MoreVert,
+          imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
           contentDescription = null,
-          tint = subColor.copy(alpha = 0.78f),
+          tint = if (isFavorite) scheme.primary else subColor.copy(alpha = 0.72f),
           modifier = Modifier.size(18.dp),
         )
+      }
+      if (onMoreClick != null) {
+        IconButton(
+          onClick = onMoreClick,
+          modifier = Modifier
+            .size(38.dp)
+            .testTag("track_more_$index"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.MoreVert,
+            contentDescription = null,
+            tint = subColor.copy(alpha = 0.78f),
+            modifier = Modifier.size(18.dp),
+          )
+        }
       }
     }
   }

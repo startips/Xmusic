@@ -41,7 +41,13 @@ data class MusicTrack(
   val lrcUrl: String? = null,
   val mrcUrl: String? = null,
   val trcUrl: String? = null,
+  val localFilePath: String? = null,
+  val localExt: String? = null,
+  val localLyric: String? = null,
 ) {
+  val isLocal: Boolean
+    get() = source == "local" || !localFilePath.isNullOrBlank()
+
   fun bestQualityBadge(): QualityBadge? {
     val types = qualities.mapTo(HashSet()) { it.type }
     return when {
@@ -141,6 +147,9 @@ data class MusicTrack(
           if (!trcUrl.isNullOrBlank()) put("trcUrl", trcUrl)
         }
       }
+      if (!localFilePath.isNullOrBlank()) put("filePath", localFilePath)
+      if (!localExt.isNullOrBlank()) put("ext", localExt)
+      if (!localLyric.isNullOrBlank()) put("localLyric", localLyric)
     }
     return JSONObject().apply {
       put("id", id)
@@ -217,6 +226,9 @@ data class MusicTrack(
         lrcUrl = optMetaStr("lrcUrl"),
         mrcUrl = optMetaStr("mrcUrl"),
         trcUrl = optMetaStr("trcUrl"),
+        localFilePath = optMetaStr("filePath"),
+        localExt = optMetaStr("ext"),
+        localLyric = optMetaStr("localLyric"),
       )
     }
   }

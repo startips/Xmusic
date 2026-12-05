@@ -1,5 +1,7 @@
 package cn.toside.music.mobile.ui.shell
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -70,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +87,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -99,10 +103,15 @@ import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.core.AppLanguage
 import cn.toside.music.mobile.core.LocaleManager
+import cn.toside.music.mobile.data.download.DownloadTaskItem
+import cn.toside.music.mobile.data.local.LocalScanState
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.data.storage.AppSettings
+import cn.toside.music.mobile.data.storage.CacheManagerRepository
+import cn.toside.music.mobile.data.storage.CacheStats
 import cn.toside.music.mobile.data.storage.ThemeMode
+import cn.toside.music.mobile.data.storage.UserPlaylistInfo
 import cn.toside.music.mobile.data.userapi.UserApiInfo
 import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -115,7 +124,9 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.dialog.AddToPlaylistSheet
 import cn.toside.music.mobile.ui.dialog.CommentsSheet
+import cn.toside.music.mobile.ui.dialog.LocalTagEditorSheet
 import cn.toside.music.mobile.ui.dialog.SleepTimerSheet
 import cn.toside.music.mobile.ui.dialog.TrackActionSheet
 import cn.toside.music.mobile.ui.screen.detail.PlayDetailOverlay
@@ -130,8 +141,15 @@ import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.ui.theme.XmusicTheme
 import cn.toside.music.mobile.ui.theme.XmusicThemeSeeds
 import cn.toside.music.mobile.utils.HapticType
+import cn.toside.music.mobile.widget.XmusicCapsuleWidgetProvider
+import cn.toside.music.mobile.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+
+private data class PlaylistPickRequest(
+  val tracks: List<MusicTrack>,
+  val moveFromListId: String?,
+)
 
 private const val DEFAULT_TEST_SOURCE_URL = "https://m-api.ceseet.me/script"
 
@@ -151,8 +169,15 @@ enum class HomeTab(
 fun XmusicApp() {
   val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
   val playbackState by AppGraph.playbackManager.state.collectAsStateWithLifecycle()
-  val favoriteTracks by AppGraph.playlistRepository.favoriteTracks.collectAsStateWithLifecycle()
   val favoriteIds by AppGraph.playlistRepository.favoriteIds.collectAsStateWithLifecycle()
+  val downloadedIds by AppGraph.playlistRepository.downloadedTrackIds.collectAsStateWithLifecycle()
+  val userPlaylists by AppGraph.playlistRepository.userPlaylists.collectAsStateWithLifecycle()
+  val selectedListId by AppGraph.playlistRepository.selectedListId.collectAsStateWithLifecycle()
+  val activeLibraryTracks by AppGraph.playlistRepository.activeTracks.collectAsStateWithLifecycle()
+  val playlistCounts by AppGraph.playlistRepository.playlistCounts.collectAsStateWithLifecycle()
+  val downloadTasks by AppGraph.trackDownloadManager.tasks.collectAsStateWithLifecycle()
+  val localScanState by AppGraph.localMusicRepository.scanState.collectAsStateWithLifecycle()
+  val cacheStats by AppGraph.cacheManagerRepository.stats.collectAsStateWithLifecycle()
   val userApis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
   val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
   val searchHistory by AppGraph.searchHistoryRepository.history.collectAsStateWithLifecycle()
@@ -163,6 +188,8 @@ fun XmusicApp() {
   var actionTrack by remember { mutableStateOf<MusicTrack?>(null) }
   var commentsTrack by remember { mutableStateOf<MusicTrack?>(null) }
   var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
+  var pendingPlaylistRequest by remember { mutableStateOf<PlaylistPickRequest?>(null) }
+  var tagEditorTrack by remember { mutableStateOf<MusicTrack?>(null) }
 
   XmusicTheme(
     settings = settings,
@@ -222,10 +249,22 @@ fun XmusicApp() {
             HomeTabContent(
               activeTab = activeTab,
               playbackState = playbackState,
-              favoriteTracks = favoriteTracks,
+              selectedListId = selectedListId,
+              activeLibraryTracks = activeLibraryTracks,
+              userPlaylists = userPlaylists,
+              playlistCounts = playlistCounts,
               favoriteIds = favoriteIds,
+              downloadedIds = downloadedIds,
+              downloadTasks = downloadTasks,
+              localScanState = localScanState,
               searchHistory = searchHistory,
               onOpenTrackActions = { track -> actionTrack = track },
+              onBatchAddToPlaylist = { list ->
+                pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = null)
+              },
+              onBatchMoveToPlaylist = { list ->
+                pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
+              },
               modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             FloatingPlayerBar(
@@ -249,10 +288,22 @@ fun XmusicApp() {
           HomeTabContent(
             activeTab = activeTab,
             playbackState = playbackState,
-            favoriteTracks = favoriteTracks,
+            selectedListId = selectedListId,
+            activeLibraryTracks = activeLibraryTracks,
+            userPlaylists = userPlaylists,
+            playlistCounts = playlistCounts,
             favoriteIds = favoriteIds,
+            downloadedIds = downloadedIds,
+            downloadTasks = downloadTasks,
+            localScanState = localScanState,
             searchHistory = searchHistory,
             onOpenTrackActions = { track -> actionTrack = track },
+            onBatchAddToPlaylist = { list ->
+              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = null)
+            },
+            onBatchMoveToPlaylist = { list ->
+              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
+            },
             modifier = Modifier.weight(1f).fillMaxWidth(),
           )
           FloatingPlayerBar(
@@ -315,6 +366,7 @@ fun XmusicApp() {
             settings = settings,
             apis = userApis,
             apiStatus = userApiStatus,
+            cacheStats = cacheStats,
             onClose = { showSettingsSheet = false },
           )
         }
@@ -325,6 +377,8 @@ fun XmusicApp() {
         TrackActionSheet(
           track = activeActionTrack,
           isFavorite = activeActionTrack.id in favoriteIds,
+          isDownloaded = activeActionTrack.id in downloadedIds,
+          activePlaylistId = if (activeTab == HomeTab.LOVE) selectedListId else null,
           onPlayNext = { t -> AppGraph.playbackManager.enqueueNext(t) },
           onToggleFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
           onOpenComments = { t ->
@@ -332,6 +386,21 @@ fun XmusicApp() {
             commentsTrack = t
           },
           onSwitchSource = { orig, alt -> AppGraph.playbackManager.switchTrackSource(orig, alt) },
+          onAddToPlaylist = { t ->
+            actionTrack = null
+            pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+          },
+          onDownload = { t -> AppGraph.trackDownloadManager.enqueueDownload(t) },
+          onEditTags = { t ->
+            actionTrack = null
+            tagEditorTrack = t
+          },
+          onMoveTrackOrder = { t, delta ->
+            AppGraph.playlistRepository.moveTrackOrder(selectedListId, t.id, delta)
+          },
+          onRemoveFromPlaylist = { t ->
+            AppGraph.playlistRepository.removeTracksFromPlaylist(selectedListId, listOf(t.id))
+          },
           onDismiss = { actionTrack = null },
         )
       }
@@ -353,6 +422,46 @@ fun XmusicApp() {
           onDismiss = { showSleepTimerSheet = false },
         )
       }
+
+      val playlistReq = pendingPlaylistRequest
+      if (playlistReq != null) {
+        AddToPlaylistSheet(
+          trackCount = playlistReq.tracks.size,
+          isMoveMode = playlistReq.moveFromListId != null,
+          excludePlaylistId = playlistReq.moveFromListId,
+          userPlaylists = userPlaylists,
+          playlistCounts = playlistCounts,
+          onCreatePlaylistAndSelect = { name ->
+            val created = AppGraph.playlistRepository.createUserPlaylist(name)
+            val fromId = playlistReq.moveFromListId
+            if (fromId != null) {
+              AppGraph.playlistRepository.moveTracksBetweenPlaylists(fromId, created.id, playlistReq.tracks)
+            } else {
+              AppGraph.playlistRepository.addTracksToPlaylist(created.id, playlistReq.tracks, atTop = true)
+            }
+            pendingPlaylistRequest = null
+          },
+          onSelectPlaylist = { targetId ->
+            val fromId = playlistReq.moveFromListId
+            if (fromId != null) {
+              AppGraph.playlistRepository.moveTracksBetweenPlaylists(fromId, targetId, playlistReq.tracks)
+            } else {
+              AppGraph.playlistRepository.addTracksToPlaylist(targetId, playlistReq.tracks, atTop = true)
+            }
+            pendingPlaylistRequest = null
+          },
+          onDismiss = { pendingPlaylistRequest = null },
+        )
+      }
+
+      val activeTagTrack = tagEditorTrack
+      if (activeTagTrack != null) {
+        LocalTagEditorSheet(
+          track = activeTagTrack,
+          onSaved = {},
+          onDismiss = { tagEditorTrack = null },
+        )
+      }
     }
   }
 }
@@ -361,12 +470,21 @@ fun XmusicApp() {
 private fun HomeTabContent(
   activeTab: HomeTab,
   playbackState: PlaybackUiState,
-  favoriteTracks: List<MusicTrack>,
+  selectedListId: String,
+  activeLibraryTracks: List<MusicTrack>,
+  userPlaylists: List<UserPlaylistInfo>,
+  playlistCounts: Map<String, Int>,
   favoriteIds: Set<String>,
+  downloadedIds: Set<String>,
+  downloadTasks: List<DownloadTaskItem>,
+  localScanState: LocalScanState,
   searchHistory: List<String>,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
+  onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val scope = rememberCoroutineScope()
   val currentId = playbackState.currentTrack?.id
   val playAction = { track: MusicTrack, list: List<MusicTrack> ->
     AppGraph.playbackManager.playTrack(track, list)
@@ -392,6 +510,14 @@ private fun HomeTabContent(
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
         onOpenTrackActions = onOpenTrackActions,
+        onCollectPlaylist = { item, list ->
+          AppGraph.playlistRepository.createUserPlaylist(
+            name = item.name,
+            source = item.source,
+            sourceListId = item.id,
+            initialTracks = list,
+          )
+        },
       )
       HomeTab.TOP -> LeaderboardScreen(
         currentTrackId = currentId,
@@ -401,8 +527,32 @@ private fun HomeTabContent(
         onOpenTrackActions = onOpenTrackActions,
       )
       HomeTab.LOVE -> MyLibraryScreen(
-        favoriteTracks = favoriteTracks,
+        selectedListId = selectedListId,
+        tracks = activeLibraryTracks,
+        userPlaylists = userPlaylists,
+        playlistCounts = playlistCounts,
         currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        downloadedIds = downloadedIds,
+        downloadTasks = downloadTasks,
+        localScanState = localScanState,
+        onSelectPlaylist = { AppGraph.playlistRepository.selectPlaylist(it) },
+        onCreatePlaylist = { name ->
+          val created = AppGraph.playlistRepository.createUserPlaylist(name)
+          AppGraph.playlistRepository.selectPlaylist(created.id)
+        },
+        onRenamePlaylist = { id, newName -> AppGraph.playlistRepository.renameUserPlaylist(id, newName) },
+        onDeletePlaylist = { id -> AppGraph.playlistRepository.deleteUserPlaylist(id) },
+        onMovePlaylist = { id, up -> AppGraph.playlistRepository.moveUserPlaylist(id, up) },
+        onSortPlaylist = { id, field, order -> AppGraph.playlistRepository.sortPlaylist(id, field, order) },
+        onRemoveTracks = { id, ids -> AppGraph.playlistRepository.removeTracksFromPlaylist(id, ids) },
+        onBatchAddToPlaylist = onBatchAddToPlaylist,
+        onBatchMoveToPlaylist = onBatchMoveToPlaylist,
+        onBatchDownload = { list -> AppGraph.trackDownloadManager.enqueueBatch(list) },
+        onRetryDownload = { taskId -> AppGraph.trackDownloadManager.retryDownload(taskId) },
+        onCancelDownload = { taskId -> AppGraph.trackDownloadManager.cancelDownload(taskId) },
+        onScanLocal = { scope.launch { AppGraph.localMusicRepository.scanLocalAudio() } },
+        onScanFolderUri = { uri -> scope.launch { AppGraph.localMusicRepository.scanTreeUri(uri) } },
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
         onOpenTrackActions = onOpenTrackActions,
@@ -735,15 +885,22 @@ private fun SettingsSheetContent(
   settings: AppSettings,
   apis: List<UserApiInfo>,
   apiStatus: UserApiStatus,
+  cacheStats: CacheStats,
   onClose: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
   val scope = rememberCoroutineScope()
 
   var urlInput by rememberSaveable { mutableStateOf(DEFAULT_TEST_SOURCE_URL) }
   var importing by remember { mutableStateOf(false) }
   var importError by remember { mutableStateOf<String?>(null) }
+  var widgetPinMessage by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(Unit) {
+    AppGraph.cacheManagerRepository.refreshStats()
+  }
 
   fun importSource(url: String) {
     if (importing) return
@@ -1217,12 +1374,176 @@ private fun SettingsSheetContent(
                 ExpressiveGroupOption(AppLanguage.EN_US, "English", testTag = "lang_en_us"),
               ),
               selectedId = currentLang,
-              onSelect = { lang ->
+                onSelect = { lang ->
                 AppGraph.settingsRepository.update { it.copy(langId = lang.settingValue) }
                 LocaleManager.applyLanguage(lang.settingValue)
               },
               modifier = Modifier.fillMaxWidth(),
             )
+          }
+        }
+      }
+    }
+
+    // Storage & Cache Management (M3)
+    item {
+      SegmentedCardGroup(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("settings_storage_cache_section"),
+      ) {
+        SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = stringResource(R.string.setting_storage_cache),
+                color = scheme.onSurface,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = CacheManagerRepository.formatBytes(cacheStats.totalCacheBytes),
+                color = scheme.primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("settings_cache_total_text"),
+              )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+              text = "${stringResource(R.string.settings_cache_media)}: ${CacheManagerRepository.formatBytes(cacheStats.mediaCacheBytes)} · " +
+                "${stringResource(R.string.settings_cache_app)}: ${CacheManagerRepository.formatBytes(cacheStats.appCacheBytes)}",
+              color = scheme.onSurfaceVariant,
+              fontSize = 12.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "${stringResource(R.string.settings_cache_downloads)}: ${CacheManagerRepository.formatBytes(cacheStats.downloadsBytes)} (${cacheStats.downloadsCount})",
+              color = scheme.onSurfaceVariant,
+              fontSize = 12.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            ExpressiveButton(
+              text = if (cacheStats.isClearing) "..." else stringResource(R.string.setting_storage_cache_clear_all),
+              icon = Icons.Rounded.DeleteOutline,
+              variant = ExpressiveButtonVariant.Tonal,
+              size = ExpressiveButtonSize.Sm,
+              enabled = !cacheStats.isClearing,
+              onClick = { AppGraph.cacheManagerRepository.clearAllCaches() },
+              modifier = Modifier.testTag("settings_clear_cache_btn"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
+            Text(
+              text = stringResource(R.string.setting_storage_cache_limit),
+              color = scheme.onSurface,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            ExpressiveButtonGroup(
+              options = listOf(
+                ExpressiveGroupOption(0, stringResource(R.string.setting_storage_cache_off), testTag = "cache_limit_0"),
+                ExpressiveGroupOption(512, "512M", testTag = "cache_limit_512"),
+                ExpressiveGroupOption(1024, "1G", testTag = "cache_limit_1024"),
+                ExpressiveGroupOption(2048, "2G", testTag = "cache_limit_2048"),
+                ExpressiveGroupOption(4096, "4G", testTag = "cache_limit_4096"),
+              ),
+              selectedId = settings.cacheMaxSizeMb.let { mb ->
+                when (mb) {
+                  0, 512, 1024, 2048, 4096 -> mb
+                  else -> 1024
+                }
+              },
+              onSelect = { mb ->
+                AppGraph.settingsRepository.update { it.copy(cacheMaxSizeMb = mb) }
+              },
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+      }
+    }
+
+    // Desktop Widgets Pinning (M3)
+    item {
+      SegmentedCardGroup(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("settings_widgets_section"),
+      ) {
+        SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
+            Text(
+              text = stringResource(R.string.settings_widgets_title),
+              color = scheme.onSurface,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              ExpressiveButton(
+                text = stringResource(R.string.settings_widget_pin_capsule),
+                variant = ExpressiveButtonVariant.Tonal,
+                size = ExpressiveButtonSize.Sm,
+                onClick = {
+                  val mgr = AppWidgetManager.getInstance(context)
+                  val supported = mgr != null && mgr.isRequestPinAppWidgetSupported &&
+                    mgr.requestPinAppWidget(ComponentName(context, XmusicCapsuleWidgetProvider::class.java), null, null)
+                  widgetPinMessage = context.getString(
+                    if (supported) R.string.settings_widget_pin_requested else R.string.settings_widget_pin_unsupported,
+                  )
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("btn_pin_widget_capsule"),
+              )
+              ExpressiveButton(
+                text = stringResource(R.string.settings_widget_pin_card),
+                variant = ExpressiveButtonVariant.Tonal,
+                size = ExpressiveButtonSize.Sm,
+                onClick = {
+                  val mgr = AppWidgetManager.getInstance(context)
+                  val supported = mgr != null && mgr.isRequestPinAppWidgetSupported &&
+                    mgr.requestPinAppWidget(ComponentName(context, XmusicCardWidgetProvider::class.java), null, null)
+                  widgetPinMessage = context.getString(
+                    if (supported) R.string.settings_widget_pin_requested else R.string.settings_widget_pin_unsupported,
+                  )
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("btn_pin_widget_card"),
+              )
+            }
+            if (widgetPinMessage != null) {
+              Spacer(Modifier.height(6.dp))
+              Text(
+                text = widgetPinMessage.orEmpty(),
+                color = scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.testTag("settings_widget_pin_feedback"),
+              )
+            }
           }
         }
       }

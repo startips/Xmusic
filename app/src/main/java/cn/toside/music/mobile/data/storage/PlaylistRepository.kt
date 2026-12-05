@@ -1,5 +1,6 @@
 package cn.toside.music.mobile.data.storage
 
+import androidx.compose.runtime.Immutable
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import kotlinx.coroutines.CoroutineScope
@@ -9,15 +10,145 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONObject
+import java.text.Collator
+import java.util.Locale
+import java.util.UUID
 
+@Immutable
+data class UserPlaylistInfo(
+  val id: String,
+  val name: String,
+  val source: String? = null,
+  val sourceListId: String? = null,
+  val locationUpdateTime: Long? = null,
+) {
+  fun toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("name", name)
+    if (!source.isNullOrBlank()) put("source", source)
+    if (!sourceListId.isNullOrBlank()) put("sourceListId", sourceListId)
+    put("locationUpdateTime", locationUpdateTime ?: JSONObject.NULL)
+  }
+
+  companion object {
+    fun fromJson(obj: JSONObject): UserPlaylistInfo? {
+      val id = obj.optString("id", "").trim()
+      val name = obj.optString("name", "").trim()
+      if (id.isEmpty() || name.isEmpty()) return null
+      val source = obj.opt("source")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
+      val sourceListId = obj.opt("sourceListId")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
+      val updateTime = if (obj.has("locationUpdateTime") && !obj.isNull("locationUpdateTime")) {
+        obj.optLong("locationUpdateTime", 0L).takeIf { it > 0L }
+      } else {
+        null
+      }
+      return UserPlaylistInfo(
+        id = id,
+        name = name,
+        source = source,
+        sourceListId = sourceListId,
+        locationUpdateTime = updateTime,
+      )
+    }
+  }
+}
+
+enum class PlaylistSortField {
+  NAME,
+  SINGER,
+  ALBUM,
+  DURATION,
+  SOURCE,
+}
+
+enum class PlaylistSortOrder {
+  ASC,
+  DESC,
+  RANDOM,
+}
+
+/**
+ * Manages built-in (`love`, `default`, `local`, `download`) and user-created playlists
+ * persisted in [XmusicStorageEngine] (`@user_list` + `playlist_tracks` table).
+ */
 class PlaylistRepository(
   private val storageEngine: XmusicStorageEngine,
   private val scope: CoroutineScope,
 ) {
   companion object {
+    const val KEY_USER_LIST = "@user_list"
     const val LIST_ID_LOVE = "love"
     const val LIST_ID_DEFAULT = "default"
+    const val LIST_ID_LOCAL = "local"
+    const val LIST_ID_DOWNLOAD = "download"
+    private const val MAX_DEFAULT_HISTORY = 200
+
+    private val BUILTIN_IDS = listOf(
+      LIST_ID_LOVE,
+      LIST_ID_DEFAULT,
+      LIST_ID_LOCAL,
+      LIST_ID_DOWNLOAD,
+    )
+
+    internal fun sortTracks(
+      tracks: List<MusicTrack>,
+      field: PlaylistSortField,
+      order: PlaylistSortOrder,
+    ): List<MusicTrack> {
+      if (tracks.size <= 1) return tracks
+      if (order == PlaylistSortOrder.RANDOM) {
+        return tracks.shuffled()
+      }
+      val collator = Collator.getInstance(Locale.CHINA).apply {
+        strength = Collator.PRIMARY
+      }
+      val baseComparator = Comparator<MusicTrack> { a, b ->
+        val cmp = when (field) {
+          PlaylistSortField.NAME -> collator.compare(a.name.trim(), b.name.trim())
+          PlaylistSortField.SINGER -> collator.compare(a.singer.trim(), b.singer.trim())
+          PlaylistSortField.ALBUM -> collator.compare(a.albumName.trim(), b.albumName.trim())
+          PlaylistSortField.DURATION -> a.durationSec.compareTo(b.durationSec)
+          PlaylistSortField.SOURCE -> collator.compare(a.source, b.source)
+        }
+        if (cmp != 0) cmp else collator.compare(a.name.trim(), b.name.trim()).let {
+          if (it != 0) it else a.id.compareTo(b.id)
+        }
+      }
+      val comparator = if (order == PlaylistSortOrder.DESC) baseComparator.reversed() else baseComparator
+      return tracks.sortedWith(comparator)
+    }
+
+    internal fun parseUserListJson(rawJson: String?): List<UserPlaylistInfo> {
+      if (rawJson.isNullOrBlank()) return emptyList()
+      return try {
+        val arr = JSONArray(rawJson)
+        val out = ArrayList<UserPlaylistInfo>(arr.length())
+        val seen = HashSet<String>()
+        for (i in 0 until arr.length()) {
+          val item = arr.optJSONObject(i)?.let { UserPlaylistInfo.fromJson(it) } ?: continue
+          if (seen.add(item.id) && item.id !in BUILTIN_IDS) {
+            out.add(item)
+          }
+        }
+        out
+      } catch (_: Exception) {
+        emptyList()
+      }
+    }
+
+    internal fun serializeUserListJson(lists: List<UserPlaylistInfo>): String {
+      val arr = JSONArray()
+      for (info in lists) {
+        arr.put(info.toJson())
+      }
+      return arr.toString()
+    }
   }
+
+  private val stateLock = Any()
+  private val dbWriteLock = Any()
+  private val tracksCache = LinkedHashMap<String, List<MusicTrack>>()
 
   private val _favoriteTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
   val favoriteTracks: StateFlow<List<MusicTrack>> = _favoriteTracks.asStateFlow()
@@ -25,16 +156,72 @@ class PlaylistRepository(
   private val _favoriteIds = MutableStateFlow<Set<String>>(emptySet())
   val favoriteIds: StateFlow<Set<String>> = _favoriteIds.asStateFlow()
 
+  private val _downloadedTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
+  val downloadedTracks: StateFlow<List<MusicTrack>> = _downloadedTracks.asStateFlow()
+
+  private val _downloadedTrackIds = MutableStateFlow<Set<String>>(emptySet())
+  val downloadedTrackIds: StateFlow<Set<String>> = _downloadedTrackIds.asStateFlow()
+
+  private val _localTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
+  val localTracks: StateFlow<List<MusicTrack>> = _localTracks.asStateFlow()
+
+  private val _userPlaylists = MutableStateFlow<List<UserPlaylistInfo>>(emptyList())
+  val userPlaylists: StateFlow<List<UserPlaylistInfo>> = _userPlaylists.asStateFlow()
+
+  private val _selectedListId = MutableStateFlow(LIST_ID_LOVE)
+  val selectedListId: StateFlow<String> = _selectedListId.asStateFlow()
+
+  private val _activeTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
+  val activeTracks: StateFlow<List<MusicTrack>> = _activeTracks.asStateFlow()
+
+  private val _playlistCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+  val playlistCounts: StateFlow<Map<String, Int>> = _playlistCounts.asStateFlow()
+
   init {
-    refreshFavorites()
+    refreshAll()
+  }
+
+  fun refreshAll() {
+    scope.launch(Dispatchers.IO) {
+      val userLists = parseUserListJson(storageEngine.getItem(KEY_USER_LIST))
+      val allIds = BUILTIN_IDS + userLists.map { it.id }
+      val loaded = LinkedHashMap<String, List<MusicTrack>>(allIds.size)
+      for (id in allIds) {
+        loaded[id] = parseTracksArray(storageEngine.getPlaylistTracksJson(id))
+      }
+      synchronized(stateLock) {
+        tracksCache.clear()
+        tracksCache.putAll(loaded)
+        _userPlaylists.value = userLists
+        if (_selectedListId.value !in loaded.keys) {
+          _selectedListId.value = LIST_ID_LOVE
+        }
+        publishFlowsLocked()
+      }
+    }
   }
 
   fun refreshFavorites() {
     scope.launch(Dispatchers.IO) {
-      val raw = storageEngine.getPlaylistTracksJson(LIST_ID_LOVE)
-      val tracks = parseTracksArray(raw)
-      _favoriteTracks.value = tracks
-      _favoriteIds.value = tracks.mapTo(HashSet()) { it.id }
+      val tracks = parseTracksArray(storageEngine.getPlaylistTracksJson(LIST_ID_LOVE))
+      synchronized(stateLock) {
+        tracksCache[LIST_ID_LOVE] = tracks
+        publishFlowsLocked()
+      }
+    }
+  }
+
+  fun selectPlaylist(listId: String) {
+    synchronized(stateLock) {
+      if (_selectedListId.value == listId) return
+      _selectedListId.value = listId
+      _activeTracks.value = tracksCache[listId].orEmpty()
+    }
+  }
+
+  fun getTracksSnapshot(listId: String): List<MusicTrack> {
+    synchronized(stateLock) {
+      return tracksCache[listId].orEmpty()
     }
   }
 
@@ -43,30 +230,321 @@ class PlaylistRepository(
   fun toggleFavorite(track: MusicTrack): Boolean {
     val currentlyFav = isFavorite(track.id)
     if (currentlyFav) {
-      _favoriteTracks.value = _favoriteTracks.value.filterNot { it.id == track.id }
-      _favoriteIds.value = _favoriteIds.value - track.id
-      scope.launch(Dispatchers.IO) {
-        storageEngine.removePlaylistTracks(LIST_ID_LOVE, listOf(track.id))
-      }
+      removeTracksFromPlaylist(LIST_ID_LOVE, listOf(track.id))
       return false
     } else {
-      _favoriteTracks.value = listOf(track) + _favoriteTracks.value.filterNot { it.id == track.id }
-      _favoriteIds.value = _favoriteIds.value + track.id
-      scope.launch(Dispatchers.IO) {
-        val arr = JSONArray().put(track.toStorageJson()).toString()
-        storageEngine.addPlaylistTracks(LIST_ID_LOVE, arr, atTop = true)
-      }
+      addTracksToPlaylist(LIST_ID_LOVE, listOf(track), atTop = true)
       return true
     }
+  }
+
+  fun recordPlayedTrack(track: MusicTrack) {
+    val ordered = synchronized(stateLock) {
+      val existing = tracksCache[LIST_ID_DEFAULT].orEmpty().filterNot { it.id == track.id }
+      val updated = (listOf(track) + existing).take(MAX_DEFAULT_HISTORY)
+      tracksCache[LIST_ID_DEFAULT] = updated
+      publishFlowsLocked()
+      updated
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.removePlaylistTracks(LIST_ID_DEFAULT, listOf(track.id))
+        val arr = JSONArray().put(track.toStorageJson()).toString()
+        storageEngine.addPlaylistTracks(LIST_ID_DEFAULT, arr, atTop = true)
+        if (ordered.size >= MAX_DEFAULT_HISTORY) {
+          val keptIds = ordered.mapTo(HashSet()) { it.id }
+          val stale = parseTracksArray(storageEngine.getPlaylistTracksJson(LIST_ID_DEFAULT))
+            .filter { it.id !in keptIds }
+            .map { it.id }
+          if (stale.isNotEmpty()) {
+            storageEngine.removePlaylistTracks(LIST_ID_DEFAULT, stale)
+          }
+        }
+      }
+    }
+  }
+
+  fun createUserPlaylist(
+    name: String,
+    source: String? = null,
+    sourceListId: String? = null,
+    initialTracks: List<MusicTrack> = emptyList(),
+  ): UserPlaylistInfo {
+    val cleanName = name.trim().ifBlank { "My Playlist" }
+    val existing = sourceListId?.let { srcList ->
+      _userPlaylists.value.firstOrNull { it.source == source && it.sourceListId == srcList }
+    }
+    if (existing != null) {
+      if (initialTracks.isNotEmpty()) {
+        addTracksToPlaylist(existing.id, initialTracks, atTop = false)
+      }
+      return existing
+    }
+
+    val info = UserPlaylistInfo(
+      id = "userlist_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+      name = cleanName,
+      source = source,
+      sourceListId = sourceListId,
+      locationUpdateTime = if (!sourceListId.isNullOrBlank()) System.currentTimeMillis() else null,
+    )
+    val distinctInitial = initialTracks.distinctBy { it.id }
+    val updatedLists = synchronized(stateLock) {
+      val next = _userPlaylists.value + info
+      _userPlaylists.value = next
+      tracksCache[info.id] = distinctInitial
+      publishFlowsLocked()
+      next
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
+        if (distinctInitial.isNotEmpty()) {
+          val arr = JSONArray()
+          distinctInitial.forEach { arr.put(it.toStorageJson()) }
+          storageEngine.overwritePlaylistTracks(info.id, arr.toString())
+        }
+      }
+    }
+    return info
+  }
+
+  fun renameUserPlaylist(listId: String, newName: String) {
+    val cleanName = newName.trim()
+    if (cleanName.isEmpty() || listId in BUILTIN_IDS) return
+    val updatedLists = synchronized(stateLock) {
+      val next = _userPlaylists.value.map {
+        if (it.id == listId) it.copy(name = cleanName) else it
+      }
+      _userPlaylists.value = next
+      next
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
+      }
+    }
+  }
+
+  fun deleteUserPlaylist(listId: String) {
+    if (listId in BUILTIN_IDS) return
+    val updatedLists = synchronized(stateLock) {
+      val next = _userPlaylists.value.filterNot { it.id == listId }
+      _userPlaylists.value = next
+      tracksCache.remove(listId)
+      if (_selectedListId.value == listId) {
+        _selectedListId.value = LIST_ID_LOVE
+      }
+      publishFlowsLocked()
+      next
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
+        storageEngine.clearPlaylistTracks(listOf(listId))
+      }
+    }
+  }
+
+  fun moveUserPlaylist(listId: String, moveUp: Boolean) {
+    if (listId in BUILTIN_IDS) return
+    val updatedLists = synchronized(stateLock) {
+      val current = _userPlaylists.value.toMutableList()
+      val idx = current.indexOfFirst { it.id == listId }
+      if (idx < 0) return
+      val target = if (moveUp) idx - 1 else idx + 1
+      if (target !in current.indices) return
+      val item = current.removeAt(idx)
+      current.add(target, item)
+      _userPlaylists.value = current
+      current
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
+      }
+    }
+  }
+
+  fun addTracksToPlaylist(
+    listId: String,
+    tracks: List<MusicTrack>,
+    atTop: Boolean = true,
+  ): Int {
+    if (tracks.isEmpty()) return 0
+    val toInsert = synchronized(stateLock) {
+      val current = tracksCache[listId].orEmpty()
+      val existingIds = current.mapTo(HashSet()) { it.id }
+      val fresh = tracks.distinctBy { it.id }.filter { it.id !in existingIds }
+      if (fresh.isEmpty()) return 0
+      tracksCache[listId] = if (atTop) fresh + current else current + fresh
+      publishFlowsLocked()
+      fresh
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        val arr = JSONArray()
+        toInsert.forEach { arr.put(it.toStorageJson()) }
+        storageEngine.addPlaylistTracks(listId, arr.toString(), atTop = atTop)
+      }
+    }
+    return toInsert.size
+  }
+
+  fun replacePlaylistTracks(listId: String, tracks: List<MusicTrack>) {
+    val deduped = tracks.distinctBy { it.id }
+    synchronized(stateLock) {
+      tracksCache[listId] = deduped
+      publishFlowsLocked()
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        val arr = JSONArray()
+        deduped.forEach { arr.put(it.toStorageJson()) }
+        storageEngine.overwritePlaylistTracks(listId, arr.toString())
+      }
+    }
+  }
+
+  fun removeTracksFromPlaylist(listId: String, trackIds: Collection<String>) {
+    val idSet = trackIds.toHashSet()
+    if (idSet.isEmpty()) return
+    synchronized(stateLock) {
+      val current = tracksCache[listId].orEmpty()
+      val filtered = current.filterNot { it.id in idSet }
+      if (filtered.size == current.size) return
+      tracksCache[listId] = filtered
+      publishFlowsLocked()
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.removePlaylistTracks(listId, idSet.toList())
+      }
+    }
+  }
+
+  fun moveTracksBetweenPlaylists(
+    fromListId: String,
+    toListId: String,
+    tracks: List<MusicTrack>,
+  ) {
+    if (tracks.isEmpty() || fromListId == toListId) return
+    addTracksToPlaylist(toListId, tracks, atTop = true)
+    removeTracksFromPlaylist(fromListId, tracks.map { it.id })
+  }
+
+  fun updateTrackMetadata(track: MusicTrack, listIds: Collection<String> = emptyList()) {
+    val targetLists = synchronized(stateLock) {
+      val matched = ArrayList<String>()
+      val candidates = if (listIds.isEmpty()) tracksCache.keys.toList() else listIds.toList()
+      for (lid in candidates) {
+        val list = tracksCache[lid] ?: continue
+        var changed = false
+        val updated = list.map { item ->
+          if (item.id == track.id) {
+            changed = true
+            track
+          } else {
+            item
+          }
+        }
+        if (changed) {
+          tracksCache[lid] = updated
+          matched.add(lid)
+        }
+      }
+      if (matched.isNotEmpty()) publishFlowsLocked()
+      matched
+    }
+    if (targetLists.isEmpty()) return
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        val arr = JSONArray()
+        val trackJson = track.toStorageJson()
+        for (lid in targetLists) {
+          arr.put(JSONObject().apply {
+            put("id", lid)
+            put("musicInfo", trackJson)
+          })
+        }
+        storageEngine.updatePlaylistTracks(arr.toString())
+      }
+    }
+  }
+
+  fun moveTrackOrder(listId: String, trackId: String, delta: Int) {
+    val orderedIds = synchronized(stateLock) {
+      val current = tracksCache[listId]?.toMutableList() ?: return
+      val idx = current.indexOfFirst { it.id == trackId }
+      if (idx < 0) return
+      val target = if (delta == Int.MIN_VALUE) {
+        0
+      } else {
+        (idx + delta).coerceIn(0, current.lastIndex)
+      }
+      if (target == idx) return
+      val moved = current.removeAt(idx)
+      current.add(target, moved)
+      tracksCache[listId] = current
+      publishFlowsLocked()
+      current.map { it.id }
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.reorderPlaylistTracks(listId, orderedIds)
+      }
+    }
+  }
+
+  fun sortPlaylist(
+    listId: String,
+    field: PlaylistSortField,
+    order: PlaylistSortOrder,
+  ) {
+    val orderedIds = synchronized(stateLock) {
+      val current = tracksCache[listId].orEmpty()
+      if (current.size <= 1) return
+      val sorted = sortTracks(current, field, order)
+      tracksCache[listId] = sorted
+      publishFlowsLocked()
+      sorted.map { it.id }
+    }
+    scope.launch(Dispatchers.IO) {
+      synchronized(dbWriteLock) {
+        storageEngine.reorderPlaylistTracks(listId, orderedIds)
+      }
+    }
+  }
+
+  private fun publishFlowsLocked() {
+    val love = tracksCache[LIST_ID_LOVE].orEmpty()
+    _favoriteTracks.value = love
+    _favoriteIds.value = love.mapTo(HashSet()) { it.id }
+
+    val downloads = tracksCache[LIST_ID_DOWNLOAD].orEmpty()
+    _downloadedTracks.value = downloads
+    _downloadedTrackIds.value = downloads.mapTo(HashSet()) { it.id }
+
+    _localTracks.value = tracksCache[LIST_ID_LOCAL].orEmpty()
+    _activeTracks.value = tracksCache[_selectedListId.value].orEmpty()
+
+    val counts = LinkedHashMap<String, Int>(tracksCache.size)
+    for ((k, v) in tracksCache) {
+      counts[k] = v.size
+    }
+    _playlistCounts.value = counts
   }
 
   private fun parseTracksArray(rawJson: String): List<MusicTrack> {
     if (rawJson.isBlank()) return emptyList()
     return try {
       val arr = JSONArray(rawJson)
-      List(arr.length()) { i ->
-        arr.optJSONObject(i)?.let { MusicTrack.fromStorageJson(it) }
-      }.filterNotNull()
+      val out = ArrayList<MusicTrack>(arr.length())
+      for (i in 0 until arr.length()) {
+        val t = arr.optJSONObject(i)?.let { MusicTrack.fromStorageJson(it) } ?: continue
+        out.add(t)
+      }
+      out.distinctBy { it.id }
     } catch (_: Exception) {
       emptyList()
     }

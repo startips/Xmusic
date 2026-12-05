@@ -33,6 +33,7 @@ fun sourceDisplayNameRes(sourceId: String): Int = when (sourceId) {
   "tx" -> R.string.source_alias_tx
   "kg" -> R.string.source_alias_kg
   "mg" -> R.string.source_alias_mg
+  "local" -> R.string.source_alias_local
   else -> R.string.source_alias_all
 }
 
