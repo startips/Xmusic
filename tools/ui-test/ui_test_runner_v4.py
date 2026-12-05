@@ -637,7 +637,17 @@ class UiTestRunnerV4:
             if find_by_res_id(ns, "settings_sheet") is not None:
                 self.close_settings(profile, ns)
                 continue
-            if find_by_res_id(ns, "play_detail_queue_sheet") is not None or find_by_res_id(ns, "songlist_detail_sheet") is not None or find_by_res_id(ns, "track_action_sheet") is not None or find_by_res_id(ns, "comments_sheet") is not None or find_by_res_id(ns, "sleep_timer_sheet") is not None:
+            if (
+                find_by_res_id(ns, "play_detail_queue_sheet") is not None
+                or find_by_res_id(ns, "songlist_detail_sheet") is not None
+                or find_by_res_id(ns, "track_action_sheet") is not None
+                or find_by_res_id(ns, "comments_sheet") is not None
+                or find_by_res_id(ns, "sleep_timer_sheet") is not None
+                or find_by_res_id(ns, "add_to_playlist_sheet") is not None
+                or find_by_res_id(ns, "tag_editor_sheet") is not None
+                or find_by_res_id(ns, "library_sort_sheet") is not None
+                or find_by_res_id(ns, "playlist_manage_sheet") is not None
+            ):
                 self.adb.key(4)
                 time.sleep(0.5)
                 continue
@@ -1058,6 +1068,276 @@ class UiTestRunnerV4:
             notes=[f"header={lib_hdr.text!r}" if lib_hdr else "header missing"],
         )
 
+        # V4-09B: Playlist CRUD, multi-select batch add & sorting (compact_360dp & flagship_411dp)
+        if profile.id in {"compact_360dp", "flagship_411dp"}:
+            t0_m3b = time.time()
+            m3b_ok = False
+            m3b_notes: List[str] = []
+            try:
+                # Create playlist M3Test
+                _, ln = self.dump_nodes(profile, "_V4-09B_init")
+                tabs_row = find_by_res_id(ln, "library_playlist_tabs")
+                create_btn = find_by_res_id(ln, "library_create_playlist_btn")
+                if create_btn is None and tabs_row is not None:
+                    for i in range(3):
+                        self.adb.swipe(tabs_row.bounds[2] - 40, tabs_row.cy, tabs_row.bounds[0] + 40, tabs_row.cy, 250)
+                        time.sleep(0.4)
+                        _, ln = self.dump_nodes(profile, f"_V4-09B_tabs_{i}")
+                        create_btn = find_by_res_id(ln, "library_create_playlist_btn")
+                        if create_btn is not None:
+                            break
+                if create_btn is not None:
+                    tc = find_clickable_ancestor(ln, create_btn)
+                    self.adb.tap(tc.cx, tc.cy)
+                    p_inp, pn_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-09B_dlg",
+                        lambda ns: find_by_res_id(ns, "playlist_name_input"),
+                        timeout_s=4.0,
+                    )
+                    if p_inp is not None:
+                        ti = find_clickable_ancestor(pn_nodes, p_inp)
+                        self.adb.tap(ti.cx, ti.cy)
+                        time.sleep(0.3)
+                        self.adb.text("M3Test")
+                        time.sleep(0.5)
+                        _, pn_nodes_after = self.dump_nodes(profile, "_V4-09B_typed")
+                        conf_btn = find_by_res_id(pn_nodes_after, "playlist_name_confirm")
+                        if conf_btn is not None:
+                            tcf = find_clickable_ancestor(pn_nodes_after, conf_btn)
+                            self.adb.tap(tcf.cx, tcf.cy)
+                            time.sleep(0.6)
+
+                # Switch back to love list, multi-select all, add to M3Test
+                _, ln2 = self.dump_nodes(profile, "_V4-09B_after_create")
+                love_tab = find_by_res_id(ln2, "library_tab_love")
+                if love_tab is None:
+                    tabs2 = find_by_res_id(ln2, "library_playlist_tabs")
+                    if tabs2 is not None:
+                        for j in range(3):
+                            self.adb.swipe(tabs2.bounds[0] + 40, tabs2.cy, tabs2.bounds[2] - 40, tabs2.cy, 250)
+                            time.sleep(0.4)
+                            _, ln2 = self.dump_nodes(profile, f"_V4-09B_back_{j}")
+                            love_tab = find_by_res_id(ln2, "library_tab_love")
+                            if love_tab is not None:
+                                break
+                if love_tab is not None:
+                    tl = find_clickable_ancestor(ln2, love_tab)
+                    self.adb.tap(tl.cx, tl.cy)
+                    time.sleep(0.4)
+
+                _, ln3 = self.dump_nodes(profile, "_V4-09B_love")
+                ms_btn = find_by_res_id(ln3, "library_multiselect_btn")
+                if ms_btn is not None:
+                    tms = find_clickable_ancestor(ln3, ms_btn)
+                    self.adb.tap(tms.cx, tms.cy)
+                    sel_all, ms_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-09B_ms_bar",
+                        lambda ns: find_by_res_id(ns, "multiselect_select_all"),
+                        timeout_s=4.0,
+                    )
+                    if sel_all is not None:
+                        tsa = find_clickable_ancestor(ms_nodes, sel_all)
+                        self.adb.tap(tsa.cx, tsa.cy)
+                        add_btn, ms_nodes2, _ = self.wait_until(
+                            profile,
+                            "V4-09B_add_bar",
+                            lambda ns: find_by_res_id(ns, "multiselect_add_to_playlist"),
+                            timeout_s=4.0,
+                        )
+                        if add_btn is not None:
+                            tab = find_clickable_ancestor(ms_nodes2, add_btn)
+                            self.adb.tap(tab.cx, tab.cy)
+                            m3_target, add_nodes, _ = self.wait_until(
+                                profile,
+                                "V4-09B_add_sheet",
+                                lambda ns: find_by_texts(ns, ["M3Test"]),
+                                timeout_s=5.0,
+                            )
+                            if m3_target is not None:
+                                tm3 = find_clickable_ancestor(add_nodes, m3_target)
+                                self.adb.tap(tm3.cx, tm3.cy)
+                                time.sleep(0.5)
+
+                # Switch to M3Test tab, verify track_item_0, sort it
+                _, ln4 = self.dump_nodes(profile, "_V4-09B_find_m3")
+                m3_tab = find_by_texts(ln4, ["M3Test"])
+                if m3_tab is None:
+                    tabs4 = find_by_res_id(ln4, "library_playlist_tabs")
+                    if tabs4 is not None:
+                        for k in range(3):
+                            self.adb.swipe(tabs4.bounds[2] - 40, tabs4.cy, tabs4.bounds[0] + 40, tabs4.cy, 250)
+                            time.sleep(0.4)
+                            _, ln4 = self.dump_nodes(profile, f"_V4-09B_find_m3_{k}")
+                            m3_tab = find_by_texts(ln4, ["M3Test"])
+                            if m3_tab is not None:
+                                break
+                if m3_tab is not None:
+                    tm3t = find_clickable_ancestor(ln4, m3_tab)
+                    self.adb.tap(tm3t.cx, tm3t.cy)
+                    tr0, m3_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-09B_m3_tracks",
+                        lambda ns: find_by_res_id(ns, "track_item_0"),
+                        timeout_s=5.0,
+                    )
+                    has_manage = find_by_res_id(m3_nodes, "library_manage_playlist_btn") is not None
+                    sort_btn = find_by_res_id(m3_nodes, "library_sort_btn")
+                    if tr0 is not None and has_manage and sort_btn is not None:
+                        tsb = find_clickable_ancestor(m3_nodes, sort_btn)
+                        self.adb.tap(tsb.cx, tsb.cy)
+                        apply_btn, sort_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-09B_sort",
+                            lambda ns: find_by_res_id(ns, "sort_apply_btn"),
+                            timeout_s=4.0,
+                        )
+                        if apply_btn is not None:
+                            tap_s = find_clickable_ancestor(sort_nodes, apply_btn)
+                            self.adb.tap(tap_s.cx, tap_s.cy)
+                            time.sleep(0.4)
+                            m3b_ok = True
+                            m3b_notes.append("playlist=M3Test, batch_add+sort ok")
+            finally:
+                self.capture_and_audit(
+                    profile,
+                    "V4-09B_library_playlists_and_multiselect",
+                    "曲库 - 自建歌单、批量多选与排序",
+                    m3b_ok,
+                    t0_m3b,
+                    notes=m3b_notes,
+                )
+                # Clean up M3Test playlist and return to love tab
+                _, ln_clean = self.dump_nodes(profile, "_V4-09B_clean")
+                mgr_btn = find_by_res_id(ln_clean, "library_manage_playlist_btn")
+                if mgr_btn is not None:
+                    tmgr = find_clickable_ancestor(ln_clean, mgr_btn)
+                    self.adb.tap(tmgr.cx, tmgr.cy)
+                    del_btn, mgr_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-09B_mgr",
+                        lambda ns: find_by_res_id(ns, "playlist_manage_delete"),
+                        timeout_s=4.0,
+                    )
+                    if del_btn is not None:
+                        tdel = find_clickable_ancestor(mgr_nodes, del_btn)
+                        self.adb.tap(tdel.cx, tdel.cy)
+                        conf_del, cdel_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-09B_cdel",
+                            lambda ns: find_by_res_id(ns, "playlist_delete_confirm"),
+                            timeout_s=4.0,
+                        )
+                        if conf_del is not None:
+                            tcd = find_clickable_ancestor(cdel_nodes, conf_del)
+                            self.adb.tap(tcd.cx, tcd.cy)
+                            time.sleep(0.5)
+                self.ensure_on_home(profile)
+
+            # V4-09C: Download track, scan local audio, edit & save tags
+            t0_m3c = time.time()
+            m3c_ok = False
+            m3c_notes: List[str] = []
+            try:
+                _, lc0 = self.dump_nodes(profile, "_V4-09C_init")
+                love0 = find_by_res_id(lc0, "library_tab_love")
+                if love0 is not None:
+                    self.adb.tap(find_clickable_ancestor(lc0, love0).cx, find_clickable_ancestor(lc0, love0).cy)
+                    time.sleep(0.4)
+                _, lc1 = self.dump_nodes(profile, "_V4-09C_love")
+                more0 = find_by_res_id(lc1, "track_more_0")
+                if more0 is not None:
+                    self.adb.tap(find_clickable_ancestor(lc1, more0).cx, find_clickable_ancestor(lc1, more0).cy)
+                    dl_act, act_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-09C_act",
+                        lambda ns: find_by_res_id(ns, "action_download_track"),
+                        timeout_s=5.0,
+                    )
+                    if dl_act is not None:
+                        self.adb.tap(find_clickable_ancestor(act_nodes, dl_act).cx, find_clickable_ancestor(act_nodes, dl_act).cy)
+                        time.sleep(0.5)
+
+                # Switch to Downloads tab & wait for track_item_0
+                _, lc2 = self.dump_nodes(profile, "_V4-09C_go_dl")
+                dl_tab = find_by_res_id(lc2, "library_tab_download")
+                if dl_tab is not None:
+                    self.adb.tap(find_clickable_ancestor(lc2, dl_tab).cx, find_clickable_ancestor(lc2, dl_tab).cy)
+                    dl_tr, _, _ = self.wait_until(
+                        profile,
+                        "V4-09C_wait_dl",
+                        lambda ns: find_by_res_id(ns, "track_item_0") if find_by_res_id(ns, "library_list") is not None else None,
+                        timeout_s=30.0,
+                        interval_s=1.2,
+                    )
+                    m3c_notes.append(f"download_ready={dl_tr is not None}")
+
+                # Switch to Local Music tab, trigger scan, open tag editor & save
+                _, lc3 = self.dump_nodes(profile, "_V4-09C_go_local")
+                local_tab = find_by_res_id(lc3, "library_tab_local")
+                if local_tab is not None:
+                    self.adb.tap(find_clickable_ancestor(lc3, local_tab).cx, find_clickable_ancestor(lc3, local_tab).cy)
+                    scan_btn, loc_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-09C_scan_btn",
+                        lambda ns: find_by_res_id(ns, "library_scan_local_btn"),
+                        timeout_s=4.0,
+                    )
+                    if scan_btn is not None:
+                        self.adb.tap(find_clickable_ancestor(loc_nodes, scan_btn).cx, find_clickable_ancestor(loc_nodes, scan_btn).cy)
+                        loc_tr0, loc_nodes2, _ = self.wait_until(
+                            profile,
+                            "V4-09C_loc_tr0",
+                            lambda ns: find_by_res_id(ns, "track_item_0") if find_by_res_id(ns, "library_list") is not None else None,
+                            timeout_s=12.0,
+                            interval_s=0.8,
+                        )
+                        m3c_notes.append(f"local_scanned={loc_tr0 is not None}")
+                        if loc_tr0 is not None:
+                            loc_more0 = find_by_res_id(loc_nodes2, "track_more_0")
+                            if loc_more0 is not None:
+                                self.adb.tap(find_clickable_ancestor(loc_nodes2, loc_more0).cx, find_clickable_ancestor(loc_nodes2, loc_more0).cy)
+                                edit_act, edit_nodes, _ = self.wait_until(
+                                    profile,
+                                    "V4-09C_edit_act",
+                                    lambda ns: find_by_res_id(ns, "action_edit_tags"),
+                                    timeout_s=5.0,
+                                )
+                                if edit_act is not None:
+                                    self.adb.tap(find_clickable_ancestor(edit_nodes, edit_act).cx, find_clickable_ancestor(edit_nodes, edit_act).cy)
+                                    save_btn, tag_nodes, _ = self.wait_until(
+                                        profile,
+                                        "V4-09C_tag_sheet",
+                                        lambda ns: find_by_res_id(ns, "tag_save_btn"),
+                                        timeout_s=5.0,
+                                    )
+                                    if save_btn is not None and find_by_res_id(tag_nodes, "tag_input_name") is not None:
+                                        self.adb.tap(find_clickable_ancestor(tag_nodes, save_btn).cx, find_clickable_ancestor(tag_nodes, save_btn).cy)
+                                        fb_hit, _, _ = self.wait_until(
+                                            profile,
+                                            "V4-09C_tag_saved",
+                                            lambda ns: find_by_res_id(ns, "tag_feedback_text"),
+                                            timeout_s=6.0,
+                                        )
+                                        m3c_ok = fb_hit is not None
+                                        m3c_notes.append(f"tag_saved={m3c_ok}")
+            finally:
+                self.capture_and_audit(
+                    profile,
+                    "V4-09C_download_local_and_tags",
+                    "曲库 - 下载、本地扫描与标签编辑",
+                    m3c_ok,
+                    t0_m3c,
+                    notes=m3c_notes,
+                )
+                self.ensure_on_home(profile)
+                _, lc_back = self.dump_nodes(profile, "_V4-09C_back_love")
+                love_bk = find_by_res_id(lc_back, "library_tab_love")
+                if love_bk is not None:
+                    self.adb.tap(find_clickable_ancestor(lc_back, love_bk).cx, find_clickable_ancestor(lc_back, love_bk).cy)
+                    time.sleep(0.4)
+
         # V4-10: PlayDetail + Live Online Playback Verification
         t0 = time.time()
         self.ensure_on_home(profile)
@@ -1260,9 +1540,50 @@ class UiTestRunnerV4:
                 )
         self.ensure_on_home(profile)
 
-        # Pause playback before settings & dark theme checks
-        self.adb.key(127)  # KEYCODE_MEDIA_PAUSE
-        time.sleep(0.6)
+        # V4-12C: Desktop Widget State Sync & Service Action Control (compact_360dp & flagship_411dp)
+        if pd_entered and profile.id in {"compact_360dp", "flagship_411dp"}:
+            t0_w = time.time()
+            prefs_cmd = (
+                f"su 0 cat /data/data/{PKG}/shared_prefs/xmusic_widget_state.xml 2>/dev/null || "
+                f"run-as {PKG} cat shared_prefs/xmusic_widget_state.xml 2>/dev/null"
+            )
+            prefs_xml = self.adb.shell(prefs_cmd, check=False)
+            has_title = '<string name="title">' in prefs_xml and '<string name="title"></string>' not in prefs_xml
+            has_playing = '<boolean name="isPlaying" value="true"' in prefs_xml
+            # Dispatch widget toggle favorite (twice to restore state) and play/pause toggle
+            self.adb.shell(
+                f"am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
+                check=False,
+            )
+            time.sleep(0.3)
+            self.adb.shell(
+                f"am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
+                check=False,
+            )
+            time.sleep(0.3)
+            self.adb.shell(
+                f"am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_widget_play_pause",
+                check=False,
+            )
+            time.sleep(0.6)
+            prefs_after = self.adb.shell(prefs_cmd, check=False)
+            paused_synced = '<boolean name="isPlaying" value="false"' in prefs_after
+            self.capture_and_audit(
+                profile,
+                "V4-12C_widget_sync_and_actions",
+                "桌面微件状态同步与控播指令",
+                has_title and has_playing and paused_synced,
+                t0_w,
+                notes=[
+                    f"widget_title={has_title}",
+                    f"playing_synced={has_playing}",
+                    f"widget_pause_synced={paused_synced}",
+                ],
+            )
+        else:
+            # Pause playback before settings & dark theme checks
+            self.adb.key(127)  # KEYCODE_MEDIA_PAUSE
+            time.sleep(0.6)
 
         # V4-13: Settings (FLAC quality + Dark Theme + Restore System Theme)
         t0 = time.time()
@@ -1298,7 +1619,7 @@ class UiTestRunnerV4:
             t0_home_dark,
         )
 
-        # Restore theme_system for next profile
+        # Restore theme_system for next profile & check M3 Cache + Widgets section in Settings
         if dark_set_ok:
             if self.open_settings(profile, "V4-13_restore")[0]:
                 sys_node, sys_nodes = self.scroll_settings_until(profile, "theme_system", direction="down", max_swipes=4)
@@ -1306,6 +1627,22 @@ class UiTestRunnerV4:
                     t_sys = find_clickable_ancestor(sys_nodes, sys_node)
                     self.adb.tap(t_sys.cx, t_sys.cy)
                     time.sleep(0.4)
+                if profile.id in {"compact_360dp", "flagship_411dp"}:
+                    t0_cw = time.time()
+                    clr_btn, _ = self.scroll_settings_until(profile, "settings_clear_cache_btn", direction="down", max_swipes=6)
+                    cap_btn, cw_nodes = self.scroll_settings_until(profile, "btn_pin_widget_capsule", direction="down", max_swipes=3)
+                    cw_ok = (
+                        clr_btn is not None
+                        and cap_btn is not None
+                        and find_by_res_id(cw_nodes, "btn_pin_widget_card") is not None
+                    )
+                    self.capture_and_audit(
+                        profile,
+                        "V4-13C_settings_cache_and_widgets",
+                        "设置 - 缓存管理与桌面微件固定",
+                        cw_ok,
+                        t0_cw,
+                    )
                 self.close_settings(profile)
 
         # V4-14: Cold restart persistence on flagship_411dp

@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +82,7 @@ fun SongListScreen(
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -338,6 +340,7 @@ fun SongListScreen(
       onPlayTrack = onPlayTrack,
       onToggleFavorite = onToggleFavorite,
       onOpenTrackActions = onOpenTrackActions,
+      onCollectPlaylist = onCollectPlaylist,
       onDismiss = { openedPlaylist = null },
     )
   }
@@ -355,6 +358,7 @@ internal fun SongListDetailSheet(
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -413,15 +417,32 @@ internal fun SongListDetailSheet(
           }
         }
         val tracks = detailResult?.list.orEmpty()
+        var playlistCollected by remember(playlist.id) { mutableStateOf(false) }
         if (tracks.isNotEmpty()) {
-          ExpressiveButton(
-            text = stringResource(R.string.play_all),
-            icon = Icons.Rounded.PlayArrow,
-            variant = ExpressiveButtonVariant.Filled,
-            size = ExpressiveButtonSize.Sm,
-            onClick = { onPlayTrack(tracks.first(), tracks) },
-            modifier = Modifier.testTag("songlist_detail_play_all"),
-          )
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (onCollectPlaylist != null) {
+              ExpressiveButton(
+                text = stringResource(if (playlistCollected) R.string.library_collected_playlist else R.string.library_collect_playlist),
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                variant = ExpressiveButtonVariant.Tonal,
+                size = ExpressiveButtonSize.Sm,
+                enabled = !playlistCollected,
+                onClick = {
+                  onCollectPlaylist(playlist, tracks)
+                  playlistCollected = true
+                },
+                modifier = Modifier.testTag("songlist_detail_collect"),
+              )
+            }
+            ExpressiveButton(
+              text = stringResource(R.string.play_all),
+              icon = Icons.Rounded.PlayArrow,
+              variant = ExpressiveButtonVariant.Filled,
+              size = ExpressiveButtonSize.Sm,
+              onClick = { onPlayTrack(tracks.first(), tracks) },
+              modifier = Modifier.testTag("songlist_detail_play_all"),
+            )
+          }
         }
       }
 

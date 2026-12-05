@@ -1,9 +1,12 @@
 package cn.toside.music.mobile.core
 
 import android.content.Context
+import cn.toside.music.mobile.data.download.TrackDownloadManager
+import cn.toside.music.mobile.data.local.LocalMusicRepository
 import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
 import cn.toside.music.mobile.data.player.PlaybackManager
+import cn.toside.music.mobile.data.storage.CacheManagerRepository
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.SearchHistoryRepository
 import cn.toside.music.mobile.data.storage.SettingsRepository
@@ -45,9 +48,15 @@ object AppGraph {
     private set
   val wySdk: WyMusicSdk
     get() = musicSdkRegistry.wy
-  lateinit var playbackManager: PlaybackManager
-    private set
   lateinit var downloadHelper: NativeDownloadHelper
+    private set
+  lateinit var localMusicRepository: LocalMusicRepository
+    private set
+  lateinit var trackDownloadManager: TrackDownloadManager
+    private set
+  lateinit var cacheManagerRepository: CacheManagerRepository
+    private set
+  lateinit var playbackManager: PlaybackManager
     private set
   lateinit var permissionHelper: DevicePermissionHelper
     private set
@@ -70,6 +79,29 @@ object AppGraph {
       quickJsEngine = QuickJsEngine(ctx)
       userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope)
       musicSdkRegistry = MusicSdkRegistry()
+      downloadHelper = NativeDownloadHelper()
+      localMusicRepository = LocalMusicRepository(
+        context = ctx,
+        storageEngine = storageEngine,
+        playlistRepository = playlistRepository,
+        downloadsDirProvider = { TrackDownloadManager.resolveDownloadsDir(ctx) },
+        scope = appScope,
+      )
+      trackDownloadManager = TrackDownloadManager(
+        context = ctx,
+        downloadHelper = downloadHelper,
+        userApiRepository = userApiRepository,
+        musicSdkRegistry = musicSdkRegistry,
+        playlistRepository = playlistRepository,
+        settingsRepository = settingsRepository,
+        scope = appScope,
+      )
+      cacheManagerRepository = CacheManagerRepository(
+        context = ctx,
+        storageEngine = storageEngine,
+        downloadsDirProvider = { TrackDownloadManager.resolveDownloadsDir(ctx) },
+        scope = appScope,
+      )
       playbackManager = PlaybackManager(
         context = ctx,
         scope = appScope,
@@ -77,8 +109,8 @@ object AppGraph {
         userApiRepository = userApiRepository,
         playlistRepository = playlistRepository,
         musicSdkRegistry = musicSdkRegistry,
+        trackDownloadManager = trackDownloadManager,
       )
-      downloadHelper = NativeDownloadHelper()
       permissionHelper = DevicePermissionHelper(ctx)
       posterShareHelper = PosterShareHelper(ctx)
       systemUiHelper = SystemUiHelper(ctx)

@@ -61,7 +61,11 @@ class XmusicPlaybackService : Service() {
         promotePlaceholderIfStartedForeground()
       }
     }
-    if (action == XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE) {
+    if (action == XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE || action == "xmusic_toggle_favorite") {
+      if (XmusicPlayerEventBus.hasActiveBridge()) {
+        XmusicPlayerEventBus.emit("remote-toggle-favorite")
+        return START_NOT_STICKY
+      }
       if (controller == null || !ensureController().notificationManager.session.isActive) {
         stopIfColdStart()
         return START_NOT_STICKY

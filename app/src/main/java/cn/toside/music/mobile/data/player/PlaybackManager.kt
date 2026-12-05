@@ -4,13 +4,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.net.Uri
 import android.os.IBinder
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.media3.common.util.UnstableApi
 import cn.toside.music.mobile.artwork.CoverArtworkRepository
+import cn.toside.music.mobile.data.download.TrackDownloadManager
+import cn.toside.music.mobile.data.local.LocalAudioTagEditor
 import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.storage.PlaylistRepository
@@ -27,6 +31,8 @@ import cn.toside.music.mobile.player.XmusicPlayerEvent
 import cn.toside.music.mobile.player.XmusicPlayerEventBus
 import cn.toside.music.mobile.player.session.NowPlayingTrackMetadata
 import cn.toside.music.mobile.ui.theme.XmusicColorEngine
+import cn.toside.music.mobile.ui.theme.XmusicThemeSeeds
+import cn.toside.music.mobile.widget.XmusicWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +47,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
 
 enum class PlayMode {
   LIST_LOOP,
@@ -83,6 +92,7 @@ class PlaybackManager(
   private val userApiRepository: UserApiRepository,
   private val playlistRepository: PlaylistRepository,
   private val musicSdkRegistry: MusicSdkRegistry,
+  private val trackDownloadManager: TrackDownloadManager,
 ) {
   private val appContext = context.applicationContext
 
@@ -92,6 +102,7 @@ class PlaybackManager(
   private var binder: XmusicPlaybackService.LocalBinder? = null
   private var controllerDeferred = CompletableDeferred<XmusicPlayerController>()
   private var retriedRefreshForTrackId: String? = null
+  private var lastWidgetLyric: String? = null
 
   private var playJob: Job? = null
   private var lyricJob: Job? = null
@@ -104,8 +115,9 @@ class PlaybackManager(
       val localBinder = service as? XmusicPlaybackService.LocalBinder ?: return
       binder = localBinder
       val ctrl = localBinder.controller
+      val cacheMb = settingsRepository.settings.value.cacheMaxSizeMb.coerceIn(0, 65_536)
       ctrl.setupPlayer(
-        maxCacheSizeKb = 1024L * 1024L,
+        maxCacheSizeKb = cacheMb.toLong() * 1024L,
         maxBufferSec = 300.0,
         handleAudioFocus = true,
         audioOffload = false,
@@ -234,6 +246,8 @@ class PlaybackManager(
     if (!forceRefreshUrl) {
       retriedRefreshForTrackId = null
     }
+    playlistRepository.recordPlayedTrack(track)
+    lastWidgetLyric = ""
 
     _state.update {
       it.copy(
@@ -267,11 +281,19 @@ class PlaybackManager(
       try {
         val ctrl = awaitController()
         val preferredQuality = settingsRepository.settings.value.playQuality
-        val (resolved, effectiveTrack) = resolveWithCrossSourceFallback(
-          track = track,
-          preferredQuality = preferredQuality,
-          forceRefresh = forceRefreshUrl,
-        )
+        val localPlayable = resolveLocalPlayableUri(track)
+        val (resolved, effectiveTrack) = if (localPlayable != null) {
+          ResolvedMusicUrl(
+            url = localPlayable,
+            actualQuality = track.localExt?.uppercase(Locale.ROOT)?.ifBlank { null } ?: "LOCAL",
+          ) to track.copy(source = if (track.source == "local") "local" else track.source)
+        } else {
+          resolveWithCrossSourceFallback(
+            track = track,
+            preferredQuality = preferredQuality,
+            forceRefresh = forceRefreshUrl,
+          )
+        }
         val artUrl = track.img?.takeIf { it.isNotBlank() } ?: effectiveTrack.img
 
         withContext(Dispatchers.Main) {
@@ -280,7 +302,7 @@ class PlaybackManager(
             url = resolved.url,
             userAgent = null,
             headers = null,
-            cacheKey = "${effectiveTrack.id}_${resolved.actualQuality}",
+            cacheKey = if (localPlayable != null) null else "${effectiveTrack.id}_${resolved.actualQuality}",
             durationSec = track.durationSec,
             startTimeSec = 0.0,
             autoPlay = true,
@@ -308,11 +330,12 @@ class PlaybackManager(
               currentTrack = updatedTrack,
               isLoadingUrl = false,
               activeQuality = resolved.actualQuality,
-              resolvedSource = effectiveTrack.source,
-              statusHint = if (effectiveTrack.source != track.source) "${track.source} -> ${effectiveTrack.source}" else null,
+              resolvedSource = if (localPlayable != null && track.isLocal) "local" else effectiveTrack.source,
+              statusHint = if (localPlayable == null && effectiveTrack.source != track.source) "${track.source} -> ${effectiveTrack.source}" else null,
               errorMessage = null,
             )
           }
+          syncWidgetState(partialOnly = false)
         }
         if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) {
           scope.launch(Dispatchers.IO) {
@@ -387,6 +410,37 @@ class PlaybackManager(
 
   private suspend fun loadLyricsForTrack(track: MusicTrack) {
     try {
+      if (track.isLocal || trackDownloadManager.findLocalFileForTrack(track) != null) {
+        val localLrc = loadLocalOrSiblingLyric(track)
+        if (localLrc.isNotBlank()) {
+          val parsed = parseLyricLines(localLrc, "")
+          if (parsed.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
+            _state.update { it.copy(lyrics = parsed, romaLyrics = emptyMap()) }
+            return
+          }
+        }
+        if (track.source == "local") {
+          val alts = musicSdkRegistry.findOtherSources(track, limit = 10)
+          for (alt in alts) {
+            val sdk = musicSdkRegistry.get(alt.source) ?: continue
+            val info = runCatching { sdk.getLyric(alt) }.getOrNull() ?: continue
+            if (info.lyric.isNotBlank()) {
+              val parsed = parseLyricLines(info.lyric, info.tlyric)
+              val romaMap = if (info.rlyric.isNotBlank()) {
+                parseLyricLines(info.rlyric, "").associate { it.time to it.text }
+              } else {
+                emptyMap()
+              }
+              if (_state.value.currentTrack?.id == track.id) {
+                _state.update { it.copy(lyrics = parsed, romaLyrics = romaMap) }
+              }
+              return
+            }
+          }
+          return
+        }
+      }
+
       val sdk = musicSdkRegistry.get(track.source) ?: return
       val info = sdk.getLyric(track)
       val parsed = parseLyricLines(info.lyric, info.tlyric)
@@ -402,13 +456,56 @@ class PlaybackManager(
     }
   }
 
+  private fun resolveLocalPlayableUri(track: MusicTrack): String? {
+    val rawPath = track.localFilePath
+    if (!rawPath.isNullOrBlank()) {
+      if (rawPath.startsWith("content://")) return rawPath
+      val clean = rawPath.removePrefix("file://")
+      val f = File(clean)
+      if (f.isFile && f.canRead() && f.length() >= 1024L) {
+        return Uri.fromFile(f).toString()
+      }
+    }
+    val downloaded = trackDownloadManager.findLocalFileForTrack(track) ?: return null
+    return Uri.fromFile(downloaded).toString()
+  }
+
+  private fun loadLocalOrSiblingLyric(track: MusicTrack): String {
+    track.localLyric?.takeIf { it.isNotBlank() }?.let { return it }
+    val path = track.localFilePath ?: trackDownloadManager.findLocalFileForTrack(track)?.absolutePath ?: return ""
+    if (path.startsWith("content://")) {
+      return LocalAudioTagEditor.readMetadata(appContext, path).lyric
+    }
+    val file = File(path.removePrefix("file://"))
+    if (file.isFile) {
+      LocalAudioTagEditor.readEmbeddedTagsFromFile(file)?.lyric?.takeIf { it.isNotBlank() }?.let { return it }
+      val lrcFile = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
+      if (lrcFile.isFile && lrcFile.canRead() && lrcFile.length() <= 512_000L) {
+        return runCatching { lrcFile.readText() }.getOrDefault("")
+      }
+    }
+    return ""
+  }
+
   private suspend fun loadCoverPaletteForTrack(track: MusicTrack) {
     var img = track.img
     if (img.isNullOrBlank()) {
-      img = try {
-        musicSdkRegistry.get(track.source)?.getPicUrl(track)
-      } catch (_: Exception) {
-        null
+      if (track.source == "local" && !track.localFilePath.isNullOrBlank()) {
+        val embedded = LocalAudioTagEditor.readEmbeddedArtwork(appContext, track.localFilePath)
+        if (embedded != null && embedded.isNotEmpty()) {
+          val coverDir = File(appContext.cacheDir, "local_covers").apply { mkdirs() }
+          val coverFile = File(coverDir, "${track.id}.jpg")
+          runCatching {
+            FileOutputStream(coverFile).use { it.write(embedded) }
+            img = Uri.fromFile(coverFile).toString()
+          }
+        }
+      } else {
+        img = try {
+          musicSdkRegistry.get(track.source)?.getPicUrl(track)
+        } catch (_: Exception) {
+          null
+        }
       }
       if (!img.isNullOrBlank() && _state.value.currentTrack?.id == track.id) {
         _state.update { state ->
@@ -438,6 +535,7 @@ class PlaybackManager(
     }
     if (img.isNullOrBlank()) {
       _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+      syncWidgetState(partialOnly = false)
       return
     }
     try {
@@ -450,6 +548,7 @@ class PlaybackManager(
         val colors = result.colors.map { XmusicColorEngine.parseColor(it, seed) }
         _state.update { it.copy(coverSeedColor = seed, coverPaletteColors = colors) }
       }
+      syncWidgetState(partialOnly = false)
     } catch (_: Exception) {
     }
   }
@@ -536,6 +635,32 @@ class PlaybackManager(
     scope.launch(Dispatchers.Main) {
       binder?.controller?.setFavoriteState(fav)
     }
+    syncWidgetState(partialOnly = false)
+  }
+
+  private fun syncWidgetState(
+    partialOnly: Boolean,
+    forceLyric: String? = null,
+  ) {
+    val st = _state.value
+    val track = st.currentTrack
+    val lyricText = forceLyric ?: st.lyrics.getOrNull(st.activeLyricIndex)?.text.orEmpty()
+    val seedArgb = (
+      st.coverSeedColor
+        ?: XmusicThemeSeeds.options.firstOrNull { it.id == settingsRepository.settings.value.themeSeedId }?.seed
+        ?: XmusicThemeSeeds.DEFAULT_SEED_COLOR
+      ).toArgb()
+    val isFav = track?.id?.let { playlistRepository.isFavorite(it) } ?: false
+    XmusicWidgetUpdater.saveStateAndRefresh(
+      context = appContext,
+      title = track?.name ?: "",
+      artist = track?.singer ?: "",
+      lyric = lyricText,
+      isPlaying = st.isPlaying,
+      isFavorite = isFav,
+      accentColor = seedArgb,
+      partialOnly = partialOnly,
+    )
   }
 
   private fun handlePlayerEvent(event: XmusicPlayerEvent) {
@@ -551,6 +676,7 @@ class PlaybackManager(
           )
         }
         syncPolling(playing || buffering)
+        syncWidgetState(partialOnly = false)
       }
       is XmusicPlayerEvent.AudioFormatChanged -> {
         _state.update { it.copy(audioFormat = event.format) }
@@ -574,15 +700,46 @@ class PlaybackManager(
             )
           }
           syncPolling(false)
+          syncWidgetState(partialOnly = false)
         }
       }
       is XmusicPlayerEvent.Action -> {
         when (event.eventName) {
-          "remote-play" -> scope.launch(Dispatchers.Main) { binder?.controller?.play() }
+          "remote-play" -> {
+            val cur = _state.value.currentTrack
+            if (cur == null) {
+              val fallbackList = playlistRepository.favoriteTracks.value.ifEmpty {
+                playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_DEFAULT)
+              }
+              if (fallbackList.isNotEmpty()) {
+                playTrack(fallbackList.first(), fallbackList)
+              }
+            } else {
+              scope.launch(Dispatchers.Main) { binder?.controller?.play() }
+            }
+          }
           "remote-pause" -> scope.launch(Dispatchers.Main) { binder?.controller?.pause() }
           "remote-stop" -> scope.launch(Dispatchers.Main) { binder?.controller?.stop() }
-          "remote-next" -> playNext(fromTrackEnd = false)
-          "remote-previous" -> playPrevious()
+          "remote-next" -> {
+            if (_state.value.queue.isEmpty()) {
+              val fallbackList = playlistRepository.favoriteTracks.value.ifEmpty {
+                playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_DEFAULT)
+              }
+              if (fallbackList.isNotEmpty()) playTrack(fallbackList.first(), fallbackList)
+            } else {
+              playNext(fromTrackEnd = false)
+            }
+          }
+          "remote-previous" -> {
+            if (_state.value.queue.isEmpty()) {
+              val fallbackList = playlistRepository.favoriteTracks.value.ifEmpty {
+                playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_DEFAULT)
+              }
+              if (fallbackList.isNotEmpty()) playTrack(fallbackList.first(), fallbackList)
+            } else {
+              playPrevious()
+            }
+          }
           "remote-toggle-favorite" -> toggleCurrentFavorite()
           "playback-track-ended" -> {
             val st = _state.value
@@ -614,7 +771,8 @@ class PlaybackManager(
           val pos = ctrl.getPositionSec()
           val dur = ctrl.getDurationSec().let { if (it > 0.0) it else _state.value.durationSec }
           val buf = ctrl.getBufferedPositionSec()
-          val idx = findActiveLyricIndex(_state.value.lyrics, (pos * 1000.0).toInt())
+          val lyricsSnapshot = _state.value.lyrics
+          val idx = findActiveLyricIndex(lyricsSnapshot, (pos * 1000.0).toInt())
           _state.update {
             it.copy(
               positionSec = pos,
@@ -622,6 +780,18 @@ class PlaybackManager(
               bufferedSec = buf,
               activeLyricIndex = idx,
             )
+          }
+          val activeLyricText = lyricsSnapshot.getOrNull(idx)?.text.orEmpty()
+          if (activeLyricText != lastWidgetLyric) {
+            lastWidgetLyric = activeLyricText
+            if (XmusicWidgetUpdater.hasActiveWidgets(appContext)) {
+              syncWidgetState(partialOnly = true, forceLyric = activeLyricText)
+            } else {
+              appContext.getSharedPreferences(XmusicWidgetUpdater.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("lyric", activeLyricText)
+                .apply()
+            }
           }
         }
         delay(200L)

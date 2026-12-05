@@ -1,5 +1,14 @@
 package cn.toside.music.mobile.ui.screen.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,111 +20,1010 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import cn.toside.music.mobile.R
+import cn.toside.music.mobile.data.download.DownloadStatus
+import cn.toside.music.mobile.data.download.DownloadTaskItem
+import cn.toside.music.mobile.data.local.LocalScanState
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
-import cn.toside.music.mobile.ui.components.list.TrackListItem
+import cn.toside.music.mobile.data.storage.PlaylistRepository
+import cn.toside.music.mobile.data.storage.PlaylistSortField
+import cn.toside.music.mobile.data.storage.PlaylistSortOrder
+import cn.toside.music.mobile.data.storage.UserPlaylistInfo
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
+import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonGroup
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
+import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
+import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.list.TrackListItem
+import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun MyLibraryScreen(
-  favoriteTracks: List<MusicTrack>,
+  selectedListId: String,
+  tracks: List<MusicTrack>,
+  userPlaylists: List<UserPlaylistInfo>,
+  playlistCounts: Map<String, Int>,
   currentTrackId: String?,
+  favoriteIds: Set<String>,
+  downloadedIds: Set<String>,
+  downloadTasks: List<DownloadTaskItem>,
+  localScanState: LocalScanState,
+  onSelectPlaylist: (String) -> Unit,
+  onCreatePlaylist: (String) -> Unit,
+  onRenamePlaylist: (String, String) -> Unit,
+  onDeletePlaylist: (String) -> Unit,
+  onMovePlaylist: (String, Boolean) -> Unit,
+  onSortPlaylist: (String, PlaylistSortField, PlaylistSortOrder) -> Unit,
+  onRemoveTracks: (String, List<String>) -> Unit,
+  onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
+  onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
+  onBatchDownload: (List<MusicTrack>) -> Unit,
+  onRetryDownload: (String) -> Unit,
+  onCancelDownload: (String) -> Unit,
+  onScanLocal: () -> Unit,
+  onScanFolderUri: (android.net.Uri) -> Unit,
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+
+  var showFilterBar by remember { mutableStateOf(false) }
+  var filterQuery by remember(selectedListId) { mutableStateOf("") }
+  var selectionMode by remember(selectedListId) { mutableStateOf(false) }
+  var selectedIds by remember(selectedListId) { mutableStateOf<Set<String>>(emptySet()) }
+
+  var showCreateDialog by remember { mutableStateOf(false) }
+  var renameTarget by remember { mutableStateOf<UserPlaylistInfo?>(null) }
+  var playlistNameInput by remember { mutableStateOf("") }
+  var showManageSheet by remember { mutableStateOf(false) }
+  var deleteConfirmTarget by remember { mutableStateOf<UserPlaylistInfo?>(null) }
+  var showSortSheet by remember { mutableStateOf(false) }
+
+  val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    Manifest.permission.READ_MEDIA_AUDIO
+  } else {
+    Manifest.permission.READ_EXTERNAL_STORAGE
+  }
+  val permLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) { _ ->
+    onScanLocal()
+  }
+  val folderLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.OpenDocumentTree(),
+  ) { uri ->
+    if (uri != null) {
+      scope.launch { onScanFolderUri(uri) }
+    }
+  }
+
+  val displayTracks = remember(tracks, filterQuery) {
+    val q = filterQuery.trim().lowercase()
+    if (q.isEmpty()) {
+      tracks
+    } else {
+      tracks.filter {
+        it.name.lowercase().contains(q) ||
+          it.singer.lowercase().contains(q) ||
+          it.albumName.lowercase().contains(q)
+      }
+    }
+  }
+
+  val activeUserPlaylist = userPlaylists.firstOrNull { it.id == selectedListId }
+  val activeTitle = when (selectedListId) {
+    PlaylistRepository.LIST_ID_LOVE -> stringResource(R.string.list_name_love)
+    PlaylistRepository.LIST_ID_DEFAULT -> stringResource(R.string.list_name_default)
+    PlaylistRepository.LIST_ID_LOCAL -> stringResource(R.string.list_name_local)
+    PlaylistRepository.LIST_ID_DOWNLOAD -> stringResource(R.string.list_name_download)
+    else -> activeUserPlaylist?.name ?: stringResource(R.string.list_name_love)
+  }
 
   Column(modifier = modifier.fillMaxSize()) {
+    // Playlist Selector Row
+    LazyRow(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("library_playlist_tabs"),
+      contentPadding = PaddingValues(horizontal = XmusicSpacing.md, vertical = 4.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      val builtinTabs = listOf(
+        PlaylistRepository.LIST_ID_LOVE to context.getString(R.string.list_name_love),
+        PlaylistRepository.LIST_ID_DEFAULT to context.getString(R.string.list_name_default),
+        PlaylistRepository.LIST_ID_LOCAL to context.getString(R.string.list_name_local),
+        PlaylistRepository.LIST_ID_DOWNLOAD to context.getString(R.string.list_name_download),
+      )
+      items(builtinTabs, key = { it.first }) { (id, label) ->
+        PlaylistTabChip(
+          id = id,
+          label = label,
+          selected = selectedListId == id,
+          onClick = { onSelectPlaylist(id) },
+        )
+      }
+      items(userPlaylists, key = { it.id }) { pl ->
+        PlaylistTabChip(
+          id = pl.id,
+          label = pl.name,
+          selected = selectedListId == pl.id,
+          onClick = { onSelectPlaylist(pl.id) },
+        )
+      }
+      item(key = "__create__") {
+        Box(
+          modifier = Modifier
+            .testTag("library_create_playlist_btn")
+            .clip(RoundedCornerShape(XmusicRadius.full))
+            .background(scheme.primaryContainer)
+            .clickable {
+              playlistNameInput = ""
+              renameTarget = null
+              showCreateDialog = true
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = stringResource(R.string.list_create),
+            tint = scheme.onPrimaryContainer,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
+
+    // Action Bar
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.xs),
+        .padding(horizontal = XmusicSpacing.md, vertical = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Text(
-        text = "${stringResource(R.string.list_name_love)} (${favoriteTracks.size})",
+        text = "$activeTitle (${displayTracks.size})",
         color = scheme.onSurfaceVariant,
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.testTag("library_header"),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("library_header"),
       )
-      if (favoriteTracks.isNotEmpty()) {
-        ExpressiveButton(
-          text = stringResource(R.string.play_all),
-          icon = Icons.Rounded.PlayArrow,
-          variant = ExpressiveButtonVariant.Tonal,
-          size = ExpressiveButtonSize.Sm,
-          onClick = { onPlayTrack(favoriteTracks.first(), favoriteTracks) },
-          modifier = Modifier.testTag("library_play_all"),
-        )
-      }
-    }
-
-    if (favoriteTracks.isEmpty()) {
-      Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
       ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(
+          onClick = {
+            showFilterBar = !showFilterBar
+            if (!showFilterBar) filterQuery = ""
+          },
+          modifier = Modifier
+            .size(34.dp)
+            .testTag("library_filter_btn"),
+        ) {
           Icon(
-            imageVector = Icons.Rounded.FavoriteBorder,
+            imageVector = Icons.Rounded.Search,
             contentDescription = null,
-            tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.size(44.dp),
+            tint = if (showFilterBar) scheme.primary else scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
           )
-          Spacer(Modifier.height(XmusicSpacing.xs))
-          Text(
-            text = stringResource(R.string.no_item),
-            color = scheme.onSurfaceVariant,
-            fontSize = 14.sp,
+        }
+        IconButton(
+          onClick = { showSortSheet = true },
+          modifier = Modifier
+            .size(34.dp)
+            .testTag("library_sort_btn"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.SwapVert,
+            contentDescription = stringResource(R.string.list_sort),
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+        IconButton(
+          onClick = {
+            selectionMode = !selectionMode
+            selectedIds = emptySet()
+          },
+          modifier = Modifier
+            .size(34.dp)
+            .testTag("library_multiselect_btn"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Checklist,
+            contentDescription = stringResource(R.string.library_multiselect),
+            tint = if (selectionMode) scheme.primary else scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+        if (activeUserPlaylist != null) {
+          IconButton(
+            onClick = { showManageSheet = true },
+            modifier = Modifier
+              .size(34.dp)
+              .testTag("library_manage_playlist_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.MoreHoriz,
+              contentDescription = stringResource(R.string.library_playlist_manage),
+              tint = scheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) {
+          IconButton(
+            onClick = { folderLauncher.launch(null) },
+            modifier = Modifier
+              .size(34.dp)
+              .testTag("library_scan_folder_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.CreateNewFolder,
+              contentDescription = stringResource(R.string.library_scan_folder),
+              tint = scheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+          ExpressiveButton(
+            text = stringResource(
+              if (localScanState.isScanning) R.string.library_scanning else R.string.library_scan_local,
+            ),
+            icon = Icons.Rounded.FolderOpen,
+            variant = ExpressiveButtonVariant.Tonal,
+            size = ExpressiveButtonSize.Sm,
+            enabled = !localScanState.isScanning,
+            onClick = {
+              val granted = ContextCompat.checkSelfPermission(context, audioPermission) ==
+                PackageManager.PERMISSION_GRANTED
+              if (granted) {
+                onScanLocal()
+              } else {
+                permLauncher.launch(audioPermission)
+              }
+            },
+            modifier = Modifier.testTag("library_scan_local_btn"),
+          )
+        } else if (displayTracks.isNotEmpty() && !selectionMode) {
+          ExpressiveButton(
+            text = stringResource(R.string.play_all),
+            icon = Icons.Rounded.PlayArrow,
+            variant = ExpressiveButtonVariant.Tonal,
+            size = ExpressiveButtonSize.Sm,
+            onClick = { onPlayTrack(displayTracks.first(), displayTracks) },
+            modifier = Modifier.testTag("library_play_all"),
           )
         }
       }
-    } else {
-      LazyColumn(
+    }
+
+    AnimatedVisibility(visible = showFilterBar) {
+      OutlinedTextField(
+        value = filterQuery,
+        onValueChange = { filterQuery = it },
+        singleLine = true,
+        placeholder = { Text(stringResource(R.string.library_filter_hint), fontSize = 13.sp) },
+        trailingIcon = {
+          if (filterQuery.isNotEmpty()) {
+            IconButton(onClick = { filterQuery = "" }) {
+              Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+          }
+        },
         modifier = Modifier
-          .fillMaxSize()
-          .testTag("library_list")
-          .padding(horizontal = XmusicSpacing.xs),
-        contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+          .fillMaxWidth()
+          .padding(horizontal = XmusicSpacing.md, vertical = 4.dp)
+          .testTag("library_filter_input"),
+      )
+    }
+
+    AnimatedVisibility(visible = selectionMode) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = XmusicSpacing.md, vertical = 4.dp)
+          .clip(RoundedCornerShape(XmusicRadius.md))
+          .background(scheme.secondaryContainer.copy(alpha = 0.7f))
+          .padding(horizontal = 10.dp, vertical = 6.dp)
+          .testTag("library_multiselect_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        itemsIndexed(
-          items = favoriteTracks,
-          key = { _, t -> t.id },
-          contentType = { _, _ -> "track" },
-        ) { index, track ->
-          TrackListItem(
-            track = track,
-            index = index,
-            isPlayingTrack = track.id == currentTrackId,
-            isFavorite = true,
-            onClick = { onPlayTrack(track, favoriteTracks) },
-            onToggleFavorite = { onToggleFavorite(track) },
-            showSourceBadge = true,
-            onMoreClick = { onOpenTrackActions(track) },
+        Text(
+          text = stringResource(R.string.list_select_count).replace("{count}", "${selectedIds.size}"),
+          color = scheme.onSecondaryContainer,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = stringResource(R.string.list_select_all),
+            color = scheme.primary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+              .clickable { selectedIds = displayTracks.mapTo(HashSet()) { it.id } }
+              .testTag("multiselect_select_all"),
           )
+          Text(
+            text = stringResource(R.string.list_select_unall),
+            color = scheme.primary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+              .clickable {
+                val allSet = displayTracks.mapTo(HashSet()) { it.id }
+                selectedIds = allSet - selectedIds
+              }
+              .testTag("multiselect_invert"),
+          )
+          Text(
+            text = stringResource(R.string.list_select_cancel),
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+              .clickable {
+                selectionMode = false
+                selectedIds = emptySet()
+              }
+              .testTag("multiselect_cancel"),
+          )
+        }
+      }
+    }
+
+    if (selectedListId == PlaylistRepository.LIST_ID_DOWNLOAD && downloadTasks.isNotEmpty()) {
+      DownloadTasksSection(
+        tasks = downloadTasks,
+        onRetry = onRetryDownload,
+        onCancel = onCancelDownload,
+      )
+    }
+
+    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+      if (displayTracks.isEmpty()) {
+        Box(
+          modifier = Modifier.fillMaxSize(),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = XmusicSpacing.lg),
+          ) {
+            Icon(
+              imageVector = when (selectedListId) {
+                PlaylistRepository.LIST_ID_LOCAL -> Icons.Rounded.FolderOpen
+                PlaylistRepository.LIST_ID_DOWNLOAD -> Icons.Rounded.Download
+                PlaylistRepository.LIST_ID_LOVE -> Icons.Rounded.FavoriteBorder
+                else -> Icons.Rounded.MusicNote
+              },
+              contentDescription = null,
+              tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
+              modifier = Modifier.size(44.dp),
+            )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            Text(
+              text = stringResource(
+                if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) R.string.library_scan_empty else R.string.no_item,
+              ),
+              color = scheme.onSurfaceVariant,
+              fontSize = 14.sp,
+            )
+            if (selectedListId == PlaylistRepository.LIST_ID_LOCAL && localScanState.isScanning) {
+              Spacer(Modifier.height(8.dp))
+              CircularProgressIndicator(
+                color = scheme.primary,
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+              )
+            }
+          }
+        }
+      } else {
+        LazyColumn(
+          modifier = Modifier
+            .fillMaxSize()
+            .testTag("library_list")
+            .padding(horizontal = XmusicSpacing.xs),
+          contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+        ) {
+          itemsIndexed(
+            items = displayTracks,
+            key = { _, t -> t.id },
+            contentType = { _, _ -> "track" },
+          ) { index, track ->
+            val checked = track.id in selectedIds
+            TrackListItem(
+              track = track,
+              index = index,
+              isPlayingTrack = track.id == currentTrackId,
+              isFavorite = track.id in favoriteIds,
+              selectionMode = selectionMode,
+              isSelected = checked,
+              isDownloaded = track.id in downloadedIds,
+              onClick = {
+                if (selectionMode) {
+                  selectedIds = if (checked) selectedIds - track.id else selectedIds + track.id
+                } else {
+                  onPlayTrack(track, displayTracks)
+                }
+              },
+              onLongClick = {
+                if (!selectionMode) {
+                  selectionMode = true
+                  selectedIds = setOf(track.id)
+                }
+              },
+              onToggleFavorite = { onToggleFavorite(track) },
+              showSourceBadge = true,
+              onMoreClick = { onOpenTrackActions(track) },
+            )
+          }
+        }
+      }
+    }
+
+    AnimatedVisibility(visible = selectionMode && selectedIds.isNotEmpty()) {
+      val selectedTracks = remember(displayTracks, selectedIds) {
+        displayTracks.filter { it.id in selectedIds }
+      }
+      Surface(
+        color = scheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("library_multiselect_actions"),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = XmusicSpacing.md, vertical = 8.dp),
+          horizontalArrangement = Arrangement.SpaceEvenly,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          BatchActionButton(
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            label = stringResource(R.string.library_add_to_playlist),
+            testTag = "multiselect_add_to_playlist",
+            onClick = {
+              onBatchAddToPlaylist(selectedTracks)
+              selectionMode = false
+              selectedIds = emptySet()
+            },
+          )
+          BatchActionButton(
+            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+            label = stringResource(R.string.library_move_to_playlist),
+            testTag = "multiselect_move_to_playlist",
+            onClick = {
+              onBatchMoveToPlaylist(selectedTracks)
+              selectionMode = false
+              selectedIds = emptySet()
+            },
+          )
+          if (selectedListId != PlaylistRepository.LIST_ID_LOCAL) {
+            BatchActionButton(
+              icon = Icons.Rounded.Download,
+              label = stringResource(R.string.library_download_track),
+              testTag = "multiselect_download",
+              onClick = {
+                onBatchDownload(selectedTracks)
+                selectionMode = false
+                selectedIds = emptySet()
+              },
+            )
+          }
+          BatchActionButton(
+            icon = Icons.Rounded.DeleteOutline,
+            label = stringResource(R.string.list_remove),
+            testTag = "multiselect_remove",
+            onClick = {
+              onRemoveTracks(selectedListId, selectedIds.toList())
+              selectionMode = false
+              selectedIds = emptySet()
+            },
+          )
+        }
+      }
+    }
+  }
+
+  if (showCreateDialog) {
+    val editing = renameTarget
+    AlertDialog(
+      onDismissRequest = { showCreateDialog = false },
+      title = {
+        Text(
+          stringResource(if (editing != null) R.string.list_rename_title else R.string.list_create),
+        )
+      },
+      text = {
+        OutlinedTextField(
+          value = playlistNameInput,
+          onValueChange = { playlistNameInput = it },
+          singleLine = true,
+          placeholder = { Text(stringResource(R.string.list_create_input_placeholder)) },
+          modifier = Modifier
+            .fillMaxWidth()
+            .semantics { testTagsAsResourceId = true }
+            .testTag("playlist_name_input"),
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            val clean = playlistNameInput.trim()
+            if (clean.isNotEmpty()) {
+              if (editing != null) {
+                onRenamePlaylist(editing.id, clean)
+              } else {
+                onCreatePlaylist(clean)
+              }
+              showCreateDialog = false
+            }
+          },
+          modifier = Modifier
+            .semantics { testTagsAsResourceId = true }
+            .testTag("playlist_name_confirm"),
+        ) {
+          Text(stringResource(R.string.common_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCreateDialog = false }) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
+
+  val targetForManage = activeUserPlaylist
+  if (showManageSheet && targetForManage != null) {
+    val manageSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+      onDismissRequest = { showManageSheet = false },
+      sheetState = manageSheetState,
+      containerColor = scheme.surfaceContainerLow,
+      scrimColor = scheme.scrim,
+      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .semantics { testTagsAsResourceId = true }
+          .testTag("playlist_manage_sheet")
+          .padding(horizontal = XmusicSpacing.md)
+          .padding(bottom = XmusicSpacing.lg),
+      ) {
+        Text(
+          text = targetForManage.name,
+          color = scheme.onSurface,
+          fontSize = 17.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(XmusicSpacing.sm))
+        SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
+            ManageRow(
+              icon = Icons.Rounded.Edit,
+              label = stringResource(R.string.list_rename),
+              testTag = "playlist_manage_rename",
+              onClick = {
+                showManageSheet = false
+                renameTarget = targetForManage
+                playlistNameInput = targetForManage.name
+                showCreateDialog = true
+              },
+            )
+          }
+          SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
+            ManageRow(
+              icon = Icons.Rounded.ArrowUpward,
+              label = stringResource(R.string.library_playlist_move_up),
+              testTag = "playlist_manage_move_up",
+              onClick = {
+                onMovePlaylist(targetForManage.id, true)
+                showManageSheet = false
+              },
+            )
+          }
+          SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+            ManageRow(
+              icon = Icons.Rounded.ArrowDownward,
+              label = stringResource(R.string.library_playlist_move_down),
+              testTag = "playlist_manage_move_down",
+              onClick = {
+                onMovePlaylist(targetForManage.id, false)
+                showManageSheet = false
+              },
+            )
+          }
+          SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+            ManageRow(
+              icon = Icons.Rounded.DeleteOutline,
+              label = stringResource(R.string.common_delete),
+              testTag = "playlist_manage_delete",
+              isError = true,
+              onClick = {
+                showManageSheet = false
+                deleteConfirmTarget = targetForManage
+              },
+            )
+          }
+        }
+      }
+    }
+  }
+
+  val pendingDelete = deleteConfirmTarget
+  if (pendingDelete != null) {
+    AlertDialog(
+      onDismissRequest = { deleteConfirmTarget = null },
+      title = { Text(stringResource(R.string.common_delete)) },
+      text = {
+        Text(
+          text = stringResource(R.string.library_playlist_delete_confirm, pendingDelete.name),
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            onDeletePlaylist(pendingDelete.id)
+            deleteConfirmTarget = null
+          },
+          modifier = Modifier
+            .semantics { testTagsAsResourceId = true }
+            .testTag("playlist_delete_confirm"),
+        ) {
+          Text(stringResource(R.string.common_confirm), color = scheme.error)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { deleteConfirmTarget = null }) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
+
+  if (showSortSheet) {
+    val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var chosenField by remember { mutableStateOf(PlaylistSortField.NAME) }
+    var chosenOrder by remember { mutableStateOf(PlaylistSortOrder.ASC) }
+    ModalBottomSheet(
+      onDismissRequest = { showSortSheet = false },
+      sheetState = sortSheetState,
+      containerColor = scheme.surfaceContainerLow,
+      scrimColor = scheme.scrim,
+      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .semantics { testTagsAsResourceId = true }
+          .testTag("library_sort_sheet")
+          .padding(horizontal = XmusicSpacing.md)
+          .padding(bottom = XmusicSpacing.lg),
+      ) {
+        Text(
+          text = stringResource(R.string.list_sort),
+          color = scheme.onSurface,
+          fontSize = 17.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(XmusicSpacing.sm))
+        Text(
+          text = stringResource(R.string.list_sort_modal_by_field),
+          color = scheme.onSurfaceVariant,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.height(6.dp))
+        ExpressiveButtonGroup(
+          options = listOf(
+            ExpressiveGroupOption(PlaylistSortField.NAME, stringResource(R.string.list_sort_modal_by_name), testTag = "sort_field_name"),
+            ExpressiveGroupOption(PlaylistSortField.SINGER, stringResource(R.string.list_sort_modal_by_singer), testTag = "sort_field_singer"),
+            ExpressiveGroupOption(PlaylistSortField.ALBUM, stringResource(R.string.list_sort_modal_by_album), testTag = "sort_field_album"),
+            ExpressiveGroupOption(PlaylistSortField.DURATION, stringResource(R.string.list_sort_modal_by_time), testTag = "sort_field_duration"),
+            ExpressiveGroupOption(PlaylistSortField.SOURCE, stringResource(R.string.list_sort_modal_by_source), testTag = "sort_field_source"),
+          ),
+          selectedId = chosenField,
+          onSelect = { chosenField = it },
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(XmusicSpacing.sm))
+        Text(
+          text = stringResource(R.string.list_sort_modal_by_type),
+          color = scheme.onSurfaceVariant,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.height(6.dp))
+        ExpressiveButtonGroup(
+          options = listOf(
+            ExpressiveGroupOption(PlaylistSortOrder.ASC, stringResource(R.string.list_sort_modal_by_up), testTag = "sort_order_asc"),
+            ExpressiveGroupOption(PlaylistSortOrder.DESC, stringResource(R.string.list_sort_modal_by_down), testTag = "sort_order_desc"),
+            ExpressiveGroupOption(PlaylistSortOrder.RANDOM, stringResource(R.string.list_sort_modal_by_random), testTag = "sort_order_random"),
+          ),
+          selectedId = chosenOrder,
+          onSelect = { chosenOrder = it },
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(XmusicSpacing.md))
+        ExpressiveButton(
+          text = stringResource(R.string.common_confirm),
+          variant = ExpressiveButtonVariant.Filled,
+          size = ExpressiveButtonSize.Md,
+          onClick = {
+            onSortPlaylist(selectedListId, chosenField, chosenOrder)
+            showSortSheet = false
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sort_apply_btn"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun PlaylistTabChip(
+  id: String,
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Box(
+    modifier = Modifier
+      .testTag("library_tab_$id")
+      .clip(RoundedCornerShape(XmusicRadius.full))
+      .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 11.dp, vertical = 6.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+      fontSize = 13.sp,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun BatchActionButton(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Column(
+    modifier = Modifier
+      .testTag(testTag)
+      .clip(RoundedCornerShape(XmusicRadius.sm))
+      .clickable(onClick = onClick)
+      .padding(horizontal = 8.dp, vertical = 4.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = label,
+      tint = scheme.primary,
+      modifier = Modifier.size(19.dp),
+    )
+    Text(
+      text = label,
+      color = scheme.onSurface,
+      fontSize = 11.sp,
+      fontWeight = FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun ManageRow(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  testTag: String,
+  isError: Boolean = false,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag(testTag)
+      .clickable(onClick = onClick)
+      .padding(horizontal = XmusicSpacing.md, vertical = 14.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = if (isError) scheme.error else scheme.onSurfaceVariant,
+      modifier = Modifier.size(20.dp),
+    )
+    Spacer(Modifier.width(12.dp))
+    Text(
+      text = label,
+      color = if (isError) scheme.error else scheme.onSurface,
+      fontSize = 14.5.sp,
+      fontWeight = FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@Composable
+private fun DownloadTasksSection(
+  tasks: List<DownloadTaskItem>,
+  onRetry: (String) -> Unit,
+  onCancel: (String) -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = XmusicSpacing.md, vertical = 4.dp)
+      .clip(RoundedCornerShape(XmusicRadius.md))
+      .background(scheme.surfaceContainer)
+      .padding(XmusicSpacing.sm)
+      .testTag("download_tasks_section"),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Text(
+      text = "${stringResource(R.string.library_download_tasks)} (${tasks.size})",
+      color = scheme.onSurface,
+      fontSize = 12.5.sp,
+      fontWeight = FontWeight.SemiBold,
+    )
+    tasks.take(4).forEach { task ->
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("download_task_${task.taskId}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "${task.track.name} · ${task.track.singer}",
+            color = scheme.onSurface,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
+            Spacer(Modifier.height(3.dp))
+            LinearProgressIndicator(
+              progress = { task.progress.coerceIn(0f, 1f) },
+              modifier = Modifier.fillMaxWidth().height(3.dp),
+              color = scheme.primary,
+            )
+          } else {
+            val statusStr = when (task.status) {
+              DownloadStatus.COMPLETED -> stringResource(R.string.library_downloaded_badge)
+              DownloadStatus.FAILED -> task.errorMessage ?: stringResource(R.string.library_download_failed)
+              DownloadStatus.CANCELLED -> stringResource(R.string.common_cancel)
+              else -> ""
+            }
+            Text(
+              text = statusStr,
+              color = if (task.status == DownloadStatus.FAILED) scheme.error else scheme.onSurfaceVariant,
+              fontSize = 11.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        when (task.status) {
+          DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> {
+            IconButton(
+              onClick = { onCancel(task.taskId) },
+              modifier = Modifier.size(30.dp),
+            ) {
+              Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+          }
+          DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
+            IconButton(
+              onClick = { onRetry(task.taskId) },
+              modifier = Modifier.size(30.dp),
+            ) {
+              Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+          }
+          else -> Unit
         }
       }
     }
