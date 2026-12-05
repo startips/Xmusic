@@ -14,11 +14,67 @@ import javax.crypto.spec.SecretKeySpec
  */
 object KwCrypto {
   private val YEELION_KEY = "yeelion".toByteArray(StandardCharsets.UTF_8)
-  private val PSEUDO_JSON_RXP = Regex("""('(?=(,\s*')))|('(?=:))|((?<=([:,]\s*))')|((?<=\{)')|('(?=\}))""")
 
   fun objStr2JSON(raw: String): JSONObject {
-    val normalized = PSEUDO_JSON_RXP.replace(raw, "\"")
-    return JSONObject(normalized)
+    val sb = StringBuilder(raw.length + 16)
+    var inDouble = false
+    var inSingle = false
+    var i = 0
+    while (i < raw.length) {
+      val c = raw[i]
+      if (inDouble) {
+        sb.append(c)
+        if (c == '\\' && i + 1 < raw.length) {
+          i++
+          sb.append(raw[i])
+        } else if (c == '"') {
+          inDouble = false
+        }
+      } else if (inSingle) {
+        when (c) {
+          '\\' -> {
+            if (i + 1 < raw.length) {
+              val next = raw[i + 1]
+              if (next == '\'') {
+                sb.append('\'')
+              } else {
+                sb.append('\\').append(next)
+              }
+              i++
+            } else {
+              sb.append('\\')
+            }
+          }
+          '"' -> sb.append("\\\"")
+          '\'' -> {
+            var k = i + 1
+            while (k < raw.length && raw[k].isWhitespace()) k++
+            val nextNonWs = if (k < raw.length) raw[k] else '\u0000'
+            if (nextNonWs == ',' || nextNonWs == ':' || nextNonWs == '}' || nextNonWs == ']' || nextNonWs == '\u0000') {
+              sb.append('"')
+              inSingle = false
+            } else {
+              sb.append('\'')
+            }
+          }
+          else -> sb.append(c)
+        }
+      } else {
+        when (c) {
+          '"' -> {
+            inDouble = true
+            sb.append('"')
+          }
+          '\'' -> {
+            inSingle = true
+            sb.append('"')
+          }
+          else -> sb.append(c)
+        }
+      }
+      i++
+    }
+    return JSONObject(sb.toString())
   }
 
   fun decodeLyricBytes(rawData: ByteArray, isGetLyricx: Boolean): String {
