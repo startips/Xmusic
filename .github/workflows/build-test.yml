@@ -1,8 +1,9 @@
-name: Run build test
+name: Run Android build test
 
 on:
   pull_request:
     branches:
+      - compose-v4
       - dev
 
 jobs:
@@ -13,11 +14,6 @@ jobs:
       - name: Check out git repository
         uses: actions/checkout@v7
 
-      - name: Install Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 20
-
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
@@ -25,28 +21,25 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Verify i18n keys parity
+      - name: Verify 3-locale XML string key parity
         run: |
           python3 - << 'PY'
-          import json
-          cn = json.load(open('src/lang/zh-cn.json'))
-          tw = json.load(open('src/lang/zh-tw.json'))
-          en = json.load(open('src/lang/en-us.json'))
-          assert set(cn) == set(tw) == set(en), 'Locale key mismatch'
-          print(f'i18n parity OK ({len(cn)} keys)')
+          import xml.etree.ElementTree as ET
+          paths = [
+              'app/src/main/res/values/strings_i18n.xml',
+              'app/src/main/res/values-zh-rCN/strings_i18n.xml',
+              'app/src/main/res/values-zh-rTW/strings_i18n.xml',
+          ]
+          sets = []
+          for p in paths:
+              root = ET.parse(p).getroot()
+              sets.append({el.attrib['name'] for el in root.findall('string')})
+          assert sets[0] == sets[1] == sets[2], 'XML i18n key mismatch'
+          print(f'i18n XML parity OK ({len(sets[0])} keys)')
           PY
 
-      - name: TypeScript typecheck
-        run: npx tsc --noEmit
-
-      - name: Eslint check
-        run: npm run lint
-
       - name: Android JVM unit tests
-        run: cd android && ./gradlew testDebugUnitTest
+        run: ./gradlew testDebugUnitTest
 
-      - name: Test Build
-        run: npm run build-test
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug

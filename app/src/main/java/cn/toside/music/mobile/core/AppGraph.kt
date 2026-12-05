@@ -1,0 +1,58 @@
+package cn.toside.music.mobile.core
+
+import android.content.Context
+import cn.toside.music.mobile.data.storage.SettingsRepository
+import cn.toside.music.mobile.storage.XmusicStorageEngine
+import cn.toside.music.mobile.userApi.QuickJsEngine
+import cn.toside.music.mobile.utils.DevicePermissionHelper
+import cn.toside.music.mobile.utils.NativeDownloadHelper
+import cn.toside.music.mobile.utils.PosterShareHelper
+import cn.toside.music.mobile.utils.SystemUiHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+/**
+ * Lightweight manual dependency graph for Xmusic v4.0.
+ */
+object AppGraph {
+  @Volatile
+  private var initialized = false
+
+  lateinit var appContext: Context
+    private set
+  lateinit var appScope: CoroutineScope
+    private set
+  lateinit var storageEngine: XmusicStorageEngine
+    private set
+  lateinit var settingsRepository: SettingsRepository
+    private set
+  lateinit var quickJsEngine: QuickJsEngine
+    private set
+  lateinit var downloadHelper: NativeDownloadHelper
+    private set
+  lateinit var permissionHelper: DevicePermissionHelper
+    private set
+  lateinit var posterShareHelper: PosterShareHelper
+    private set
+  lateinit var systemUiHelper: SystemUiHelper
+    private set
+
+  fun init(context: Context) {
+    if (initialized) return
+    synchronized(this) {
+      if (initialized) return
+      val ctx = context.applicationContext
+      appContext = ctx
+      appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+      storageEngine = XmusicStorageEngine.getInstance(ctx)
+      settingsRepository = SettingsRepository(storageEngine, appScope)
+      quickJsEngine = QuickJsEngine(ctx)
+      downloadHelper = NativeDownloadHelper()
+      permissionHelper = DevicePermissionHelper(ctx)
+      posterShareHelper = PosterShareHelper(ctx)
+      systemUiHelper = SystemUiHelper(ctx)
+      initialized = true
+    }
+  }
+}
