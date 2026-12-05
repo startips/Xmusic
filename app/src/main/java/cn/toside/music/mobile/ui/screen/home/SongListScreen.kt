@@ -1,0 +1,437 @@
+package cn.toside.music.mobile.ui.screen.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.toside.music.mobile.R
+import cn.toside.music.mobile.core.AppGraph
+import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
+import cn.toside.music.mobile.data.musicsdk.common.SongListItem
+import cn.toside.music.mobile.data.musicsdk.common.SongListTag
+import cn.toside.music.mobile.ui.components.list.TrackListItem
+import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
+import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
+import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SongListScreen(
+  currentTrackId: String?,
+  favoriteIds: Set<String>,
+  onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+  onToggleFavorite: (MusicTrack) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val scope = rememberCoroutineScope()
+
+  var hotTags by remember { mutableStateOf<List<SongListTag>>(emptyList()) }
+  var selectedTagId by remember { mutableStateOf("") }
+  var playlists by remember { mutableStateOf<List<SongListItem>>(emptyList()) }
+  var page by remember { mutableIntStateOf(1) }
+  var hasMore by remember { mutableStateOf(false) }
+  var isLoading by remember { mutableStateOf(false) }
+  var errorMsg by remember { mutableStateOf<String?>(null) }
+
+  var openedPlaylist by remember { mutableStateOf<SongListItem?>(null) }
+  var detailResult by remember { mutableStateOf<SongListDetailResult?>(null) }
+  var detailLoading by remember { mutableStateOf(false) }
+  var detailError by remember { mutableStateOf<String?>(null) }
+
+  fun loadPlaylists(tagId: String, targetPage: Int) {
+    selectedTagId = tagId
+    isLoading = true
+    errorMsg = null
+    scope.launch {
+      try {
+        val res = AppGraph.wySdk.getSongLists(sortId = "hot", tagId = tagId, page = targetPage)
+        playlists = if (targetPage == 1) res.list else playlists + res.list
+        page = targetPage
+        hasMore = playlists.size < res.total && res.list.isNotEmpty()
+      } catch (e: Exception) {
+        errorMsg = e.message ?: "Failed to load playlists"
+      } finally {
+        isLoading = false
+      }
+    }
+  }
+
+  fun openPlaylistDetail(item: SongListItem) {
+    openedPlaylist = item
+    detailResult = null
+    detailLoading = true
+    detailError = null
+    scope.launch {
+      try {
+        detailResult = AppGraph.wySdk.getSongListDetail(item.id, page = 1)
+      } catch (e: Exception) {
+        detailError = e.message ?: "Failed to load playlist detail"
+      } finally {
+        detailLoading = false
+      }
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    launch {
+      try {
+        hotTags = AppGraph.wySdk.getSongListTags().hotTags
+      } catch (_: Exception) {
+      }
+    }
+    loadPlaylists("", 1)
+  }
+
+  Column(modifier = modifier.fillMaxSize()) {
+    LazyRow(
+      contentPadding = PaddingValues(horizontal = XmusicSpacing.md),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      item(key = "tag_all") {
+        val active = selectedTagId.isEmpty()
+        TagChip(
+          label = "全部",
+          selected = active,
+          onClick = { loadPlaylists("", 1) },
+        )
+      }
+      items(hotTags, key = { it.id }) { tag ->
+        TagChip(
+          label = tag.name,
+          selected = selectedTagId == tag.id,
+          onClick = { loadPlaylists(tag.id, 1) },
+        )
+      }
+    }
+
+    Spacer(Modifier.height(XmusicSpacing.sm))
+
+    when {
+      isLoading && playlists.isEmpty() -> {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          CircularProgressIndicator(color = scheme.primary)
+        }
+      }
+
+      errorMsg != null && playlists.isEmpty() -> {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(errorMsg.orEmpty(), color = scheme.error, fontSize = 13.sp)
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            ExpressiveButton(
+              text = stringResource(R.string.lyric__retry),
+              onClick = { loadPlaylists(selectedTagId, 1) },
+              size = ExpressiveButtonSize.Sm,
+            )
+          }
+        }
+      }
+
+      else -> {
+        LazyVerticalGrid(
+          columns = GridCells.Adaptive(minSize = 148.dp),
+          contentPadding = PaddingValues(
+            start = XmusicSpacing.md,
+            end = XmusicSpacing.md,
+            bottom = XmusicSpacing.md,
+          ),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          items(
+            items = playlists,
+            key = { it.id },
+            contentType = { "playlist_card" },
+          ) { item ->
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(XmusicRadius.md))
+                .clickable { openPlaylistDetail(item) },
+            ) {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .aspectRatio(1f)
+                  .clip(RoundedCornerShape(XmusicRadius.md))
+                  .background(scheme.surfaceContainerHigh),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Album,
+                  contentDescription = null,
+                  tint = scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                  modifier = Modifier
+                    .size(36.dp)
+                    .align(Alignment.Center),
+                )
+                if (!item.img.isNullOrBlank()) {
+                  AsyncImage(
+                    model = item.img,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                  )
+                }
+                if (!item.playCount.isNullOrBlank()) {
+                  Box(
+                    modifier = Modifier
+                      .align(Alignment.TopEnd)
+                      .padding(6.dp)
+                      .clip(RoundedCornerShape(XmusicRadius.full))
+                      .background(Color.Black.copy(alpha = 0.52f))
+                      .padding(horizontal = 7.dp, vertical = 2.dp),
+                  ) {
+                    Text(
+                      text = item.playCount,
+                      color = Color.White,
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                    )
+                  }
+                }
+              }
+              Spacer(Modifier.height(6.dp))
+              Text(
+                text = item.name,
+                color = scheme.onSurface,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+
+          if (hasMore) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "load_more_playlists") {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = XmusicSpacing.xs),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (isLoading) {
+                  CircularProgressIndicator(
+                    color = scheme.primary,
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.5.dp,
+                  )
+                } else {
+                  ExpressiveButton(
+                    text = stringResource(R.string.loading),
+                    onClick = { loadPlaylists(selectedTagId, page + 1) },
+                    variant = ExpressiveButtonVariant.Surface,
+                    size = ExpressiveButtonSize.Sm,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  val activeSheetPlaylist = openedPlaylist
+  if (activeSheetPlaylist != null) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+      onDismissRequest = { openedPlaylist = null },
+      sheetState = sheetState,
+      containerColor = scheme.surfaceContainerLow,
+      scrimColor = scheme.scrim,
+      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = XmusicSpacing.md),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(56.dp)
+              .clip(RoundedCornerShape(XmusicRadius.sm))
+              .background(scheme.surfaceContainerHigh),
+          ) {
+            if (!activeSheetPlaylist.img.isNullOrBlank()) {
+              AsyncImage(
+                model = activeSheetPlaylist.img,
+                contentDescription = activeSheetPlaylist.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+              )
+            }
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = activeSheetPlaylist.name,
+              color = scheme.onSurface,
+              fontSize = 16.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+            if (activeSheetPlaylist.author.isNotBlank()) {
+              Text(
+                text = activeSheetPlaylist.author,
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          val tracks = detailResult?.list.orEmpty()
+          if (tracks.isNotEmpty()) {
+            ExpressiveButton(
+              text = stringResource(R.string.play_all),
+              icon = Icons.Rounded.PlayArrow,
+              variant = ExpressiveButtonVariant.Filled,
+              size = ExpressiveButtonSize.Sm,
+              onClick = { onPlayTrack(tracks.first(), tracks) },
+            )
+          }
+        }
+
+        Spacer(Modifier.height(XmusicSpacing.sm))
+
+        when {
+          detailLoading -> {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(color = scheme.primary)
+            }
+          }
+
+          detailError != null -> {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(detailError.orEmpty(), color = scheme.error, fontSize = 13.sp)
+            }
+          }
+
+          else -> {
+            val tracks = detailResult?.list.orEmpty()
+            LazyColumn(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(420.dp),
+              contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
+            ) {
+              itemsIndexed(
+                items = tracks,
+                key = { idx, t -> "${t.id}_$idx" },
+                contentType = { _, _ -> "track" },
+              ) { index, track ->
+                TrackListItem(
+                  track = track,
+                  index = index,
+                  isPlayingTrack = track.id == currentTrackId,
+                  isFavorite = track.id in favoriteIds,
+                  onClick = { onPlayTrack(track, tracks) },
+                  onToggleFavorite = { onToggleFavorite(track) },
+                  showCover = false,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun TagChip(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  Box(
+    modifier = Modifier
+      .clip(RoundedCornerShape(XmusicRadius.full))
+      .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 14.dp, vertical = 7.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+      fontSize = 12.sp,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}

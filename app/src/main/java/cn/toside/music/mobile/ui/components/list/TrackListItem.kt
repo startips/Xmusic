@@ -1,0 +1,197 @@
+package cn.toside.music.mobile.ui.components.list
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.data.musicsdk.common.QualityBadge
+import cn.toside.music.mobile.ui.theme.LocalXmusicExtraColors
+import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
+import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import cn.toside.music.mobile.utils.HapticType
+import coil3.compose.AsyncImage
+
+@Composable
+fun QualityTagBadge(badge: QualityBadge) {
+  val extra = LocalXmusicExtraColors.current
+  val textColor = when (badge.tier) {
+    QualityBadge.Tier.SECONDARY -> extra.badgeSecondary
+    QualityBadge.Tier.TERTIARY -> extra.badgeTertiary
+  }
+  val bgAlpha = if (extra.isDark) 0.20f else 0.14f
+  Box(
+    modifier = Modifier
+      .clip(RoundedCornerShape(6.dp))
+      .background(textColor.copy(alpha = bgAlpha))
+      .padding(horizontal = 5.dp, vertical = 1.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = badge.text,
+      color = textColor,
+      fontSize = 9.sp,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+    )
+  }
+}
+
+@Composable
+fun TrackListItem(
+  track: MusicTrack,
+  index: Int,
+  isPlayingTrack: Boolean,
+  isFavorite: Boolean,
+  onClick: () -> Unit,
+  onToggleFavorite: () -> Unit,
+  modifier: Modifier = Modifier,
+  showCover: Boolean = true,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
+  val bgColor = if (isPlayingTrack) scheme.primaryContainer.copy(alpha = 0.72f) else androidx.compose.ui.graphics.Color.Transparent
+  val titleColor = if (isPlayingTrack) scheme.onPrimaryContainer else scheme.onSurface
+  val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+  val isTop3 = index < 3
+
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .height(62.dp)
+      .clip(RoundedCornerShape(XmusicRadius.sm))
+      .background(bgColor)
+      .clickable(onClick = onClick)
+      .padding(horizontal = XmusicSpacing.xs),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    if (showCover && !track.img.isNullOrBlank()) {
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(RoundedCornerShape(10.dp))
+          .background(scheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.MusicNote,
+          contentDescription = null,
+          tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
+          modifier = Modifier.size(20.dp),
+        )
+        AsyncImage(
+          model = track.img,
+          contentDescription = track.name,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.matchParentSize(),
+        )
+      }
+      Spacer(Modifier.width(10.dp))
+    } else {
+      Text(
+        text = "${index + 1}",
+        color = if (isTop3 || isPlayingTrack) scheme.primary else scheme.onSurfaceVariant,
+        fontSize = 13.sp,
+        fontWeight = if (isTop3 || isPlayingTrack) FontWeight.Bold else FontWeight.Medium,
+        textAlign = TextAlign.Center,
+        style = TextStyle(fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        modifier = Modifier.width(34.dp),
+      )
+      Spacer(Modifier.width(4.dp))
+    }
+
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Text(
+        text = track.name,
+        color = titleColor,
+        fontSize = 15.sp,
+        fontWeight = if (isPlayingTrack) FontWeight.SemiBold else FontWeight.Normal,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Spacer(Modifier.height(2.dp))
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        track.bestQualityBadge()?.let { badge ->
+          QualityTagBadge(badge)
+        }
+        val subtitle = buildString {
+          append(track.singer)
+          if (track.albumName.isNotBlank()) {
+            append(" · ")
+            append(track.albumName)
+          }
+        }
+        Text(
+          text = subtitle,
+          color = subColor,
+          fontSize = 12.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+      }
+    }
+
+    if (track.interval.isNotBlank()) {
+      Text(
+        text = track.interval,
+        color = subColor,
+        fontSize = 11.sp,
+        style = TextStyle(fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        modifier = Modifier.padding(start = 6.dp),
+      )
+    }
+
+    IconButton(
+      onClick = {
+        haptics.perform(HapticType.HEART)
+        onToggleFavorite()
+      },
+      modifier = Modifier.size(44.dp),
+    ) {
+      Icon(
+        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+        contentDescription = null,
+        tint = if (isFavorite) scheme.primary else subColor.copy(alpha = 0.72f),
+        modifier = Modifier.size(18.dp),
+      )
+    }
+  }
+}

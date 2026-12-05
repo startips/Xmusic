@@ -1,7 +1,11 @@
 package cn.toside.music.mobile.core
 
 import android.content.Context
+import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
+import cn.toside.music.mobile.data.player.PlaybackManager
+import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.SettingsRepository
+import cn.toside.music.mobile.data.userapi.UserApiRepository
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import cn.toside.music.mobile.userApi.QuickJsEngine
 import cn.toside.music.mobile.utils.DevicePermissionHelper
@@ -27,7 +31,15 @@ object AppGraph {
     private set
   lateinit var settingsRepository: SettingsRepository
     private set
+  lateinit var playlistRepository: PlaylistRepository
+    private set
   lateinit var quickJsEngine: QuickJsEngine
+    private set
+  lateinit var userApiRepository: UserApiRepository
+    private set
+  lateinit var wySdk: WyMusicSdk
+    private set
+  lateinit var playbackManager: PlaybackManager
     private set
   lateinit var downloadHelper: NativeDownloadHelper
     private set
@@ -47,7 +59,18 @@ object AppGraph {
       appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
       storageEngine = XmusicStorageEngine.getInstance(ctx)
       settingsRepository = SettingsRepository(storageEngine, appScope)
+      playlistRepository = PlaylistRepository(storageEngine, appScope)
       quickJsEngine = QuickJsEngine(ctx)
+      userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope)
+      wySdk = WyMusicSdk()
+      playbackManager = PlaybackManager(
+        context = ctx,
+        scope = appScope,
+        settingsRepository = settingsRepository,
+        userApiRepository = userApiRepository,
+        playlistRepository = playlistRepository,
+        wySdk = wySdk,
+      )
       downloadHelper = NativeDownloadHelper()
       permissionHelper = DevicePermissionHelper(ctx)
       posterShareHelper = PosterShareHelper(ctx)

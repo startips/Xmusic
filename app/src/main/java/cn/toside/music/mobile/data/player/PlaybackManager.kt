@@ -1,0 +1,460 @@
+package cn.toside.music.mobile.data.player
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.support.v4.media.session.PlaybackStateCompat
+import androidx.annotation.OptIn
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+import androidx.media3.common.util.UnstableApi
+import cn.toside.music.mobile.artwork.CoverArtworkRepository
+import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
+import cn.toside.music.mobile.data.storage.PlaylistRepository
+import cn.toside.music.mobile.data.storage.SettingsRepository
+import cn.toside.music.mobile.data.userapi.UserApiRepository
+import cn.toside.music.mobile.lyric.LyricLine
+import cn.toside.music.mobile.lyric.LyricPlayer
+import cn.toside.music.mobile.player.AudioFormatSnapshot
+import cn.toside.music.mobile.player.XmusicPlaybackService
+import cn.toside.music.mobile.player.XmusicPlayerController
+import cn.toside.music.mobile.player.XmusicPlayerEvent
+import cn.toside.music.mobile.player.XmusicPlayerEventBus
+import cn.toside.music.mobile.player.session.NowPlayingTrackMetadata
+import cn.toside.music.mobile.ui.theme.XmusicColorEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+
+enum class PlayMode {
+  LIST_LOOP,
+  RANDOM,
+  LIST,
+  SINGLE_LOOP,
+}
+
+@Immutable
+data class PlaybackUiState(
+  val queue: List<MusicTrack> = emptyList(),
+  val currentIndex: Int = -1,
+  val currentTrack: MusicTrack? = null,
+  val playMode: PlayMode = PlayMode.LIST_LOOP,
+  val isPlaying: Boolean = false,
+  val isBuffering: Boolean = false,
+  val isLoadingUrl: Boolean = false,
+  val activeQuality: String? = null,
+  val errorMessage: String? = null,
+  val positionSec: Double = 0.0,
+  val durationSec: Double = 0.0,
+  val bufferedSec: Double = 0.0,
+  val audioFormat: AudioFormatSnapshot? = null,
+  val lyrics: List<LyricLine> = emptyList(),
+  val activeLyricIndex: Int = -1,
+  val coverSeedColor: Color? = null,
+  val coverPaletteColors: List<Color>? = null,
+)
+
+@OptIn(UnstableApi::class)
+class PlaybackManager(
+  context: Context,
+  private val scope: CoroutineScope,
+  private val settingsRepository: SettingsRepository,
+  private val userApiRepository: UserApiRepository,
+  private val playlistRepository: PlaylistRepository,
+  private val wySdk: WyMusicSdk,
+) {
+  private val appContext = context.applicationContext
+
+  private val _state = MutableStateFlow(PlaybackUiState())
+  val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+  private var binder: XmusicPlaybackService.LocalBinder? = null
+  private var controllerDeferred = CompletableDeferred<XmusicPlayerController>()
+  private var retriedRefreshForTrackId: String? = null
+
+  private var playJob: Job? = null
+  private var lyricJob: Job? = null
+  private var paletteJob: Job? = null
+  private var pollJob: Job? = null
+
+  private val serviceConnection = object : ServiceConnection {
+    override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+      val localBinder = service as? XmusicPlaybackService.LocalBinder ?: return
+      binder = localBinder
+      val ctrl = localBinder.controller
+      ctrl.setupPlayer(
+        maxCacheSizeKb = 1024L * 1024L,
+        maxBufferSec = 300.0,
+        handleAudioFocus = true,
+        audioOffload = false,
+      )
+      ctrl.setAudioTransitionConfig(softPlayPause = true, crossfadeMs = 2000)
+      if (!controllerDeferred.isCompleted) {
+        controllerDeferred.complete(ctrl)
+      }
+    }
+
+    override fun onServiceDisconnected(name: ComponentName?) {
+      binder = null
+      controllerDeferred = CompletableDeferred()
+    }
+  }
+
+  init {
+    XmusicPlayerEventBus.attachNativeListener()
+    bindPlaybackService()
+    scope.launch {
+      XmusicPlayerEventBus.events.collect { event ->
+        handlePlayerEvent(event)
+      }
+    }
+  }
+
+  private fun bindPlaybackService() {
+    val intent = Intent(appContext, XmusicPlaybackService::class.java)
+    appContext.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+  }
+
+  private suspend fun awaitController(): XmusicPlayerController {
+    binder?.let { return it.controller }
+    bindPlaybackService()
+    return withTimeout(5_000L) { controllerDeferred.await() }
+  }
+
+  fun playTrack(track: MusicTrack, queue: List<MusicTrack> = listOf(track)) {
+    val normalizedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+    val idx = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+    playAtIndex(normalizedQueue, idx, forceRefreshUrl = false)
+  }
+
+  fun playFromQueueIndex(index: Int) {
+    val q = _state.value.queue
+    if (index !in q.indices) return
+    playAtIndex(q, index, forceRefreshUrl = false)
+  }
+
+  private fun playAtIndex(
+    queue: List<MusicTrack>,
+    index: Int,
+    forceRefreshUrl: Boolean,
+  ) {
+    val track = queue.getOrNull(index) ?: return
+    playJob?.cancel()
+    lyricJob?.cancel()
+    paletteJob?.cancel()
+    if (!forceRefreshUrl) {
+      retriedRefreshForTrackId = null
+    }
+
+    _state.update {
+      it.copy(
+        queue = queue,
+        currentIndex = index,
+        currentTrack = track,
+        isLoadingUrl = true,
+        errorMessage = null,
+        positionSec = 0.0,
+        durationSec = track.durationSec,
+        bufferedSec = 0.0,
+        audioFormat = null,
+        lyrics = emptyList(),
+        activeLyricIndex = -1,
+      )
+    }
+
+    lyricJob = scope.launch(Dispatchers.IO) {
+      loadLyricsForTrack(track)
+    }
+    paletteJob = scope.launch(Dispatchers.IO) {
+      loadCoverPaletteForTrack(track)
+    }
+
+    playJob = scope.launch {
+      try {
+        val ctrl = awaitController()
+        val preferredQuality = settingsRepository.settings.value.playQuality
+        val resolved = userApiRepository.resolveMusicUrl(
+          track = track,
+          preferredQuality = preferredQuality,
+          forceRefresh = forceRefreshUrl,
+        )
+
+        withContext(Dispatchers.Main) {
+          if (_state.value.currentTrack?.id != track.id) return@withContext
+          ctrl.loadTrack(
+            url = resolved.url,
+            userAgent = null,
+            headers = null,
+            cacheKey = "${track.id}_${resolved.actualQuality}",
+            durationSec = track.durationSec,
+            startTimeSec = 0.0,
+            autoPlay = true,
+            trackId = track.id,
+          )
+          ctrl.updateMetadata(
+            meta = NowPlayingTrackMetadata(
+              title = track.name,
+              artist = track.singer,
+              album = track.albumName.takeIf { it.isNotBlank() },
+              artwork = track.img,
+              durationMs = (track.durationSec * 1000.0).toLong(),
+              lyric = null,
+            ),
+            isPlayingOverride = true,
+          )
+          ctrl.setFavoriteState(playlistRepository.isFavorite(track.id))
+          _state.update {
+            it.copy(
+              isLoadingUrl = false,
+              activeQuality = resolved.actualQuality,
+              errorMessage = null,
+            )
+          }
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        _state.update {
+          it.copy(
+            isLoadingUrl = false,
+            isPlaying = false,
+            isBuffering = false,
+            errorMessage = e.message ?: "Playback failed",
+          )
+        }
+      }
+    }
+  }
+
+  private suspend fun loadLyricsForTrack(track: MusicTrack) {
+    try {
+      val info = when (track.source) {
+        "wy" -> wySdk.getLyric(track.songId)
+        else -> return
+      }
+      val parsed = parseLyricLines(info.lyric, info.tlyric)
+      if (_state.value.currentTrack?.id == track.id) {
+        _state.update { it.copy(lyrics = parsed) }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private suspend fun loadCoverPaletteForTrack(track: MusicTrack) {
+    val img = track.img
+    if (img.isNullOrBlank()) {
+      _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+      return
+    }
+    try {
+      val result = CoverArtworkRepository.extractCoverPalette(appContext, img)
+      if (_state.value.currentTrack?.id != track.id) return
+      if (result.isNeutral || result.seedRgb == null || result.colors.isEmpty()) {
+        _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+      } else {
+        val seed = XmusicColorEngine.parseColor(result.seedRgb)
+        val colors = result.colors.map { XmusicColorEngine.parseColor(it, seed) }
+        _state.update { it.copy(coverSeedColor = seed, coverPaletteColors = colors) }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun parseLyricLines(lrc: String, tlyric: String): List<LyricLine> {
+    var result: List<LyricLine> = emptyList()
+    val parser = object : LyricPlayer() {
+      override fun onSetLyric(lines: List<LyricLine>) {
+        result = lines
+      }
+    }
+    val ext = if (tlyric.isNotBlank()) listOf(tlyric) else emptyList()
+    parser.setLyric(lrc, ext)
+    return result
+  }
+
+  fun togglePlayPause() {
+    val current = _state.value
+    if (current.currentTrack == null) return
+    if (current.errorMessage != null && !current.isPlaying) {
+      playAtIndex(current.queue, current.currentIndex, forceRefreshUrl = true)
+      return
+    }
+    scope.launch(Dispatchers.Main) {
+      val ctrl = binder?.controller ?: return@launch
+      if (current.isPlaying) ctrl.pause() else ctrl.play()
+    }
+  }
+
+  fun playNext(fromTrackEnd: Boolean = false) {
+    val s = _state.value
+    if (s.queue.isEmpty()) return
+    val nextIdx = when (s.playMode) {
+      PlayMode.SINGLE_LOOP -> if (fromTrackEnd) s.currentIndex else (s.currentIndex + 1) % s.queue.size
+      PlayMode.RANDOM -> if (s.queue.size <= 1) 0 else {
+        var r = s.queue.indices.random()
+        if (r == s.currentIndex) r = (r + 1) % s.queue.size
+        r
+      }
+      PlayMode.LIST_LOOP -> (s.currentIndex + 1) % s.queue.size
+      PlayMode.LIST -> {
+        val candidate = s.currentIndex + 1
+        if (candidate >= s.queue.size) {
+          if (fromTrackEnd) return else 0
+        } else {
+          candidate
+        }
+      }
+    }
+    playAtIndex(s.queue, nextIdx, forceRefreshUrl = false)
+  }
+
+  fun playPrevious() {
+    val s = _state.value
+    if (s.queue.isEmpty()) return
+    val prevIdx = if (s.currentIndex <= 0) s.queue.lastIndex else s.currentIndex - 1
+    playAtIndex(s.queue, prevIdx, forceRefreshUrl = false)
+  }
+
+  fun seekTo(seconds: Double) {
+    val clamped = seconds.coerceAtLeast(0.0)
+    val activeIdx = findActiveLyricIndex(_state.value.lyrics, (clamped * 1000.0).toInt())
+    _state.update { it.copy(positionSec = clamped, activeLyricIndex = activeIdx) }
+    scope.launch(Dispatchers.Main) {
+      binder?.controller?.seekTo(clamped)
+    }
+  }
+
+  fun cyclePlayMode() {
+    _state.update {
+      val next = when (it.playMode) {
+        PlayMode.LIST_LOOP -> PlayMode.RANDOM
+        PlayMode.RANDOM -> PlayMode.LIST
+        PlayMode.LIST -> PlayMode.SINGLE_LOOP
+        PlayMode.SINGLE_LOOP -> PlayMode.LIST_LOOP
+      }
+      it.copy(playMode = next)
+    }
+  }
+
+  fun toggleCurrentFavorite() {
+    val track = _state.value.currentTrack ?: return
+    val fav = playlistRepository.toggleFavorite(track)
+    scope.launch(Dispatchers.Main) {
+      binder?.controller?.setFavoriteState(fav)
+    }
+  }
+
+  private fun handlePlayerEvent(event: XmusicPlayerEvent) {
+    when (event) {
+      is XmusicPlayerEvent.StateChanged -> {
+        val playing = event.state == PlaybackStateCompat.STATE_PLAYING
+        val buffering = event.state == PlaybackStateCompat.STATE_BUFFERING
+        _state.update {
+          it.copy(
+            isPlaying = playing,
+            isBuffering = buffering,
+            errorMessage = if (playing) null else it.errorMessage,
+          )
+        }
+        syncPolling(playing || buffering)
+      }
+      is XmusicPlayerEvent.AudioFormatChanged -> {
+        _state.update { it.copy(audioFormat = event.format) }
+      }
+      is XmusicPlayerEvent.RemoteSeek -> {
+        seekTo(event.positionSec)
+      }
+      is XmusicPlayerEvent.Error -> {
+        val s = _state.value
+        val track = s.currentTrack
+        if (event.code == "playback-source" && track != null && retriedRefreshForTrackId != track.id) {
+          retriedRefreshForTrackId = track.id
+          playAtIndex(s.queue, s.currentIndex, forceRefreshUrl = true)
+        } else {
+          _state.update {
+            it.copy(
+              isPlaying = false,
+              isBuffering = false,
+              isLoadingUrl = false,
+              errorMessage = event.message,
+            )
+          }
+          syncPolling(false)
+        }
+      }
+      is XmusicPlayerEvent.Action -> {
+        when (event.eventName) {
+          "remote-play" -> scope.launch(Dispatchers.Main) { binder?.controller?.play() }
+          "remote-pause" -> scope.launch(Dispatchers.Main) { binder?.controller?.pause() }
+          "remote-stop" -> scope.launch(Dispatchers.Main) { binder?.controller?.stop() }
+          "remote-next" -> playNext(fromTrackEnd = false)
+          "remote-previous" -> playPrevious()
+          "remote-toggle-favorite" -> toggleCurrentFavorite()
+          "playback-track-ended" -> playNext(fromTrackEnd = true)
+        }
+      }
+      is XmusicPlayerEvent.RemoteDuck -> Unit
+      is XmusicPlayerEvent.AutoAdvanced -> Unit
+    }
+  }
+
+  private fun syncPolling(active: Boolean) {
+    if (!active) {
+      pollJob?.cancel()
+      pollJob = null
+      return
+    }
+    if (pollJob?.isActive == true) return
+    pollJob = scope.launch(Dispatchers.Main) {
+      while (isActive) {
+        val ctrl = binder?.controller
+        if (ctrl != null) {
+          val pos = ctrl.getPositionSec()
+          val dur = ctrl.getDurationSec().let { if (it > 0.0) it else _state.value.durationSec }
+          val buf = ctrl.getBufferedPositionSec()
+          val idx = findActiveLyricIndex(_state.value.lyrics, (pos * 1000.0).toInt())
+          _state.update {
+            it.copy(
+              positionSec = pos,
+              durationSec = dur,
+              bufferedSec = buf,
+              activeLyricIndex = idx,
+            )
+          }
+        }
+        delay(200L)
+      }
+    }
+  }
+
+  private fun findActiveLyricIndex(lines: List<LyricLine>, posMs: Int): Int {
+    if (lines.isEmpty() || posMs < 0) return -1
+    var lo = 0
+    var hi = lines.lastIndex
+    var ans = -1
+    while (lo <= hi) {
+      val mid = (lo + hi) ushr 1
+      if (lines[mid].time <= posMs) {
+        ans = mid
+        lo = mid + 1
+      } else {
+        hi = mid - 1
+      }
+    }
+    return ans
+  }
+}
