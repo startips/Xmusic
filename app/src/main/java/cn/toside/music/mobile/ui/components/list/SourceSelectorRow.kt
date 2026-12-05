@@ -48,7 +48,7 @@ fun SourceSelectorRow(
   LazyRow(
     modifier = modifier,
     contentPadding = contentPadding,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
     items(sources, key = { it }) { src ->
       val selected = src == selectedSource
@@ -58,14 +58,15 @@ fun SourceSelectorRow(
           .clip(RoundedCornerShape(XmusicRadius.full))
           .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
           .clickable { onSelect(src) }
-          .padding(horizontal = 12.dp, vertical = 6.dp),
+          .padding(horizontal = 11.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
       ) {
         Text(
           text = stringResource(sourceDisplayNameRes(src)),
           color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+          fontSize = 13.sp,
+          fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+          letterSpacing = 0.sp,
           maxLines = 1,
           softWrap = false,
           overflow = TextOverflow.Ellipsis,
@@ -92,8 +93,9 @@ fun SourceTagBadge(
       text = stringResource(sourceDisplayNameRes(sourceId)),
       color = scheme.onSecondaryContainer,
       style = MaterialTheme.typography.labelSmall,
-      fontSize = 9.sp,
-      fontWeight = FontWeight.SemiBold,
+      fontSize = 9.5.sp,
+      fontWeight = FontWeight.Bold,
+      letterSpacing = 0.sp,
       maxLines = 1,
       softWrap = false,
       overflow = TextOverflow.Ellipsis,

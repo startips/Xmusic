@@ -274,19 +274,21 @@ fun SongListScreen(
                     Text(
                       text = item.playCount,
                       color = Color.White,
-                      fontSize = 10.sp,
-                      fontWeight = FontWeight.Medium,
+                      fontSize = 10.5.sp,
+                      fontWeight = FontWeight.SemiBold,
                       maxLines = 1,
                     )
                   }
                 }
               }
-              Spacer(Modifier.height(6.dp))
+              Spacer(Modifier.height(5.dp))
               Text(
                 text = item.name,
                 color = scheme.onSurface,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 18.sp,
+                letterSpacing = (-0.1).sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -460,14 +462,15 @@ internal fun TagChip(
       .clip(RoundedCornerShape(XmusicRadius.full))
       .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
       .clickable(onClick = onClick)
-      .padding(horizontal = 14.dp, vertical = 7.dp),
+      .padding(horizontal = 12.dp, vertical = 6.dp),
     contentAlignment = Alignment.Center,
   ) {
     Text(
       text = label,
       color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-      fontSize = 12.sp,
+      fontSize = 13.sp,
       fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      letterSpacing = 0.sp,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

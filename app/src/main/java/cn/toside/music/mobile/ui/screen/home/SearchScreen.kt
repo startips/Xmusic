@@ -177,7 +177,8 @@ fun SearchScreen(
           Text(
             text = "${stringResource(R.string.nav_search)} (${stringResource(sourceDisplayNameRes(selectedSource))})",
             color = scheme.onSurfaceVariant,
-            fontSize = 14.sp,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -186,9 +187,10 @@ fun SearchScreen(
           value = query,
           onValueChange = { query = it },
           singleLine = true,
-          textStyle = TextStyle(
+          textStyle = MaterialTheme.typography.bodyMedium.copy(
             color = scheme.onSurface,
-            fontSize = 14.sp,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Medium,
           ),
           cursorBrush = SolidColor(scheme.primary),
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -258,15 +260,15 @@ fun SearchScreen(
               Text(
                 text = stringResource(R.string.search_hot_search),
                 color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(vertical = XmusicSpacing.xs),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(vertical = 6.dp),
               )
             }
             item(key = "hot_chips") {
               FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 hotWords.take(18).forEachIndexed { idx, word ->
@@ -279,12 +281,13 @@ fun SearchScreen(
                         performSearch(word, 1)
                       }
                       .testTag("search_hot_word_$idx")
-                      .padding(horizontal = 12.dp, vertical = 7.dp),
+                      .padding(horizontal = 11.dp, vertical = 6.dp),
                   ) {
                     Text(
                       text = word,
                       color = scheme.onSurface,
-                      fontSize = 12.sp,
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Medium,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )

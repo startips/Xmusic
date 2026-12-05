@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -179,8 +180,9 @@ fun PlayDetailOverlay(
           Text(
             text = track?.name ?: "Xmusic",
             color = scheme.onSurface,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -191,7 +193,8 @@ fun PlayDetailOverlay(
             Text(
               text = track?.singer.orEmpty(),
               color = scheme.onSurfaceVariant,
-              fontSize = 12.sp,
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false),
@@ -216,8 +219,9 @@ fun PlayDetailOverlay(
                 Text(
                   text = formatBadge,
                   color = scheme.onPrimaryContainer,
-                  fontSize = 9.sp,
-                  fontWeight = FontWeight.SemiBold,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  letterSpacing = 0.sp,
                   maxLines = 1,
                   softWrap = false,
                   overflow = TextOverflow.Ellipsis,
@@ -340,7 +344,8 @@ fun PlayDetailOverlay(
                   Text(
                     text = extText,
                     color = scheme.onSurfaceVariant,
-                    fontSize = 13.sp,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -446,16 +451,18 @@ fun PlayDetailOverlay(
         Text(
           text = formatPlayTime(state.positionSec),
           color = scheme.onSurfaceVariant,
-          fontSize = 11.sp,
-          style = TextStyle(fontFeatureSettings = "tnum"),
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Medium,
+          style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
           maxLines = 1,
           modifier = Modifier.testTag("play_detail_position"),
         )
         Text(
           text = formatPlayTime(duration),
           color = scheme.onSurfaceVariant,
-          fontSize = 11.sp,
-          style = TextStyle(fontFeatureSettings = "tnum"),
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Medium,
+          style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
           maxLines = 1,
           modifier = Modifier.testTag("play_detail_duration"),
         )
@@ -642,7 +649,7 @@ private fun SyncedLyricList(
     state = listState,
     modifier = modifier,
     contentPadding = PaddingValues(vertical = 80.dp, horizontal = XmusicSpacing.xs),
-    verticalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     itemsIndexed(
       items = lyrics,
@@ -659,9 +666,10 @@ private fun SyncedLyricList(
       ) {
         Text(
           text = line.text,
-          color = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.72f),
-          fontSize = if (active) 19.sp else 15.sp,
-          fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+          color = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.78f),
+          fontSize = if (active) 20.sp else 16.sp,
+          fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+          letterSpacing = if (active) (-0.2).sp else (-0.1).sp,
           textAlign = TextAlign.Center,
         )
         val ext = if (showTranslation) line.extendedLyrics.firstOrNull() else null
@@ -669,8 +677,9 @@ private fun SyncedLyricList(
           Spacer(Modifier.height(3.dp))
           Text(
             text = ext,
-            color = if (active) scheme.onSurface.copy(alpha = 0.88f) else scheme.onSurfaceVariant.copy(alpha = 0.55f),
-            fontSize = if (active) 14.sp else 12.sp,
+            color = if (active) scheme.onSurface.copy(alpha = 0.9f) else scheme.onSurfaceVariant.copy(alpha = 0.62f),
+            fontSize = if (active) 14.5.sp else 12.5.sp,
+            fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
           )
         }
