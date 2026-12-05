@@ -36,6 +36,9 @@ data class AppSettings(
   val enableHaptics: Boolean = true,
   val autoHidePlayBar: Boolean = true,
   val alwaysKeepStatusbarHeight: Boolean = false,
+  val apiSource: String = "",
+  val playQuality: String = "320k",
+  val showLyricTranslation: Boolean = true,
 )
 
 /**
@@ -68,6 +71,9 @@ class SettingsRepository(
         enableHaptics = obj.optBoolean("common.enableHaptics", true),
         autoHidePlayBar = obj.optBoolean("common.autoHidePlayBar", true),
         alwaysKeepStatusbarHeight = obj.optBoolean("common.alwaysKeepStatusbarHeight", false),
+        apiSource = obj.optString("common.apiSource", ""),
+        playQuality = obj.optString("player.playQuality", "320k").ifBlank { "320k" },
+        showLyricTranslation = obj.optBoolean("player.isShowLyricTranslation", true),
       )
     }
 
@@ -95,6 +101,9 @@ class SettingsRepository(
       obj.put("common.enableHaptics", settings.enableHaptics)
       obj.put("common.autoHidePlayBar", settings.autoHidePlayBar)
       obj.put("common.alwaysKeepStatusbarHeight", settings.alwaysKeepStatusbarHeight)
+      obj.put("common.apiSource", settings.apiSource)
+      obj.put("player.playQuality", settings.playQuality)
+      obj.put("player.isShowLyricTranslation", settings.showLyricTranslation)
       return obj.toString()
     }
   }

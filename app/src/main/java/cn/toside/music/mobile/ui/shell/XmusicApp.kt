@@ -2,6 +2,7 @@ package cn.toside.music.mobile.ui.shell
 
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,7 +10,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,10 +44,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -52,12 +56,15 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -65,15 +72,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -90,8 +98,11 @@ import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.core.AppLanguage
 import cn.toside.music.mobile.core.LocaleManager
+import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.data.storage.AppSettings
 import cn.toside.music.mobile.data.storage.ThemeMode
+import cn.toside.music.mobile.data.userapi.UserApiInfo
+import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonGroup
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
@@ -102,6 +113,11 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.screen.detail.PlayDetailOverlay
+import cn.toside.music.mobile.ui.screen.home.LeaderboardScreen
+import cn.toside.music.mobile.ui.screen.home.MyLibraryScreen
+import cn.toside.music.mobile.ui.screen.home.SearchScreen
+import cn.toside.music.mobile.ui.screen.home.SongListScreen
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.XmusicMotion
 import cn.toside.music.mobile.ui.theme.XmusicRadius
@@ -109,7 +125,10 @@ import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.ui.theme.XmusicTheme
 import cn.toside.music.mobile.ui.theme.XmusicThemeSeeds
 import cn.toside.music.mobile.utils.HapticType
-import kotlin.math.roundToInt
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+private const val DEFAULT_TEST_SOURCE_URL = "https://m-api.ceseet.me/script"
 
 enum class HomeTab(
   val tag: String,
@@ -126,11 +145,20 @@ enum class HomeTab(
 @Composable
 fun XmusicApp() {
   val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
+  val playbackState by AppGraph.playbackManager.state.collectAsStateWithLifecycle()
+  val favoriteTracks by AppGraph.playlistRepository.favoriteTracks.collectAsStateWithLifecycle()
+  val favoriteIds by AppGraph.playlistRepository.favoriteIds.collectAsStateWithLifecycle()
+  val userApis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
+  val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
+
   var activeTab by rememberSaveable { mutableStateOf(HomeTab.SEARCH) }
   var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
-  var demoPlaying by rememberSaveable { mutableStateOf(false) }
+  var showPlayDetail by rememberSaveable { mutableStateOf(false) }
 
-  XmusicTheme(settings = settings) {
+  XmusicTheme(
+    settings = settings,
+    coverSeedColor = playbackState.coverSeedColor,
+  ) {
     val scheme = MaterialTheme.colorScheme
     BoxWithConstraints(
       modifier = Modifier
@@ -142,8 +170,9 @@ fun XmusicApp() {
 
       FluidBackdrop(
         enabled = settings.dynamicBg,
-        playing = demoPlaying,
-        occluded = showSettingsSheet,
+        playing = playbackState.isPlaying,
+        occluded = showSettingsSheet || showPlayDetail,
+        coverPaletteColors = playbackState.coverPaletteColors,
         modifier = Modifier.fillMaxSize(),
       )
 
@@ -176,16 +205,24 @@ fun XmusicApp() {
           Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             HomeTopBar(
               title = stringResource(activeTab.labelRes),
+              apiStatus = userApiStatus,
               onOpenSettings = { showSettingsSheet = true },
             )
-            HomePlaceholderBody(
-              tab = activeTab,
+            HomeTabContent(
+              activeTab = activeTab,
+              playbackState = playbackState,
+              favoriteTracks = favoriteTracks,
+              favoriteIds = favoriteIds,
               modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             FloatingPlayerBar(
-              isPlaying = demoPlaying,
-              onTogglePlay = { demoPlaying = !demoPlaying },
+              state = playbackState,
+              isFavorite = playbackState.currentTrack?.id in favoriteIds,
               isHorizontal = true,
+              onOpenDetail = { showPlayDetail = true },
+              onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
+              onNext = { AppGraph.playbackManager.playNext() },
+              onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
             )
           }
         }
@@ -193,22 +230,52 @@ fun XmusicApp() {
         Column(modifier = Modifier.fillMaxSize()) {
           HomeTopBar(
             title = stringResource(activeTab.labelRes),
+            apiStatus = userApiStatus,
             onOpenSettings = { showSettingsSheet = true },
           )
-          HomePlaceholderBody(
-            tab = activeTab,
+          HomeTabContent(
+            activeTab = activeTab,
+            playbackState = playbackState,
+            favoriteTracks = favoriteTracks,
+            favoriteIds = favoriteIds,
             modifier = Modifier.weight(1f).fillMaxWidth(),
           )
           FloatingPlayerBar(
-            isPlaying = demoPlaying,
-            onTogglePlay = { demoPlaying = !demoPlaying },
+            state = playbackState,
+            isFavorite = playbackState.currentTrack?.id in favoriteIds,
             isHorizontal = false,
+            onOpenDetail = { showPlayDetail = true },
+            onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
+            onNext = { AppGraph.playbackManager.playNext() },
+            onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
           )
           BottomNavBar(
             activeTab = activeTab,
             onSelectTab = { activeTab = it },
           )
         }
+      }
+
+      AnimatedVisibility(
+        visible = showPlayDetail,
+        enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut(),
+      ) {
+        PlayDetailOverlay(
+          state = playbackState,
+          dynamicBg = settings.dynamicBg,
+          showTranslation = settings.showLyricTranslation,
+          isFavorite = playbackState.currentTrack?.id in favoriteIds,
+          onDismiss = { showPlayDetail = false },
+          onTogglePlayPause = { AppGraph.playbackManager.togglePlayPause() },
+          onPrev = { AppGraph.playbackManager.playPrevious() },
+          onNext = { AppGraph.playbackManager.playNext() },
+          onSeekTo = { sec -> AppGraph.playbackManager.seekTo(sec) },
+          onCyclePlayMode = { AppGraph.playbackManager.cyclePlayMode() },
+          onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+          onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
+          onOpenSettings = { showSettingsSheet = true },
+        )
       }
 
       if (showSettingsSheet) {
@@ -220,8 +287,10 @@ fun XmusicApp() {
           scrimColor = scheme.scrim,
           shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
         ) {
-          M0SettingsSheetContent(
+          SettingsSheetContent(
             settings = settings,
+            apis = userApis,
+            apiStatus = userApiStatus,
             onClose = { showSettingsSheet = false },
           )
         }
@@ -231,8 +300,56 @@ fun XmusicApp() {
 }
 
 @Composable
+private fun HomeTabContent(
+  activeTab: HomeTab,
+  playbackState: PlaybackUiState,
+  favoriteTracks: List<cn.toside.music.mobile.data.musicsdk.common.MusicTrack>,
+  favoriteIds: Set<String>,
+  modifier: Modifier = Modifier,
+) {
+  val currentId = playbackState.currentTrack?.id
+  val playAction = { track: cn.toside.music.mobile.data.musicsdk.common.MusicTrack, list: List<cn.toside.music.mobile.data.musicsdk.common.MusicTrack> ->
+    AppGraph.playbackManager.playTrack(track, list)
+  }
+  val favAction = { track: cn.toside.music.mobile.data.musicsdk.common.MusicTrack ->
+    AppGraph.playlistRepository.toggleFavorite(track)
+    Unit
+  }
+
+  Box(modifier = modifier) {
+    when (activeTab) {
+      HomeTab.SEARCH -> SearchScreen(
+        currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+      )
+      HomeTab.SONGLIST -> SongListScreen(
+        currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+      )
+      HomeTab.TOP -> LeaderboardScreen(
+        currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+      )
+      HomeTab.LOVE -> MyLibraryScreen(
+        favoriteTracks = favoriteTracks,
+        currentTrackId = currentId,
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+      )
+    }
+  }
+}
+
+@Composable
 private fun HomeTopBar(
   title: String,
+  apiStatus: UserApiStatus,
   onOpenSettings: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -265,104 +382,62 @@ private fun HomeTopBar(
       )
     }
 
-    ExpressiveIconButton(
-      onClick = onOpenSettings,
-      size = 40.dp,
-      backgroundColor = scheme.surfaceContainer,
-      contentColor = scheme.onSurfaceVariant,
-      icon = Icons.Rounded.Settings,
-      iconSize = 19.dp,
-      contentDescription = stringResource(R.string.nav_setting),
-      modifier = Modifier.testTag("btn_settings"),
-    )
-  }
-}
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      val (pillBg, pillFg, pillText) = when (apiStatus) {
+        is UserApiStatus.Ready -> Triple(scheme.primaryContainer, scheme.onPrimaryContainer, apiStatus.name)
+        is UserApiStatus.Initializing -> Triple(scheme.secondaryContainer, scheme.onSecondaryContainer, "...")
+        is UserApiStatus.Failed -> Triple(scheme.errorContainer, scheme.onErrorContainer, "API!")
+        UserApiStatus.Idle -> Triple(scheme.surfaceContainerHigh, scheme.onSurfaceVariant, stringResource(R.string.setting_basic_source))
+      }
+      Box(
+        modifier = Modifier
+          .clip(CircleShape)
+          .background(pillBg)
+          .clickable(onClick = onOpenSettings)
+          .padding(horizontal = 10.dp, vertical = 5.dp),
+      ) {
+        Text(
+          text = pillText,
+          color = pillFg,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
 
-@Composable
-private fun HomePlaceholderBody(
-  tab: HomeTab,
-  modifier: Modifier = Modifier,
-) {
-  val scheme = MaterialTheme.colorScheme
-  Box(
-    modifier = modifier.padding(horizontal = XmusicSpacing.md),
-    contentAlignment = Alignment.Center,
-  ) {
-    SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-      SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.padding(XmusicSpacing.md),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.sm),
-        ) {
-          Box(
-            modifier = Modifier
-              .size(44.dp)
-              .clip(RoundedCornerShape(XmusicRadius.sm))
-              .background(scheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = tab.icon,
-              contentDescription = null,
-              tint = scheme.onPrimaryContainer,
-            )
-          }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = stringResource(tab.labelRes),
-              color = scheme.onSurface,
-              fontSize = 16.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-              text = "Xmusic v4.0 · Jetpack Compose + M3 Expressive (M0)",
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.sp,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-      }
-      SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.padding(XmusicSpacing.md),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.xs),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Equalizer,
-            contentDescription = null,
-            tint = scheme.primary,
-            modifier = Modifier.size(18.dp),
-          )
-          Text(
-            text = stringResource(R.string.setting_basic_theme_desc),
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-        }
-      }
+      ExpressiveIconButton(
+        onClick = onOpenSettings,
+        size = 40.dp,
+        backgroundColor = scheme.surfaceContainer,
+        contentColor = scheme.onSurfaceVariant,
+        icon = Icons.Rounded.Settings,
+        iconSize = 19.dp,
+        contentDescription = stringResource(R.string.nav_setting),
+        modifier = Modifier.testTag("btn_settings"),
+      )
     }
   }
 }
 
 @Composable
 private fun FloatingPlayerBar(
-  isPlaying: Boolean,
-  onTogglePlay: () -> Unit,
+  state: PlaybackUiState,
+  isFavorite: Boolean,
   isHorizontal: Boolean,
+  onOpenDetail: () -> Unit,
+  onTogglePlay: () -> Unit,
+  onNext: () -> Unit,
+  onToggleFavorite: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
   val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val bottomMargin = if (isHorizontal) 14.dp + navBottom else 8.dp
+  val track = state.currentTrack
 
   Surface(
     shape = RoundedCornerShape(22.dp),
@@ -371,7 +446,9 @@ private fun FloatingPlayerBar(
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = 10.dp)
-      .padding(top = 4.dp, bottom = bottomMargin),
+      .padding(top = 4.dp, bottom = bottomMargin)
+      .clickable(enabled = track != null, onClick = onOpenDetail)
+      .testTag("player_bar"),
   ) {
     Row(
       modifier = Modifier
@@ -391,59 +468,84 @@ private fun FloatingPlayerBar(
           contentDescription = null,
           tint = scheme.onPrimaryContainer,
         )
+        if (!track?.img.isNullOrBlank()) {
+          AsyncImage(
+            model = track?.img,
+            contentDescription = track?.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+          )
+        }
       }
+
       Column(
         modifier = Modifier
           .weight(1f)
           .padding(horizontal = 10.dp),
       ) {
         Text(
-          text = "Xmusic Compose v4",
+          text = track?.name ?: "Xmusic",
           color = scheme.onSurface,
           fontSize = 15.sp,
           fontWeight = FontWeight.Medium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+        val subText = when {
+          state.isLoadingUrl -> stringResource(R.string.player__getting_url)
+          state.errorMessage != null -> state.errorMessage
+          track != null -> {
+            val line = state.lyrics.getOrNull(state.activeLyricIndex)?.text
+            if (state.isPlaying && !line.isNullOrBlank()) line else track.singer
+          }
+          else -> stringResource(R.string.widget_card_idle_artist)
+        }
         Text(
-          text = stringResource(R.string.widget_card_idle_artist),
-          color = scheme.onSurfaceVariant,
+          text = subText,
+          color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
           fontSize = 12.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
       }
+
       Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        if (track != null) {
+          ExpressiveIconButton(
+            onClick = {
+              haptics.perform(HapticType.HEART)
+              onToggleFavorite()
+            },
+            active = isFavorite,
+            size = 36.dp,
+            backgroundColor = scheme.surfaceContainerHighest,
+            contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
+            icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            iconSize = 17.dp,
+          )
+        }
         ExpressiveIconButton(
           onClick = onTogglePlay,
-          active = isPlaying,
+          active = state.isPlaying,
           size = 38.dp,
           backgroundColor = scheme.primary,
           contentColor = scheme.onPrimary,
-          icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+          icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
           iconSize = 20.dp,
-          contentDescription = stringResource(if (isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
+          contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
           modifier = Modifier.testTag("player_bar_toggle"),
         )
         ExpressiveIconButton(
-          onClick = {},
+          onClick = onNext,
           size = 36.dp,
           backgroundColor = scheme.surfaceContainerHighest,
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.Rounded.SkipNext,
           iconSize = 19.dp,
           contentDescription = stringResource(R.string.widget_action_next),
-        )
-        ExpressiveIconButton(
-          onClick = {},
-          size = 36.dp,
-          backgroundColor = scheme.surfaceContainerHighest,
-          contentColor = scheme.onSurfaceVariant,
-          icon = Icons.AutoMirrored.Rounded.QueueMusic,
-          iconSize = 18.dp,
         )
       }
     }
@@ -558,12 +660,34 @@ private fun BottomNavBar(
 }
 
 @Composable
-private fun M0SettingsSheetContent(
+private fun SettingsSheetContent(
   settings: AppSettings,
+  apis: List<UserApiInfo>,
+  apiStatus: UserApiStatus,
   onClose: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val scope = rememberCoroutineScope()
+
+  var urlInput by rememberSaveable { mutableStateOf(DEFAULT_TEST_SOURCE_URL) }
+  var importing by remember { mutableStateOf(false) }
+  var importError by remember { mutableStateOf<String?>(null) }
+
+  fun importSource(url: String) {
+    if (importing) return
+    importing = true
+    importError = null
+    scope.launch {
+      try {
+        AppGraph.userApiRepository.importFromUrl(url)
+      } catch (e: Exception) {
+        importError = e.message ?: "Import failed"
+      } finally {
+        importing = false
+      }
+    }
+  }
 
   LazyColumn(
     modifier = Modifier.fillMaxWidth(),
@@ -589,7 +713,7 @@ private fun M0SettingsSheetContent(
           overflow = TextOverflow.Ellipsis,
         )
         ExpressiveButton(
-          text = "OK",
+          text = stringResource(R.string.ok),
           onClick = onClose,
           variant = ExpressiveButtonVariant.Tonal,
           size = ExpressiveButtonSize.Sm,
@@ -598,6 +722,205 @@ private fun M0SettingsSheetContent(
       }
     }
 
+    // Custom Music Source (UserApi)
+    item {
+      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 3, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = stringResource(R.string.setting_basic_source),
+                color = scheme.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+              val statusLabel = when (apiStatus) {
+                is UserApiStatus.Ready -> "${apiStatus.name} · ${stringResource(R.string.setting_basic_source_status_success)}"
+                is UserApiStatus.Initializing -> stringResource(R.string.setting_basic_source_status_initing)
+                is UserApiStatus.Failed -> "${stringResource(R.string.setting_basic_source_status_failed)}: ${apiStatus.error}"
+                UserApiStatus.Idle -> stringResource(R.string.setting_basic_source_title)
+              }
+              Text(
+                text = statusLabel,
+                color = when (apiStatus) {
+                  is UserApiStatus.Ready -> scheme.primary
+                  is UserApiStatus.Failed -> scheme.error
+                  else -> scheme.onSurfaceVariant
+                },
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp),
+              )
+            }
+
+            Spacer(Modifier.height(XmusicSpacing.xs))
+
+            OutlinedTextField(
+              value = urlInput,
+              onValueChange = { urlInput = it },
+              singleLine = true,
+              label = { Text("Script URL", fontSize = 12.sp) },
+              modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(XmusicSpacing.xs))
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              ExpressiveButton(
+                text = if (importing) "..." else stringResource(R.string.setting_basic_source_manage),
+                onClick = { importSource(urlInput) },
+                enabled = !importing && urlInput.isNotBlank(),
+                variant = ExpressiveButtonVariant.Filled,
+                size = ExpressiveButtonSize.Sm,
+                modifier = Modifier.testTag("btn_import_source"),
+              )
+              ExpressiveButton(
+                text = stringResource(R.string.setting_basic_source_test),
+                onClick = {
+                  urlInput = DEFAULT_TEST_SOURCE_URL
+                  importSource(DEFAULT_TEST_SOURCE_URL)
+                },
+                enabled = !importing,
+                variant = ExpressiveButtonVariant.Tonal,
+                size = ExpressiveButtonSize.Sm,
+              )
+              if (importing) {
+                CircularProgressIndicator(
+                  color = scheme.primary,
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                )
+              }
+            }
+
+            if (importError != null) {
+              Spacer(Modifier.height(6.dp))
+              Text(
+                text = importError.orEmpty(),
+                color = scheme.error,
+                fontSize = 12.sp,
+              )
+            }
+
+            if (apis.isNotEmpty()) {
+              Spacer(Modifier.height(XmusicSpacing.sm))
+              apis.forEach { api ->
+                val isSelected = settings.apiSource == api.id
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(XmusicRadius.sm))
+                    .background(if (isSelected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surfaceContainerHigh)
+                    .clickable { AppGraph.userApiRepository.activateApi(api.id) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  if (isSelected) {
+                    Icon(
+                      imageVector = Icons.Rounded.CheckCircle,
+                      contentDescription = null,
+                      tint = scheme.primary,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                  }
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "${api.name} ${api.version}".trim(),
+                      color = scheme.onSurface,
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    if (api.description.isNotBlank()) {
+                      Text(
+                        text = api.description,
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                  IconButton(
+                    onClick = { AppGraph.userApiRepository.removeApi(api.id) },
+                    modifier = Modifier.size(32.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.DeleteOutline,
+                      contentDescription = null,
+                      tint = scheme.onSurfaceVariant,
+                      modifier = Modifier.size(17.dp),
+                    )
+                  }
+                }
+                Spacer(Modifier.height(4.dp))
+              }
+            }
+          }
+        }
+
+        SegmentedCardItem(index = 1, count = 3, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
+            Text(
+              text = stringResource(R.string.setting_play_play_quality),
+              color = scheme.onSurface,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            ExpressiveButtonGroup(
+              options = listOf(
+                ExpressiveGroupOption("128k", "128k"),
+                ExpressiveGroupOption("320k", "320k"),
+                ExpressiveGroupOption("flac", "FLAC"),
+                ExpressiveGroupOption("flac24bit", "24bit"),
+              ),
+              selectedId = settings.playQuality,
+              onSelect = { q -> AppGraph.settingsRepository.update { it.copy(playQuality = q) } },
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 2, count = 3, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.setting_play_show_translation),
+              color = scheme.onSurface,
+              fontSize = 14.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+            )
+            ExpressiveSwitch(
+              checked = settings.showLyricTranslation,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(showLyricTranslation = enabled) }
+              },
+            )
+          }
+        }
+      }
+    }
+
+    // Theme & Appearance
     item {
       SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
         SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
@@ -733,6 +1056,7 @@ private fun M0SettingsSheetContent(
       }
     }
 
+    // Language
     item {
       SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
         SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
