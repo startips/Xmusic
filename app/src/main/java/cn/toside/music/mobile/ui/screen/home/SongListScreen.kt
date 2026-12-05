@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,7 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,11 +43,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +71,7 @@ import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun SongListScreen(
   currentTrackId: String?,
@@ -144,7 +149,7 @@ fun SongListScreen(
       item(key = "tag_all") {
         val active = selectedTagId.isEmpty()
         TagChip(
-          label = "全部",
+          label = stringResource(R.string.stats_filter_all),
           selected = active,
           onClick = { loadPlaylists("", 1) },
         )
@@ -191,16 +196,19 @@ fun SongListScreen(
           ),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp),
-          modifier = Modifier.fillMaxSize(),
+          modifier = Modifier
+            .fillMaxSize()
+            .testTag("songlist_grid"),
         ) {
-          items(
+          itemsIndexed(
             items = playlists,
-            key = { it.id },
-            contentType = { "playlist_card" },
-          ) { item ->
+            key = { _, item -> item.id },
+            contentType = { _, _ -> "playlist_card" },
+          ) { index, item ->
             Column(
               modifier = Modifier
                 .fillMaxWidth()
+                .testTag("songlist_card_$index")
                 .clip(RoundedCornerShape(XmusicRadius.md))
                 .clickable { openPlaylistDetail(item) },
             ) {
@@ -301,6 +309,8 @@ fun SongListScreen(
       Column(
         modifier = Modifier
           .fillMaxWidth()
+          .semantics { testTagsAsResourceId = true }
+          .testTag("songlist_detail_sheet")
           .padding(horizontal = XmusicSpacing.md),
       ) {
         Row(
@@ -350,6 +360,7 @@ fun SongListScreen(
               variant = ExpressiveButtonVariant.Filled,
               size = ExpressiveButtonSize.Sm,
               onClick = { onPlayTrack(tracks.first(), tracks) },
+              modifier = Modifier.testTag("songlist_detail_play_all"),
             )
           }
         }
@@ -384,7 +395,7 @@ fun SongListScreen(
             LazyColumn(
               modifier = Modifier
                 .fillMaxWidth()
-                .height(420.dp),
+                .heightIn(min = 160.dp, max = 420.dp),
               contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
             ) {
               itemsIndexed(

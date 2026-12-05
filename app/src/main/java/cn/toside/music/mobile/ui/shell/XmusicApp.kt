@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -394,6 +395,7 @@ private fun HomeTopBar(
       }
       Box(
         modifier = Modifier
+          .testTag("api_status_pill")
           .clip(CircleShape)
           .background(pillBg)
           .clickable(onClick = onOpenSettings)
@@ -525,6 +527,7 @@ private fun FloatingPlayerBar(
             contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
             icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             iconSize = 17.dp,
+            modifier = Modifier.testTag("player_bar_fav"),
           )
         }
         ExpressiveIconButton(
@@ -546,6 +549,7 @@ private fun FloatingPlayerBar(
           icon = Icons.Rounded.SkipNext,
           iconSize = 19.dp,
           contentDescription = stringResource(R.string.widget_action_next),
+          modifier = Modifier.testTag("player_bar_next"),
         )
       }
     }
@@ -659,6 +663,7 @@ private fun BottomNavBar(
   }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SettingsSheetContent(
   settings: AppSettings,
@@ -690,7 +695,10 @@ private fun SettingsSheetContent(
   }
 
   LazyColumn(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .semantics { testTagsAsResourceId = true }
+      .testTag("settings_sheet"),
     contentPadding = PaddingValues(
       start = XmusicSpacing.md,
       end = XmusicSpacing.md,
@@ -713,11 +721,12 @@ private fun SettingsSheetContent(
           overflow = TextOverflow.Ellipsis,
         )
         ExpressiveButton(
-          text = stringResource(R.string.ok),
+          text = stringResource(R.string.close),
           onClick = onClose,
           variant = ExpressiveButtonVariant.Tonal,
           size = ExpressiveButtonSize.Sm,
-          icon = Icons.AutoMirrored.Rounded.ArrowBack,
+          icon = Icons.Rounded.Close,
+          modifier = Modifier.testTag("settings_close"),
         )
       }
     }
@@ -754,7 +763,9 @@ private fun SettingsSheetContent(
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 8.dp),
+                modifier = Modifier
+                  .padding(start = 8.dp)
+                  .testTag("settings_api_status"),
               )
             }
 
@@ -765,7 +776,9 @@ private fun SettingsSheetContent(
               onValueChange = { urlInput = it },
               singleLine = true,
               label = { Text("Script URL", fontSize = 12.sp) },
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_url_input"),
             )
 
             Spacer(Modifier.height(XmusicSpacing.xs))
@@ -792,6 +805,7 @@ private fun SettingsSheetContent(
                 enabled = !importing,
                 variant = ExpressiveButtonVariant.Tonal,
                 size = ExpressiveButtonSize.Sm,
+                modifier = Modifier.testTag("btn_test_source"),
               )
               if (importing) {
                 CircularProgressIndicator(
@@ -818,6 +832,7 @@ private fun SettingsSheetContent(
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
+                    .testTag("settings_api_item_${api.id}")
                     .clip(RoundedCornerShape(XmusicRadius.sm))
                     .background(if (isSelected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surfaceContainerHigh)
                     .clickable { AppGraph.userApiRepository.activateApi(api.id) }
@@ -881,10 +896,10 @@ private fun SettingsSheetContent(
             Spacer(Modifier.height(XmusicSpacing.xs))
             ExpressiveButtonGroup(
               options = listOf(
-                ExpressiveGroupOption("128k", "128k"),
-                ExpressiveGroupOption("320k", "320k"),
-                ExpressiveGroupOption("flac", "FLAC"),
-                ExpressiveGroupOption("flac24bit", "24bit"),
+                ExpressiveGroupOption("128k", "128k", testTag = "quality_128k"),
+                ExpressiveGroupOption("320k", "320k", testTag = "quality_320k"),
+                ExpressiveGroupOption("flac", "FLAC", testTag = "quality_flac"),
+                ExpressiveGroupOption("flac24bit", "24bit", testTag = "quality_flac24bit"),
               ),
               selectedId = settings.playQuality,
               onSelect = { q -> AppGraph.settingsRepository.update { it.copy(playQuality = q) } },
@@ -936,9 +951,9 @@ private fun SettingsSheetContent(
             Spacer(Modifier.height(XmusicSpacing.xs))
             ExpressiveButtonGroup(
               options = listOf(
-                ExpressiveGroupOption(ThemeMode.SYSTEM, stringResource(R.string.setting_basic_theme_mode_system)),
-                ExpressiveGroupOption(ThemeMode.LIGHT, stringResource(R.string.setting_basic_theme_mode_light)),
-                ExpressiveGroupOption(ThemeMode.DARK, stringResource(R.string.setting_basic_theme_mode_dark)),
+                ExpressiveGroupOption(ThemeMode.SYSTEM, stringResource(R.string.setting_basic_theme_mode_system), testTag = "theme_system"),
+                ExpressiveGroupOption(ThemeMode.LIGHT, stringResource(R.string.setting_basic_theme_mode_light), testTag = "theme_light"),
+                ExpressiveGroupOption(ThemeMode.DARK, stringResource(R.string.setting_basic_theme_mode_dark), testTag = "theme_dark"),
               ),
               selectedId = settings.themeMode,
               onSelect = { mode ->
@@ -969,6 +984,7 @@ private fun SettingsSheetContent(
                 Column(
                   modifier = Modifier
                     .weight(1f)
+                    .testTag("seed_${option.id}")
                     .clip(RoundedCornerShape(XmusicRadius.sm))
                     .clickable {
                       haptics.perform(HapticType.TICK)
@@ -1073,10 +1089,10 @@ private fun SettingsSheetContent(
             val currentLang = AppLanguage.fromSetting(settings.langId)
             ExpressiveButtonGroup(
               options = listOf(
-                ExpressiveGroupOption(AppLanguage.SYSTEM, stringResource(R.string.setting_basic_theme_mode_system)),
-                ExpressiveGroupOption(AppLanguage.ZH_CN, "简体中文"),
-                ExpressiveGroupOption(AppLanguage.ZH_TW, "繁體中文"),
-                ExpressiveGroupOption(AppLanguage.EN_US, "English"),
+                ExpressiveGroupOption(AppLanguage.SYSTEM, stringResource(R.string.setting_basic_theme_mode_system), testTag = "lang_system"),
+                ExpressiveGroupOption(AppLanguage.ZH_CN, "简体中文", testTag = "lang_zh_cn"),
+                ExpressiveGroupOption(AppLanguage.ZH_TW, "繁體中文", testTag = "lang_zh_tw"),
+                ExpressiveGroupOption(AppLanguage.EN_US, "English", testTag = "lang_en_us"),
               ),
               selectedId = currentLang,
               onSelect = { lang ->

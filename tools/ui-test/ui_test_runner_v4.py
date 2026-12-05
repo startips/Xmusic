@@ -1,0 +1,1368 @@
+#!/usr/bin/env python3
+"""
+Xmusic Compose v4 Multi-DP Bilingual Automated UI Test Runner.
+Runs over ADB against Redroid Android 15, imports an online custom source script,
+verifies live playback + PlayDetail UI + bilingual switching + dark theme + cold restart,
+collects dumpsys gfxinfo frame stats, and audits every screen across Android dp profiles.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import html
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+PKG = "com.startips.xmusic"
+ACTIVITY = "com.startips.xmusic/cn.toside.music.mobile.MainActivity"
+DEFAULT_SOURCE_URL = "https://m-api.ceseet.me/script"
+TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
+BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+BILINGUAL_PROFILES = {"compact_360dp", "flagship_411dp", "landscape_851dp"}
+
+
+@dataclass
+class Profile:
+    id: str
+    name: str
+    width: int
+    height: int
+    density: int
+    description: str
+
+    @property
+    def is_landscape(self) -> bool:
+        return (self.width / self.height) > 1.2
+
+    @property
+    def dp_label(self) -> str:
+        w_dp = round(self.width * 160 / self.density)
+        h_dp = round(self.height * 160 / self.density)
+        return f"{w_dp}x{h_dp}dp"
+
+
+PROFILES: List[Profile] = [
+    Profile("compact_360dp", "Compact 360dp", 1080, 2400, 480, "360x800dp 竖屏 (窄屏小机身)"),
+    Profile("standard_393dp", "Standard 393dp", 1080, 2340, 440, "393x851dp 竖屏 (主流 19.5:9 机型)"),
+    Profile("flagship_411dp", "Flagship 411dp", 1080, 2400, 420, "411x914dp 竖屏 (主流 20:9 旗舰机)"),
+    Profile("ultra_430dp", "Ultra 430dp", 1290, 2796, 480, "430x932dp 竖屏 (大屏 Ultra/Pro Max)"),
+    Profile("landscape_851dp", "Landscape 851dp", 2340, 1080, 440, "851x393dp 横屏 (折叠屏/横屏侧边栏)"),
+]
+
+
+@dataclass
+class Node:
+    idx: int
+    cls: str
+    text: str
+    desc: str
+    res_id: str
+    clickable: bool
+    scrollable: bool
+    enabled: bool
+    bounds: Tuple[int, int, int, int]
+    parent_idx: Optional[int]
+    in_scrollable: bool
+
+    @property
+    def cx(self) -> int:
+        return (self.bounds[0] + self.bounds[2]) // 2
+
+    @property
+    def cy(self) -> int:
+        return (self.bounds[1] + self.bounds[3]) // 2
+
+    @property
+    def w(self) -> int:
+        return self.bounds[2] - self.bounds[0]
+
+    @property
+    def h(self) -> int:
+        return self.bounds[3] - self.bounds[1]
+
+
+@dataclass
+class StepResult:
+    profile_id: str
+    case_id: str
+    title: str
+    status: str  # PASS, WARN, FAIL, SKIP
+    reached: bool
+    duration_s: float
+    screenshot: str = ""
+    xml_path: str = ""
+    notes: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+    errors: List[str] = field(default_factory=list)
+
+
+class AdbClient:
+    def __init__(self, serial: str = "127.0.0.1:5555"):
+        self.serial = serial
+
+    def run(
+        self,
+        args: List[str],
+        timeout: int = 45,
+        check: bool = True,
+        binary: bool = False,
+    ) -> subprocess.CompletedProcess:
+        cmd = ["adb", "-s", self.serial] + args
+        try:
+            res = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=timeout,
+                text=not binary,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"ADB command timed out after {timeout}s ({' '.join(cmd)})") from exc
+        if check and res.returncode != 0:
+            err = res.stderr if isinstance(res.stderr, str) else res.stderr.decode("utf-8", errors="replace")
+            raise RuntimeError(f"ADB command failed ({' '.join(cmd)}): {err.strip()}")
+        return res
+
+    def shell(self, cmd_str: str, timeout: int = 30, check: bool = False) -> str:
+        res = self.run(["shell", cmd_str], timeout=timeout, check=check)
+        return res.stdout.strip()
+
+    def connect(self) -> None:
+        subprocess.run(["adb", "connect", self.serial], stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        self.run(["wait-for-device"], timeout=30)
+
+    def set_display(self, width: int, height: int, density: int) -> None:
+        self.shell(f"wm size {width}x{height}", check=True)
+        self.shell(f"wm density {density}", check=True)
+        time.sleep(0.8)
+
+    def reset_display(self) -> None:
+        self.shell("wm size reset", check=False)
+        self.shell("wm density reset", check=False)
+
+    def force_stop(self) -> None:
+        self.shell(f"am force-stop {PKG}", check=False)
+
+    def launch_app(self) -> None:
+        self.shell(f"am start -W -n {ACTIVITY}", timeout=30, check=True)
+
+    def tap(self, x: int, y: int) -> None:
+        self.shell(f"input tap {int(x)} {int(y)}", check=False)
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 320) -> None:
+        self.shell(f"input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {int(duration_ms)}", check=False)
+
+    def key(self, keycode: int) -> None:
+        self.shell(f"input keyevent {int(keycode)}", check=False)
+
+    def text(self, s: str) -> None:
+        safe = s.replace(" ", "%s")
+        self.shell(f"input text '{safe}'", check=False)
+
+    def pid(self) -> str:
+        return self.shell(f"pidof {PKG}", check=False)
+
+    def clear_logcat(self) -> None:
+        self.shell("logcat -c", check=False)
+
+    def reset_gfxinfo(self) -> None:
+        self.shell(f"dumpsys gfxinfo {PKG} reset", check=False)
+
+    def collect_gfxinfo(self) -> Dict[str, str]:
+        out = self.shell(f"dumpsys gfxinfo {PKG}", timeout=15, check=False)
+        stats: Dict[str, str] = {}
+        patterns = {
+            "total_frames": r"Total frames rendered:\s*(\d+)",
+            "janky_frames": r"Janky frames:\s*([^\n\r]+)",
+            "p50_ms": r"50th percentile:\s*([^\n\r]+)",
+            "p90_ms": r"90th percentile:\s*([^\n\r]+)",
+            "p95_ms": r"95th percentile:\s*([^\n\r]+)",
+            "p99_ms": r"99th percentile:\s*([^\n\r]+)",
+        }
+        for k, pat in patterns.items():
+            m = re.search(pat, out)
+            if m:
+                stats[k] = m.group(1).strip()
+        return stats
+
+    def check_fatal_logcat(self) -> List[str]:
+        out = self.shell("logcat -d -t 140 *:E", timeout=15, check=False)
+        app_fatals = []
+        lines = out.splitlines()
+        for idx, line in enumerate(lines):
+            if "FATAL EXCEPTION" in line or f"ANR in {PKG}" in line:
+                ctx = "\n".join(lines[idx : idx + 6])
+                if PKG in ctx or "toside" in ctx:
+                    app_fatals.append(ctx)
+        return app_fatals
+
+    def screencap(self, dest: Path) -> bytes:
+        res = self.run(["exec-out", "screencap", "-p"], timeout=20, check=True, binary=True)
+        data = res.stdout
+        dest.write_bytes(data)
+        return data
+
+    def dump_ui(self, dest: Path, retries: int = 2) -> Tuple[str, List[Node]]:
+        last_err = ""
+        for attempt in range(retries + 1):
+            try:
+                out = self.shell("uiautomator dump /sdcard/ui_v4_dump.xml", timeout=45, check=False)
+                xml_res = self.run(["exec-out", "cat", "/sdcard/ui_v4_dump.xml"], timeout=20, check=False, binary=True)
+            except RuntimeError as exc:
+                last_err = f"attempt={attempt} {exc}"
+                time.sleep(0.8)
+                continue
+            raw = xml_res.stdout.decode("utf-8", errors="replace")
+            pos = raw.find("<hierarchy")
+            if pos >= 0:
+                xml_text = raw[pos:]
+                dest.write_text(xml_text, encoding="utf-8")
+                return xml_text, parse_nodes(xml_text)
+            last_err = f"attempt={attempt} dump_out={out!r} raw_head={raw[:120]!r}"
+            time.sleep(0.8)
+        dest.write_text("", encoding="utf-8")
+        raise RuntimeError(f"Failed to dump UI XML: {last_err}")
+
+
+def parse_bounds(b_str: str) -> Tuple[int, int, int, int]:
+    m = BOUNDS_RE.match(b_str or "")
+    if not m:
+        return (0, 0, 0, 0)
+    return tuple(int(g) for g in m.groups())  # type: ignore
+
+
+def parse_nodes(xml_text: str) -> List[Node]:
+    root = ET.fromstring(xml_text)
+    nodes: List[Node] = []
+
+    def walk(el: ET.Element, parent_idx: Optional[int], in_scrollable: bool) -> None:
+        if el.tag == "node":
+            idx = len(nodes)
+            scr = el.attrib.get("scrollable") == "true"
+            node = Node(
+                idx=idx,
+                cls=el.attrib.get("class", ""),
+                text=el.attrib.get("text", ""),
+                desc=el.attrib.get("content-desc", ""),
+                res_id=el.attrib.get("resource-id", ""),
+                clickable=el.attrib.get("clickable") == "true",
+                scrollable=scr,
+                enabled=el.attrib.get("enabled") == "true",
+                bounds=parse_bounds(el.attrib.get("bounds", "")),
+                parent_idx=parent_idx,
+                in_scrollable=in_scrollable,
+            )
+            nodes.append(node)
+            next_parent = idx
+            next_scr = in_scrollable or scr
+        else:
+            next_parent = parent_idx
+            next_scr = in_scrollable
+
+        for child in el:
+            walk(child, next_parent, next_scr)
+
+    walk(root, None, False)
+    return nodes
+
+
+def verify_png(data: bytes, expected_w: int, expected_h: int) -> Tuple[bool, str]:
+    if len(data) < 64 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return False, f"Invalid PNG header (len={len(data)})"
+    pos = 8
+    w = h = color_type = 0
+    idat_chunks: List[bytes] = []
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        chunk_data = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR" and len(chunk_data) >= 13:
+            w, h, _, color_type = struct.unpack(">IIBB", chunk_data[:10])
+        elif ctype == b"IDAT":
+            idat_chunks.append(chunk_data)
+        elif ctype == b"IEND":
+            break
+    if w != expected_w or h != expected_h:
+        return False, f"PNG size {w}x{h} != expected {expected_w}x{expected_h}"
+    try:
+        raw = zlib.decompress(b"".join(idat_chunks))
+        bpp = 4 if color_type == 6 else (3 if color_type == 2 else 1)
+        stride = 1 + w * bpp
+        samples: List[int] = []
+        step_y = max(1, h // 24)
+        step_x = max(1, w // 24)
+        for y in range(0, h, step_y):
+            row_start = y * stride + 1
+            for x in range(0, w, step_x):
+                p = row_start + x * bpp
+                if p + bpp <= len(raw):
+                    samples.append(raw[p])
+        if not samples:
+            return False, "No PNG pixel samples decoded"
+        if len(set(samples)) <= 1:
+            return False, f"PNG appears solid single-color (sample={samples[0]})"
+        return True, f"PNG {w}x{h} valid ({len(data)//1024}KB, unique_samples={len(set(samples))})"
+    except Exception as exc:
+        return False, f"PNG decode error: {exc}"
+
+
+def is_ancestor(nodes: List[Node], a_idx: int, b_idx: int) -> bool:
+    cur = nodes[b_idx].parent_idx
+    while cur is not None:
+        if cur == a_idx:
+            return True
+        cur = nodes[cur].parent_idx
+    return False
+
+
+def boxes_overlap(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int], pad: int = 2) -> bool:
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    return (ax1 + pad < bx2) and (ax2 - pad > bx1) and (ay1 + pad < by2) and (ay2 - pad > by1)
+
+
+def audit_geometry(nodes: List[Node], w: int, h: int) -> List[str]:
+    warnings: List[str] = []
+    for n in nodes:
+        if n.w <= 0 or n.h <= 0:
+            continue
+        if not (n.text or n.clickable or n.res_id):
+            continue
+        x1, y1, x2, y2 = n.bounds
+        if n.in_scrollable:
+            continue
+        if x1 >= w - 4 or x2 <= 4 or y1 >= h - 4 or y2 <= 4:
+            continue
+        if x1 < -6 or y1 < -6 or x2 > w + 6 or y2 > h + 6:
+            label = n.res_id or n.text[:24] or n.cls.split(".")[-1]
+            warnings.append(f"Element clipped outside screen [{x1},{y1}][{x2},{y2}] ({label!r})")
+            if len(warnings) >= 5:
+                break
+
+    visible_texts = [
+        n for n in nodes
+        if "TextView" in n.cls and n.text.strip() and n.w > 4 and n.h > 4
+        and n.bounds[0] >= 0 and n.bounds[2] <= w and n.bounds[1] >= 0 and n.bounds[3] <= h
+    ]
+    overlap_count = 0
+    for i in range(len(visible_texts)):
+        a = visible_texts[i]
+        for j in range(i + 1, len(visible_texts)):
+            b = visible_texts[j]
+            if is_ancestor(nodes, a.idx, b.idx) or is_ancestor(nodes, b.idx, a.idx):
+                continue
+            if boxes_overlap(a.bounds, b.bounds, pad=4):
+                warnings.append(f"Text overlap: {a.text[:18]!r}{a.bounds} vs {b.text[:18]!r}{b.bounds}")
+                overlap_count += 1
+                if overlap_count >= 4:
+                    break
+        if overlap_count >= 4:
+            break
+    return warnings
+
+
+def find_by_res_id(nodes: List[Node], tag: str) -> Optional[Node]:
+    suffix = f"/{tag}"
+    for n in nodes:
+        if n.w <= 0 or n.h <= 0:
+            continue
+        if n.res_id == tag or n.res_id.endswith(suffix):
+            return n
+    return None
+
+
+def find_all_by_res_id(nodes: List[Node], tag: str) -> List[Node]:
+    suffix = f"/{tag}"
+    return [
+        n for n in nodes
+        if n.w > 0 and n.h > 0 and (n.res_id == tag or n.res_id.endswith(suffix))
+    ]
+
+
+def collect_descendant_texts(nodes: List[Node], root_idx: int) -> List[str]:
+    texts: List[str] = []
+    if nodes[root_idx].text.strip():
+        texts.append(nodes[root_idx].text.strip())
+    for n in nodes:
+        if n.idx != root_idx and is_ancestor(nodes, root_idx, n.idx) and n.text.strip():
+            texts.append(n.text.strip())
+    return texts
+
+
+def find_by_texts(
+    nodes: List[Node],
+    candidates: List[str],
+    exact: bool = True,
+) -> Optional[Node]:
+    for n in nodes:
+        if n.w <= 0 or n.h <= 0:
+            continue
+        val = n.text.strip()
+        desc = n.desc.strip()
+        for c in candidates:
+            if exact:
+                if val == c or desc == c:
+                    return n
+            else:
+                if c in val or c in desc:
+                    return n
+    return None
+
+
+def has_any_text(nodes: List[Node], candidates: List[str], exact: bool = False) -> bool:
+    return find_by_texts(nodes, candidates, exact=exact) is not None
+
+
+def find_clickable_ancestor(nodes: List[Node], node: Node) -> Node:
+    cur: Optional[Node] = node
+    while cur is not None:
+        if cur.clickable and cur.w > 0 and cur.h > 0:
+            return cur
+        cur = nodes[cur.parent_idx] if cur.parent_idx is not None else None
+    return node
+
+
+def parse_mmss(txt: str) -> Optional[int]:
+    m = TIME_RE.match(txt.strip())
+    if not m:
+        return None
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+class UiTestRunnerV4:
+    def __init__(
+        self,
+        adb: AdbClient,
+        out_dir: Path,
+        profiles: List[Profile],
+        source_url: str = DEFAULT_SOURCE_URL,
+    ):
+        self.adb = adb
+        self.out_dir = out_dir
+        self.profiles = profiles
+        self.source_url = source_url.strip() or DEFAULT_SOURCE_URL
+        self.results: List[StepResult] = []
+        self.gfx_stats: Dict[str, Dict[str, str]] = {}
+        self.favorited_once = False
+        self.pre_restart_quality_flac = False
+
+    def dump_nodes(self, profile: Profile, step_key: str) -> Tuple[Path, List[Node]]:
+        p_dir = self.out_dir / profile.id
+        p_dir.mkdir(parents=True, exist_ok=True)
+        xml_path = p_dir / f"{step_key}.xml"
+        _, nodes = self.adb.dump_ui(xml_path)
+        return xml_path, nodes
+
+    def wait_until(
+        self,
+        profile: Profile,
+        step_key: str,
+        predicate: Callable[[List[Node]], Optional[Node]],
+        timeout_s: float = 10.0,
+        interval_s: float = 0.7,
+    ) -> Tuple[Optional[Node], List[Node], Path]:
+        deadline = time.time() + timeout_s
+        last_nodes: List[Node] = []
+        last_xml = self.out_dir / profile.id / f"{step_key}.xml"
+        while True:
+            last_xml, last_nodes = self.dump_nodes(profile, step_key)
+            hit = predicate(last_nodes)
+            if hit is not None:
+                return hit, last_nodes, last_xml
+            if time.time() >= deadline:
+                return None, last_nodes, last_xml
+            time.sleep(interval_s)
+
+    def capture_and_audit(
+        self,
+        profile: Profile,
+        case_id: str,
+        title: str,
+        reached: bool,
+        start_time: float,
+        notes: Optional[List[str]] = None,
+        extra_errors: Optional[List[str]] = None,
+        nodes_override: Optional[List[Node]] = None,
+    ) -> StepResult:
+        p_dir = self.out_dir / profile.id
+        p_dir.mkdir(parents=True, exist_ok=True)
+        png_path = p_dir / f"{case_id}.png"
+        xml_path = p_dir / f"{case_id}.xml"
+
+        errors: List[str] = list(extra_errors or [])
+        warnings: List[str] = []
+        step_notes: List[str] = list(notes or [])
+
+        try:
+            png_bytes = self.adb.screencap(png_path)
+            ok_png, png_msg = verify_png(png_bytes, profile.width, profile.height)
+            step_notes.append(png_msg)
+            if not ok_png:
+                errors.append(png_msg)
+        except Exception as exc:
+            errors.append(f"Screencap error: {exc}")
+
+        nodes: List[Node] = list(nodes_override or [])
+        if not nodes:
+            try:
+                _, nodes = self.adb.dump_ui(xml_path)
+            except Exception as exc:
+                errors.append(f"UI dump error: {exc}")
+        elif xml_path.exists() is False:
+            # Ensure XML saved on disk for the step
+            try:
+                _, _ = self.adb.dump_ui(xml_path)
+            except Exception:
+                pass
+
+        if nodes:
+            warnings.extend(audit_geometry(nodes, profile.width, profile.height))
+
+        if not reached:
+            errors.append(f"Failed verification for {case_id}")
+
+        fatals = self.adb.check_fatal_logcat()
+        if fatals:
+            errors.append(f"App fatal in logcat: {fatals[0].splitlines()[0]}")
+            self.adb.clear_logcat()
+
+        if not self.adb.pid():
+            errors.append("App process is not running")
+
+        if errors:
+            status = "FAIL"
+        elif warnings:
+            status = "WARN"
+        else:
+            status = "PASS"
+
+        res = StepResult(
+            profile_id=profile.id,
+            case_id=case_id,
+            title=title,
+            status=status,
+            reached=reached,
+            duration_s=round(time.time() - start_time, 2),
+            screenshot=str(png_path.relative_to(self.out_dir)) if png_path.exists() else "",
+            xml_path=str(xml_path.relative_to(self.out_dir)) if xml_path.exists() else "",
+            notes=step_notes,
+            warnings=warnings,
+            errors=errors,
+        )
+        self.results.append(res)
+        print(f"[{profile.id}] {case_id} ({title}) -> {status} ({res.duration_s}s) | {'; '.join(errors or warnings or step_notes[:1])}")
+        return res
+
+    def open_settings(self, profile: Profile, prefix: str = "_open_set") -> Tuple[bool, List[Node]]:
+        _, hn = self.dump_nodes(profile, f"{prefix}_before")
+        if find_by_res_id(hn, "settings_sheet") is not None:
+            return True, hn
+        btn = find_by_res_id(hn, "btn_settings")
+        if not btn:
+            return False, hn
+        target = find_clickable_ancestor(hn, btn)
+        self.adb.tap(target.cx, target.cy)
+        hit, sn, _ = self.wait_until(
+            profile,
+            f"{prefix}_wait",
+            lambda ns: find_by_res_id(ns, "settings_sheet"),
+            timeout_s=5.0,
+            interval_s=0.5,
+        )
+        return hit is not None, sn
+
+    def close_settings(self, profile: Profile, nodes: Optional[List[Node]] = None) -> None:
+        if nodes is None:
+            _, nodes = self.dump_nodes(profile, "_close_set")
+        if find_by_res_id(nodes, "settings_sheet") is None:
+            return
+        close_btn = find_by_res_id(nodes, "settings_close")
+        if close_btn:
+            t = find_clickable_ancestor(nodes, close_btn)
+            self.adb.tap(t.cx, t.cy)
+        else:
+            self.adb.key(4)
+        self.wait_until(
+            profile,
+            "_wait_set_closed",
+            lambda ns: find_by_res_id(ns, "nav_search") if find_by_res_id(ns, "settings_sheet") is None else None,
+            timeout_s=4.0,
+            interval_s=0.4,
+        )
+
+    def scroll_settings_until(
+        self,
+        profile: Profile,
+        target_tag: str,
+        direction: str = "down",
+        max_swipes: int = 5,
+    ) -> Tuple[Optional[Node], List[Node]]:
+        for i in range(max_swipes + 1):
+            _, ns = self.dump_nodes(profile, f"_scroll_set_{target_tag}_{i}")
+            hit = find_by_res_id(ns, target_tag)
+            if hit is not None and 20 <= hit.cy <= profile.height - 20:
+                return hit, ns
+            sheet = find_by_res_id(ns, "settings_sheet")
+            if sheet is None:
+                return None, ns
+            sx = sheet.cx
+            top_y = max(sheet.bounds[1] + int(sheet.h * 0.25), int(profile.height * 0.28))
+            bot_y = min(sheet.bounds[3] - int(sheet.h * 0.15), int(profile.height * 0.85))
+            if bot_y <= top_y + 40:
+                top_y, bot_y = int(profile.height * 0.35), int(profile.height * 0.80)
+            if direction == "down":
+                self.adb.swipe(sx, bot_y, sx, top_y, 320)
+            else:
+                self.adb.swipe(sx, top_y, sx, bot_y, 320)
+            time.sleep(0.45)
+        _, ns = self.dump_nodes(profile, f"_scroll_set_{target_tag}_final")
+        return find_by_res_id(ns, target_tag), ns
+
+    def ensure_on_home(self, profile: Profile) -> None:
+        for i in range(4):
+            _, ns = self.dump_nodes(profile, f"_home_chk_{i}")
+            if find_by_res_id(ns, "settings_sheet") is not None:
+                self.close_settings(profile, ns)
+                continue
+            if find_by_res_id(ns, "play_detail_queue_sheet") is not None or find_by_res_id(ns, "songlist_detail_sheet") is not None:
+                self.adb.key(4)
+                time.sleep(0.5)
+                continue
+            pd_close = find_by_res_id(ns, "play_detail_close")
+            if pd_close is not None and find_by_res_id(ns, "play_detail_root") is not None:
+                t = find_clickable_ancestor(ns, pd_close)
+                self.adb.tap(t.cx, t.cy)
+                time.sleep(0.6)
+                continue
+            if find_by_res_id(ns, "nav_search") is not None:
+                return
+            self.adb.key(4)
+            time.sleep(0.6)
+
+    def tap_nav(self, profile: Profile, tag: str) -> bool:
+        self.ensure_on_home(profile)
+        _, hn = self.dump_nodes(profile, f"_nav_{tag}")
+        btn = find_by_res_id(hn, tag)
+        if not btn:
+            return False
+        t = find_clickable_ancestor(hn, btn)
+        self.adb.tap(t.cx, t.cy)
+        time.sleep(0.7)
+        return True
+
+    def run_profile(self, profile: Profile) -> None:
+        print(f"\n=== Running Compose v4 Profile: {profile.id} ({profile.dp_label}, {profile.description}) ===")
+        self.adb.set_display(profile.width, profile.height, profile.density)
+        self.adb.force_stop()
+        self.adb.clear_logcat()
+        time.sleep(0.6)
+
+        # V4-01: Launch & Home shell
+        t0 = time.time()
+        self.adb.launch_app()
+        self.adb.reset_gfxinfo()
+        hit, hn, _ = self.wait_until(profile, "V4-01_wait", lambda ns: find_by_res_id(ns, "nav_search"), timeout_s=12.0)
+        pbar = find_by_res_id(hn, "player_bar")
+        self.capture_and_audit(
+            profile,
+            "V4-01_launch_home",
+            "启动与 Compose 首页",
+            hit is not None and pbar is not None,
+            t0,
+            notes=[f"pid={self.adb.pid()}", f"dp={profile.dp_label}"],
+        )
+
+        # V4-02: Import & initialize custom music source
+        t0 = time.time()
+        set_ok, sn = self.open_settings(profile, "V4-02")
+        ready_ok = False
+        api_notes: List[str] = []
+        if set_ok:
+            st_node = find_by_res_id(sn, "settings_api_status")
+            st_text = st_node.text if st_node else ""
+            # If currently initializing from saved storage, give it a brief moment first
+            if "初始化中" in st_text or "Initializing" in st_text:
+                for _ in range(4):
+                    time.sleep(0.8)
+                    _, sn = self.dump_nodes(profile, "_V4-02_init_wait")
+                    st_node = find_by_res_id(sn, "settings_api_status")
+                    st_text = st_node.text if st_node else ""
+                    if "初始化成功" in st_text or "Successfully initialized" in st_text:
+                        break
+            if "初始化成功" in st_text or "Successfully initialized" in st_text:
+                ready_ok = True
+                api_notes.append(f"Already initialized: {st_text}")
+            else:
+                if self.source_url == DEFAULT_SOURCE_URL:
+                    test_btn = find_by_res_id(sn, "btn_test_source")
+                    if test_btn:
+                        t = find_clickable_ancestor(sn, test_btn)
+                        self.adb.tap(t.cx, t.cy)
+                        api_notes.append(f"Clicked Test API ({self.source_url})")
+                else:
+                    url_box = find_by_res_id(sn, "settings_url_input")
+                    imp_btn = find_by_res_id(sn, "btn_import_source")
+                    if url_box and imp_btn:
+                        self.adb.tap(url_box.cx, url_box.cy)
+                        time.sleep(0.4)
+                        self.adb.key(123)
+                        for _ in range(4):
+                            self.adb.key(67)
+                        self.adb.text(self.source_url)
+                        time.sleep(0.4)
+                        t_imp = find_clickable_ancestor(sn, imp_btn)
+                        self.adb.tap(t_imp.cx, t_imp.cy)
+                        api_notes.append(f"Submitted custom URL: {self.source_url}")
+
+                # Poll settings_api_status up to 15s
+                deadline = time.time() + 15.0
+                while time.time() < deadline:
+                    _, sn = self.dump_nodes(profile, "_V4-02_poll")
+                    st_node = find_by_res_id(sn, "settings_api_status")
+                    st_text = st_node.text if st_node else ""
+                    if "初始化成功" in st_text or "Successfully initialized" in st_text:
+                        ready_ok = True
+                        api_notes.append(f"Status: {st_text}")
+                        break
+                    if "初始化失败" in st_text or "Failed to initialize" in st_text:
+                        api_notes.append(f"Failed status: {st_text}")
+                        break
+                    time.sleep(1.0)
+                if not ready_ok and not api_notes:
+                    api_notes.append(f"Timeout waiting UserApi ready (last={st_text!r})")
+
+        self.capture_and_audit(profile, "V4-02_import_user_api", "导入与初始化自定义源", set_ok and ready_ok, t0, notes=api_notes)
+        self.close_settings(profile)
+
+        # V4-03: Bilingual switch (en_us <-> zh_cn) on key DP profiles
+        if profile.id in BILINGUAL_PROFILES:
+            t0 = time.time()
+            s_ok, _ = self.open_settings(profile, "V4-03_en")
+            en_node, sn = self.scroll_settings_until(profile, "lang_en_us", direction="down")
+            en_ok = False
+            if s_ok and en_node:
+                t = find_clickable_ancestor(sn, en_node)
+                self.adb.tap(t.cx, t.cy)
+                time.sleep(1.4)
+                self.close_settings(profile)
+                hit_en, en_home, _ = self.wait_until(
+                    profile,
+                    "V4-03A_wait",
+                    lambda ns: find_by_texts(ns, ["Search"], exact=True),
+                    timeout_s=6.0,
+                )
+                labels = [
+                    has_any_text(en_home, ["Search"], exact=True),
+                    has_any_text(en_home, ["Playlists"], exact=True),
+                    has_any_text(en_home, ["Charts"], exact=True),
+                    has_any_text(en_home, ["Your Library"], exact=True),
+                ]
+                en_ok = hit_en is not None and all(labels)
+            self.capture_and_audit(profile, "V4-03A_locale_en_us", "英文界面切换验证 (en_us)", en_ok, t0)
+
+            t0 = time.time()
+            s_ok2, _ = self.open_settings(profile, "V4-03_zh")
+            zh_node, sn2 = self.scroll_settings_until(profile, "lang_zh_cn", direction="down")
+            zh_ok = False
+            if s_ok2 and zh_node:
+                t = find_clickable_ancestor(sn2, zh_node)
+                self.adb.tap(t.cx, t.cy)
+                time.sleep(1.4)
+                self.close_settings(profile)
+                hit_zh, zh_home, _ = self.wait_until(
+                    profile,
+                    "V4-03B_wait",
+                    lambda ns: find_by_texts(ns, ["搜索"], exact=True),
+                    timeout_s=6.0,
+                )
+                labels_zh = [
+                    has_any_text(zh_home, ["搜索"], exact=True),
+                    has_any_text(zh_home, ["歌单"], exact=True),
+                    has_any_text(zh_home, ["排行榜"], exact=True),
+                    has_any_text(zh_home, ["我的列表"], exact=True),
+                ]
+                zh_ok = hit_zh is not None and all(labels_zh)
+            self.capture_and_audit(profile, "V4-03B_locale_zh_cn", "中文界面切换验证 (zh_cn)", zh_ok, t0)
+
+        # V4-04: Search hot words
+        t0 = time.time()
+        nav_ok = self.tap_nav(profile, "nav_search")
+        _, sn = self.dump_nodes(profile, "_V4-04_chk")
+        clr = find_by_res_id(sn, "search_clear_btn")
+        if clr:
+            t = find_clickable_ancestor(sn, clr)
+            self.adb.tap(t.cx, t.cy)
+            time.sleep(0.5)
+        hot_hit, hot_nodes, _ = self.wait_until(
+            profile,
+            "V4-04_hot",
+            lambda ns: find_by_res_id(ns, "search_hot_word_0"),
+            timeout_s=8.0,
+        )
+        hot_texts = collect_descendant_texts(hot_nodes, hot_hit.idx) if hot_hit else []
+        self.capture_and_audit(
+            profile,
+            "V4-04_search_hot",
+            "首页 - 搜索与热搜",
+            nav_ok and hot_hit is not None,
+            t0,
+            notes=[f"hot0={hot_texts[0]!r}" if hot_texts else "hot0 missing"],
+        )
+
+        # V4-05: Search keyword 'Mojito' & trigger playback
+        t0 = time.time()
+        _, sn = self.dump_nodes(profile, "_V4-05_input")
+        inp = find_by_res_id(sn, "search_input")
+        play_started_ok = False
+        search_notes: List[str] = []
+        if inp:
+            self.adb.tap(inp.cx, inp.cy)
+            time.sleep(0.4)
+            self.adb.text("Mojito")
+            time.sleep(0.4)
+            _, sn_after_type = self.dump_nodes(profile, "_V4-05_typed")
+            submit_btn = find_by_res_id(sn_after_type, "search_submit_btn")
+            if submit_btn:
+                t_sub = find_clickable_ancestor(sn_after_type, submit_btn)
+                self.adb.tap(t_sub.cx, t_sub.cy)
+            else:
+                self.adb.key(66)
+            first_track, res_nodes, _ = self.wait_until(
+                profile,
+                "V4-05_results",
+                lambda ns: find_by_res_id(ns, "track_item_0"),
+                timeout_s=12.0,
+            )
+            if first_track:
+                if not self.favorited_once:
+                    fav0 = find_by_res_id(res_nodes, "track_fav_0")
+                    if fav0:
+                        tf = find_clickable_ancestor(res_nodes, fav0)
+                        self.adb.tap(tf.cx, tf.cy)
+                        self.favorited_once = True
+                        time.sleep(0.4)
+                tt = find_clickable_ancestor(res_nodes, first_track)
+                self.adb.tap(tt.cx, tt.cy)
+                time.sleep(2.5)
+                _, post_play = self.dump_nodes(profile, "_V4-05_after_play")
+                pbar = find_by_res_id(post_play, "player_bar")
+                pbar_texts = collect_descendant_texts(post_play, pbar.idx) if pbar else []
+                play_started_ok = pbar is not None and any(t and t != "Xmusic" for t in pbar_texts)
+                search_notes.append(f"player_bar_texts={pbar_texts[:3]}")
+        self.capture_and_audit(
+            profile,
+            "V4-05_search_and_play",
+            "首页 - 搜索结果与点播",
+            play_started_ok,
+            t0,
+            notes=search_notes,
+        )
+
+        # V4-06: Songlist Grid
+        t0 = time.time()
+        nav_sl = self.tap_nav(profile, "nav_songlist")
+        card0, sl_nodes, _ = self.wait_until(
+            profile,
+            "V4-06_sl",
+            lambda ns: find_by_res_id(ns, "songlist_card_0"),
+            timeout_s=12.0,
+        )
+        self.capture_and_audit(
+            profile,
+            "V4-06_songlist_grid",
+            "首页 - 歌单广场",
+            nav_sl and card0 is not None,
+            t0,
+        )
+
+        # V4-07: Songlist Detail BottomSheet
+        t0 = time.time()
+        sl_detail_ok = False
+        if card0:
+            tc = find_clickable_ancestor(sl_nodes, card0)
+            self.adb.tap(tc.cx, tc.cy)
+            sheet, det_nodes, _ = self.wait_until(
+                profile,
+                "V4-07_det",
+                lambda ns: find_by_res_id(ns, "songlist_detail_play_all"),
+                timeout_s=12.0,
+            )
+            sl_detail_ok = sheet is not None and find_by_res_id(det_nodes, "track_item_0") is not None
+        self.capture_and_audit(
+            profile,
+            "V4-07_songlist_detail",
+            "弹窗 - 歌单详情",
+            sl_detail_ok,
+            t0,
+        )
+        self.ensure_on_home(profile)
+
+        # V4-08: Leaderboard
+        t0 = time.time()
+        nav_top = self.tap_nav(profile, "nav_top")
+        top0, _, _ = self.wait_until(
+            profile,
+            "V4-08_top",
+            lambda ns: find_by_res_id(ns, "track_item_0") if find_by_res_id(ns, "leaderboard_list") is not None else None,
+            timeout_s=12.0,
+        )
+        self.capture_and_audit(
+            profile,
+            "V4-08_leaderboard",
+            "首页 - 排行榜",
+            nav_top and top0 is not None,
+            t0,
+        )
+
+        # V4-09: My Library
+        t0 = time.time()
+        nav_love = self.tap_nav(profile, "nav_love")
+        lib_hdr, lib_nodes, _ = self.wait_until(
+            profile,
+            "V4-09_lib",
+            lambda ns: find_by_res_id(ns, "library_header"),
+            timeout_s=6.0,
+        )
+        lib_has_track = find_by_res_id(lib_nodes, "track_item_0") is not None
+        self.capture_and_audit(
+            profile,
+            "V4-09_my_library",
+            "首页 - 我的列表",
+            nav_love and lib_hdr is not None and lib_has_track,
+            t0,
+            notes=[f"header={lib_hdr.text!r}" if lib_hdr else "header missing"],
+        )
+
+        # V4-10: PlayDetail + Live Online Playback Verification
+        t0 = time.time()
+        self.ensure_on_home(profile)
+        _, hn = self.dump_nodes(profile, "_V4-10_home")
+        pbar = find_by_res_id(hn, "player_bar")
+        pd_entered = False
+        live_ok = False
+        live_notes: List[str] = []
+        if pbar:
+            tp = find_clickable_ancestor(hn, pbar)
+            self.adb.tap(tp.cx, tp.cy)
+            pd_root, pd_nodes, _ = self.wait_until(
+                profile,
+                "V4-10_open",
+                lambda ns: find_by_res_id(ns, "play_detail_root"),
+                timeout_s=5.0,
+            )
+            pd_entered = pd_root is not None
+            if pd_entered:
+                def wait_playback_sample() -> Tuple[Optional[int], List[Node]]:
+                    deadline = time.time() + 12.0
+                    sampled_t1: Optional[int] = None
+                    latest_nodes: List[Node] = []
+                    while time.time() < deadline:
+                        _, latest_nodes = self.dump_nodes(profile, "_V4-10_wait_url")
+                        pos_node = find_by_res_id(latest_nodes, "play_detail_position")
+                        dur_node = find_by_res_id(latest_nodes, "play_detail_duration")
+                        sampled_t1 = parse_mmss(pos_node.text) if pos_node else None
+                        dur_s = parse_mmss(dur_node.text) if dur_node else None
+                        if dur_s is not None and dur_s > 0 and sampled_t1 is not None and sampled_t1 >= 1:
+                            return sampled_t1, latest_nodes
+                        if has_any_text(latest_nodes, ["match failed", "解析失败", "Playback failed", "无效播放链接"], exact=False):
+                            return sampled_t1, latest_nodes
+                        time.sleep(1.0)
+                    return sampled_t1, latest_nodes
+
+                t1, pd_nodes = wait_playback_sample()
+                # If this track failed URL resolution, skip to next queue item once
+                if has_any_text(pd_nodes, ["match failed", "解析失败", "Playback failed", "无效播放链接"], exact=False):
+                    nxt_btn = find_by_res_id(pd_nodes, "play_detail_next")
+                    if nxt_btn:
+                        tnxt = find_clickable_ancestor(pd_nodes, nxt_btn)
+                        self.adb.tap(tnxt.cx, tnxt.cy)
+                        live_notes.append("Skipped unresolvable first track via play_detail_next")
+                        time.sleep(2.0)
+                        t1, pd_nodes = wait_playback_sample()
+
+                time.sleep(4.0)
+                _, pd_nodes_2 = self.dump_nodes(profile, "_V4-10_t2")
+                pos2 = find_by_res_id(pd_nodes_2, "play_detail_position")
+                t2 = parse_mmss(pos2.text) if pos2 else None
+                if t1 is not None and t2 is not None and t2 == t1:
+                    tog = find_by_res_id(pd_nodes_2, "play_detail_toggle")
+                    if tog:
+                        ttog = find_clickable_ancestor(pd_nodes_2, tog)
+                        self.adb.tap(ttog.cx, ttog.cy)
+                        time.sleep(4.0)
+                        _, pd_nodes_2 = self.dump_nodes(profile, "_V4-10_t3")
+                        pos2 = find_by_res_id(pd_nodes_2, "play_detail_position")
+                        t2 = parse_mmss(pos2.text) if pos2 else None
+
+                badge = find_by_res_id(pd_nodes_2, "play_detail_format_badge")
+                dur2 = find_by_res_id(pd_nodes_2, "play_detail_duration")
+                live_ok = (t1 is not None and t2 is not None and t2 > t1)
+                live_notes.extend([
+                    f"progress: {t1}s -> {t2}s (dur={dur2.text if dur2 else '?'})",
+                    f"badge={badge.text!r}" if badge else "badge=none",
+                ])
+
+        self.capture_and_audit(
+            profile,
+            "V4-10_play_detail_live_playback",
+            "播放详情页 - 实时在线播放验证",
+            pd_entered and live_ok,
+            t0,
+            notes=live_notes,
+        )
+
+        # V4-11: PlayDetail Lyrics view
+        t0 = time.time()
+        lyrics_ok = False
+        if pd_entered:
+            if profile.is_landscape:
+                lyr, _, _ = self.wait_until(
+                    profile,
+                    "V4-11_lyr_land",
+                    lambda ns: find_by_res_id(ns, "play_detail_lyrics_list"),
+                    timeout_s=4.0,
+                )
+                lyrics_ok = lyr is not None
+            else:
+                _, pd_n = self.dump_nodes(profile, "_V4-11_before")
+                tog_lyr = find_by_res_id(pd_n, "play_detail_lyrics_toggle")
+                if tog_lyr:
+                    tl = find_clickable_ancestor(pd_n, tog_lyr)
+                    self.adb.tap(tl.cx, tl.cy)
+                    lyr, _, _ = self.wait_until(
+                        profile,
+                        "V4-11_lyr_port",
+                        lambda ns: find_by_res_id(ns, "play_detail_lyrics_list"),
+                        timeout_s=5.0,
+                    )
+                    lyrics_ok = lyr is not None
+        self.capture_and_audit(
+            profile,
+            "V4-11_play_detail_lyrics",
+            "播放详情页 - 歌词视图",
+            lyrics_ok,
+            t0,
+        )
+        if pd_entered and not profile.is_landscape:
+            _, pd_n = self.dump_nodes(profile, "_V4-11_restore")
+            tog_lyr = find_by_res_id(pd_n, "play_detail_lyrics_toggle")
+            if tog_lyr and find_by_res_id(pd_n, "play_detail_lyrics_list") is not None:
+                tl = find_clickable_ancestor(pd_n, tog_lyr)
+                self.adb.tap(tl.cx, tl.cy)
+                time.sleep(0.5)
+
+        # V4-12: PlayDetail Queue BottomSheet
+        t0 = time.time()
+        queue_ok = False
+        if pd_entered:
+            _, pd_n = self.dump_nodes(profile, "_V4-12_before")
+            qbtn = find_by_res_id(pd_n, "play_detail_queue_btn")
+            if qbtn:
+                tq = find_clickable_ancestor(pd_n, qbtn)
+                self.adb.tap(tq.cx, tq.cy)
+                qsheet, _, _ = self.wait_until(
+                    profile,
+                    "V4-12_qsheet",
+                    lambda ns: find_by_res_id(ns, "play_detail_queue_sheet"),
+                    timeout_s=5.0,
+                )
+                queue_ok = qsheet is not None
+        self.capture_and_audit(
+            profile,
+            "V4-12_play_detail_queue",
+            "弹窗 - 播放队列",
+            queue_ok,
+            t0,
+        )
+        self.ensure_on_home(profile)
+
+        # Pause playback before settings & dark theme checks
+        self.adb.key(127)  # KEYCODE_MEDIA_PAUSE
+        time.sleep(0.6)
+
+        # V4-13: Settings (FLAC quality + Dark Theme + Restore System Theme)
+        t0 = time.time()
+        set_ok, _ = self.open_settings(profile, "V4-13")
+        dark_set_ok = False
+        if set_ok:
+            q_node, q_nodes = self.scroll_settings_until(profile, "quality_flac", direction="down", max_swipes=3)
+            if q_node:
+                self.adb.tap(find_clickable_ancestor(q_nodes, q_node).cx, find_clickable_ancestor(q_nodes, q_node).cy)
+                self.pre_restart_quality_flac = True
+                time.sleep(0.4)
+            d_node, d_nodes = self.scroll_settings_until(profile, "theme_dark", direction="down", max_swipes=4)
+            if d_node:
+                self.adb.tap(find_clickable_ancestor(d_nodes, d_node).cx, find_clickable_ancestor(d_nodes, d_node).cy)
+                time.sleep(0.8)
+                dark_set_ok = True
+        self.capture_and_audit(
+            profile,
+            "V4-13A_settings_dark",
+            "设置 - 深色主题与 FLAC 音质",
+            dark_set_ok,
+            t0,
+        )
+
+        t0_home_dark = time.time()
+        self.close_settings(profile)
+        _, dh_nodes = self.dump_nodes(profile, "_V4-13B_home_dark")
+        self.capture_and_audit(
+            profile,
+            "V4-13B_home_dark",
+            "首页 - 深色主题",
+            find_by_res_id(dh_nodes, "nav_search") is not None and dark_set_ok,
+            t0_home_dark,
+        )
+
+        # Restore theme_system for next profile
+        if dark_set_ok:
+            if self.open_settings(profile, "V4-13_restore")[0]:
+                sys_node, sys_nodes = self.scroll_settings_until(profile, "theme_system", direction="down", max_swipes=4)
+                if sys_node:
+                    t_sys = find_clickable_ancestor(sys_nodes, sys_node)
+                    self.adb.tap(t_sys.cx, t_sys.cy)
+                    time.sleep(0.4)
+                self.close_settings(profile)
+
+        # V4-14: Cold restart persistence on flagship_411dp
+        if profile.id == "flagship_411dp":
+            t0 = time.time()
+            self.adb.force_stop()
+            time.sleep(0.8)
+            self.adb.launch_app()
+            hit_cr, cr_nodes, _ = self.wait_until(
+                profile,
+                "V4-14_boot",
+                lambda ns: find_by_res_id(ns, "nav_search"),
+                timeout_s=12.0,
+            )
+            zh_persisted = hit_cr is not None and has_any_text(cr_nodes, ["搜索"], exact=True)
+            # Wait up to 10s for api_status_pill to finish auto-init (not "..." or "自定义源")
+            api_ready = False
+            deadline = time.time() + 10.0
+            pill_txt = ""
+            while time.time() < deadline:
+                _, cr_nodes = self.dump_nodes(profile, "_V4-14_api_wait")
+                pill = find_by_res_id(cr_nodes, "api_status_pill")
+                pill_texts = collect_descendant_texts(cr_nodes, pill.idx) if pill else []
+                pill_txt = pill_texts[0] if pill_texts else ""
+                if pill_txt and pill_txt not in {"...", "自定义源", "Music API", "API!"}:
+                    api_ready = True
+                    break
+                time.sleep(0.8)
+
+            # Check retained favorites
+            self.tap_nav(profile, "nav_love")
+            _, love_cr = self.dump_nodes(profile, "_V4-14_love")
+            fav_persisted = find_by_res_id(love_cr, "track_item_0") is not None
+
+            cr_ok = zh_persisted and api_ready and fav_persisted
+            self.capture_and_audit(
+                profile,
+                "V4-14_cold_restart_persistence",
+                "冷重启状态、语言与源持久化",
+                cr_ok,
+                t0,
+                notes=[
+                    f"zh_persisted={zh_persisted}",
+                    f"api_pill={pill_txt!r} (ready={api_ready})",
+                    f"fav_persisted={fav_persisted}",
+                    f"quality_flac_selected={self.pre_restart_quality_flac}",
+                ],
+            )
+            self.ensure_on_home(profile)
+
+        # Collect gfxinfo stats for this profile
+        self.gfx_stats[profile.id] = self.adb.collect_gfxinfo()
+        print(f"[{profile.id}] gfxinfo: {self.gfx_stats[profile.id]}")
+
+    def write_reports(self) -> None:
+        summary = {
+            "generated_at": dt.datetime.now().isoformat(timespec="seconds"),
+            "package": PKG,
+            "architecture": "compose-v4 (Pure Kotlin + Jetpack Compose M3E)",
+            "source_url": self.source_url,
+            "android_release": self.adb.shell("getprop ro.build.version.release", check=False),
+            "android_sdk": self.adb.shell("getprop ro.build.version.sdk", check=False),
+            "abi": self.adb.shell("getprop ro.product.cpu.abi", check=False),
+            "totals": {
+                "total": len(self.results),
+                "PASS": sum(1 for r in self.results if r.status == "PASS"),
+                "WARN": sum(1 for r in self.results if r.status == "WARN"),
+                "FAIL": sum(1 for r in self.results if r.status == "FAIL"),
+                "SKIP": sum(1 for r in self.results if r.status == "SKIP"),
+            },
+            "profiles": [
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "width": p.width,
+                    "height": p.height,
+                    "density": p.density,
+                    "dp_label": p.dp_label,
+                    "description": p.description,
+                    "gfxinfo": self.gfx_stats.get(p.id, {}),
+                }
+                for p in self.profiles
+            ],
+            "results": [
+                {
+                    "profile_id": r.profile_id,
+                    "case_id": r.case_id,
+                    "title": r.title,
+                    "status": r.status,
+                    "reached": r.reached,
+                    "duration_s": r.duration_s,
+                    "screenshot": r.screenshot,
+                    "xml_path": r.xml_path,
+                    "notes": r.notes,
+                    "warnings": r.warnings,
+                    "errors": r.errors,
+                }
+                for r in self.results
+            ],
+        }
+        (self.out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        md_lines = [
+            f"# Xmusic Compose v4 UI 自动化测试报告 ({summary['generated_at']})",
+            "",
+            f"- **架构版本**：{summary['architecture']}",
+            f"- **系统版本**：Android {summary['android_release']} (SDK {summary['android_sdk']}, `{summary['abi']}`)",
+            f"- **导入音源**：`{summary['source_url']}`",
+            f"- **总计检查**：{summary['totals']['total']} 项 | PASS: {summary['totals']['PASS']} | WARN: {summary['totals']['WARN']} | FAIL: {summary['totals']['FAIL']} | SKIP: {summary['totals']['SKIP']}",
+            "",
+            "## 按机型汇总 & 帧性能 (`dumpsys gfxinfo`)",
+            "",
+            "| Profile | 分辨率 / DPI | 逻辑 DP | PASS | WARN | FAIL | Total Frames | Janky | P90 / P99 |",
+            "|---|---|---|---:|---:|---:|---:|---|---|",
+        ]
+        for p in self.profiles:
+            pr = [r for r in self.results if r.profile_id == p.id]
+            gfx = self.gfx_stats.get(p.id, {})
+            total_f = gfx.get("total_frames", "-")
+            janky = gfx.get("janky_frames", "-")
+            p90_99 = f"{gfx.get('p90_ms', '-')} / {gfx.get('p99_ms', '-')}"
+            md_lines.append(
+                f"| `{p.id}` | `{p.width}x{p.height}` @ `{p.density}` | `{p.dp_label}` | "
+                f"{sum(1 for r in pr if r.status=='PASS')} | {sum(1 for r in pr if r.status=='WARN')} | "
+                f"{sum(1 for r in pr if r.status=='FAIL')} | {total_f} | {janky} | {p90_99} |"
+            )
+
+        md_lines.extend(["", "## 详细结果", "", "| 机型 | 用例 | 页面 | 状态 | 耗时(s) | 备注/告警/错误 |", "|---|---|---|---|---:|---|"])
+        for r in self.results:
+            msg = "; ".join(r.errors or r.warnings or r.notes[:1])
+            md_lines.append(f"| `{r.profile_id}` | `{r.case_id}` | {r.title} | **{r.status}** | {r.duration_s} | {msg} |")
+        (self.out_dir / "report.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+
+        cases_order: List[Tuple[str, str]] = []
+        seen_c = set()
+        for r in self.results:
+            if r.case_id not in seen_c:
+                seen_c.add(r.case_id)
+                cases_order.append((r.case_id, r.title))
+
+        result_map: Dict[Tuple[str, str], StepResult] = {(r.profile_id, r.case_id): r for r in self.results}
+        html_parts = [
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>",
+            "<title>Xmusic Compose v4 Multi-DP UI Report</title>",
+            "<style>",
+            "body{font-family:system-ui,-apple-system,sans-serif;background:#111318;color:#e4e6eb;margin:0;padding:24px;}",
+            "h1,h2{margin:0 0 12px;} .meta{color:#9ca3af;margin-bottom:20px;}",
+            ".stats{display:flex;gap:12px;margin-bottom:24px;flex-wrap:wrap;}",
+            ".stat{background:#1b1f27;padding:10px 16px;border-radius:10px;border:1px solid #2d3340;}",
+            ".case-block{margin-bottom:28px;background:#161920;border:1px solid #272c38;border-radius:12px;padding:16px;}",
+            ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:12px;}",
+            ".card{background:#1d212b;border:1px solid #2d3340;border-radius:10px;padding:10px;}",
+            ".card img{width:100%;height:auto;border-radius:6px;background:#000;display:block;}",
+            ".badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;}",
+            ".PASS{background:#14532d;color:#86efac;} .WARN{background:#713f12;color:#fde047;} .FAIL{background:#7f1d1d;color:#fca5a5;} .SKIP{background:#374151;color:#d1d5db;}",
+            ".msg{font-size:12px;color:#9ca3af;margin-top:6px;word-break:break-word;}",
+            "</style></head><body>",
+            "<h1>Xmusic Compose v4 多机型 (DP) 全页面 UI 巡检报告</h1>",
+            f"<div class='meta'>Android {html.escape(summary['android_release'])} (API {html.escape(summary['android_sdk'])}, {html.escape(summary['abi'])}) · 音源 {html.escape(summary['source_url'])} · 生成时间 {html.escape(summary['generated_at'])}</div>",
+            "<div class='stats'>",
+            f"<div class='stat'>总用例: <b>{summary['totals']['total']}</b></div>",
+            f"<div class='stat'>PASS: <b>{summary['totals']['PASS']}</b></div>",
+            f"<div class='stat'>WARN: <b>{summary['totals']['WARN']}</b></div>",
+            f"<div class='stat'>FAIL: <b>{summary['totals']['FAIL']}</b></div>",
+            f"<div class='stat'>SKIP: <b>{summary['totals']['SKIP']}</b></div>",
+            "</div>",
+        ]
+        for cid, ctitle in cases_order:
+            html_parts.append(f"<div class='case-block'><h2>{html.escape(cid)} · {html.escape(ctitle)}</h2><div class='grid'>")
+            for p in self.profiles:
+                r = result_map.get((p.id, cid))
+                if not r:
+                    continue
+                html_parts.append("<div class='card'>")
+                html_parts.append(f"<div><b>{html.escape(p.id)}</b> ({html.escape(p.dp_label)}) <span class='badge {r.status}'>{r.status}</span></div>")
+                if r.screenshot:
+                    html_parts.append(f"<div style='margin-top:8px;'><a href='{html.escape(r.screenshot)}' target='_blank'><img loading='lazy' src='{html.escape(r.screenshot)}'/></a></div>")
+                msgs = r.errors + r.warnings + r.notes
+                if msgs:
+                    html_parts.append(f"<div class='msg'>{html.escape(' | '.join(msgs[:3]))}</div>")
+                html_parts.append("</div>")
+            html_parts.append("</div></div>")
+        html_parts.append("</body></html>")
+        (self.out_dir / "report.html").write_text("\n".join(html_parts), encoding="utf-8")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--serial", default="127.0.0.1:5555")
+    parser.add_argument("--profiles", default="", help="Comma-separated profile IDs (default: all)")
+    parser.add_argument("--source-url", default=DEFAULT_SOURCE_URL, help="Online custom source script URL")
+    args = parser.parse_args()
+
+    selected = PROFILES
+    if args.profiles:
+        wanted = set(args.profiles.split(","))
+        selected = [p for p in PROFILES if p.id in wanted]
+        if not selected:
+            print(f"No matching profiles in {args.profiles}", file=sys.stderr)
+            return 2
+
+    ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    reports_root = Path.home() / "android-ui-test" / "reports"
+    out_dir = reports_root / f"v4-{ts}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    adb = AdbClient(args.serial)
+    adb.connect()
+    runner = UiTestRunnerV4(adb, out_dir, selected, source_url=args.source_url)
+
+    try:
+        for p in selected:
+            runner.run_profile(p)
+    finally:
+        adb.reset_display()
+        runner.write_reports()
+        latest = reports_root / "latest-v4"
+        if latest.is_symlink() or latest.exists():
+            if latest.is_symlink() or latest.is_file():
+                latest.unlink()
+            else:
+                shutil.rmtree(latest)
+        latest.symlink_to(out_dir)
+
+    print(f"\nReport generated at: {out_dir}")
+    print((out_dir / "report.md").read_text(encoding="utf-8"))
+    summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+    return 1 if summary["totals"]["FAIL"] > 0 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

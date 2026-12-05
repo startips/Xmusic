@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,6 +58,7 @@ fun MyLibraryScreen(
         color = scheme.onSurfaceVariant,
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.testTag("library_header"),
       )
       if (favoriteTracks.isNotEmpty()) {
         ExpressiveButton(
@@ -65,6 +67,7 @@ fun MyLibraryScreen(
           variant = ExpressiveButtonVariant.Tonal,
           size = ExpressiveButtonSize.Sm,
           onClick = { onPlayTrack(favoriteTracks.first(), favoriteTracks) },
+          modifier = Modifier.testTag("library_play_all"),
         )
       }
     }
@@ -93,6 +96,7 @@ fun MyLibraryScreen(
       LazyColumn(
         modifier = Modifier
           .fillMaxSize()
+          .testTag("library_list")
           .padding(horizontal = XmusicSpacing.xs),
         contentPadding = PaddingValues(bottom = XmusicSpacing.md),
       ) {

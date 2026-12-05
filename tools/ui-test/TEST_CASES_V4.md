@@ -1,0 +1,37 @@
+# Xmusic Compose v4 多机型 (DP) 全页面 UI 测试用例
+
+## 1. 测试环境
+- **设备环境**：`us-02` Redroid Android 15 (API 35, `arm64-v8a`)
+- **被测包名**：`com.startips.xmusic` (`cn.toside.music.mobile.MainActivity`)
+- **在线测试源**：`https://m-api.ceseet.me/script`
+- **架构覆盖**：纯 Kotlin + Jetpack Compose M3E (`compose-v4`)，使用 Compose `semantics { testTagsAsResourceId = true }` 暴露 `resource-id`（`testTag`）供 UIAutomator 精准定位。
+- **界面语言覆盖**：覆盖 **英文（`en_us`）** 与 **简体中文（`zh_cn`）** 双语界面，在 `SettingsSheet` 内实时切换 `English` / `简体中文` 验证排版换行、窄屏截断、弹窗与歌单标签本地化。
+- **性能指标**：每个 DP 机型结束后采集 `adb shell dumpsys gfxinfo com.startips.xmusic` 统计 `Total frames`、`Janky frames (%)` 与 P50/P90/P95/P99 帧耗时。
+
+## 2. 覆盖的 DP 机型矩阵
+| Profile ID | 物理分辨率 (px) | 密度 (dpi) | 逻辑尺寸 (dp) | 方向 | 代表机型 |
+|---|---|---|---|---|---|
+| `compact_360dp` | `1080x2400` | `480` | `360 x 800 dp` | 竖屏 | 小米/Redmi/三星等标准窄屏小机身 (`360dp`) |
+| `standard_393dp` | `1080x2340` | `440` | `393 x 851 dp` | 竖屏 | Pixel 8 / Galaxy S 系列主流 19.5:9 屏 (`393dp`) |
+| `flagship_411dp` | `1080x2400` | `420` | `411 x 914 dp` | 竖屏 | Pixel Pro / 一加 / 主流 20:9 旗舰屏 (`411dp`) |
+| `ultra_430dp` | `1290x2796` | `480` | `430 x 932 dp` | 竖屏 | 大尺寸 Pro Max / Ultra 旗舰屏 (`430dp`) |
+| `landscape_851dp` | `2340x1080` | `440` | `851 x 393 dp` | 横屏 | 手机横屏 / 折叠屏展开态 (`NavigationRail` + 播放页分栏) |
+
+## 3. 用例清单 (`V4-01` ~ `V4-14`)
+
+| 用例编号 | 检查页面 / 模块 | 操作步骤 | 预期结果与检查点 |
+|---|---|---|---|
+| `V4-01` | 启动与首页 (`XmusicApp`) | 重置显示参数与 `gfxinfo`，清 logcat 后 `am start -W` 拉起应用 | 无启动崩溃，`nav_search` 等主导航与 `FloatingPlayerBar` 正常渲染 |
+| `V4-02` | 导入并激活自定义源 (`UserApi`) | 点右上 `btn_settings` 打开设置弹窗，若未就绪则点击 `btn_test_source`（或填入 URL 点 `btn_import_source`）并轮询等待 | `settings_api_status` 变为 `初始化成功` / `Successfully initialized` |
+| `V4-03` | 中英双语切换 (`Language`) | 在 `compact_360dp`、`flagship_411dp`、`landscape_851dp` 下分别切 `English` (`lang_en_us`) 与 `简体中文` (`lang_zh_cn`) | 主导航文案实时切换（`Search`/`Playlists`/`Charts`/`Your Library` ↔ `搜索`/`歌单`/`排行榜`/`我的列表`），无截断重叠 |
+| `V4-04` | 首页 - 搜索与热搜 (`SearchScreen`) | 切至 `nav_search`（必要时清空输入） | `search_input` 与热门搜索词标签（`search_hot_word_0`）完整渲染 |
+| `V4-05` | 首页 - 搜索结果与点播 (`SearchScreen`) | 在 `search_input` 输入 `Mojito` 提交，等待 `track_item_0`，收藏首曲（首次）并点击播放 | 展示搜索结果列表，`player_bar` 更新为当前曲目并触发加载 |
+| `V4-06` | 首页 - 歌单广场 (`SongListScreen`) | 切至 `nav_songlist` | 分类标签与自适应封面网格（`songlist_card_0`）正常渲染 |
+| `V4-07` | 弹窗 - 歌单详情 (`ModalBottomSheet`) | 点击 `songlist_card_0` 打开 `songlist_detail_sheet` | 歌单封面、标题、`songlist_detail_play_all` 及歌曲列表正常显示（横屏无高度溢出） |
+| `V4-08` | 首页 - 排行榜 (`LeaderboardScreen`) | 切至 `nav_top` | 榜单切换条、`leaderboard_play_all` 与榜单曲目（`track_item_0`）正常展示 |
+| `V4-09` | 首页 - 我的列表 (`MyLibraryScreen`) | 切至 `nav_love` | `library_header` 与已收藏曲目列表正常展示 |
+| `V4-10` | 播放详情页 - 实时在线播放 (`PlayDetailOverlay`) | 点击 `player_bar` 进入 `play_detail_root`，间隔 4.0s 采样 `play_detail_position` | 播放秒数真实推进（`t2 > t1`），显示解码/音质徽章（`play_detail_format_badge`）且无报错条 |
+| `V4-11` | 播放详情页 - 歌词视图 (`SyncedLyricList`) | 竖屏点击 `play_detail_lyrics_toggle`（横屏直接验证右侧分栏 `play_detail_lyrics_list`） | 歌词列表正常渲染，竖屏可切回封面视图 |
+| `V4-12` | 弹窗 - 播放队列 (`QueueSheet`) | 点击 `play_detail_queue_btn` 打开 `play_detail_queue_sheet` | 队列弹窗正常弹出与关闭，随后正常关闭 `play_detail_close` |
+| `V4-13` | 设置与深色主题切换 (`SettingsSheet`) | 暂停播放，打开设置切换音质为 `FLAC` (`quality_flac`)、切换暗色模式（`theme_dark`）截图验收后再恢复跟随系统（`theme_system`） | 设置弹窗与首页深色模式 M3E 配色渲染正常，无纯黑底/对比度异常 |
+| `V4-14` | 冷重启持久化 (`flagship_411dp`) | `am force-stop` 后重新 `am start -W` | 无崩溃、保持 `zh_cn` 语言、`api_status_pill` 10s 内恢复就绪、`nav_love` 保留收藏、设置保留 `quality_flac` |

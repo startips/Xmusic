@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +121,7 @@ fun LeaderboardScreen(
           variant = ExpressiveButtonVariant.Tonal,
           size = ExpressiveButtonSize.Sm,
           onClick = { onPlayTrack(tracks.first(), tracks) },
+          modifier = Modifier.testTag("leaderboard_play_all"),
         )
       }
     } else {
@@ -151,6 +153,7 @@ fun LeaderboardScreen(
         LazyColumn(
           modifier = Modifier
             .fillMaxSize()
+            .testTag("leaderboard_list")
             .padding(horizontal = XmusicSpacing.xs),
           contentPadding = PaddingValues(bottom = XmusicSpacing.md),
         ) {

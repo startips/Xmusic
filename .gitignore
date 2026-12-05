@@ -21,3 +21,7 @@ output.json
 # Keep dev-branch untracked folders ignored when switching branches
 node_modules/
 android/
+
+# Python test runner bytecode
+__pycache__/
+*.py[cod]
