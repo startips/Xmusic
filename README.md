@@ -12,12 +12,19 @@
 
 ---
 
+## 整体设计
+
+- **视觉与交互设计**：以 Material 3 Expressive 流体视觉为核心，优先保障开启应用时的视觉渲染表现与动效质感（2 秒破水而出冷启动动效、专辑封面流转主题色、Android 13+ 单 Pass AGSL `RuntimeShader` 流体渐变背景、波浪进度条与点阵 / 胶囊 / 光晕实时音频频谱）；在交互上坚持克制极简原则，将设置项收敛为 4 大对齐分组（`常规` / `播放与音效` / `同步与缓存` / `更新关于`），并精简歌单菜单、缓存上限（整数 `GB`）、播放倍速（4 档刻度）与淡入淡出开关，兼顾高颜值与低负担。
+- **分层架构设计**：上层采用 React Native `0.73`（TypeScript + Hermes）承载跨页面交互与中英双语（`zh_cn` / `en_us`）界面；底层以 100% Kotlin 协程原生底座重构三大核心引擎——**Media3 `ExoPlayer` + 零 GC 浮点 DSP 音效管线**、**SQLite WAL 关系型歌单存储引擎**、**OkHttp 统一共享网络层**，结合 R8 资源压缩与纯 `arm64-v8a` 构建（约 9.6 MB），在流畅渲染、精简体积与本地 / WebDAV 数据自主权之间取得平衡。
+
+---
+
 ## 核心特性
 
 - **100% Kotlin 原生底座与 Media3 播放引擎**：原生层全面迁移至 Kotlin 协程，内置基于 `ExoPlayer 1.8.0` 的无缝播放内核，支持 Gapless 队列、全曲后台缓存（`SimpleCache`）、下一曲预加载及 `targetSdk 35`。
 - **零 GC 浮点 DSP 与高级音效引擎**：音频线程内置 5 段参量均衡器、低音增强、响度增益与真包络限幅器（Stereo-Linked Peak-Hold / 平滑 Release），支持内嵌 ReplayGain / R128 标签 + 自适应 RMS AGC 音量均衡，支持命名自定义方案保存、分设备（外放/有线/蓝牙）自动记忆及免录音权限的实时 PCM 频谱。
-- **Material 3 Expressive 流体视觉（AGSL 高刷渲染）**：内置 6 套动态种子色与专辑封面流转主题色；Android 13+ 采用单 Pass AGSL `RuntimeShader` 渲染高刷流体网格背景，搭配波浪/丝带音频进度条、声波流体冷启动动画与共享元素弧线转场。
-- **极致精简与云端/本地完备体验**：设置页收敛为 4 大清晰分区，支持一键在线/剪贴板导入自定义音源；支持逐字卡拉 OK 歌词与「歌词金句海报」、纯本机听歌足迹统计（7/30 天柱状图与分享海报），以及全量备份 / WebDAV 云同步（含歌单、设置、足迹与自定义 EQ 方案）。
+- **Material 3 Expressive 流体视觉（AGSL 高刷渲染）**：内置 6 套动态种子色与专辑封面流转主题色；Android 13+ 采用单 Pass AGSL `RuntimeShader` 渲染高刷流体网格背景，搭配波浪进度条、点阵 / 胶囊 / 光晕实时音频频谱、2 秒破水而出冷启动动效与共享元素弧线转场。
+- **极致精简与云端/本地完备体验**：设置页收敛为 4 大对齐分组（`常规` / `播放与音效` / `同步与缓存` / `更新关于`），缓存上限简化为单一整数 `GB`（默认 `1 GB`）、播放倍速支持 `0.5x / 1x / 1.5x / 2x` 四档刻度、淡入淡出为一键 2s 开关；精简歌单操作与勾选框多选菜单，支持歌单内搜索直达与一键 URL / 剪贴板导入自定义源；支持逐字卡拉 OK 歌词与「歌词金句海报」、纯本机听歌足迹与分享海报，以及全量备份 / WebDAV 云同步（含歌单、设置、足迹与自定义 EQ 方案）。
 - **SQLite WAL 极速存储与共享网络层**：自研关系型歌单引擎支持 O(k) 增量读写、索引化歌单检索与 `musicId` 精准断点续播；Media3 播放（`media3-datasource-okhttp` + 过期链接快速失败策略）、QuickJS 沙箱、下载器与 Glide 共用连接池。
 - **系统生态与双更新通道**：适配日/夜模式及 Android 12+ Material You 莫奈取色 4×1 / 4×2 桌面微件、Android 14+ 预测性返回手势、小米澎湃 OS 超级岛与锁屏红心收藏；支持稳定版 / 开发版更新通道按需切换；独立包名 `com.startips.xmusic`，可与原版应用共存。
 
@@ -26,7 +33,7 @@
 ## 下载与支持
 
 - **系统要求**：Android 5.0 及以上（`minSdkVersion = 21`，`targetSdkVersion = 35`），专注于 Android 平台，暂无 iOS 或 HarmonyOS NEXT 计划。
-- **架构选择**：仅构建 `arm64-v8a`（适用于现代 64 位 Android 设备）。
+- **架构选择**：启用 R8 资源压缩并仅构建 `arm64-v8a` 精简安装包（约 9.6 MB，适用于现代 64 位 Android 设备）。
 - **相关链接**：[GitHub Releases](https://github.com/startips/Xmusic/releases) · [更新日志](./CHANGELOG.md) · [问题反馈](https://github.com/startips/Xmusic/issues) · [原版常见问题](https://lyswhut.github.io/lx-music-doc/mobile/faq)
 
 ---
