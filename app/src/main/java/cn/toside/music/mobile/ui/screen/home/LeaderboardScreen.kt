@@ -132,7 +132,7 @@ fun LeaderboardScreen(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       modifier = Modifier.fillMaxWidth(),
     ) {
-      items(boards, key = { it.id }) { board ->
+      itemsIndexed(boards, key = { idx, board -> "${board.id}_$idx" }) { _, board ->
         TagChip(
           label = board.name,
           selected = selectedBoard?.id == board.id,

@@ -181,7 +181,7 @@ fun SongListScreen(
           onClick = { loadPlaylists("", 1) },
         )
       }
-      items(hotTags, key = { it.id }) { tag ->
+      itemsIndexed(hotTags, key = { idx, tag -> "${tag.id}_$idx" }) { _, tag ->
         TagChip(
           label = tag.name,
           selected = selectedTagId == tag.id,
@@ -229,7 +229,7 @@ fun SongListScreen(
         ) {
           itemsIndexed(
             items = playlists,
-            key = { _, item -> item.id },
+            key = { idx, item -> "${item.id}_$idx" },
             contentType = { _, _ -> "playlist_card" },
           ) { index, item ->
             Column(

@@ -67,6 +67,13 @@ class MultiSourceSdkUnitTest {
     assertEquals("Mojito", pseudo.getString("name"))
     assertEquals("123", pseudo.getString("id"))
 
+    val complexPseudo = KwCrypto.objStr2JSON(
+      "{'name': 'Don't Stop', 'sub': 'Rock \"N\" Roll', 'tags': [{'k': 'v'}]}",
+    )
+    assertEquals("Don't Stop", complexPseudo.getString("name"))
+    assertEquals("""Rock "N" Roll""", complexPseudo.getString("sub"))
+    assertEquals("v", complexPseudo.getJSONArray("tags").getJSONObject(0).getString("k"))
+
     val parsed = KwMusicSdk.parseLrcText("[ti:Test]\n[00:01.00]Line One\n[00:02.00]Line One")
     assertTrue(parsed.lyric.contains("[00:01.000]Line One"))
     assertTrue(KwLrcTools.parse("[kuwo:13]\n[00:01.00]<0,200>Hi").contains("Hi"))
