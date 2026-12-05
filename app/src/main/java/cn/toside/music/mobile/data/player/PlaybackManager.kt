@@ -67,9 +67,12 @@ data class PlaybackUiState(
   val bufferedSec: Double = 0.0,
   val audioFormat: AudioFormatSnapshot? = null,
   val lyrics: List<LyricLine> = emptyList(),
+  val romaLyrics: Map<Int, String> = emptyMap(),
   val activeLyricIndex: Int = -1,
   val coverSeedColor: Color? = null,
   val coverPaletteColors: List<Color>? = null,
+  val sleepTimerRemainingSec: Int? = null,
+  val sleepTimerWaitTrackEnd: Boolean = false,
 )
 
 @OptIn(UnstableApi::class)
@@ -94,6 +97,7 @@ class PlaybackManager(
   private var lyricJob: Job? = null
   private var paletteJob: Job? = null
   private var pollJob: Job? = null
+  private var sleepTimerJob: Job? = null
 
   private val serviceConnection = object : ServiceConnection {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -151,6 +155,73 @@ class PlaybackManager(
     playAtIndex(q, index, forceRefreshUrl = false)
   }
 
+  fun enqueueNext(track: MusicTrack) {
+    val s = _state.value
+    if (s.queue.isEmpty() || s.currentTrack == null) {
+      playTrack(track, listOf(track))
+      return
+    }
+    if (s.currentTrack.id == track.id) return
+    val currentId = s.currentTrack.id
+    val filtered = s.queue.filterNot { it.id == track.id }.toMutableList()
+    val curIdx = filtered.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+    val insertIdx = (curIdx + 1).coerceAtMost(filtered.size)
+    filtered.add(insertIdx, track)
+    _state.update { it.copy(queue = filtered, currentIndex = curIdx) }
+  }
+
+  fun switchTrackSource(originalTrack: MusicTrack, targetTrack: MusicTrack) {
+    val s = _state.value
+    val cur = s.currentTrack
+    if (cur != null && cur.id == originalTrack.id && s.currentIndex in s.queue.indices) {
+      val updatedQueue = s.queue.toMutableList()
+      updatedQueue[s.currentIndex] = targetTrack
+      playAtIndex(updatedQueue, s.currentIndex, forceRefreshUrl = true)
+    } else {
+      playTrack(targetTrack, listOf(targetTrack))
+    }
+  }
+
+  fun startSleepTimer(minutes: Int, waitTrackEnd: Boolean = false) {
+    val clampedMin = minutes.coerceIn(1, 240)
+    val totalSec = clampedMin * 60
+    sleepTimerJob?.cancel()
+    _state.update {
+      it.copy(
+        sleepTimerRemainingSec = totalSec,
+        sleepTimerWaitTrackEnd = waitTrackEnd,
+      )
+    }
+    sleepTimerJob = scope.launch {
+      var left = totalSec
+      while (left > 0 && isActive) {
+        delay(1_000L)
+        left--
+        _state.update { it.copy(sleepTimerRemainingSec = left) }
+      }
+      if (!isActive) return@launch
+      val st = _state.value
+      if (st.sleepTimerWaitTrackEnd && st.isPlaying) {
+        // Hold at 0s until playback-track-ended arrives
+        return@launch
+      }
+      _state.update {
+        it.copy(sleepTimerRemainingSec = null, sleepTimerWaitTrackEnd = false)
+      }
+      withContext(Dispatchers.Main) {
+        binder?.controller?.pause()
+      }
+    }
+  }
+
+  fun cancelSleepTimer() {
+    sleepTimerJob?.cancel()
+    sleepTimerJob = null
+    _state.update {
+      it.copy(sleepTimerRemainingSec = null, sleepTimerWaitTrackEnd = false)
+    }
+  }
+
   private fun playAtIndex(
     queue: List<MusicTrack>,
     index: Int,
@@ -178,6 +249,7 @@ class PlaybackManager(
         bufferedSec = 0.0,
         audioFormat = null,
         lyrics = emptyList(),
+        romaLyrics = emptyMap(),
         activeLyricIndex = -1,
         coverSeedColor = null,
         coverPaletteColors = null,
@@ -318,8 +390,13 @@ class PlaybackManager(
       val sdk = musicSdkRegistry.get(track.source) ?: return
       val info = sdk.getLyric(track)
       val parsed = parseLyricLines(info.lyric, info.tlyric)
+      val romaMap = if (info.rlyric.isNotBlank()) {
+        parseLyricLines(info.rlyric, "").associate { it.time to it.text }
+      } else {
+        emptyMap()
+      }
       if (_state.value.currentTrack?.id == track.id) {
-        _state.update { it.copy(lyrics = parsed) }
+        _state.update { it.copy(lyrics = parsed, romaLyrics = romaMap) }
       }
     } catch (_: Exception) {
     }
@@ -507,7 +584,15 @@ class PlaybackManager(
           "remote-next" -> playNext(fromTrackEnd = false)
           "remote-previous" -> playPrevious()
           "remote-toggle-favorite" -> toggleCurrentFavorite()
-          "playback-track-ended" -> playNext(fromTrackEnd = true)
+          "playback-track-ended" -> {
+            val st = _state.value
+            if (st.sleepTimerWaitTrackEnd && st.sleepTimerRemainingSec == 0) {
+              cancelSleepTimer()
+              scope.launch(Dispatchers.Main) { binder?.controller?.pause() }
+            } else {
+              playNext(fromTrackEnd = true)
+            }
+          }
         }
       }
       is XmusicPlayerEvent.RemoteDuck -> Unit

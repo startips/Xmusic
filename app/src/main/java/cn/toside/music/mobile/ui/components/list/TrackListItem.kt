@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +81,7 @@ fun TrackListItem(
   modifier: Modifier = Modifier,
   showCover: Boolean = true,
   showSourceBadge: Boolean = false,
+  onMoreClick: (() -> Unit)? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
@@ -197,7 +199,7 @@ fun TrackListItem(
         onToggleFavorite()
       },
       modifier = Modifier
-        .size(44.dp)
+        .size(38.dp)
         .testTag("track_fav_$index"),
     ) {
       Icon(
@@ -206,6 +208,21 @@ fun TrackListItem(
         tint = if (isFavorite) scheme.primary else subColor.copy(alpha = 0.72f),
         modifier = Modifier.size(18.dp),
       )
+    }
+    if (onMoreClick != null) {
+      IconButton(
+        onClick = onMoreClick,
+        modifier = Modifier
+          .size(38.dp)
+          .testTag("track_more_$index"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.MoreVert,
+          contentDescription = null,
+          tint = subColor.copy(alpha = 0.78f),
+          modifier = Modifier.size(18.dp),
+        )
+      }
     }
   }
 }

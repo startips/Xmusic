@@ -80,6 +80,7 @@ fun SongListScreen(
   favoriteIds: Set<String>,
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
+  onOpenTrackActions: (MusicTrack) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -327,121 +328,151 @@ fun SongListScreen(
 
   val activeSheetPlaylist = openedPlaylist
   if (activeSheetPlaylist != null) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-      onDismissRequest = { openedPlaylist = null },
-      sheetState = sheetState,
-      containerColor = scheme.surfaceContainerLow,
-      scrimColor = scheme.scrim,
-      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
+    SongListDetailSheet(
+      playlist = activeSheetPlaylist,
+      detailResult = detailResult,
+      detailLoading = detailLoading,
+      detailError = detailError,
+      currentTrackId = currentTrackId,
+      favoriteIds = favoriteIds,
+      onPlayTrack = onPlayTrack,
+      onToggleFavorite = onToggleFavorite,
+      onOpenTrackActions = onOpenTrackActions,
+      onDismiss = { openedPlaylist = null },
+    )
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@Composable
+internal fun SongListDetailSheet(
+  playlist: SongListItem,
+  detailResult: SongListDetailResult?,
+  detailLoading: Boolean,
+  detailError: String?,
+  currentTrackId: String?,
+  favoriteIds: Set<String>,
+  onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
+  onToggleFavorite: (MusicTrack) -> Unit,
+  onOpenTrackActions: (MusicTrack) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = scheme.surfaceContainerLow,
+    scrimColor = scheme.scrim,
+    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .semantics { testTagsAsResourceId = true }
+        .testTag("songlist_detail_sheet")
+        .padding(horizontal = XmusicSpacing.md),
     ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .semantics { testTagsAsResourceId = true }
-          .testTag("songlist_detail_sheet")
-          .padding(horizontal = XmusicSpacing.md),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Box(
+          modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(XmusicRadius.sm))
+            .background(scheme.surfaceContainerHigh),
         ) {
-          Box(
-            modifier = Modifier
-              .size(56.dp)
-              .clip(RoundedCornerShape(XmusicRadius.sm))
-              .background(scheme.surfaceContainerHigh),
-          ) {
-            if (!activeSheetPlaylist.img.isNullOrBlank()) {
-              AsyncImage(
-                model = activeSheetPlaylist.img,
-                contentDescription = activeSheetPlaylist.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-              )
-            }
-          }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = activeSheetPlaylist.name,
-              color = scheme.onSurface,
-              fontSize = 16.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (activeSheetPlaylist.author.isNotBlank()) {
-              Text(
-                text = activeSheetPlaylist.author,
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-          val tracks = detailResult?.list.orEmpty()
-          if (tracks.isNotEmpty()) {
-            ExpressiveButton(
-              text = stringResource(R.string.play_all),
-              icon = Icons.Rounded.PlayArrow,
-              variant = ExpressiveButtonVariant.Filled,
-              size = ExpressiveButtonSize.Sm,
-              onClick = { onPlayTrack(tracks.first(), tracks) },
-              modifier = Modifier.testTag("songlist_detail_play_all"),
+          if (!playlist.img.isNullOrBlank()) {
+            AsyncImage(
+              model = playlist.img,
+              contentDescription = playlist.name,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.matchParentSize(),
             )
           }
         }
-
-        Spacer(Modifier.height(XmusicSpacing.sm))
-
-        when {
-          detailLoading -> {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              CircularProgressIndicator(color = scheme.primary)
-            }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = playlist.name,
+            color = scheme.onSurface,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (playlist.author.isNotBlank()) {
+            Text(
+              text = playlist.author,
+              color = scheme.onSurfaceVariant,
+              fontSize = 12.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
+        }
+        val tracks = detailResult?.list.orEmpty()
+        if (tracks.isNotEmpty()) {
+          ExpressiveButton(
+            text = stringResource(R.string.play_all),
+            icon = Icons.Rounded.PlayArrow,
+            variant = ExpressiveButtonVariant.Filled,
+            size = ExpressiveButtonSize.Sm,
+            onClick = { onPlayTrack(tracks.first(), tracks) },
+            modifier = Modifier.testTag("songlist_detail_play_all"),
+          )
+        }
+      }
 
-          detailError != null -> {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(180.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(detailError.orEmpty(), color = scheme.error, fontSize = 13.sp)
-            }
+      Spacer(Modifier.height(XmusicSpacing.sm))
+
+      when {
+        detailLoading -> {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(220.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            CircularProgressIndicator(color = scheme.primary)
           }
+        }
 
-          else -> {
-            val tracks = detailResult?.list.orEmpty()
-            LazyColumn(
-              modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 160.dp, max = 420.dp),
-              contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
-            ) {
-              itemsIndexed(
-                items = tracks,
-                key = { idx, t -> "${t.id}_$idx" },
-                contentType = { _, _ -> "track" },
-              ) { index, track ->
-                TrackListItem(
-                  track = track,
-                  index = index,
-                  isPlayingTrack = track.id == currentTrackId,
-                  isFavorite = track.id in favoriteIds,
-                  onClick = { onPlayTrack(track, tracks) },
-                  onToggleFavorite = { onToggleFavorite(track) },
-                  showCover = false,
-                )
-              }
+        detailError != null -> {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(180.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(detailError, color = scheme.error, fontSize = 13.sp)
+          }
+        }
+
+        else -> {
+          val tracks = detailResult?.list.orEmpty()
+          LazyColumn(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 160.dp, max = 420.dp),
+            contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
+          ) {
+            itemsIndexed(
+              items = tracks,
+              key = { idx, t -> "${t.id}_$idx" },
+              contentType = { _, _ -> "track" },
+            ) { index, track ->
+              TrackListItem(
+                track = track,
+                index = index,
+                isPlayingTrack = track.id == currentTrackId,
+                isFavorite = track.id in favoriteIds,
+                onClick = { onPlayTrack(track, tracks) },
+                onToggleFavorite = { onToggleFavorite(track) },
+                showCover = false,
+                onMoreClick = { onOpenTrackActions(track) },
+              )
             }
           }
         }

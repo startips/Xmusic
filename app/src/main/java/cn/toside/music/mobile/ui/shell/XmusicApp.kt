@@ -99,6 +99,7 @@ import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.core.AppLanguage
 import cn.toside.music.mobile.core.LocaleManager
+import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.data.storage.AppSettings
 import cn.toside.music.mobile.data.storage.ThemeMode
@@ -114,6 +115,9 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.dialog.CommentsSheet
+import cn.toside.music.mobile.ui.dialog.SleepTimerSheet
+import cn.toside.music.mobile.ui.dialog.TrackActionSheet
 import cn.toside.music.mobile.ui.screen.detail.PlayDetailOverlay
 import cn.toside.music.mobile.ui.screen.home.LeaderboardScreen
 import cn.toside.music.mobile.ui.screen.home.MyLibraryScreen
@@ -151,10 +155,14 @@ fun XmusicApp() {
   val favoriteIds by AppGraph.playlistRepository.favoriteIds.collectAsStateWithLifecycle()
   val userApis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
   val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
+  val searchHistory by AppGraph.searchHistoryRepository.history.collectAsStateWithLifecycle()
 
   var activeTab by rememberSaveable { mutableStateOf(HomeTab.SEARCH) }
   var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
   var showPlayDetail by rememberSaveable { mutableStateOf(false) }
+  var actionTrack by remember { mutableStateOf<MusicTrack?>(null) }
+  var commentsTrack by remember { mutableStateOf<MusicTrack?>(null) }
+  var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
 
   XmusicTheme(
     settings = settings,
@@ -216,6 +224,8 @@ fun XmusicApp() {
               playbackState = playbackState,
               favoriteTracks = favoriteTracks,
               favoriteIds = favoriteIds,
+              searchHistory = searchHistory,
+              onOpenTrackActions = { track -> actionTrack = track },
               modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             FloatingPlayerBar(
@@ -241,6 +251,8 @@ fun XmusicApp() {
             playbackState = playbackState,
             favoriteTracks = favoriteTracks,
             favoriteIds = favoriteIds,
+            searchHistory = searchHistory,
+            onOpenTrackActions = { track -> actionTrack = track },
             modifier = Modifier.weight(1f).fillMaxWidth(),
           )
           FloatingPlayerBar(
@@ -268,6 +280,8 @@ fun XmusicApp() {
           state = playbackState,
           dynamicBg = settings.dynamicBg,
           showTranslation = settings.showLyricTranslation,
+          showRoma = settings.showLyricRoma,
+          visualizerMode = settings.visualizerMode,
           isFavorite = playbackState.currentTrack?.id in favoriteIds,
           onDismiss = { showPlayDetail = false },
           onTogglePlayPause = { AppGraph.playbackManager.togglePlayPause() },
@@ -277,6 +291,13 @@ fun XmusicApp() {
           onCyclePlayMode = { AppGraph.playbackManager.cyclePlayMode() },
           onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
           onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
+          onOpenComments = { commentsTrack = playbackState.currentTrack },
+          onOpenSleepTimer = { showSleepTimerSheet = true },
+          onCycleVisualizerMode = {
+            val order = listOf("off", "ambient", "bars", "ribbon")
+            val nextIdx = (order.indexOf(settings.visualizerMode) + 1) % order.size
+            AppGraph.settingsRepository.update { it.copy(visualizerMode = order[nextIdx]) }
+          },
           onOpenSettings = { showSettingsSheet = true },
         )
       }
@@ -298,6 +319,40 @@ fun XmusicApp() {
           )
         }
       }
+
+      val activeActionTrack = actionTrack
+      if (activeActionTrack != null) {
+        TrackActionSheet(
+          track = activeActionTrack,
+          isFavorite = activeActionTrack.id in favoriteIds,
+          onPlayNext = { t -> AppGraph.playbackManager.enqueueNext(t) },
+          onToggleFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
+          onOpenComments = { t ->
+            actionTrack = null
+            commentsTrack = t
+          },
+          onSwitchSource = { orig, alt -> AppGraph.playbackManager.switchTrackSource(orig, alt) },
+          onDismiss = { actionTrack = null },
+        )
+      }
+
+      val activeCommentsTrack = commentsTrack
+      if (activeCommentsTrack != null) {
+        CommentsSheet(
+          track = activeCommentsTrack,
+          onDismiss = { commentsTrack = null },
+        )
+      }
+
+      if (showSleepTimerSheet) {
+        SleepTimerSheet(
+          remainingSec = playbackState.sleepTimerRemainingSec,
+          waitTrackEnd = playbackState.sleepTimerWaitTrackEnd,
+          onStartTimer = { mins, waitEnd -> AppGraph.playbackManager.startSleepTimer(mins, waitEnd) },
+          onCancelTimer = { AppGraph.playbackManager.cancelSleepTimer() },
+          onDismiss = { showSleepTimerSheet = false },
+        )
+      }
     }
   }
 }
@@ -306,15 +361,17 @@ fun XmusicApp() {
 private fun HomeTabContent(
   activeTab: HomeTab,
   playbackState: PlaybackUiState,
-  favoriteTracks: List<cn.toside.music.mobile.data.musicsdk.common.MusicTrack>,
+  favoriteTracks: List<MusicTrack>,
   favoriteIds: Set<String>,
+  searchHistory: List<String>,
+  onOpenTrackActions: (MusicTrack) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val currentId = playbackState.currentTrack?.id
-  val playAction = { track: cn.toside.music.mobile.data.musicsdk.common.MusicTrack, list: List<cn.toside.music.mobile.data.musicsdk.common.MusicTrack> ->
+  val playAction = { track: MusicTrack, list: List<MusicTrack> ->
     AppGraph.playbackManager.playTrack(track, list)
   }
-  val favAction = { track: cn.toside.music.mobile.data.musicsdk.common.MusicTrack ->
+  val favAction = { track: MusicTrack ->
     AppGraph.playlistRepository.toggleFavorite(track)
     Unit
   }
@@ -324,26 +381,31 @@ private fun HomeTabContent(
       HomeTab.SEARCH -> SearchScreen(
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
+        searchHistory = searchHistory,
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
       )
       HomeTab.SONGLIST -> SongListScreen(
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
       )
       HomeTab.TOP -> LeaderboardScreen(
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
       )
       HomeTab.LOVE -> MyLibraryScreen(
         favoriteTracks = favoriteTracks,
         currentTrackId = currentId,
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
       )
     }
   }
@@ -889,7 +951,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 1, count = 3, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_play_play_quality),
@@ -912,7 +974,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 2, count = 3, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -937,13 +999,39 @@ private fun SettingsSheetContent(
             )
           }
         }
+
+        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.setting_play_show_roma),
+              color = scheme.onSurface,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+            )
+            ExpressiveSwitch(
+              checked = settings.showLyricRoma,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(showLyricRoma = enabled) }
+              },
+            )
+          }
+        }
       }
     }
 
     // Theme & Appearance
     item {
       SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_mode),
@@ -969,7 +1057,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_seed),
@@ -1025,7 +1113,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1051,7 +1139,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1073,6 +1161,33 @@ private fun SettingsSheetContent(
               onCheckedChange = { enabled ->
                 AppGraph.settingsRepository.update { it.copy(enableHaptics = enabled) }
               },
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
+            Text(
+              text = stringResource(R.string.play_detail_setting_visualizer),
+              color = scheme.onSurface,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            ExpressiveButtonGroup(
+              options = listOf(
+                ExpressiveGroupOption("off", stringResource(R.string.play_detail_setting_visualizer_off), testTag = "vis_off"),
+                ExpressiveGroupOption("ambient", stringResource(R.string.play_detail_setting_visualizer_ambient), testTag = "vis_ambient"),
+                ExpressiveGroupOption("bars", stringResource(R.string.play_detail_setting_visualizer_bars), testTag = "vis_bars"),
+                ExpressiveGroupOption("ribbon", stringResource(R.string.play_detail_setting_visualizer_ribbon), testTag = "vis_ribbon"),
+              ),
+              selectedId = settings.visualizerMode,
+              onSelect = { mode ->
+                AppGraph.settingsRepository.update { it.copy(visualizerMode = mode) }
+              },
+              modifier = Modifier.fillMaxWidth(),
             )
           }
         }

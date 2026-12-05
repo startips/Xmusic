@@ -41,6 +41,7 @@ fun MyLibraryScreen(
   currentTrackId: String?,
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
+  onOpenTrackActions: (MusicTrack) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -113,6 +114,7 @@ fun MyLibraryScreen(
             onClick = { onPlayTrack(track, favoriteTracks) },
             onToggleFavorite = { onToggleFavorite(track) },
             showSourceBadge = true,
+            onMoreClick = { onOpenTrackActions(track) },
           )
         }
       }

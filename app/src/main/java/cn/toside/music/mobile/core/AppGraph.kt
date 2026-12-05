@@ -5,6 +5,7 @@ import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
 import cn.toside.music.mobile.data.player.PlaybackManager
 import cn.toside.music.mobile.data.storage.PlaylistRepository
+import cn.toside.music.mobile.data.storage.SearchHistoryRepository
 import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.data.userapi.UserApiRepository
 import cn.toside.music.mobile.storage.XmusicStorageEngine
@@ -33,6 +34,8 @@ object AppGraph {
   lateinit var settingsRepository: SettingsRepository
     private set
   lateinit var playlistRepository: PlaylistRepository
+    private set
+  lateinit var searchHistoryRepository: SearchHistoryRepository
     private set
   lateinit var quickJsEngine: QuickJsEngine
     private set
@@ -63,6 +66,7 @@ object AppGraph {
       storageEngine = XmusicStorageEngine.getInstance(ctx)
       settingsRepository = SettingsRepository(storageEngine, appScope)
       playlistRepository = PlaylistRepository(storageEngine, appScope)
+      searchHistoryRepository = SearchHistoryRepository(storageEngine, appScope)
       quickJsEngine = QuickJsEngine(ctx)
       userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope)
       musicSdkRegistry = MusicSdkRegistry()
