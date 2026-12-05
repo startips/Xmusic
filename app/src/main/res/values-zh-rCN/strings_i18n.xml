@@ -1,0 +1,682 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="add_to" formatted="false">添加到...</string>
+  <string name="about_intro" formatted="false">Xmusic 是基于开源项目 LX Music 移动版二次重构的 Android 音乐播放器，采用 Material 3 Expressive 视觉体系、动态主题与沉浸式播放体验，完全免费且开源。</string>
+  <string name="about_repo_label" formatted="false">项目仓库（Xmusic）：</string>
+  <string name="about_release_label" formatted="false">版本发布页：</string>
+  <string name="about_release_link" formatted="false">GitHub Releases</string>
+  <string name="about_issue_label" formatted="false">问题反馈：</string>
+  <string name="about_issue_link" formatted="false">Xmusic Issues</string>
+  <string name="about_upstream_label" formatted="false">上游项目（LX Music）：</string>
+  <string name="about_faq_label" formatted="false">原版常见问题：</string>
+  <string name="about_faq_link" formatted="false">移动版常见问题</string>
+  <string name="about_pure_statement" formatted="false">本项目仅用于技术学习、界面与交互体验研究，无广告、无引流、无商业合作，直至停止维护都将保持纯净。</string>
+  <string name="about_channel_prefix" formatted="false">"目前 Xmusic 的唯一原始发布渠道为 "</string>
+  <string name="about_channel_suffix" formatted="false">，其他渠道均为第三方转载，可信度请自行鉴别。</string>
+  <string name="about_no_official_account" formatted="false">本项目没有任何微信公众号或所谓「官方账号」，也未在小米、华为、vivo 等应用商店上架同名应用，谨防受骗！</string>
+  <string name="about_repack_tip_1" formatted="false">若使用中出现</string>
+  <string name="about_repack_bold_ad" formatted="false">广告</string>
+  <string name="about_repack_or" formatted="false">或</string>
+  <string name="about_repack_bold_promo" formatted="false">引流</string>
+  <string name="about_repack_tip_2" formatted="false">（如要求加群、关注公众号才能使用或升级），或升级时提示「</string>
+  <string name="about_repack_bold_sig" formatted="false">签名不一致</string>
+  <string name="about_repack_tip_3" formatted="false">」，均说明当前安装包或新安装包中至少有一方来自</string>
+  <string name="about_repack_bold_unofficial" formatted="false">非官方二次打包渠道</string>
+  <string name="about_repack_tip_4" formatted="false">。</string>
+  <string name="about_pact_signed_prefix" formatted="false">"你已签署本软件的 "</string>
+  <string name="about_pact_local_link" formatted="false">许可协议</string>
+  <string name="about_pact_online_mid" formatted="false">"，协议在线版本可前往 "</string>
+  <string name="about_pact_online_link" formatted="false">Xmusic 项目协议</string>
+  <string name="about_pact_signed_suffix" formatted="false">" 查看。"</string>
+  <string name="about_maintainer_label" formatted="false">维护与重构：</string>
+  <string name="about_thanks_mid" formatted="false">" · 致谢上游作者："</string>
+  <string name="pact_title" formatted="false">许可协议</string>
+  <string name="pact_must_agree" formatted="false">在使用本软件前，你（使用者）需签署本协议才可继续使用！</string>
+  <string name="pact_apache_prefix" formatted="false">"本项目基于 "</string>
+  <string name="pact_apache_suffix" formatted="false">" 许可证发行，以下协议是对于 Apache License 2.0 的补充，如有冲突，以以下协议为准。"</string>
+  <string name="pact_terms" formatted="false">词语约定：本协议中的“本项目”指 Xmusic 及其上游项目 LX Music（洛雪音乐）移动版；“使用者”指签署本协议的使用者；“官方音乐平台”指对本项目内置的包括酷我、酷狗、咪咕等音乐源的官方平台统称；“版权数据”指包括但不限于图像、音频、名字等在内的他人拥有所属版权的数据。</string>
+  <string name="pact_s1_title" formatted="false">一、数据来源</string>
+  <string name="pact_s1_1" formatted="false">1.1 本项目的数据来源原理是从各官方音乐平台的公开服务器中拉取数据（与未登录状态在官方平台 APP 获取的数据相同），经过对数据简单地筛选与合并后进行展示，因此本项目不对数据的准确性负责。</string>
+  <string name="pact_s1_2" formatted="false">1.2 本项目本身没有获取某个音频数据的能力，本项目使用的在线音频数据来源来自软件设置内“自定义源”设置所选择的“源”返回的在线链接。例如播放某首歌，本项目所做的只是将希望播放的歌曲名、艺术家等信息传递给“源”，若“源”返回了一个链接，则本项目将认为这就是该歌曲的音频数据而进行使用，至于这是不是正确的音频数据本项目无法校验其准确性，所以使用本项目的过程中可能会出现希望播放的音频与实际播放的音频不对应或者无法播放的问题。</string>
+  <string name="pact_s1_3" formatted="false">1.3 本项目的非官方平台数据（例如“我的列表”内列表）来自使用者本地系统或者使用者连接的同步服务，本项目不对这些数据的合法性、准确性负责。</string>
+  <string name="pact_s2_title" formatted="false">二、版权数据</string>
+  <string name="pact_s2_prefix" formatted="false">"2.1 使用本项目的过程中可能会产生版权数据。对于这些版权数据，本项目不拥有它们的所有权。为了避免侵权，使用者务必在 "</string>
+  <string name="pact_s2_bold" formatted="false">24 小时内</string>
+  <string name="pact_s2_suffix" formatted="false">" 清除使用本项目的过程中所产生的版权数据。"</string>
+  <string name="pact_s3_title" formatted="false">三、音乐平台别名</string>
+  <string name="pact_s3_1" formatted="false">3.1 本项目内的官方音乐平台别名为本项目内对官方音乐平台的一个称呼，不包含恶意。如果官方音乐平台觉得不妥，可联系本项目更改或移除。</string>
+  <string name="pact_s4_title" formatted="false">四、资源使用</string>
+  <string name="pact_s4_1" formatted="false">4.1 本项目内使用的部分包括但不限于字体、图片等资源来源于互联网。如果出现侵权可联系本项目移除。</string>
+  <string name="pact_s5_title" formatted="false">五、免责声明</string>
+  <string name="pact_s5_1" formatted="false">5.1 由于使用本项目产生的包括由于本协议或由于使用或无法使用本项目而引起的任何性质的任何直接、间接、特殊、偶然或结果性损害（包括但不限于因商誉损失、停工、计算机故障或故障引起的损害赔偿，或任何及所有其他商业损害或损失）由使用者负责。</string>
+  <string name="pact_s6_title" formatted="false">六、使用限制</string>
+  <string name="pact_s6_1_prefix" formatted="false">"6.1 本项目完全免费，且开源发布于 "</string>
+  <string name="pact_s6_1_suffix" formatted="false">" 面向全世界人用作对技术的学习交流，本项目不对项目内的技术可能存在违反当地法律法规的行为作保证。"</string>
+  <string name="pact_s6_2_prefix" formatted="false">"6.2 "</string>
+  <string name="pact_s6_2_bold" formatted="false">禁止在违反当地法律法规的情况下使用本项目</string>
+  <string name="pact_s6_2_suffix" formatted="false">，对于使用者在明知或不知当地法律法规不允许的情况下使用本项目所造成的任何违法违规行为由使用者承担，本项目不承担由此造成的任何直接、间接、特殊、偶然或结果性责任。</string>
+  <string name="pact_s7_title" formatted="false">七、版权保护</string>
+  <string name="pact_s7_1" formatted="false">7.1 音乐平台不易，请尊重版权，支持正版。</string>
+  <string name="pact_s8_title" formatted="false">八、非商业性质</string>
+  <string name="pact_s8_1" formatted="false">8.1 本项目仅用于对技术可行性的探索及研究，不接受任何商业（包括但不限于广告等）合作及捐赠。</string>
+  <string name="pact_s9_title" formatted="false">九、接受协议</string>
+  <string name="pact_s9_1" formatted="false">9.1 若你使用了本项目，将代表你接受本协议。</string>
+  <string name="pact_footer_note" formatted="false">* 若协议更新，恕不另行通知，可到开源地址查看。</string>
+  <string name="pact_accept" formatted="false">接受</string>
+  <string name="pact_accept_wait" formatted="false">接受（{time}）</string>
+  <string name="pact_reject" formatted="false">不接受</string>
+  <string name="pact_agree_tip" formatted="false">若你（使用者）接受以上协议，请点击下面的“接受”按钮签署本协议；若不接受，请点击“不接受”后退出软件并清除本软件的所有数据。</string>
+  <string name="agree" formatted="false">行行行</string>
+  <string name="agree_go" formatted="false">去开启</string>
+  <string name="agree_to" formatted="false">去设置</string>
+  <string name="back" formatted="false">返回</string>
+  <string name="cancel" formatted="false">取消</string>
+  <string name="cancel_button_text_2" formatted="false">不不不，点错了</string>
+  <string name="change_position" formatted="false">调整位置</string>
+  <string name="change_position_music_multi_title" formatted="false">将已选的 {num} 首歌曲的位置调整到</string>
+  <string name="change_position_music_title" formatted="false">将「{name}」的位置调整到</string>
+  <string name="change_position_tip" formatted="false">请输入新的位置</string>
+  <string name="close" formatted="false">关闭</string>
+  <string name="collect" formatted="false">收藏</string>
+  <string name="collect_songlist" formatted="false">收藏歌单</string>
+  <string name="collect_success" formatted="false">收藏成功</string>
+  <string name="comment_hide_text" formatted="false">收起评论</string>
+  <string name="comment_not_support" formatted="false">该歌曲不支持获取评论</string>
+  <string name="comment_refresh" formatted="false">这已经是「{name}」的评论啦</string>
+  <string name="comment_show_image" formatted="false">显示图片</string>
+  <string name="comment_show_text" formatted="false">展开评论</string>
+  <string name="comment_tab_hot" formatted="false">热门 {total}</string>
+  <string name="comment_tab_new" formatted="false">最新 {total}</string>
+  <string name="comment_title" formatted="false">「{name}」的评论</string>
+  <string name="confirm" formatted="false">确认</string>
+  <string name="confirm_button_text" formatted="false">是的</string>
+  <string name="confirm_tip" formatted="false">再确认一下，你真的要这样做吗？</string>
+  <string name="copy_name" formatted="false">分享歌曲</string>
+  <string name="copy_name_tip" formatted="false">已复制</string>
+  <string name="create_new_folder" formatted="false">新建文件夹</string>
+  <string name="create_new_folder_error_tip" formatted="false">输入的名称不合法</string>
+  <string name="create_new_folder_tip" formatted="false">请输入新文件夹名</string>
+  <string name="date_format_hour" formatted="false">{num} 小时前</string>
+  <string name="date_format_minute" formatted="false">{num} 分钟前</string>
+  <string name="date_format_second" formatted="false">{num} 秒前</string>
+  <string name="deep_link__handle_error_tip" formatted="false">调用失败：{message}</string>
+  <string name="deep_link_file_js_confirm_tip" formatted="false">确认要导入自定义源文件「{name}」吗？</string>
+  <string name="deep_link_file_lxmc_confirm_tip" formatted="false">确认要导入列表文件「{name}」吗？</string>
+  <string name="delete" formatted="false">移除</string>
+  <string name="dialog_cancel" formatted="false">我不</string>
+  <string name="dialog_confirm" formatted="false">好的</string>
+  <string name="disagree" formatted="false">我就不</string>
+  <string name="disagree_tip" formatted="false">那算了...🙄</string>
+  <string name="dislike" formatted="false">不喜欢</string>
+  <string name="duplicate_list_tip" formatted="false">你之前已收藏过列表「{name}」，是否需要更新里面的歌曲？</string>
+  <string name="edit_metadata" formatted="false">编辑标签</string>
+  <string name="ignoring_battery_optimization_check_tip" formatted="false">Xmusic 没有在「忽略电池优化」的白名单中，这可能会导致在后台播放音乐时被系统暂停。是否将 Xmusic 加入该白名单中？</string>
+  <string name="ignoring_battery_optimization_check_title" formatted="false">后台运行权限设置提醒</string>
+  <string name="input_error" formatted="false">不要乱输好吧😡</string>
+  <string name="list_add_tip_exists" formatted="false">列表已经存在这首歌啦，不要再点我啦~😡</string>
+  <string name="list_add_title_first_add" formatted="false">添加</string>
+  <string name="list_add_title_first_move" formatted="false">移动</string>
+  <string name="list_add_title_last" formatted="false">到...</string>
+  <string name="list_create" formatted="false">新建列表</string>
+  <string name="list_create_input_placeholder" formatted="false">你想起啥名...</string>
+  <string name="list_duplicate_tip" formatted="false">已存在同名列表，是否继续创建？</string>
+  <string name="list_edit_action_tip_add_failed" formatted="false">添加失败</string>
+  <string name="list_edit_action_tip_add_success" formatted="false">添加成功</string>
+  <string name="list_edit_action_tip_move_failed" formatted="false">移动失败</string>
+  <string name="list_edit_action_tip_move_success" formatted="false">移动成功</string>
+  <string name="list_end" formatted="false">到底啦~</string>
+  <string name="list_error" formatted="false">加载失败😥，点击尝试重新加载</string>
+  <string name="list_export" formatted="false">导出</string>
+  <string name="list_export_part_desc" formatted="false">选择列表文件保存位置</string>
+  <string name="list_import" formatted="false">导入</string>
+  <string name="list_import_part_button_cancel" formatted="false">不要啊</string>
+  <string name="list_import_part_button_confirm" formatted="false">覆盖掉</string>
+  <string name="list_import_part_confirm" formatted="false">导入的列表「{importName}」与本地列表「{localName}」的 ID 相同，是否覆盖本地列表？</string>
+  <string name="list_import_part_confirm_tip" formatted="false">备份文件中列表与现有列表 ID 相同时，现有列表内歌曲将被覆盖，是否继续？\n若你不确定后果，建议先备份现有列表再来继续！</string>
+  <string name="list_import_part_desc" formatted="false">选择列表文件</string>
+  <string name="list_import_tip__alldata" formatted="false">这是一个「所有数据」备份文件，你需要去这里导入：\n\n设置 → 备份与恢复 → 列表数据 → 导入列表</string>
+  <string name="list_import_tip__failed" formatted="false">导入失败</string>
+  <string name="list_import_tip__playlist" formatted="false">这是一个「列表」备份文件，你需要去这里导入：\n\n设置 → 备份与恢复 → 列表数据 → 导入列表</string>
+  <string name="list_import_tip__playlist_part" formatted="false">这是一个「单列表」文件，你需要去这里导入：\n\n我的列表 → 点击任意一个列表名右侧的菜单按钮 → 在弹出的菜单中选择「导入」</string>
+  <string name="list_import_tip__setting" formatted="false">这是一个「设置」备份文件，移动版不支持导入此类文件</string>
+  <string name="list_import_tip__unknown" formatted="false">未知的文件类型，请尝试升级到最新版本后再试</string>
+  <string name="list_loading" formatted="false">加载中...</string>
+  <string name="list_multi_add_title_first_add" formatted="false">添加已选的</string>
+  <string name="list_multi_add_title_first_move" formatted="false">移动已选的</string>
+  <string name="list_multi_add_title_last" formatted="false">首歌曲到...</string>
+  <string name="list_name_default" formatted="false">试听列表</string>
+  <string name="list_name_love" formatted="false">我的收藏</string>
+  <string name="list_name_temp" formatted="false">临时列表</string>
+  <string name="list_remove" formatted="false">移除</string>
+  <string name="list_remove_cache" formatted="false">清理缓存</string>
+  <string name="list_remove_cache_fail_tip" formatted="false">清理失败：{msg}</string>
+  <string name="list_remove_cache_success_tip" formatted="false">清理完成</string>
+  <string name="list_remove_music_multi_tip" formatted="false">你真的想要移除所选的 {num} 首歌曲吗？</string>
+  <string name="list_remove_tip" formatted="false">你真的想要移除「{name}」吗？</string>
+  <string name="list_remove_tip_button" formatted="false">是的，没错</string>
+  <string name="list_rename" formatted="false">重命名</string>
+  <string name="list_rename_title" formatted="false">重命名列表</string>
+  <string name="list_select_all" formatted="false">全选</string>
+  <string name="list_select_cancel" formatted="false">取消</string>
+  <string name="list_select_count" formatted="false">已选 {count} 首</string>
+  <string name="list_select_local_file" formatted="false">添加本地歌曲</string>
+  <string name="list_select_local_file_desc" formatted="false">选择本地歌曲文件夹</string>
+  <string name="list_select_local_file_empty_tip" formatted="false">没有在当前文件夹中发现歌曲</string>
+  <string name="list_select_local_file_result_failed_tip" formatted="false">共发现 {total} 首歌曲，成功添加 {success} 首，失败 {failed} 首，可到错误日志查看添加失败的歌曲</string>
+  <string name="list_select_local_file_result_tip" formatted="false">共发现 {total} 首歌曲，已全部添加！</string>
+  <string name="list_select_local_file_temp_add_tip" formatted="false">共找到 {total} 个符合要求的文件，已快速添加到当前列表，现在将进入文件标签读取流程，请勿退出应用！</string>
+  <string name="list_select_range" formatted="false">区间</string>
+  <string name="list_select_single" formatted="false">单选</string>
+  <string name="list_select_unall" formatted="false">反选</string>
+  <string name="list_sort" formatted="false">排序歌曲</string>
+  <string name="list_sort_modal_by_album" formatted="false">专辑名</string>
+  <string name="list_sort_modal_by_down" formatted="false">降序</string>
+  <string name="list_sort_modal_by_field" formatted="false">排序字段</string>
+  <string name="list_sort_modal_by_name" formatted="false">歌曲名</string>
+  <string name="list_sort_modal_by_random" formatted="false">随机乱序</string>
+  <string name="list_sort_modal_by_singer" formatted="false">艺术家</string>
+  <string name="list_sort_modal_by_source" formatted="false">歌曲来源平台</string>
+  <string name="list_sort_modal_by_time" formatted="false">时长</string>
+  <string name="list_sort_modal_by_type" formatted="false">排序类别</string>
+  <string name="list_sort_modal_by_up" formatted="false">升序</string>
+  <string name="list_sync" formatted="false">更新</string>
+  <string name="list_sync_confirm_tip" formatted="false">这将会把「{name}」内的歌曲替换成在线列表的歌曲，你确认要更新吗？</string>
+  <string name="list_update_error" formatted="false">「{name}」更新失败</string>
+  <string name="list_update_success" formatted="false">「{name}」更新成功</string>
+  <string name="lists__duplicate" formatted="false">重复歌曲</string>
+  <string name="lists_dislike_music_add_tip" formatted="false">已添加</string>
+  <string name="lists_dislike_music_singer_tip" formatted="false">你真的不喜欢「{singer}」的「{name}」吗？</string>
+  <string name="lists_dislike_music_tip" formatted="false">你真的不喜欢「{name}」吗？</string>
+  <string name="loading" formatted="false">加载中...</string>
+  <string name="location" formatted="false">来自{location}</string>
+  <string name="lyric__empty_desc" formatted="false">纯音乐或暂未收录歌词，静享旋律</string>
+  <string name="lyric__empty_title" formatted="false">暂无歌词</string>
+  <string name="lyric__error_desc" formatted="false">网络异常或暂无匹配，可尝试重新获取</string>
+  <string name="lyric__load_error" formatted="false">歌词获取失败</string>
+  <string name="lyric__loading" formatted="false">正在获取歌词...</string>
+  <string name="lyric__plain_tip" formatted="false">当前为纯文本歌词，暂不支持滚动同步</string>
+  <string name="lyric__retry" formatted="false">重新获取歌词</string>
+  <string name="metadata_edit_modal_confirm" formatted="false">保存</string>
+  <string name="metadata_edit_modal_failed" formatted="false">保存失败，详情可查看错误日志</string>
+  <string name="metadata_edit_modal_file_name" formatted="false">文件名</string>
+  <string name="metadata_edit_modal_form_album_name" formatted="false">专辑名</string>
+  <string name="metadata_edit_modal_form_lyric" formatted="false">LRC 歌词</string>
+  <string name="metadata_edit_modal_form_match_lyric" formatted="false">在线匹配</string>
+  <string name="metadata_edit_modal_form_match_lyric_failed" formatted="false">在线歌词匹配失败</string>
+  <string name="metadata_edit_modal_form_match_lyric_success" formatted="false">歌词匹配成功🎉</string>
+  <string name="metadata_edit_modal_form_match_pic" formatted="false">在线匹配</string>
+  <string name="metadata_edit_modal_form_match_pic_failed" formatted="false">在线匹配封面失败</string>
+  <string name="metadata_edit_modal_form_match_pic_success" formatted="false">封面匹配成功🎉</string>
+  <string name="metadata_edit_modal_form_name" formatted="false">歌曲名</string>
+  <string name="metadata_edit_modal_form_parse_name" formatted="false">从文件名解析歌曲名、艺术家</string>
+  <string name="metadata_edit_modal_form_parse_name_singer" formatted="false">歌曲名 - 艺术家</string>
+  <string name="metadata_edit_modal_form_parse_singer_name" formatted="false">艺术家 - 歌曲名</string>
+  <string name="metadata_edit_modal_form_pic" formatted="false">歌曲专辑封面</string>
+  <string name="metadata_edit_modal_form_remove_lyric" formatted="false">清空</string>
+  <string name="metadata_edit_modal_form_remove_pic" formatted="false">移除图片</string>
+  <string name="metadata_edit_modal_form_select_pic" formatted="false">选择图片</string>
+  <string name="metadata_edit_modal_form_select_pic_title" formatted="false">选择歌曲专辑封面图片</string>
+  <string name="metadata_edit_modal_form_singer" formatted="false">艺术家</string>
+  <string name="metadata_edit_modal_processing" formatted="false">写入中...</string>
+  <string name="metadata_edit_modal_success" formatted="false">保存成功</string>
+  <string name="metadata_edit_modal_tip" formatted="false">歌曲名不能为空</string>
+  <string name="metadata_edit_modal_title" formatted="false">编辑歌曲标签</string>
+  <string name="move_to" formatted="false">移动到...</string>
+  <string name="music_source_detail" formatted="false">歌曲详情页</string>
+  <string name="music_toggle__confirm" formatted="false">确认</string>
+  <string name="music_toggle__duplicate_tip" formatted="false">列表中已存在相同的歌曲，是否将其移除并继续？</string>
+  <string name="name" formatted="false">歌曲名：{name}</string>
+  <string name="nav_love" formatted="false">我的列表</string>
+  <string name="nav_search" formatted="false">搜索</string>
+  <string name="nav_setting" formatted="false">设置</string>
+  <string name="nav_songlist" formatted="false">歌单</string>
+  <string name="nav_top" formatted="false">排行榜</string>
+  <string name="never_show" formatted="false">不再提醒</string>
+  <string name="no_item" formatted="false">列表竟然是空的...</string>
+  <string name="notifications_check_tip" formatted="false">你没有允许 Xmusic 显示通知，或 Xmusic 通知设置里的「MusicService」通知被禁用，这将无法使用通知栏进行暂停、切歌等操作，是否去开启？</string>
+  <string name="notifications_check_title" formatted="false">通知权限提醒</string>
+  <string name="ok" formatted="false">我知道了</string>
+  <string name="open_storage_error_tip" formatted="false">输入的路径不合法</string>
+  <string name="open_storage_not_found_title" formatted="false">未找到外置存储卡，请手动在下方输入路径以指定外置存储器</string>
+  <string name="open_storage_select_managed_folder_failed_tip" formatted="false">选择存储路径失败：{msg}</string>
+  <string name="open_storage_select_path" formatted="false">打开存储路径</string>
+  <string name="open_storage_select_path_tip" formatted="false">提示：对于外部存储，在授予存储权限后仍然无法访问时，可以点击下面的按钮选择允许访问的路径。</string>
+  <string name="open_storage_tip" formatted="false">输入存储路径</string>
+  <string name="open_storage_title" formatted="false">请手动在下方输入路径以指定外置存储器</string>
+  <string name="parent_dir_name" formatted="false">上一级文件夹</string>
+  <string name="pause" formatted="false">暂停</string>
+  <string name="play" formatted="false">播放</string>
+  <string name="play_all" formatted="false">播放全部</string>
+  <string name="play_detail_setting_lrc_align" formatted="false">歌词对齐方式</string>
+  <string name="play_detail_setting_lrc_align_center" formatted="false">居中</string>
+  <string name="play_detail_setting_lrc_align_left" formatted="false">居左</string>
+  <string name="play_detail_setting_lrc_align_right" formatted="false">居右</string>
+  <string name="play_detail_setting_lrc_font_size" formatted="false">歌词字体大小</string>
+  <string name="play_detail_setting_playback_rate" formatted="false">播放速率</string>
+  <string name="play_detail_setting_playback_rate_reset" formatted="false">重置</string>
+  <string name="play_detail_setting_show_lyric_progress_setting" formatted="false">允许通过拖拽歌词调整播放进度</string>
+  <string name="play_detail_setting_timeout_exit" formatted="false">定时停止播放</string>
+  <string name="play_detail_setting_title" formatted="false">播放器设置</string>
+  <string name="play_later" formatted="false">稍后播放</string>
+  <string name="play_list_loop" formatted="false">列表循环播放</string>
+  <string name="play_list_order" formatted="false">顺序播放</string>
+  <string name="play_list_random" formatted="false">随机播放</string>
+  <string name="play_single" formatted="false">禁用歌曲切换</string>
+  <string name="play_single_loop" formatted="false">单曲循环播放</string>
+  <string name="player__buffering" formatted="false">缓冲中...</string>
+  <string name="player__end" formatted="false">播放完毕</string>
+  <string name="player__error" formatted="false">音频加载出错，5 秒后切换下一首</string>
+  <string name="player__getting_url" formatted="false">歌曲链接获取中...</string>
+  <string name="player__getting_url_delay_retry" formatted="false">服务器繁忙，{time} 秒后重试...</string>
+  <string name="player__loading" formatted="false">音乐加载中...</string>
+  <string name="player__refresh_url" formatted="false">URL 过期，正在刷新 URL...</string>
+  <string name="player_cache_migrating" formatted="false">歌曲缓存迁移中，请稍等 ⌛️</string>
+  <string name="quality_high_quality" formatted="false">HQ</string>
+  <string name="quality_lossless" formatted="false">SQ</string>
+  <string name="quality_lossless_24bit" formatted="false">24bit</string>
+  <string name="search__welcome" formatted="false">搜我所想~~😉</string>
+  <string name="search_history_search" formatted="false">历史搜索</string>
+  <string name="search_hot_search" formatted="false">热门搜索</string>
+  <string name="search_input_placeholder" formatted="false">搜索歌曲、歌手或歌单...</string>
+  <string name="search_type_music" formatted="false">歌曲</string>
+  <string name="search_type_songlist" formatted="false">歌单</string>
+  <string name="setting__other_dislike_list" formatted="false">「不喜欢的歌曲」规则</string>
+  <string name="setting__other_dislike_list_label" formatted="false">规则数量：{num}</string>
+  <string name="setting__other_dislike_list_saved_tip" formatted="false">已保存</string>
+  <string name="setting__other_lyric_raw_clear_btn" formatted="false">清理歌词缓存</string>
+  <string name="setting__other_lyric_raw_label" formatted="false">歌词数量：</string>
+  <string name="setting__other_meta_cache" formatted="false">其他缓存管理</string>
+  <string name="setting__other_music_url_clear_btn" formatted="false">清理歌曲 URL 缓存</string>
+  <string name="setting__other_music_url_label" formatted="false">歌曲 URL 数量：</string>
+  <string name="setting__other_other_source_clear_btn" formatted="false">清理换源歌曲缓存</string>
+  <string name="setting__other_other_source_label" formatted="false">换源歌曲信息数量：</string>
+  <string name="setting__other_resource_cache" formatted="false">资源缓存管理（包括歌曲、图片缓存）</string>
+  <string name="setting_about" formatted="false">关于 Xmusic</string>
+  <string name="setting_backup" formatted="false">备份与恢复</string>
+  <string name="setting_backup_all_desc" formatted="false">包含歌单、设置与听歌足迹</string>
+  <string name="setting_backup_all_export_btn" formatted="false">导出全量备份</string>
+  <string name="setting_backup_all_export_desc" formatted="false">选择全量备份保存目录</string>
+  <string name="setting_backup_all_import_confirm" formatted="false">全量备份将同步覆盖歌单、设置、不喜欢规则与本地听歌足迹，是否继续？</string>
+  <string name="setting_backup_import_btn" formatted="false">导入备份/歌单</string>
+  <string name="setting_backup_local_title" formatted="false">本地文件备份与恢复</string>
+  <string name="setting_backup_all" formatted="false">所有数据（列表数据与设置数据）</string>
+  <string name="setting_backup_all_export" formatted="false">导出</string>
+  <string name="setting_backup_all_import" formatted="false">导入</string>
+  <string name="setting_backup_part" formatted="false">列表数据（与桌面版列表备份文件通用）</string>
+  <string name="setting_backup_part_export_list" formatted="false">导出列表</string>
+  <string name="setting_backup_part_export_list_tip_failed" formatted="false">歌单导出失败</string>
+  <string name="setting_backup_part_export_list_tip_success" formatted="false">导出成功</string>
+  <string name="setting_backup_part_export_list_tip_zip" formatted="false">📦文件打包中...\n若文件太大可能需要一些时间⏳</string>
+  <string name="setting_backup_part_export_setting" formatted="false">导出设置</string>
+  <string name="setting_backup_part_import_list" formatted="false">导入列表</string>
+  <string name="setting_backup_part_import_list_tip_error" formatted="false">列表导入失败😕</string>
+  <string name="setting_backup_part_import_list_tip_success" formatted="false">导入成功🎉</string>
+  <string name="setting_backup_part_import_list_tip_unzip" formatted="false">📦文件解析中...\n若文件太大可能需要一些时间⏳</string>
+  <string name="setting_backup_part_import_setting" formatted="false">导入设置</string>
+  <string name="setting_basic" formatted="false">基本设置</string>
+  <string name="setting_audio_enhance" formatted="false">音效、渐变与触感</string>
+  <string name="setting_common_enable_haptics" formatted="false">启用线性马达细腻触感反馈（红心心跳、刻度拨动等）</string>
+  <string name="setting_play_crossfade" formatted="false">切歌淡入淡出</string>
+  <string name="eq_title" formatted="false">DSP 均衡器与音效</string>
+  <string name="eq_open_btn" formatted="false">打开均衡器面板</string>
+  <string name="eq_enable_label" formatted="false">启用数字音效引擎</string>
+  <string name="eq_enable_desc" formatted="false">内置浮点参量均衡、重低音与防破音响度增益</string>
+  <string name="eq_on" formatted="false">已开启</string>
+  <string name="eq_off" formatted="false">关闭</string>
+  <string name="eq_presets" formatted="false">调音预设</string>
+  <string name="eq_preset_flat" formatted="false">原声</string>
+  <string name="eq_preset_pop" formatted="false">流行</string>
+  <string name="eq_preset_rock" formatted="false">摇滚</string>
+  <string name="eq_preset_classical" formatted="false">古典</string>
+  <string name="eq_preset_jazz" formatted="false">爵士</string>
+  <string name="eq_preset_vocal" formatted="false">人声清澈</string>
+  <string name="eq_preset_bass" formatted="false">超重低音</string>
+  <string name="eq_preset_custom" formatted="false">自定义</string>
+  <string name="eq_bands_title" formatted="false">多段频响调节</string>
+  <string name="eq_enhance_title" formatted="false">动态空间增强</string>
+  <string name="eq_bass_boost" formatted="false">重低音</string>
+  <string name="eq_loudness_gain" formatted="false">响度增益</string>
+  <string name="eq_save_btn" formatted="false">保存</string>
+  <string name="eq_save_modal_title" formatted="false">保存当前均衡器方案</string>
+  <string name="eq_save_placeholder" formatted="false">输入方案名称</string>
+  <string name="eq_save_empty_tip" formatted="false">请输入方案名称</string>
+  <string name="eq_saved_toast" formatted="false">已保存均衡器方案</string>
+  <string name="eq_deleted_toast" formatted="false">已删除均衡器方案</string>
+  <string name="eq_picker_title" formatted="false">选择均衡器方案</string>
+  <string name="eq_picker_custom_section" formatted="false">我的方案</string>
+  <string name="eq_picker_builtin_section" formatted="false">内置方案</string>
+  <string name="eq_volume_norm_label" formatted="false">音量均衡</string>
+  <string name="eq_volume_norm_desc" formatted="false">自动读取 ReplayGain 标签并平滑拉平不同曲目的音量差</string>
+  <string name="eq_auto_device_label" formatted="false">按输出设备自动记住音效</string>
+  <string name="eq_auto_device_desc" formatted="false">切换外放、有线耳机或蓝牙时自动切回上次使用的方案</string>
+  <string name="eq_device_speaker" formatted="false">扬声器</string>
+  <string name="eq_device_wired" formatted="false">有线耳机</string>
+  <string name="eq_device_bluetooth" formatted="false">蓝牙设备</string>
+  <string name="queue_title" formatted="false">接下来播放</string>
+  <string name="queue_empty_list" formatted="false">当前队列</string>
+  <string name="queue_locate_current" formatted="false">定位当前</string>
+  <string name="queue_play_later_section" formatted="false">稍后播放 ({num})</string>
+  <string name="queue_clear_later" formatted="false">清空</string>
+  <string name="queue_from_list" formatted="false">来自：{name}</string>
+  <string name="queue_added_next" formatted="false">已加入下一首播放</string>
+  <string name="play_list_loop_listloop" formatted="false">列表循环</string>
+  <string name="play_list_loop_random" formatted="false">随机播放</string>
+  <string name="play_list_loop_list" formatted="false">顺序播放</string>
+  <string name="play_list_loop_singleloop" formatted="false">单曲循环</string>
+  <string name="play_list_loop_none" formatted="false">单曲播完停</string>
+  <string name="setting_group_about" formatted="false">更新关于</string>
+  <string name="setting_group_basic" formatted="false">常规</string>
+  <string name="setting_group_list" formatted="false">列表与搜索</string>
+  <string name="setting_group_lyric" formatted="false">歌词</string>
+  <string name="setting_group_player" formatted="false">播放与音效</string>
+  <string name="setting_group_sync_backup" formatted="false">同步与缓存</string>
+  <string name="setting_lyric_play" formatted="false">播放页与内嵌歌词</string>
+  <string name="setting_basic_allow_progress_bar_seek" formatted="false">允许通过底栏进度条调整播放进度</string>
+  <string name="setting_basic_lang" formatted="false">语言</string>
+  <string name="setting_basic_source" formatted="false">自定义源</string>
+  <string name="setting_basic_source_direct" formatted="false">试听接口（这是最后的选择...）</string>
+  <string name="setting_basic_source_status_failed" formatted="false">初始化失败</string>
+  <string name="setting_basic_source_status_initing" formatted="false">初始化中</string>
+  <string name="setting_basic_source_status_success" formatted="false">初始化成功</string>
+  <string name="setting_basic_source_temp" formatted="false">临时接口</string>
+  <string name="setting_basic_source_test" formatted="false">测试接口</string>
+  <string name="setting_basic_source_title" formatted="false">选择自定义源</string>
+  <string name="setting_basic_source_manage" formatted="false">管理源</string>
+  <string name="setting_basic_source_user_api_btn" formatted="false">自定义源管理</string>
+  <string name="setting_basic_startup_auto_play" formatted="false">启动后自动播放音乐</string>
+  <string name="setting_basic_theme" formatted="false">主题</string>
+  <string name="setting_basic_theme_desc" formatted="false">Xmusic Material 3 Expressive 主题，配色由主题种子色动态生成</string>
+  <string name="setting_basic_theme_mode" formatted="false">明暗模式</string>
+  <string name="setting_basic_theme_mode_system" formatted="false">跟随系统</string>
+  <string name="setting_basic_theme_mode_light" formatted="false">浅色</string>
+  <string name="setting_basic_theme_mode_dark" formatted="false">深色</string>
+  <string name="setting_basic_theme_seed" formatted="false">主题色</string>
+  <string name="setting_basic_theme_seed_xmusic" formatted="false">翡翠绿</string>
+  <string name="setting_basic_theme_seed_ocean" formatted="false">晴空蓝</string>
+  <string name="setting_basic_theme_seed_iris" formatted="false">鸢尾紫</string>
+  <string name="setting_basic_theme_seed_coral" formatted="false">珊瑚粉</string>
+  <string name="setting_basic_theme_seed_amber" formatted="false">琥珀金</string>
+  <string name="setting_basic_theme_seed_slate" formatted="false">岩青灰</string>
+  <string name="setting_basic_theme_dynamic_bg" formatted="false">使用动态背景</string>
+  <string name="setting_dislike_list_input_tip" formatted="false">歌曲名@艺术家\n歌曲名\n@艺术家</string>
+  <string name="setting_dislike_list_tips" formatted="false">1. 每条一行，若歌曲或者艺术家名字中存在「@」符号，需要将其替换成「#」\n2. 指定某艺术家的某首歌：歌曲名@艺术家\n3. 指定某首歌：歌曲名\n4. 指定某艺术家：@艺术家</string>
+  <string name="setting_list" formatted="false">列表设置</string>
+  <string name="setting_list_add_music_location_type" formatted="false">添加歌曲到列表时的位置</string>
+  <string name="setting_list_add_music_location_type_bottom" formatted="false">底部</string>
+  <string name="setting_list_add_music_location_type_top" formatted="false">顶部</string>
+  <string name="setting_list_click_action" formatted="false">点击列表里的歌曲时自动切换到当前列表播放（仅对「歌单」和「排行榜」有效）</string>
+  <string name="setting_list_show_interval" formatted="false">显示歌曲时长</string>
+  <string name="setting_list_show_album_name" formatted="false">显示歌曲专辑名</string>
+  <string name="setting_other" formatted="false">其他</string>
+  <string name="setting_other_cache" formatted="false">缓存管理（包括歌曲、歌词、错误日志等缓存，若没有歌曲播放相关的问题则不建议清理）</string>
+  <string name="setting_other_cache_clear_btn" formatted="false">清理缓存</string>
+  <string name="setting_other_cache_clear_success_tip" formatted="false">缓存清理完成</string>
+  <string name="setting_other_cache_getting" formatted="false">统计缓存中...</string>
+  <string name="setting_other_cache_size" formatted="false">当前已用缓存大小：</string>
+  <string name="setting_other_dislike_list_show_btn" formatted="false">编辑规则</string>
+  <string name="setting_other_log" formatted="false">错误日志</string>
+  <string name="setting_other_log_btn_clean" formatted="false">清空</string>
+  <string name="setting_other_log_btn_hide" formatted="false">关闭</string>
+  <string name="setting_other_log_btn_show" formatted="false">查看日志</string>
+  <string name="setting_other_log_sync_log" formatted="false">记录同步日志</string>
+  <string name="setting_other_log_tip_clean_success" formatted="false">日志清理完成</string>
+  <string name="setting_other_log_tip_null" formatted="false">日志是空的哦~</string>
+  <string name="setting_other_log_user_api_log" formatted="false">记录自定义源日志</string>
+  <string name="setting_play_audio_offload" formatted="false">启用音频卸载</string>
+  <string name="setting_play_audio_offload_tip" formatted="false">启用音频卸载可以节省耗电量，但在某些设备上可能会出现所有歌曲都提示「音频加载出错」或「无法完整播放整首歌」的问题，这是由于当前系统的 bug 导致的。\n\n对于遇到这个问题的人可以关闭该选项后完全重启应用再试。</string>
+  <string name="setting_play_cache_size" formatted="false">最大缓存大小（MiB）</string>
+  <string name="setting_play_cache_size_no_cache" formatted="false">禁用缓存</string>
+  <string name="setting_play_cache_size_save_tip" formatted="false">缓存设置完毕，重启应用后生效</string>
+  <string name="setting_play_handle_audio_focus" formatted="false">其他应用播放声音时，自动暂停播放</string>
+  <string name="setting_play_handle_audio_focus_tip" formatted="false">重启应用后生效</string>
+  <string name="setting_play_play_quality" formatted="false">优先播放的音质（如果可用）</string>
+  <string name="setting_play_s2t" formatted="false">将播放的中文歌词转换为繁体</string>
+  <string name="setting_play_show_bluetooth_full_lyric" formatted="false">显示完整蓝牙歌词（需设备支持）</string>
+  <string name="setting_play_show_bluetooth_lyric" formatted="false">显示蓝牙歌词</string>
+  <string name="setting_play_show_roma" formatted="false">显示歌词罗马音（如果可用）</string>
+  <string name="setting_play_show_translation" formatted="false">显示歌词翻译（如果可用）</string>
+  <string name="setting_player" formatted="false">播放设置</string>
+  <string name="setting_player_save_play_time" formatted="false">记住播放进度</string>
+  <string name="setting_search" formatted="false">搜索设置</string>
+  <string name="setting_search_show_history_search" formatted="false">显示历史搜索记录</string>
+  <string name="setting_search_show_hot_search" formatted="false">显示热门搜索</string>
+  <string name="setting_storage_cache" formatted="false">存储与缓存</string>
+  <string name="setting_storage_cache_clear_all" formatted="false">清理全部缓存</string>
+  <string name="setting_storage_cache_limit" formatted="false">音频缓存上限</string>
+  <string name="setting_storage_cache_off" formatted="false">关闭</string>
+  <string name="setting_storage_cache_summary" formatted="false">当前缓存 {size}</string>
+  <string name="setting_webdav_action_fail" formatted="false">WebDAV 操作失败：{msg}</string>
+  <string name="setting_webdav_auto" formatted="false">后台自动备份（每 6 小时）</string>
+  <string name="setting_webdav_backup_btn" formatted="false">立即云备份</string>
+  <string name="setting_webdav_backup_ok" formatted="false">已上传全量备份至 WebDAV</string>
+  <string name="setting_webdav_dir" formatted="false">远端目录</string>
+  <string name="setting_webdav_empty_snapshots" formatted="false">远端暂无可用的 Xmusic 备份文件</string>
+  <string name="setting_webdav_last_backup" formatted="false">上次备份：{time}</string>
+  <string name="setting_webdav_never_backed_up" formatted="false">尚未执行云备份</string>
+  <string name="setting_webdav_password" formatted="false">密码 / 应用密码</string>
+  <string name="setting_webdav_password_tip" formatted="false">建议使用应用专用密码</string>
+  <string name="setting_webdav_restore_btn" formatted="false">从云端恢复</string>
+  <string name="setting_webdav_restore_confirm" formatted="false">确定从云端快照「{name}」恢复全量数据吗？本地歌单与设置将被覆盖。</string>
+  <string name="setting_webdav_restore_item" formatted="false">恢复</string>
+  <string name="setting_webdav_restore_ok" formatted="false">已从 WebDAV 快照恢复 🎉</string>
+  <string name="setting_webdav_snapshots_title" formatted="false">选择云端备份快照</string>
+  <string name="setting_webdav_test_btn" formatted="false">测试连接</string>
+  <string name="setting_webdav_test_ok" formatted="false">WebDAV 连接成功</string>
+  <string name="setting_webdav_title" formatted="false">WebDAV 云同步备份</string>
+  <string name="setting_webdav_url" formatted="false">服务器地址</string>
+  <string name="setting_webdav_url_invalid" formatted="false">请输入以 http:// 或 https:// 开头的 WebDAV 地址</string>
+  <string name="setting_webdav_username" formatted="false">用户名</string>
+  <string name="setting_webdav_username_tip" formatted="false">账号或邮箱</string>
+  <string name="setting_sync" formatted="false">远端同步</string>
+  <string name="setting_sync_address" formatted="false">当前设备地址：{address}</string>
+  <string name="setting_sync_code_blocked_ip" formatted="false">当前设备的 IP 已被服务端封禁！</string>
+  <string name="setting_sync_code_fail" formatted="false">连接码无效</string>
+  <string name="setting_sync_code_input_tip" formatted="false">请输入连接码</string>
+  <string name="setting_sync_code_label" formatted="false">首次连接需要输入连接码</string>
+  <string name="setting_sync_enable" formatted="false">启用同步</string>
+  <string name="setting_sync_history" formatted="false">历史地址</string>
+  <string name="setting_sync_history_empty" formatted="false">这里啥也没有😮</string>
+  <string name="setting_sync_history_title" formatted="false">连接历史</string>
+  <string name="setting_sync_host_label" formatted="false">同步服务地址</string>
+  <string name="setting_sync_host_value_error_tip" formatted="false">地址需要以「http://」或「https://」开头！</string>
+  <string name="setting_sync_host_value_tip" formatted="false">http://&lt;IP 地址&gt;:&lt;端口号&gt;</string>
+  <string name="setting_sync_status" formatted="false">状态：{status}</string>
+  <string name="setting_sync_status_enabled" formatted="false">已连接</string>
+  <string name="setting_version" formatted="false">软件更新</string>
+  <string name="setting_version_channel" formatted="false">更新通道</string>
+  <string name="setting_version_channel_dev" formatted="false">开发版</string>
+  <string name="setting_version_channel_dev_tip" formatted="false">抢先体验最新功能与修复预览包，可能存在不稳定因素</string>
+  <string name="setting_version_channel_downloading_tip" formatted="false">安装包下载中，请等待完成或取消后再切换通道</string>
+  <string name="setting_version_channel_stable" formatted="false">稳定版</string>
+  <string name="setting_version_channel_stable_tip" formatted="false">仅接收经过完整测试的正式版本（默认）</string>
+  <string name="setting_version_show_ver_modal" formatted="false">打开更新窗口 🚀</string>
+  <string name="share_card_title_music" formatted="false">将「{name}」分享到...</string>
+  <string name="share_title_music" formatted="false">歌曲分享</string>
+  <string name="singer" formatted="false">艺术家：{name}</string>
+  <string name="songlist_hot" formatted="false">最热</string>
+  <string name="songlist_hot_collect" formatted="false">热藏</string>
+  <string name="songlist_new" formatted="false">最新</string>
+  <string name="songlist_open" formatted="false">打开</string>
+  <string name="songlist_open_input_placeholder" formatted="false">输入歌单链接或歌单 ID</string>
+  <string name="songlist_open_input_tip" formatted="false">1. 不支持跨源打开歌单，请确认要打开的歌单与当前选择的歌单来源是否对应\n2. 若遇到无法打开的歌单链接，欢迎反馈\n3. 酷狗源歌单不支持用歌单 ID 或概念版链接打开，但支持用普通版链接或酷狗码打开\n4. 网易源「私人雷达」歌单需要 Token 才能打开，企鹅源个人歌单需要将个人主页公开才能打开，请参阅软件文档的「常见问题」</string>
+  <string name="songlist_recommend" formatted="false">推荐</string>
+  <string name="songlist_rise" formatted="false">飙升</string>
+  <string name="songlist_tag_default" formatted="false">默认</string>
+  <string name="songlist_tag_hot" formatted="false">热门</string>
+  <string name="songlist_tags" formatted="false">歌单类别</string>
+  <string name="source_alias_all" formatted="false">聚合大会</string>
+  <string name="source_alias_kg" formatted="false">小枸音乐</string>
+  <string name="source_alias_kw" formatted="false">小蜗音乐</string>
+  <string name="source_alias_mg" formatted="false">小蜜音乐</string>
+  <string name="source_alias_tx" formatted="false">小秋音乐</string>
+  <string name="source_alias_wy" formatted="false">小芸音乐</string>
+  <string name="source_real_all" formatted="false">聚合搜索</string>
+  <string name="source_real_kg" formatted="false">酷狗音乐</string>
+  <string name="source_real_kw" formatted="false">酷我音乐</string>
+  <string name="source_real_mg" formatted="false">咪咕音乐</string>
+  <string name="source_real_tx" formatted="false">企鹅音乐</string>
+  <string name="source_real_wy" formatted="false">网易音乐</string>
+  <string name="stop" formatted="false">停止</string>
+  <string name="storage_file_no_match" formatted="false">选择的文件不符合要求！</string>
+  <string name="storage_file_no_select_file_failed_tip" formatted="false">使用系统文件选择器选择文件失败，是否回退到软件内置文件选择器？</string>
+  <string name="storage_permission_tip_disagree" formatted="false">你个骗纸，刚刚问你，你都说同意的，最后又拒绝，哼 🥺</string>
+  <string name="storage_permission_tip_disagree_ask_again" formatted="false">该功能无法使用，因为你已经永久拒绝 Xmusic 访问手机存储😫。\n若想继续，你需要去👉系统权限管理👈将 Xmusic 的存储权限设置为「允许」</string>
+  <string name="storage_permission_tip_request" formatted="false">使用该功能需要允许 Xmusic 访问手机存储，是否同意并继续？</string>
+  <string name="sync__dislike_mode_merge_tip_desc" formatted="false">合并两边列表内容并去重</string>
+  <string name="sync__dislike_mode_other_tip_desc" formatted="false">「取消同步」将不使用「不喜欢的歌曲」列表同步功能</string>
+  <string name="sync__dislike_mode_overwrite_tip_desc" formatted="false">被覆盖者的列表将被替换成覆盖者的列表</string>
+  <string name="sync__dislike_mode_title" formatted="false">选择与「{name}」的「不喜欢的歌曲」列表同步方式</string>
+  <string name="sync__list_mode_merge_tip_desc" formatted="false">将两边的列表合并到一起，相同的歌曲将被去掉（去掉的是被合并者的歌曲），不同的歌曲将被添加。</string>
+  <string name="sync__list_mode_other_tip_desc" formatted="false">“取消同步”将不使用列表同步功能。</string>
+  <string name="sync__list_mode_overwrite_tip_desc" formatted="false">被覆盖者与覆盖者列表 ID 相同的列表将被删除后替换成覆盖者的列表（列表 ID 不同的列表将被合并到一起）。若勾选「完全覆盖」，则被覆盖者的所有列表将被移除，然后替换成覆盖者的列表。</string>
+  <string name="sync__list_mode_title" formatted="false">选择与「{name}」的列表同步方式</string>
+  <string name="sync__mode_merge_btn_local_remote" formatted="false">「本机列表」合并「远程列表」</string>
+  <string name="sync__mode_merge_btn_remote_local" formatted="false">「远程列表」合并「本机列表」</string>
+  <string name="sync__mode_merge_tip" formatted="false">合并：</string>
+  <string name="sync__mode_other_label" formatted="false">其他</string>
+  <string name="sync__mode_other_tip" formatted="false">其他：</string>
+  <string name="sync__mode_overwrite" formatted="false">完全覆盖</string>
+  <string name="sync__mode_overwrite_btn_cancel" formatted="false">取消同步</string>
+  <string name="sync__mode_overwrite_btn_local_remote" formatted="false">「本机列表」覆盖「远程列表」</string>
+  <string name="sync__mode_overwrite_btn_remote_local" formatted="false">「远程列表」覆盖「本机列表」</string>
+  <string name="sync__mode_overwrite_label" formatted="false">覆盖</string>
+  <string name="sync__mode_overwrite_tip" formatted="false">覆盖：</string>
+  <string name="sync_status_disabled" formatted="false">未连接</string>
+  <string name="timeout_exit_btn_cancel" formatted="false">取消定时</string>
+  <string name="timeout_exit_btn_update" formatted="false">更新定时</string>
+  <string name="timeout_exit_btn_wait_cancel" formatted="false">取消退出</string>
+  <string name="timeout_exit_btn_wait_tip" formatted="false">计时已结束，正在等待退出...</string>
+  <string name="timeout_exit_input_tip" formatted="false">输入倒计时分钟数</string>
+  <string name="timeout_exit_label_isplayed" formatted="false">等待歌曲播放完毕再停止播放</string>
+  <string name="timeout_exit_min" formatted="false">分钟</string>
+  <string name="timeout_exit_tip_cancel" formatted="false">已取消定时停止播放</string>
+  <string name="timeout_exit_tip_max" formatted="false">最多只能设置 {num} 分钟哦</string>
+  <string name="timeout_exit_tip_off" formatted="false">设置定时停止播放</string>
+  <string name="timeout_exit_tip_on" formatted="false">{time} 后停止播放</string>
+  <string name="toggle_source" formatted="false">歌曲换源</string>
+  <string name="toggle_source_failed" formatted="false">换源失败，请尝试手动在搜索页指定其他来源搜索该歌曲播放</string>
+  <string name="toggle_source_try" formatted="false">尝试切换到其他来源...</string>
+  <string name="understand" formatted="false">已了解 👌</string>
+  <string name="user_api__init_failed_alert" formatted="false">自定义源「{name}」初始化失败：</string>
+  <string name="user_api_add_failed_tip" formatted="false">无效的自定义源文件</string>
+  <string name="user_api_allow_show_update_alert" formatted="false">允许显示更新弹窗</string>
+  <string name="user_api_btn_import" formatted="false">导入</string>
+  <string name="user_api_btn_import_local" formatted="false">本地导入</string>
+  <string name="user_api_btn_import_online" formatted="false">在线导入</string>
+  <string name="user_api_btn_import_online_input_confirm" formatted="false">导入</string>
+  <string name="user_api_btn_import_online_input_loading" formatted="false">导入中...</string>
+  <string name="user_api_btn_import_online_input_tip" formatted="false">请输入 HTTP 链接</string>
+  <string name="user_api_empty" formatted="false">这里竟然是空的 😲</string>
+  <string name="user_api_import_and_enabled_tip" formatted="false">已导入并启用：{name}</string>
+  <string name="user_api_import_desc" formatted="false">选择自定义源文件</string>
+  <string name="user_api_import_failed_tip" formatted="false">自定义源导入失败：\n{message}</string>
+  <string name="user_api_import_success_tip" formatted="false">导入成功 🎉</string>
+  <string name="user_api_max_tip" formatted="false">最多只能同时存在 20 个源哦🤪\n想要继续导入的话，请先移除一些旧的源腾出位置吧</string>
+  <string name="user_api_note" formatted="false">提示：虽然我们已经尽可能地隔离了脚本的运行环境，但导入包含恶意行为的脚本仍可能会影响你的系统，请谨慎导入。</string>
+  <string name="user_api_readme" formatted="false">源编写说明：</string>
+  <string name="user_api_remove_tip" formatted="false">你真的要移除「{name}」吗？</string>
+  <string name="user_api_title" formatted="false">自定义源管理（实验性）</string>
+  <string name="user_api_update_alert" formatted="false">自定义源「{name}」发现新版本</string>
+  <string name="user_api_update_alert_open_url" formatted="false">打开更新地址</string>
+  <string name="version_btn_close" formatted="false">关闭</string>
+  <string name="version_btn_downloading" formatted="false">正在努力下载中... {current}/{total} ({progress}%)</string>
+  <string name="version_btn_failed" formatted="false">重试</string>
+  <string name="version_btn_ignore" formatted="false">忽略</string>
+  <string name="version_btn_ignore_cancel" formatted="false">取消忽略</string>
+  <string name="version_btn_min" formatted="false">后台下载</string>
+  <string name="version_btn_new" formatted="false">更新</string>
+  <string name="version_btn_update" formatted="false">安装</string>
+  <string name="version_label_change_log" formatted="false">更新说明：</string>
+  <string name="version_label_current_ver" formatted="false">当前版本：</string>
+  <string name="version_label_history" formatted="false">历史版本：</string>
+  <string name="version_label_latest_ver" formatted="false">最新版本：</string>
+  <string name="version_tip_failed" formatted="false">安装包下载失败，你可以重试或者去项目地址手动下载新版更新。\n💡提示：一般多点几次重试即可正常更新！</string>
+  <string name="version_tip_latest" formatted="false">软件已是最新，尽情地体验吧~🥂</string>
+  <string name="version_tip_unknown" formatted="false">获取最新版本信息失败，建议手动去项目地址检查是否有新版本</string>
+  <string name="version_title_checking" formatted="false">⏳ 检查更新中 ⏳</string>
+  <string name="version_title_failed" formatted="false">❌ 下载失败 ❌</string>
+  <string name="version_title_latest" formatted="false">🎉 当前版本已是最新 🎊</string>
+  <string name="version_title_new" formatted="false">🌟 发现新版本 🌟</string>
+  <string name="version_title_unknown" formatted="false">❓ 获取最新版本信息失败 ❓</string>
+  <string name="version_title_update" formatted="false">🚀 软件更新 🚀</string>
+  <string name="setting_basic_theme_dynamic_cover_color" formatted="false">封面动态取色</string>
+  <string name="setting_basic_theme_cover_active" formatted="false">封面流转中</string>
+  <string name="setting_lyric_karaoke_dof" formatted="false">逐字歌词与景深效果</string>
+  <string name="play_detail_setting_show_karaoke_lyric" formatted="false">启用逐字卡拉 OK 扫词与景深缩放效果</string>
+  <string name="lyric_poster_title" formatted="false">歌词金句分享海报</string>
+  <string name="lyric_poster_select_tip" formatted="false">点选上下歌词组合金句（已选 {count}/{max} 行）</string>
+  <string name="lyric_poster_max_lines" formatted="false">单张海报最多选择 {num} 行歌词</string>
+  <string name="lyric_poster_save_btn" formatted="false">保存至相册</string>
+  <string name="lyric_poster_share_btn" formatted="false">分享歌词海报</string>
+  <string name="lyric_poster_saved" formatted="false">已保存至系统相册 Pictures/Xmusic</string>
+  <string name="lyric_poster_failed" formatted="false">生成海报失败，请稍后重试</string>
+  <string name="lyric_poster_brand_subtitle" formatted="false">Xmusic · 歌词金句卡</string>
+  <string name="stats_entry_btn" formatted="false">足迹</string>
+  <string name="stats_modal_title" formatted="false">本地隐私听歌足迹</string>
+  <string name="stats_total_duration" formatted="false">累计专注聆听</string>
+  <string name="stats_week_prefix" formatted="false">近 7 天</string>
+  <string name="stats_today_focus" formatted="false">今日听歌时长</string>
+  <string name="stats_total_plays" formatted="false">累计记录 {count} 次完播</string>
+  <string name="stats_unit_hour" formatted="false">小时</string>
+  <string name="stats_unit_min" formatted="false">分钟</string>
+  <string name="stats_top_artists" formatted="false">偏爱歌手</string>
+  <string name="stats_top_tracks_title" formatted="false">常听单曲排行（{count}）</string>
+  <string name="stats_empty_tip" formatted="false">所有统计仅保存在本机。去听几首喜欢的歌，Xmusic 将自动为你汇聚专属足迹与智能常听歌单！</string>
+  <string name="stats_smart_playlist_name" formatted="false">常听 Top 50</string>
+  <string name="stats_sync_playlist_btn" formatted="false">同步「常听 Top 50」</string>
+  <string name="stats_play_top_btn" formatted="false">播放榜单</string>
+  <string name="stats_synced_toast" formatted="false">已同步 {count} 首歌曲至「常听 Top 50」</string>
+  <string name="stats_filter_all" formatted="false">全部</string>
+  <string name="stats_artist_tracks_title" formatted="false">{singer} · 单曲排行（{count}）</string>
+  <string name="stats_artist_playlist_name" formatted="false">{singer} Top 50</string>
+  <string name="stats_sync_artist_playlist_btn" formatted="false">生成 {singer} Top 50</string>
+  <string name="stats_artist_synced_toast" formatted="false">已同步 {count} 首歌曲至「{name}」</string>
+  <string name="stats_tab_overview" formatted="false">概览</string>
+  <string name="stats_tab_recent" formatted="false">最近播放</string>
+  <string name="stats_streak_days" formatted="false">连续 {count} 天</string>
+  <string name="stats_trend_title" formatted="false">听歌时长趋势</string>
+  <string name="stats_trend_7d" formatted="false">近 7 天</string>
+  <string name="stats_trend_30d" formatted="false">近 30 天</string>
+  <string name="stats_period_title" formatted="false">活跃时段分布</string>
+  <string name="stats_period_morning" formatted="false">上午 06-12</string>
+  <string name="stats_period_afternoon" formatted="false">午后 12-18</string>
+  <string name="stats_period_evening" formatted="false">夜晚 18-24</string>
+  <string name="stats_period_night" formatted="false">凌晨 00-06</string>
+  <string name="stats_recent_just_now" formatted="false">刚刚</string>
+  <string name="stats_recent_empty" formatted="false">暂无最近播放记录，先去听几首歌曲吧~</string>
+  <string name="stats_poster_title" formatted="false">足迹总结海报</string>
+  <string name="stats_poster_share_btn" formatted="false">分享海报</string>
+  <string name="stats_poster_top_songs" formatted="false">代表单曲 Top 3</string>
+  <string name="version_channel_dev_badge" formatted="false">开发版</string>
+  <string name="version_tip_dev_ahead" formatted="false">当前安装的开发版高于最新稳定版，将在下一正式版发布时自动提示更新</string>
+  <string name="quality_popup_title" formatted="false">音质与解码</string>
+  <string name="quality_current_label" formatted="false">当前实际播放</string>
+  <string name="quality_local_label" formatted="false">本地音频</string>
+  <string name="quality_local_tip" formatted="false">本地文件按原始编码直出，无需切换在线音质</string>
+  <string name="quality_select_title" formatted="false">优先播放音质（全局同步）</string>
+  <string name="quality_option_flac24bit_title" formatted="false">24bit 母带</string>
+  <string name="quality_option_flac24bit_desc" formatted="false">高解析度无损 · 最高 96 kHz / 24-bit</string>
+  <string name="quality_option_flac_title" formatted="false">SQ 无损</string>
+  <string name="quality_option_flac_desc" formatted="false">CD 级无损 FLAC · 44.1 kHz / 16-bit</string>
+  <string name="quality_option_320k_title" formatted="false">HQ 高品质</string>
+  <string name="quality_option_320k_desc" formatted="false">高码率 320 kbps · 音质与流量均衡</string>
+  <string name="quality_option_128k_title" formatted="false">标准音质</string>
+  <string name="quality_option_128k_desc" formatted="false">128 kbps · 省流量，弱网更流畅</string>
+  <string name="quality_badge_playing" formatted="false">当前播放</string>
+  <string name="quality_badge_preferred" formatted="false">全局优先</string>
+  <string name="quality_switching" formatted="false">正在切换音质...</string>
+  <string name="quality_switched_toast" formatted="false">已切换至 {quality}</string>
+  <string name="quality_pref_only_toast" formatted="false">已将优先音质设为 {quality}，本曲维持当前最高可用音质</string>
+  <string name="quality_switch_failed_toast" formatted="false">音质切换失败，已保持当前播放</string>
+  <string name="quality_downgrade_tip" formatted="false">目标 {target}，当前最高提供 {actual}</string>
+  <string name="quality_fake_lossless_tip" formatted="false">音源实际下发为有损流（{detail}）</string>
+  <string name="quality_toggle_source_tip" formatted="false">已自动换源至「{source}」播放</string>
+  <string name="quality_unsupported_track" formatted="false">本曲无此音质（仅设为全局优先）</string>
+  <string name="quality_unsupported_source" formatted="false">当前音源不支持（仅设为全局优先）</string>
+  <string name="quality_decoding_pending" formatted="false">正在读取解码器音频参数...</string>
+  <string name="play_detail_setting_visualizer" formatted="false">音频频谱动效</string>
+  <string name="play_detail_setting_visualizer_off" formatted="false">关闭</string>
+  <string name="play_detail_setting_visualizer_ambient" formatted="false">光晕</string>
+  <string name="play_detail_setting_visualizer_bars" formatted="false">胶囊</string>
+  <string name="play_detail_setting_visualizer_ribbon" formatted="false">点阵</string>
+</resources>
