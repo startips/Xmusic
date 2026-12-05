@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,8 +61,9 @@ fun QualityTagBadge(badge: QualityBadge) {
     Text(
       text = badge.text,
       color = textColor,
-      fontSize = 9.sp,
-      fontWeight = FontWeight.SemiBold,
+      fontSize = 9.5.sp,
+      fontWeight = FontWeight.Bold,
+      letterSpacing = 0.sp,
       maxLines = 1,
     )
   }
@@ -89,18 +91,18 @@ fun TrackListItem(
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .height(62.dp)
+      .height(58.dp)
       .testTag("track_item_$index")
       .clip(RoundedCornerShape(XmusicRadius.sm))
       .background(bgColor)
       .clickable(onClick = onClick)
-      .padding(horizontal = XmusicSpacing.xs),
+      .padding(horizontal = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     if (showCover && !track.img.isNullOrBlank()) {
       Box(
         modifier = Modifier
-          .size(44.dp)
+          .size(42.dp)
           .clip(RoundedCornerShape(10.dp))
           .background(scheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
@@ -123,12 +125,12 @@ fun TrackListItem(
       Text(
         text = "${index + 1}",
         color = if (isTop3 || isPlayingTrack) scheme.primary else scheme.onSurfaceVariant,
-        fontSize = 13.sp,
-        fontWeight = if (isTop3 || isPlayingTrack) FontWeight.Bold else FontWeight.Medium,
+        fontSize = 13.5.sp,
+        fontWeight = if (isTop3 || isPlayingTrack) FontWeight.Bold else FontWeight.SemiBold,
         textAlign = TextAlign.Center,
-        style = TextStyle(fontFeatureSettings = "tnum"),
+        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
         maxLines = 1,
-        modifier = Modifier.width(34.dp),
+        modifier = Modifier.width(30.dp),
       )
       Spacer(Modifier.width(4.dp))
     }
@@ -140,15 +142,16 @@ fun TrackListItem(
       Text(
         text = track.name,
         color = titleColor,
-        fontSize = 15.sp,
-        fontWeight = if (isPlayingTrack) FontWeight.SemiBold else FontWeight.Normal,
+        fontSize = 15.5.sp,
+        fontWeight = if (isPlayingTrack) FontWeight.Bold else FontWeight.Medium,
+        letterSpacing = (-0.1).sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      Spacer(Modifier.height(2.dp))
+      Spacer(Modifier.height(1.dp))
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
       ) {
         if (showSourceBadge && track.source.isNotBlank()) {
           SourceTagBadge(track.source)
@@ -166,7 +169,9 @@ fun TrackListItem(
         Text(
           text = subtitle,
           color = subColor,
-          fontSize = 12.sp,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Medium,
+          letterSpacing = 0.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f, fill = false),
@@ -178,8 +183,9 @@ fun TrackListItem(
       Text(
         text = track.interval,
         color = subColor,
-        fontSize = 11.sp,
-        style = TextStyle(fontFeatureSettings = "tnum"),
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Medium,
+        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
         maxLines = 1,
         modifier = Modifier.padding(start = 6.dp),
       )
