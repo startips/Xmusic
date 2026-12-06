@@ -16,7 +16,6 @@ class MainApplication : Application(), SingletonImageLoader.Factory {
 
   override fun onCreate() {
     super.onCreate()
-    AppGraph.init(this)
     try {
       Glide.get(this).registry.replace(
         GlideUrl::class.java,
@@ -24,6 +23,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory {
         OkHttpGlideModelLoaderFactory(XmusicHttpClients.artworkClient),
       )
     } catch (_: Exception) {}
+    AppGraph.init(this)
   }
 
   override fun newImageLoader(context: PlatformContext): ImageLoader {

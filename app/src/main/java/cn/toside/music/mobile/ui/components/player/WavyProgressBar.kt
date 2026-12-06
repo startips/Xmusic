@@ -14,9 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import cn.toside.music.mobile.view.WavyProgressView
@@ -29,13 +32,19 @@ fun WavyProgressBar(
   onSeekFraction: (Float) -> Unit,
   modifier: Modifier = Modifier,
   visualizerMode: String = "off",
+  coverPaletteColors: List<Int>? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   val activeArgb = scheme.primary.toArgb()
   val bufferedArgb = scheme.primary.copy(alpha = 0.28f).toArgb()
   val trackArgb = scheme.onSurface.copy(alpha = 0.16f).toArgb()
-  val secondaryArgb = scheme.secondary.toArgb()
-  val tertiaryArgb = scheme.tertiary.toArgb()
+  val resolvedSecondary = coverPaletteColors?.getOrNull(1)?.let { lerp(scheme.primary, Color(it), 0.78f) }
+    ?: scheme.secondary
+  val resolvedTertiary = coverPaletteColors?.getOrNull(2)?.let { lerp(scheme.primary, Color(it), 0.78f) }
+    ?: scheme.tertiary
+  val secondaryArgb = resolvedSecondary.toArgb()
+  val tertiaryArgb = resolvedTertiary.toArgb()
+  val isFusedSpectrum = visualizerMode == "bars" || visualizerMode == "ribbon"
 
   var widthPx by remember { mutableIntStateOf(1) }
   var isDragging by remember { mutableStateOf(false) }
@@ -46,7 +55,8 @@ fun WavyProgressBar(
 
   Box(
     modifier = modifier
-      .height(34.dp)
+      .height(if (isFusedSpectrum) 42.dp else 32.dp)
+      .testTag("play_detail_progress_bar")
       .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
       .pointerInput(Unit) {
         detectTapGestures { offset ->

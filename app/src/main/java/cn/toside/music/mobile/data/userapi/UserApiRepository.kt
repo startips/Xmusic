@@ -154,16 +154,23 @@ class UserApiRepository(
     val meta = parseScriptHeader(script)
       ?: throw IllegalArgumentException("Invalid custom source script header")
     val name = meta.name.ifBlank { "user_api_${System.currentTimeMillis() % 10000}" }
+    val existing = _apis.value.firstOrNull {
+      it.name.equals(name, ignoreCase = true) && it.author.equals(meta.author, ignoreCase = true)
+    }
     val info = UserApiInfo(
-      id = "user_api_${(100..999).random()}_${System.currentTimeMillis()}",
+      id = existing?.id ?: "user_api_${(100..999).random()}_${System.currentTimeMillis()}",
       name = name,
       description = meta.description,
       version = meta.version,
       author = meta.author,
       homepage = meta.homepage,
-      allowShowUpdateAlert = true,
+      allowShowUpdateAlert = existing?.allowShowUpdateAlert ?: true,
     )
-    val updated = (_apis.value + info)
+    val updated = if (existing != null) {
+      _apis.value.map { if (it.id == info.id) info else it }
+    } else {
+      _apis.value + info
+    }
     storageEngine.multiSet(
       listOf(
         KEY_USER_API_LIST to serializeApiList(updated),

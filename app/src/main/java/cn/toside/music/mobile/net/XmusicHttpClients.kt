@@ -55,10 +55,25 @@ object XmusicHttpClients {
   val downloadClient: OkHttpClient
     get() = baseClient
 
+  private const val ARTWORK_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"
+
   val artworkClient: OkHttpClient by lazy {
     baseClient.newBuilder()
       .connectTimeout(4_500L, TimeUnit.MILLISECONDS)
       .readTimeout(6_000L, TimeUnit.MILLISECONDS)
+      .addInterceptor { chain ->
+        val req = chain.request()
+        if (req.header("User-Agent") != null) {
+          chain.proceed(req)
+        } else {
+          chain.proceed(
+            req.newBuilder()
+              .header("User-Agent", ARTWORK_USER_AGENT)
+              .build(),
+          )
+        }
+      }
       .build()
   }
 }
@@ -98,8 +113,16 @@ private class OkHttpGlideDataFetcher(
 
   override fun loadData(priority: Priority, callback: DataFetcher.DataCallback<in InputStream>) {
     val requestBuilder = Request.Builder().url(url.toStringUrl())
+    var hasUa = false
     for ((key, value) in url.headers) {
+      if (key.equals("User-Agent", ignoreCase = true)) hasUa = true
       requestBuilder.addHeader(key, value)
+    }
+    if (!hasUa) {
+      requestBuilder.header(
+        "User-Agent",
+        "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36",
+      )
     }
     val nextCall = client.newCall(requestBuilder.build())
     call = nextCall

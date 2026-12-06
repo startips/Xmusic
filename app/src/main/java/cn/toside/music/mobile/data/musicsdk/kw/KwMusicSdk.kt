@@ -80,6 +80,24 @@ class KwMusicSdk : MusicPlatformSdk {
       return ranked.map { it.second }
     }
 
+    internal fun resolveKuwoSearchPic(info: JSONObject): String? {
+      val albumShort = info.optString("web_albumpic_short", "").trim()
+      if (albumShort.isNotEmpty()) {
+        if (albumShort.startsWith("http://") || albumShort.startsWith("https://")) return albumShort
+        val normalized = if (albumShort.startsWith("120/")) "500/${albumShort.removePrefix("120/")}" else albumShort.trimStart('/')
+        return "https://img4.kuwo.cn/star/albumcover/$normalized"
+      }
+      val mvPic = info.optString("hts_MVPIC", "").trim()
+      if (mvPic.startsWith("http://") || mvPic.startsWith("https://")) return mvPic
+      val artistShort = info.optString("web_artistpic_short", "").trim()
+      if (artistShort.isNotEmpty()) {
+        if (artistShort.startsWith("http://") || artistShort.startsWith("https://")) return artistShort
+        val normalized = if (artistShort.startsWith("120/")) "300/${artistShort.removePrefix("120/")}" else artistShort.trimStart('/')
+        return "https://img1.kuwo.cn/star/starheads/$normalized"
+      }
+      return null
+    }
+
     internal fun parseSearchResponse(body: JSONObject, page: Int, limit: Int): SearchMusicResult {
       val arr = body.optJSONArray("abslist") ?: JSONArray()
       val tracks = ArrayList<MusicTrack>(arr.length())
@@ -101,7 +119,7 @@ class KwMusicSdk : MusicPlatformSdk {
             albumId = SdkCryptoUtils.decodeHtmlEntities(info.optString("ALBUMID")).takeIf { it.isNotBlank() },
             interval = if (durSec > 0) formatPlayTime(durSec.toDouble()) else "",
             durationSec = durSec.toDouble(),
-            img = null,
+            img = resolveKuwoSearchPic(info),
             qualities = parseMinfoQualities(nMinfo),
           ),
         )
@@ -430,7 +448,7 @@ class KwMusicSdk : MusicPlatformSdk {
         albumId = item.opt("albumid")?.toString()?.takeIf { it.isNotBlank() },
         interval = formatPlayTime(durSec.toDouble()),
         durationSec = durSec.toDouble(),
-        img = null,
+        img = item.optString("pic").takeIf { it.startsWith("http") } ?: resolveKuwoSearchPic(item),
         qualities = parseMinfoQualities(item.optString("N_MINFO")),
       )
     }.filterNotNull()
