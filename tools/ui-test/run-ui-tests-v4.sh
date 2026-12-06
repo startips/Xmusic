@@ -8,4 +8,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+if [ -f .env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
+fi
+
 python3 -u tests/ui_test_runner_v4.py "$@"

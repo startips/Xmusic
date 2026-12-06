@@ -12,10 +12,10 @@
 
 结合当前仓库代码审计，卡顿与丢帧并非单点 UI 写得慢，而是 **React Native 0.73 老架构在交互与系统调度上的结构性瓶颈**：
 
-1. **老架构异步 JSON Bridge（[gradle.properties](file:///home/ubuntu/Xmusic/android/gradle.properties#L38)）**
+1. **老架构异步 JSON Bridge（`android/gradle.properties`）**
    - `newArchEnabled=false` 仍在走旧版异步序列化桥接。列表快滑、切歌更新封面/配色、进度条秒级刷新、歌词滚动都需要经过 **Android UI 线程 ↔ Yoga 布局线程 ↔ Hermes JS 线程** 三方接力，极易突破 120Hz 屏幕 `8.33ms` 帧预算，导致即使在 Pixel 上也会偶发丢帧。
 2. **M3E 标志性圆角形变与色彩动画被迫跑在 JS 线程**
-   - [m3.ts](file:///home/ubuntu/Xmusic/src/theme/m3.ts#L372-L377) 中的 `M3Motion.shapeMorph` 与 [useAnimateColor.ts](file:///home/ubuntu/Xmusic/src/utils/hooks/useAnimateColor.ts#L21) 使用了 `useNativeDriver: false`。老架构原生动画驱动不支持 `borderRadius`、`flex`、宽度或颜色插值，每次按压 `ExpressiveButton`、`ExpressiveIconButton`、`ExpressiveButtonGroup`、`ExpressiveSwitch`、`SpringControlButton`，每一帧都在 JS 线程算值并跨 Bridge 触发布局/重绘。
+   - `src/theme/m3.ts` 中的 `M3Motion.shapeMorph` 与 `src/utils/hooks/useAnimateColor.ts` 使用了 `useNativeDriver: false`。老架构原生动画驱动不支持 `borderRadius`、`flex`、宽度或颜色插值，每次按压 `ExpressiveButton`、`ExpressiveIconButton`、`ExpressiveButtonGroup`、`ExpressiveSwitch`、`SpringControlButton`，每一帧都在 JS 线程算值并跨 Bridge 触发布局/重绘。
 3. **国产 ROM 调度策略放大跨线程延迟**
    - HyperOS / ColorOS / OriginOS / MagicOS 等系统高度依赖主线程 `Choreographer` 帧信号与原生控件触摸反馈来决定 LTPO（1Hz–120Hz）升频与 CPU 大核调度。当动画计算和滚动决策都在 Hermes 后台线程时，系统容易误判为低负载而降频或锁在 60/90Hz，体感粘滞。
 4. **原生底座与 RN 界面双向绕圈**
@@ -26,7 +26,7 @@
 | 决策维度 | 锁定方案 | 说明 |
 | :--- | :--- | :--- |
 | **分支与演进方式** | **新建独立分支 `compose-v4`** | 在仓库内新建 `compose-v4` 分支重塑为纯原生 Android 工程；`dev` / `master` 保持 v3 RN 稳定线；开发时可通过 `git show dev:<path>` 随时对照旧实现。 |
-| **5 大内置音源 SDK** | **一步到位纯 Kotlin 重写** | 用 Kotlin（`OkHttp` + `kotlinx.serialization`）重写 `src/utils/musicSdk` 下的 `kw` / `kg` / `tx` / `wy` / `mg`（共 56 个核心文件 / 8,724 行），彻底去 RN；原生 **QuickJS（`QuickJsEngine.kt`）保留用于运行用户导入的在线自定义源脚本**（如 `https://m-api.ceseet.me/script`）。 |
+| **5 大内置音源 SDK** | **一步到位纯 Kotlin 重写** | 用 Kotlin（`OkHttp` + `kotlinx.serialization`）重写 `src/utils/musicSdk` 下的 `kw` / `kg` / `tx` / `wy` / `mg`（共 56 个核心文件 / 8,724 行），彻底去 RN；原生 **QuickJS（`QuickJsEngine.kt`）保留用于运行用户导入的在线自定义源脚本**。 |
 | **最低 Android 版本** | **`minSdk = 26`（Android 8.0+）** | 保持 `targetSdk = 35`、`compileSdk = 36`、JDK 17，彻底卸载 Android 5/6/7 历史包袱，精简存储权限与多媒体兼容分支。 |
 
 ### 1.3 重构预期收益与验收目标
@@ -58,12 +58,12 @@
 
 | 现文件 | 当前 React 依赖 | 纯 Kotlin 目标改造 |
 | :--- | :--- | :--- |
-| [XmusicPlayerEventBus.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/player/XmusicPlayerEventBus.kt) | `ReactApplicationContext`、`Arguments`、`WritableMap` | 改为 `MutableSharedFlow` / `StateFlow` 强类型事件流（`PlaybackStateEvent`、`AudioFormatSnapshot`、`RemoteSeek` 等） |
-| [QuickJsEngine.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/userApi/QuickJsEngine.kt) | `ReactApplicationContext`、`Arguments`、`sendJsEvent` | 仅注入 `Context`，事件通过 Kotlin `SharedFlow` / 挂起回调发出；完整保留 `assets/script/user-api-preload.js` 沙箱与 `QuickJsHttpClient` |
-| [CoverPaletteExtractor.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/artwork/CoverPaletteExtractor.kt) | `WritableMap`（仅 `toWritableMap()`） | 删除 `toWritableMap()`，直接返回 `CoverPaletteResult` 数据类 |
-| [SplashThemeStore.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/splash/SplashThemeStore.kt) | `ReadableMap` / `ReadableType` | 改为接收强类型 `SplashThemeSnapshot` 数据类写入 `SharedPreferences` |
-| [Lyric.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/lyric/Lyric.kt) | `ReactApplicationContext`、`Arguments`、`sendJsEvent` | 改为输出 `StateFlow<LyricLineState>` / 回调供蓝牙 AVRCP 与桌面微件消费 |
-| [XmusicHttpClients.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/net/XmusicHttpClients.kt) | `ReactCookieJarContainer`（仅 `createReactNativeClient()`） | 删除 `createReactNativeClient()`，保留共享 `ConnectionPool` 的 `baseClient`、`mediaClient`、`quickJsClient`、`downloadClient`、`artworkClient` |
+| [XmusicPlayerEventBus.kt](../app/src/main/java/cn/toside/music/mobile/player/XmusicPlayerEventBus.kt) | `ReactApplicationContext`、`Arguments`、`WritableMap` | 改为 `MutableSharedFlow` / `StateFlow` 强类型事件流（`PlaybackStateEvent`、`AudioFormatSnapshot`、`RemoteSeek` 等） |
+| [QuickJsEngine.kt](../app/src/main/java/cn/toside/music/mobile/userApi/QuickJsEngine.kt) | `ReactApplicationContext`、`Arguments`、`sendJsEvent` | 仅注入 `Context`，事件通过 Kotlin `SharedFlow` / 挂起回调发出；完整保留 `assets/script/user-api-preload.js` 沙箱与 `QuickJsHttpClient` |
+| [CoverPaletteExtractor.kt](../app/src/main/java/cn/toside/music/mobile/artwork/CoverPaletteExtractor.kt) | `WritableMap`（仅 `toWritableMap()`） | 删除 `toWritableMap()`，直接返回 `CoverPaletteResult` 数据类 |
+| [SplashThemeStore.kt](../app/src/main/java/cn/toside/music/mobile/splash/SplashThemeStore.kt) | `ReadableMap` / `ReadableType` | 改为接收强类型 `SplashThemeSnapshot` 数据类写入 `SharedPreferences` |
+| [Lyric.kt](../app/src/main/java/cn/toside/music/mobile/lyric/Lyric.kt) | `ReactApplicationContext`、`Arguments`、`sendJsEvent` | 改为输出 `StateFlow<LyricLineState>` / 回调供蓝牙 AVRCP 与桌面微件消费 |
+| [XmusicHttpClients.kt](../app/src/main/java/cn/toside/music/mobile/net/XmusicHttpClients.kt) | `ReactCookieJarContainer`（仅 `createReactNativeClient()`） | 删除 `createReactNativeClient()`，保留共享 `ConnectionPool` 的 `baseClient`、`mediaClient`、`quickJsClient`、`downloadClient`、`artworkClient` |
 | `DevicePermissionHelper.kt` | `ReactApplicationContext`、`Promise` | 改为基于 `ActivityResultContracts` + 协程 `suspend` 的原生权限/APK 安装器 |
 | `NativeDownloadHelper.kt` | `ReactApplicationContext`、`ReadableMap`、`sendJsEvent` | 改为纯 OkHttp 协程下载器 + `Flow<DownloadProgress>` |
 | `PosterShareHelper.kt` | `ReactApplicationContext`、`UIManagerModule`、`Promise` | 使用 Compose `GraphicsLayer.toImageBitmap()` 离屏生成海报并直接通过 `FileProvider`/`MediaStore` 分享保存 |
@@ -151,7 +151,7 @@ app/src/main/java/cn/toside/music/mobile/
 
 | 平台 | 现 JS 规模 | 核心加密 / 解密算法 | Kotlin 迁移方案 |
 | :--- | :--- | :--- | :--- |
-| **wy（网易云）** | 11 文件 / 1,459 行 | `weapi`（双层 AES-CBC + 无填充 RSA）、`eapi`（AES-ECB + MD5）、`linuxapi` | 直接复用现有 [AES.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/crypto/AES.kt) 与 [RSA.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/crypto/RSA.kt)，封装 `WyCrypto.kt` |
+| **wy（网易云）** | 11 文件 / 1,459 行 | `weapi`（双层 AES-CBC + 无填充 RSA）、`eapi`（AES-ECB + MD5）、`linuxapi` | 直接复用现有 [AES.kt](../app/src/main/java/cn/toside/music/mobile/crypto/AES.kt) 与 [RSA.kt](../app/src/main/java/cn/toside/music/mobile/crypto/RSA.kt)，封装 `WyCrypto.kt` |
 | **tx（QQ 音乐）** | 11 文件 / 1,898 行 | `qrcDecode`（Triple-DES 解密 + Zlib 解压逐字 QRC 歌词）、`tx/utils/crypto` 签名 | JVM 标准 `DESede` Cipher + `java.util.zip.Inflater` 实现 `QrcDecoder.kt` |
 | **kg（酷狗）** | 10 文件 / 1,785 行 | `vendors/infSign.min.js` 请求签名算法 + KRC 逐字歌词解密（4 字节头校验 + 16 字节循环密钥 XOR + Zlib 解压） | **重点攻关**：将 `infSign.min.js` 逐函数等价移植为纯 Kotlin `KgSignature.kt` + `KrcDecoder.kt` |
 | **kw（酷我）** | 12 文件 / 1,748 行 | `decodeLyric`（`yeelion` 密钥 XOR + Zlib 解压 LRC/LRCX）、`album`/`tipSearch` | `KwLyricDecoder.kt`（纯字节 XOR + `Inflater`） |
@@ -166,8 +166,8 @@ app/src/main/java/cn/toside/music/mobile/
 
 ### 专项 2：老用户本地数据零丢失迁移（v3.x → v4.0）
 
-- 直接复用 [XmusicStorageEngine.kt](file:///home/ubuntu/Xmusic/android/app/src/main/java/cn/toside/music/mobile/storage/XmusicStorageEngine.kt) 与同一个数据库文件 `xmusic_kv.db`（`DB_VERSION = 3`、`kv_store`、`playlist_tracks`、`xmusic_kv_blobs/`），**不重建、不改表名**。
-- 完整兼容历史 Key 前缀（对齐 [constant.ts](file:///home/ubuntu/Xmusic/src/config/constant.ts#L41-L80)）：
+- 直接复用 [XmusicStorageEngine.kt](../app/src/main/java/cn/toside/music/mobile/storage/XmusicStorageEngine.kt) 与同一个数据库文件 `xmusic_kv.db`（`DB_VERSION = 3`、`kv_store`、`playlist_tracks`、`xmusic_kv_blobs/`），**不重建、不改表名**。
+- 完整兼容历史 Key 前缀（对齐 `src/config/constant.ts`）：
   - 歌单体系：`@user_list`、`@list__default`、`@list__love`、`@list__temp`、`@list__download`、`@list__<id>`（自动走 `playlist_tracks` 关系表）；
   - 配置与播放：`@setting_v1`、`@play_info`、`@view_prev_state`、`@font_size`、`@dislike_list`、`@search_history_list`；
   - 自定义源与同步：`@user_api__*`、`@sync_auth_key`、`@sync_host`、`@sync_host_history`、`@selected_managed_folder`、`@open_storage_path`。
@@ -184,7 +184,7 @@ app/src/main/java/cn/toside/music/mobile/
 
 ### 专项 4：视觉保真（对齐 `DESIGN.md`）与 120Hz 流畅度专项
 
-1. **1:1 落地 [DESIGN.md](file:///home/ubuntu/Xmusic/DESIGN.md)**：
+1. **1:1 落地 [DESIGN.md](../DESIGN.md)**：
    - 在 `ui/theme/` 忠实移植 6 套内置种子（`xmusic`/`ocean`/`iris`/`coral`/`amber`/`slate`）+ 自定义种子色 + 封面动态取色引擎，严格执行亮色 AA 对比度保护、暗色禁用 `#000000` 与 5 级 `SurfaceContainer` 阶差。
    - 在 `ui/components/m3e/` 原生实现带实时圆角形变与弹簧缩放的 `ExpressiveButton`、`ExpressiveIconButton`、`ExpressiveButtonGroup`、`ExpressiveSwitch`、`SegmentedCard`，全部直跑 Compose 原生渲染管线（不再有 JS 线程瓶颈）。
 2. **发挥 Compose 独家体验上限**：
@@ -196,10 +196,10 @@ app/src/main/java/cn/toside/music/mobile/
    - 建立 `:baselineprofile` 基准配置文件 + R8 全量优化；
    - **一律以 Release（或 Benchmarkable）构建评估流畅度**，避免 Compose Debug 未优化导致的误判。
 
-### 专项 5：CI 流水线与 `us-oracle-02` Redroid 自动化验收改造
+### 专项 5：CI 流水线与远程 Redroid 自动化验收改造
 
 - **GitHub Actions（`.github/workflows/`）**：移除 Node.js、`npm ci`、`eslint`、`tsc`、`BundleHermesCTask` 步骤，改为纯 Gradle 流水线（三语 XML Key 对拍 + `./gradlew testDebugUnitTest` + `./gradlew assembleRelease`）。
-- **UI 自动化测试适配**：在 Compose 根部启用 `Modifier.semantics { testTagsAsResourceId = true }`，为关键Tab、按钮、搜索框、播控组件设置稳定的 `testTag`，使 `us-oracle-02` 的 `ui_test_runner.py` 可继续精准定位。
+- **UI 自动化测试适配**：在 Compose 根部启用 `Modifier.semantics { testTagsAsResourceId = true }`，为关键Tab、按钮、搜索框、播控组件设置稳定的 `testTag`，使远程 Redroid 的自动化测试脚本可继续精准定位。
 - **帧率量化验收**：在验收脚本新增 `adb shell dumpsys gfxinfo com.startips.xmusic framestats` 采集，在 Redroid 与实机同场景对比 **v3.2.0 vs v4.0** 的 `Janky frames %` 与 `95th/99th percentile` 帧耗时。
 
 ---
@@ -209,11 +209,11 @@ app/src/main/java/cn/toside/music/mobile/
 | 阶段 | 核心目标与交付物 | 验收门禁（Done Definition） |
 | :--- | :--- | :--- |
 | **M0：工程骨架与原生底座解耦** | 创建 `compose-v4` 分支；搭好 Kotlin 2.1 + Compose + Material 3 工程；完成 B 类 10 个 Helper 剥离 React；移植 `DESIGN.md` 动态主题引擎与 M3E 基础组件；三语 `strings.xml` 转换脚本落盘 | `./gradlew assembleDebug` 与单元测试通过；可冷启进入空壳首页；支持 6 套种子色、明暗与中英繁实时切换 |
-| **M1：纯 Kotlin 音源与播放内核闭环** | 重写 `wy`/`kw`/`tx`/`kg`/`mg` 5 大纯 Kotlin 音源 SDK；打通 `QuickJsEngine` 自定义源（`https://m-api.ceseet.me/script`）与自动换源；接通 Media3 播放、队列与 `XmusicStorageEngine` 兼容层 | 5 平台加密/解密/解析 JVM 单测全绿；`LegacyStorageCompatTest` 通过；可在命令行/测试页实播在线歌曲与切歌 |
+| **M1：纯 Kotlin 音源与播放内核闭环** | 重写 `wy`/`kw`/`tx`/`kg`/`mg` 5 大纯 Kotlin 音源 SDK；打通 `QuickJsEngine` 自定义源（在线自定义源脚本 URL）与自动换源；接通 Media3 播放、队列与 `XmusicStorageEngine` 兼容层 | 5 平台加密/解密/解析 JVM 单测全绿；`LegacyStorageCompatTest` 通过；可在命令行/测试页实播在线歌曲与切歌 |
 | **M2：核心浏览与沉浸播控 MVP** | 实现竖屏 4-Tab（搜索/歌单/榜单/我的）+ 横屏 `Aside` 自适应壳；悬浮 `PlayerBar`；歌单详情 & 评论；全屏 `PlayDetail`（共享元素过渡、流光背景、波形进度条、逐字歌词） | 完成「搜索 → 播控 → 详情 → 切歌 → 歌词」主链路；Pixel 与国产机 120Hz 滑动/转场无明显掉帧 |
 | **M3：个人曲库、本地音乐与微件** | 自建/收藏歌单增删改排序、多选批量操作；本地音乐扫描与标签编辑；文件下载与缓存管理；接通 4×1 / 4×2 桌面微件 | 多千首大歌单滚动与排序流畅；下载与本地扫描可用；桌面微件控制与切歌同步正常 |
 | **M4：高阶功能全量对齐** | 全量设置页（分段卡片）；5 段参量均衡器 DSP 面板；本机听歌统计与金句海报分享；WebDAV 备份恢复 & LX 同步协议；桌面悬浮歌词 & 应用内更新 | 功能覆盖度 100% 对齐 v3.2.0；海报导出/分享、WebDAV 双向备份、DSP 音效与桌面歌词均通过实测 |
-| **M5：性能压测、升级验收与上线** | 生成 `:baselineprofile`；R8 混淆规则精简；GitHub Actions 纯 Gradle CI 联调；v3.2.0 → v4.0 覆盖安装数据无损实测；`us-oracle-02` 中英双语多 DP 自动化测试 | Release 包体积与冷启显著优于 v3.2.0；`gfxinfo` 帧率达标；Redroid 全量用例中英双语通过；覆盖安装歌单/设置/自定义源 100% 保留 |
+| **M5：性能压测、升级验收与上线** | 生成 `:baselineprofile`；R8 混淆规则精简；GitHub Actions 纯 Gradle CI 联调；v3.2.0 → v4.0 覆盖安装数据无损实测；远程 Redroid 中英双语多 DP 自动化测试 | Release 包体积与冷启显著优于 v3.2.0；`gfxinfo` 帧率达标；Redroid 全量用例中英双语通过；覆盖安装歌单/设置/自定义源 100% 保留 |
 
 ---
 
@@ -235,4 +235,4 @@ app/src/main/java/cn/toside/music/mobile/
 
 1. **`compose-v4` 分支目录布局**：在 `compose-v4` 分支中，是否直接将 Android 工程提升到**仓库根目录**（推荐：Android Studio 开箱即用、CI 路径最干净），还是继续放在 `android/` 子目录下？
 2. **M1 音源重写验收顺序**：建议先打通 **`wy`（网易云）+ `kw`（酷我）** 跑通核心搜索/榜单/歌词/在线播控全链路，再顺次补全 **`tx` + `kg` + `mg`**，是否认可？
-3. **当前文档留档方式**：是否先把工作区新增的 [DESIGN.md](file:///home/ubuntu/Xmusic/DESIGN.md) 与本方案 [COMPOSE_V4_PLAN.md](file:///home/ubuntu/Xmusic/doc/COMPOSE_V4_PLAN.md) 先提交到 `dev` 分支留档，然后再从 `dev` 切出 `compose-v4` 正式开工？
+3. **当前文档留档方式**：是否先把工作区新增的 [DESIGN.md](../DESIGN.md) 与本方案 [COMPOSE_V4_PLAN.md](./COMPOSE_V4_PLAN.md) 先提交到 `dev` 分支留档，然后再从 `dev` 切出 `compose-v4` 正式开工？
