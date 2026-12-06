@@ -55,7 +55,8 @@ class Profile:
 PROFILES: List[Profile] = [
     Profile("compact_360dp", "Compact 360dp", 1080, 2400, 480, "360x800dp 竖屏 (窄屏小机身)"),
     Profile("standard_393dp", "Standard 393dp", 1080, 2340, 440, "393x851dp 竖屏 (主流 19.5:9 机型)"),
-    Profile("flagship_411dp", "Flagship 411dp", 1080, 2400, 420, "411x914dp 竖屏 (主流 20:9 旗舰机)"),
+    Profile("flagship_411dp", "Flagship 411dp", 1080, 2400, 420, "411x914dp 竖屏 (Pixel 10 / 主流 20:9 旗舰机)"),
+    Profile("xiaomi14u_2k", "Xiaomi 14 Ultra 2K", 1440, 3200, 560, "411x914dp 竖屏 (小米 14 Ultra 2K WQHD+ @ 560dpi)"),
     Profile("ultra_430dp", "Ultra 430dp", 1290, 2796, 480, "430x932dp 竖屏 (大屏 Ultra/Pro Max)"),
     Profile("landscape_851dp", "Landscape 851dp", 2340, 1080, 440, "851x393dp 横屏 (折叠屏/横屏侧边栏)"),
 ]
@@ -1502,7 +1503,7 @@ class UiTestRunnerV4:
         )
 
         # V4-10B / V4-10C: Fused progress bar visualizer modes (bars + LED dots)
-        if pd_entered and profile.id in {"compact_360dp", "flagship_411dp"}:
+        if pd_entered and profile.id in {"compact_360dp", "flagship_411dp", "xiaomi14u_2k"}:
             t0_vis = time.time()
             _, pd_vis0 = self.dump_nodes(profile, "_V4-10B_pre")
             vis_btn = find_by_res_id(pd_vis0, "play_detail_visualizer_btn")
