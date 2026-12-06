@@ -690,13 +690,14 @@ class UiTestRunnerV4:
         self.adb.reset_gfxinfo()
         hit, hn, _ = self.wait_until(profile, "V4-01_wait", lambda ns: find_by_res_id(ns, "nav_search"), timeout_s=12.0)
         pbar = find_by_res_id(hn, "player_bar")
+        no_top_api_pill = find_by_res_id(hn, "api_status_pill") is None
         self.capture_and_audit(
             profile,
             "V4-01_launch_home",
             "启动与 Compose 首页",
-            hit is not None and pbar is not None,
+            hit is not None and pbar is not None and no_top_api_pill,
             t0,
-            notes=[f"pid={self.adb.pid()}", f"dp={profile.dp_label}"],
+            notes=[f"pid={self.adb.pid()}", f"dp={profile.dp_label}", f"no_top_api_pill={no_top_api_pill}"],
         )
 
         # V4-02: Import & initialize custom music source
@@ -720,26 +721,21 @@ class UiTestRunnerV4:
                 ready_ok = True
                 api_notes.append(f"Already initialized: {st_text}")
             else:
-                if self.source_url == DEFAULT_SOURCE_URL:
-                    test_btn = find_by_res_id(sn, "btn_test_source")
-                    if test_btn:
-                        t = find_clickable_ancestor(sn, test_btn)
-                        self.adb.tap(t.cx, t.cy)
-                        api_notes.append(f"Clicked Test API ({self.source_url})")
-                else:
-                    url_box = find_by_res_id(sn, "settings_url_input")
-                    imp_btn = find_by_res_id(sn, "btn_import_source")
-                    if url_box and imp_btn:
-                        self.adb.tap(url_box.cx, url_box.cy)
-                        time.sleep(0.4)
-                        self.adb.key(123)
-                        for _ in range(4):
-                            self.adb.key(67)
-                        self.adb.text(self.source_url)
-                        time.sleep(0.4)
-                        t_imp = find_clickable_ancestor(sn, imp_btn)
-                        self.adb.tap(t_imp.cx, t_imp.cy)
-                        api_notes.append(f"Submitted custom URL: {self.source_url}")
+                url_box = find_by_res_id(sn, "settings_url_input")
+                imp_btn = find_by_res_id(sn, "btn_import_source")
+                local_btn = find_by_res_id(sn, "btn_import_local_source")
+                if local_btn is not None:
+                    api_notes.append("local_import_btn=ok")
+                if url_box and imp_btn and local_btn:
+                    self.adb.tap(url_box.cx, url_box.cy)
+                    time.sleep(0.6)
+                    self.adb.text(self.source_url)
+                    time.sleep(0.5)
+                    _, sn_typed = self.dump_nodes(profile, "_V4-02_typed")
+                    imp_btn2 = find_by_res_id(sn_typed, "btn_import_source") or imp_btn
+                    t_imp = find_clickable_ancestor(sn_typed, imp_btn2) if find_by_res_id(sn_typed, "btn_import_source") else find_clickable_ancestor(sn, imp_btn)
+                    self.adb.tap(t_imp.cx, t_imp.cy)
+                    api_notes.append(f"Submitted online URL: {self.source_url}")
 
                 # Poll settings_api_status up to 15s
                 deadline = time.time() + 15.0
@@ -951,6 +947,36 @@ class UiTestRunnerV4:
                 notes=ac_notes,
             )
             self.ensure_on_home(profile)
+
+        # V4-05C: Kw (小蜗音乐) search results cover rendering check (compact_360dp)
+        if profile.id == "compact_360dp":
+            t0_kw = time.time()
+            kw_cov_ok = False
+            _, sr_kw_init = self.dump_nodes(profile, "_V4-05C_pre")
+            kw_chip = find_by_res_id(sr_kw_init, "source_chip_kw")
+            if kw_chip is not None:
+                tkw = find_clickable_ancestor(sr_kw_init, kw_chip)
+                self.adb.tap(tkw.cx, tkw.cy)
+                tr0_kw, _, _ = self.wait_until(
+                    profile,
+                    "V4-05C_kw",
+                    lambda ns: find_by_res_id(ns, "track_item_0"),
+                    timeout_s=10.0,
+                )
+                time.sleep(1.8)
+                kw_cov_ok = tr0_kw is not None
+            self.capture_and_audit(
+                profile,
+                "V4-05C_kw_search_covers",
+                "首页 - 小蜗音乐搜索封面显示",
+                kw_cov_ok,
+                t0_kw,
+            )
+            _, sr_kw_end = self.dump_nodes(profile, "_V4-05C_post")
+            all_chip = find_by_res_id(sr_kw_end, "source_chip_all")
+            if all_chip is not None:
+                self.adb.tap(find_clickable_ancestor(sr_kw_end, all_chip).cx, find_clickable_ancestor(sr_kw_end, all_chip).cy)
+                time.sleep(0.4)
 
         # V4-06: Songlist Grid
         t0 = time.time()
@@ -1475,9 +1501,48 @@ class UiTestRunnerV4:
             notes=live_notes,
         )
 
-        # V4-11: PlayDetail Lyrics view
+        # V4-10B / V4-10C: Fused progress bar visualizer modes (bars + LED dots)
+        if pd_entered and profile.id in {"compact_360dp", "flagship_411dp"}:
+            t0_vis = time.time()
+            _, pd_vis0 = self.dump_nodes(profile, "_V4-10B_pre")
+            vis_btn = find_by_res_id(pd_vis0, "play_detail_visualizer_btn")
+            bars_ok = False
+            dots_ok = False
+            if vis_btn is not None:
+                vb = find_clickable_ancestor(pd_vis0, vis_btn)
+                # off -> ambient -> bars
+                self.adb.tap(vb.cx, vb.cy)
+                time.sleep(0.4)
+                self.adb.tap(vb.cx, vb.cy)
+                time.sleep(1.2)
+                bars_ok = find_by_res_id(self.dump_nodes(profile, "_V4-10B_bars")[1], "play_detail_progress_bar") is not None
+                self.capture_and_audit(
+                    profile,
+                    "V4-10B_progress_bars",
+                    "播放详情页 - 进度条柱状频谱特效",
+                    bars_ok,
+                    t0_vis,
+                )
+                t0_dots = time.time()
+                # bars -> ribbon (LED dots)
+                self.adb.tap(vb.cx, vb.cy)
+                time.sleep(1.2)
+                dots_ok = find_by_res_id(self.dump_nodes(profile, "_V4-10C_dots")[1], "play_detail_progress_bar") is not None
+                self.capture_and_audit(
+                    profile,
+                    "V4-10C_progress_dots",
+                    "播放详情页 - 进度条点阵频谱特效",
+                    dots_ok,
+                    t0_dots,
+                )
+                # ribbon -> off to restore clean default
+                self.adb.tap(vb.cx, vb.cy)
+                time.sleep(0.3)
+
+        # V4-11: PlayDetail Lyrics view & Back from Lyrics -> Cover (not Home)
         t0 = time.time()
         lyrics_ok = False
+        lyr_back_notes: List[str] = []
         if pd_entered:
             if profile.is_landscape:
                 lyr, _, _ = self.wait_until(
@@ -1506,7 +1571,27 @@ class UiTestRunnerV4:
             "播放详情页 - 歌词视图",
             lyrics_ok,
             t0,
+            notes=lyr_back_notes,
         )
+        if pd_entered and not profile.is_landscape and lyrics_ok:
+            # Verify Back from lyrics returns to PlayDetail cover view rather than exiting to Home
+            t0_lb = time.time()
+            self.adb.key(4)
+            cover_hit, _, _ = self.wait_until(
+                profile,
+                "V4-11_back_to_cover",
+                lambda ns: find_by_res_id(ns, "play_detail_root") if find_by_res_id(ns, "play_detail_lyrics_list") is None else None,
+                timeout_s=4.0,
+            )
+            back_to_cover_ok = cover_hit is not None
+            if profile.id in {"compact_360dp", "flagship_411dp"}:
+                self.capture_and_audit(
+                    profile,
+                    "V4-11D_lyrics_back_to_cover",
+                    "播放详情页 - 歌词返回封面页",
+                    back_to_cover_ok,
+                    t0_lb,
+                )
         if pd_entered and not profile.is_landscape:
             _, pd_n = self.dump_nodes(profile, "_V4-11_restore")
             tog_lyr = find_by_res_id(pd_n, "play_detail_lyrics_toggle")
@@ -1724,16 +1809,38 @@ class UiTestRunnerV4:
             time.sleep(0.6)
             prefs_after = self.adb.shell(prefs_cmd, check=False)
             paused_synced = '<boolean name="isPlaying" value="false"' in prefs_after
+            ms_dump = self.adb.shell("dumpsys media_session", check=False)
+            pkg_pos = ms_dump.find("com.startips.xmusic/XmusicPlayer")
+            ms_slice = ms_dump[pkg_pos : pkg_pos + 1800] if pkg_pos >= 0 else ms_dump
+            ca_pos = ms_slice.find("custom actions=[")
+            ca_line = ms_slice[ca_pos : ms_slice.find("\n", ca_pos)] if ca_pos >= 0 else ms_slice
+            mode_labels = ["列表循环", "随机播放", "单曲循环", "顺序播放", "Loop All", "Shuffle", "Repeat One", "Sequential"]
+            fav_labels = ["已收藏", "收藏", "Favorited", "Favorite"]
+            mode_indices = [ca_line.find(lbl) for lbl in mode_labels if ca_line.find(lbl) >= 0]
+            fav_indices = [ca_line.find(lbl) for lbl in fav_labels if ca_line.find(lbl) >= 0]
+            mode_idx = min(mode_indices) if mode_indices else -1
+            fav_idx = min(fav_indices) if fav_indices else -1
+            heart_on_right = (0 <= mode_idx < fav_idx)
+
+            notif_dump = self.adb.shell("dumpsys notification --noredact", check=False)
+            nr_pos = notif_dump.find("pkg=com.startips.xmusic")
+            nr_end = notif_dump.find("NotificationRecord(", nr_pos + 1) if nr_pos >= 0 else -1
+            notif_slice = notif_dump[nr_pos : (nr_end if 0 < nr_end - nr_pos <= 8000 else nr_pos + 8000)] if nr_pos >= 0 else ""
+            notif_art_bitmap = ("android.largeIcon=Icon (Icon(typ=BITMAP" in notif_slice)
+            notif_actions_5 = ("actions=5" in notif_slice)
             self.capture_and_audit(
                 profile,
                 "V4-12C_widget_sync_and_actions",
-                "桌面微件状态同步与控播指令",
-                has_title and has_playing and paused_synced,
+                "桌面微件与超级岛状态同步验证",
+                has_title and has_playing and paused_synced and heart_on_right and notif_art_bitmap and notif_actions_5,
                 t0_w,
                 notes=[
                     f"widget_title={has_title}",
                     f"playing_synced={has_playing}",
                     f"widget_pause_synced={paused_synced}",
+                    f"heart_on_right={heart_on_right}",
+                    f"notif_art_bitmap={notif_art_bitmap}",
+                    f"notif_actions_5={notif_actions_5}",
                 ],
             )
         else:
@@ -1806,9 +1913,14 @@ class UiTestRunnerV4:
                 if profile.id in {"compact_360dp", "flagship_411dp"}:
                     t0_cw = time.time()
                     clr_btn, _ = self.scroll_settings_until(profile, "settings_clear_cache_btn", direction="down", max_swipes=6)
+                    gb_inp, gb_nodes = self.scroll_settings_until(profile, "settings_cache_gb_input", direction="down", max_swipes=3)
                     cap_btn, cw_nodes = self.scroll_settings_until(profile, "btn_pin_widget_capsule", direction="down", max_swipes=3)
+                    gb_save = find_by_res_id(gb_nodes, "settings_cache_gb_save_btn") if gb_inp is not None else None
                     cw_ok = (
                         clr_btn is not None
+                        and gb_inp is not None
+                        and "1" in (gb_inp.text or "")
+                        and gb_save is not None
                         and cap_btn is not None
                         and find_by_res_id(cw_nodes, "btn_pin_widget_card") is not None
                     )
@@ -1818,16 +1930,19 @@ class UiTestRunnerV4:
                         "设置 - 缓存管理与桌面微件固定",
                         cw_ok,
                         t0_cw,
+                        notes=[f"cache_gb={gb_inp.text!r}" if gb_inp else "cache_gb missing"],
                     )
 
-                    # V4-13D / V4-13E: Crossfade, Backup & Sync Sheet, and Update Check Sheet
+                    # V4-13D / V4-13E: Crossfade switch, Backup & Sync Sheet, and Update Check Sheet
                     t0_bs = time.time()
                     bs_ok = False
-                    cf_btn, cf_nodes = self.scroll_settings_until(profile, "crossfade_4", direction="down", max_swipes=10)
+                    cf_btn, cf_nodes = self.scroll_settings_until(profile, "settings_crossfade_switch", direction="down", max_swipes=10)
                     if cf_btn:
                         cb = find_clickable_ancestor(cf_nodes, cf_btn)
                         self.adb.tap(cb.cx, cb.cy)
-                        time.sleep(0.3)
+                        time.sleep(0.25)
+                        self.adb.tap(cb.cx, cb.cy)
+                        time.sleep(0.25)
                     bk_btn, bk_nodes = self.scroll_settings_until(profile, "settings_open_backup_sync_btn", direction="down", max_swipes=10)
                     if bk_btn:
                         bb = find_clickable_ancestor(bk_nodes, bk_btn)
@@ -1922,19 +2037,20 @@ class UiTestRunnerV4:
                 timeout_s=12.0,
             )
             zh_persisted = hit_cr is not None and has_any_text(cr_nodes, ["搜索"], exact=True)
-            # Wait up to 10s for api_status_pill to finish auto-init (not "..." or "自定义源")
+            # Open Settings and verify saved custom source auto-initialized
             api_ready = False
-            deadline = time.time() + 10.0
             pill_txt = ""
-            while time.time() < deadline:
-                _, cr_nodes = self.dump_nodes(profile, "_V4-14_api_wait")
-                pill = find_by_res_id(cr_nodes, "api_status_pill")
-                pill_texts = collect_descendant_texts(cr_nodes, pill.idx) if pill else []
-                pill_txt = pill_texts[0] if pill_texts else ""
-                if pill_txt and pill_txt not in {"...", "自定义源", "Music API", "API!"}:
-                    api_ready = True
-                    break
-                time.sleep(0.8)
+            if self.open_settings(profile, "V4-14_api")[0]:
+                deadline = time.time() + 10.0
+                while time.time() < deadline:
+                    _, sn_cr = self.dump_nodes(profile, "_V4-14_api_wait")
+                    st_cr = find_by_res_id(sn_cr, "settings_api_status")
+                    pill_txt = st_cr.text if st_cr else ""
+                    if "初始化成功" in pill_txt or "Successfully initialized" in pill_txt:
+                        api_ready = True
+                        break
+                    time.sleep(0.8)
+                self.close_settings(profile)
 
             # Check retained favorites
             self.tap_nav(profile, "nav_love")

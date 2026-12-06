@@ -50,7 +50,7 @@ data class AppSettings(
   val loudnessGain: Int = 0,
   val volumeNorm: Boolean = false,
   val softPlayPause: Boolean = true,
-  val crossfadeDurationSec: Int = 0,
+  val crossfadeDurationSec: Int = 2,
   val showBluetoothLyric: Boolean = false,
   val desktopLyricEnabled: Boolean = false,
   val desktopLyricLocked: Boolean = false,
@@ -87,7 +87,7 @@ class SettingsRepository(
         listOf(0, 0, 0, 0, 0)
       }
       val crossfadeRaw = obj.opt("player.crossfadeDuration")?.takeIf { it !== JSONObject.NULL }?.toString()?.trim()
-      val crossfadeDurationSec = crossfadeRaw?.toIntOrNull()?.coerceIn(0, 12) ?: 0
+      val crossfadeDurationSec = crossfadeRaw?.toIntOrNull()?.coerceIn(0, 12) ?: 2
       return AppSettings(
         themeMode = ThemeMode.fromSetting(obj.optString("common.themeMode", "system")),
         themeSeedId = obj.optString("theme.id", "xmusic").ifBlank { "xmusic" },

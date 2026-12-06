@@ -1,10 +1,14 @@
 package cn.toside.music.mobile.ui.shell
 
 import android.appwidget.AppWidgetManager
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -48,6 +52,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
@@ -104,6 +110,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -162,13 +170,12 @@ import cn.toside.music.mobile.widget.XmusicCapsuleWidgetProvider
 import cn.toside.music.mobile.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private data class PlaylistPickRequest(
   val tracks: List<MusicTrack>,
   val moveFromListId: String?,
 )
-
-private const val DEFAULT_TEST_SOURCE_URL = "https://m-api.ceseet.me/script"
 
 enum class HomeTab(
   val tag: String,
@@ -265,7 +272,6 @@ fun XmusicApp() {
           Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             HomeTopBar(
               title = stringResource(activeTab.labelRes),
-              apiStatus = userApiStatus,
               onOpenSettings = { showSettingsSheet = true },
             )
             HomeTabContent(
@@ -305,7 +311,6 @@ fun XmusicApp() {
         Column(modifier = Modifier.fillMaxSize()) {
           HomeTopBar(
             title = stringResource(activeTab.labelRes),
-            apiStatus = userApiStatus,
             onOpenSettings = { showSettingsSheet = true },
           )
           HomeTabContent(
@@ -632,7 +637,6 @@ private fun HomeTabContent(
 @Composable
 private fun HomeTopBar(
   title: String,
-  apiStatus: UserApiStatus,
   onOpenSettings: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -670,30 +674,6 @@ private fun HomeTopBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      val (pillBg, pillFg, pillText) = when (apiStatus) {
-        is UserApiStatus.Ready -> Triple(scheme.primaryContainer, scheme.onPrimaryContainer, apiStatus.name)
-        is UserApiStatus.Initializing -> Triple(scheme.secondaryContainer, scheme.onSecondaryContainer, "...")
-        is UserApiStatus.Failed -> Triple(scheme.errorContainer, scheme.onErrorContainer, "API!")
-        UserApiStatus.Idle -> Triple(scheme.surfaceContainerHigh, scheme.onSurfaceVariant, stringResource(R.string.setting_basic_source))
-      }
-      Box(
-        modifier = Modifier
-          .testTag("api_status_pill")
-          .clip(CircleShape)
-          .background(pillBg)
-          .clickable(onClick = onOpenSettings)
-          .padding(horizontal = 10.dp, vertical = 5.dp),
-      ) {
-        Text(
-          text = pillText,
-          color = pillFg,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-
       ExpressiveIconButton(
         onClick = onOpenSettings,
         size = 40.dp,
@@ -965,9 +945,13 @@ private fun SettingsSheetContent(
   val haptics = LocalXmusicHaptics.current
   val scope = rememberCoroutineScope()
 
-  var urlInput by rememberSaveable { mutableStateOf(DEFAULT_TEST_SOURCE_URL) }
+  var urlInput by rememberSaveable { mutableStateOf("") }
   var importing by remember { mutableStateOf(false) }
   var importError by remember { mutableStateOf<String?>(null) }
+  val storedCacheGb = remember(settings.cacheMaxSizeMb) {
+    if (settings.cacheMaxSizeMb <= 0) 0 else (settings.cacheMaxSizeMb / 1024.0).roundToInt().coerceIn(1, 64)
+  }
+  var cacheGbInput by remember(settings.cacheMaxSizeMb) { mutableStateOf(storedCacheGb.toString()) }
   var widgetPinMessage by remember { mutableStateOf<String?>(null) }
   var customHexInput by remember(settings.customSeedColor) {
     mutableStateOf(settings.customSeedColor.orEmpty())
@@ -993,17 +977,68 @@ private fun SettingsSheetContent(
 
   fun importSource(url: String) {
     if (importing) return
+    val cleanUrl = url.trim()
+    if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+      importError = context.getString(R.string.user_api_btn_import_online_input_tip)
+      return
+    }
     importing = true
     importError = null
     scope.launch {
       try {
-        AppGraph.userApiRepository.importFromUrl(url)
+        AppGraph.userApiRepository.importFromUrl(cleanUrl)
+        urlInput = ""
       } catch (e: Exception) {
-        importError = e.message ?: "Import failed"
+        importError = e.message ?: context.getString(R.string.user_api_add_failed_tip)
       } finally {
         importing = false
       }
     }
+  }
+
+  fun importOnlineOrClipboard() {
+    if (importing) return
+    val typed = urlInput.trim()
+    if (typed.isNotEmpty()) {
+      importSource(typed)
+      return
+    }
+    val clipText = runCatching {
+      val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+    }.getOrNull().orEmpty()
+    if (clipText.startsWith("http://") || clipText.startsWith("https://")) {
+      urlInput = clipText
+      importSource(clipText)
+    } else {
+      importError = context.getString(R.string.user_api_btn_import_online_input_tip)
+    }
+  }
+
+  val localScriptLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri == null || importing) return@rememberLauncherForActivityResult
+    importing = true
+    importError = null
+    scope.launch {
+      try {
+        val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+          ?: throw IllegalArgumentException(context.getString(R.string.user_api_add_failed_tip))
+        AppGraph.userApiRepository.importFromScript(text)
+      } catch (e: Exception) {
+        importError = e.message ?: context.getString(R.string.user_api_add_failed_tip)
+      } finally {
+        importing = false
+      }
+    }
+  }
+
+  fun commitCacheGb() {
+    val parsed = cacheGbInput.trim().toIntOrNull()
+    val gb = (parsed ?: 1).coerceIn(0, 64)
+    cacheGbInput = gb.toString()
+    AppGraph.settingsRepository.update { it.copy(cacheMaxSizeMb = gb * 1024) }
   }
 
   LazyColumn(
@@ -1046,7 +1081,7 @@ private fun SettingsSheetContent(
     // Custom Music Source (UserApi)
     item {
       SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 3, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -1085,9 +1120,20 @@ private fun SettingsSheetContent(
 
             OutlinedTextField(
               value = urlInput,
-              onValueChange = { urlInput = it },
+              onValueChange = {
+                urlInput = it
+                importError = null
+              },
               singleLine = true,
-              label = { Text("Script URL", fontSize = 12.sp) },
+              label = { Text(stringResource(R.string.user_api_btn_import_online_input_tip), fontSize = 12.sp) },
+              placeholder = { Text("https://.../script.js", fontSize = 12.sp) },
+              trailingIcon = if (urlInput.isNotBlank()) {
+                {
+                  IconButton(onClick = { urlInput = "" }) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                  }
+                }
+              } else null,
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_url_input"),
@@ -1101,23 +1147,20 @@ private fun SettingsSheetContent(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               ExpressiveButton(
-                text = if (importing) "..." else stringResource(R.string.setting_basic_source_manage),
-                onClick = { importSource(urlInput) },
-                enabled = !importing && urlInput.isNotBlank(),
+                text = if (importing) "..." else stringResource(R.string.user_api_btn_import_online),
+                onClick = { importOnlineOrClipboard() },
+                enabled = !importing,
                 variant = ExpressiveButtonVariant.Filled,
                 size = ExpressiveButtonSize.Sm,
                 modifier = Modifier.testTag("btn_import_source"),
               )
               ExpressiveButton(
-                text = stringResource(R.string.setting_basic_source_test),
-                onClick = {
-                  urlInput = DEFAULT_TEST_SOURCE_URL
-                  importSource(DEFAULT_TEST_SOURCE_URL)
-                },
+                text = stringResource(R.string.user_api_btn_import_local),
+                onClick = { localScriptLauncher.launch(arrayOf("*/*")) },
                 enabled = !importing,
                 variant = ExpressiveButtonVariant.Tonal,
                 size = ExpressiveButtonSize.Sm,
-                modifier = Modifier.testTag("btn_test_source"),
+                modifier = Modifier.testTag("btn_import_local_source"),
               )
               if (importing) {
                 CircularProgressIndicator(
@@ -1181,7 +1224,9 @@ private fun SettingsSheetContent(
                   }
                   IconButton(
                     onClick = { AppGraph.userApiRepository.removeApi(api.id) },
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier
+                      .size(32.dp)
+                      .testTag("settings_api_delete_${api.id}"),
                   ) {
                     Icon(
                       imageVector = Icons.Rounded.DeleteOutline,
@@ -1591,33 +1636,62 @@ private fun SettingsSheetContent(
 
         SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.setting_storage_cache_limit),
-              color = scheme.onSurface,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButtonGroup(
-              options = listOf(
-                ExpressiveGroupOption(0, stringResource(R.string.setting_storage_cache_off), testTag = "cache_limit_0"),
-                ExpressiveGroupOption(512, "512M", testTag = "cache_limit_512"),
-                ExpressiveGroupOption(1024, "1G", testTag = "cache_limit_1024"),
-                ExpressiveGroupOption(2048, "2G", testTag = "cache_limit_2048"),
-                ExpressiveGroupOption(4096, "4G", testTag = "cache_limit_4096"),
-              ),
-              selectedId = settings.cacheMaxSizeMb.let { mb ->
-                when (mb) {
-                  0, 512, 1024, 2048, 4096 -> mb
-                  else -> 1024
-                }
-              },
-              onSelect = { mb ->
-                AppGraph.settingsRepository.update { it.copy(cacheMaxSizeMb = mb) }
-              },
+            Row(
               modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = stringResource(R.string.setting_storage_cache_limit),
+                color = scheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = if (storedCacheGb <= 0) stringResource(R.string.setting_storage_cache_off) else "$storedCacheGb GB",
+                color = scheme.primary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedTextField(
+                value = cacheGbInput,
+                onValueChange = { raw ->
+                  cacheGbInput = raw.filter { it.isDigit() }.take(2)
+                },
+                singleLine = true,
+                placeholder = { Text("1") },
+                suffix = { Text("GB", fontWeight = FontWeight.SemiBold) },
+                keyboardOptions = KeyboardOptions(
+                  keyboardType = KeyboardType.Number,
+                  imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { commitCacheGb() }),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("settings_cache_gb_input"),
+              )
+              ExpressiveButton(
+                text = stringResource(R.string.common_confirm),
+                variant = ExpressiveButtonVariant.Tonal,
+                size = ExpressiveButtonSize.Sm,
+                onClick = { commitCacheGb() },
+                modifier = Modifier.testTag("settings_cache_gb_save_btn"),
+              )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+              text = "0 GB = ${stringResource(R.string.setting_storage_cache_off)}",
+              color = scheme.onSurfaceVariant,
+              fontSize = 11.5.sp,
             )
           }
         }
@@ -1773,31 +1847,36 @@ private fun SettingsSheetContent(
         }
 
         SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.setting_play_crossfade),
-              color = scheme.onSurface,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButtonGroup(
-              options = listOf(
-                ExpressiveGroupOption(0, "0s", testTag = "crossfade_0"),
-                ExpressiveGroupOption(2, "2s", testTag = "crossfade_2"),
-                ExpressiveGroupOption(4, "4s", testTag = "crossfade_4"),
-                ExpressiveGroupOption(6, "6s", testTag = "crossfade_6"),
-              ),
-              selectedId = when (settings.crossfadeDurationSec) {
-                2, 4, 6 -> settings.crossfadeDurationSec
-                else -> 0
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+              Text(
+                text = stringResource(R.string.setting_play_crossfade),
+                color = scheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = if (settings.crossfadeDurationSec > 0) "2s" else stringResource(R.string.setting_storage_cache_off),
+                color = if (settings.crossfadeDurationSec > 0) scheme.primary else scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            ExpressiveSwitch(
+              checked = settings.crossfadeDurationSec > 0,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(crossfadeDurationSec = if (enabled) 2 else 0) }
               },
-              onSelect = { sec ->
-                AppGraph.settingsRepository.update { it.copy(crossfadeDurationSec = sec) }
-              },
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.testTag("settings_crossfade_switch"),
             )
           }
         }

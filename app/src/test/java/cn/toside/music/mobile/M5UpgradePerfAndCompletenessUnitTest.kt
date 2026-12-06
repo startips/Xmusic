@@ -6,6 +6,7 @@ import cn.toside.music.mobile.data.backup.BackupRepository
 import cn.toside.music.mobile.data.backup.WebDavRepository
 import cn.toside.music.mobile.data.dsp.AudioEffectsRepository
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.data.musicsdk.kw.KwMusicSdk
 import cn.toside.music.mobile.data.stats.ListeningStatsRepository
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.PlaylistSortField
@@ -169,5 +170,55 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertTrue(AudioEffectsRepository.parseProfilesJson("{bad json").isEmpty())
     assertEquals("/Xmusic/", WebDavRepository.parseConfigJson("{bad").remoteDir)
     assertEquals(0, ListeningStatsRepository.parseStatsJson("{bad").totalPlays)
+  }
+
+  @Test
+  fun defaultSettingsAndKuwoSearchCoverResolutionWorkCorrectly() {
+    val defaults = SettingsRepository.parseSettingsJson("{}")
+    assertEquals(1024, defaults.cacheMaxSizeMb)
+    assertEquals(2, defaults.crossfadeDurationSec)
+
+    val kwJson = JSONObject(
+      """
+      {
+        "TOTAL": "2",
+        "abslist": [
+          {
+            "MUSICRID": "MUSIC_142655450",
+            "SONGNAME": "Mojito",
+            "ARTIST": "周杰伦",
+            "ALBUM": "Mojito",
+            "ALBUMID": "14365066",
+            "DURATION": "185",
+            "N_MINFO": "level:ff,bitrate:2000,format:flac,size:24.1Mb",
+            "web_albumpic_short": "120/s4s78/37/2177495357.jpg",
+            "web_artistpic_short": "120/s4s56/58/291211030.jpg"
+          },
+          {
+            "MUSICRID": "MUSIC_503151407",
+            "SONGNAME": "Mojito (Live)",
+            "ARTIST": "闫妮&魏大勋",
+            "ALBUM": "",
+            "ALBUMID": "0",
+            "DURATION": "183",
+            "N_MINFO": "level:h,bitrate:320,format:mp3,size:7.2Mb",
+            "web_albumpic_short": "",
+            "hts_MVPIC": "",
+            "web_artistpic_short": "120/s4s93/69/3535031247.jpg"
+          }
+        ]
+      }
+      """.trimIndent(),
+    )
+    val res = KwMusicSdk.parseSearchResponse(kwJson, page = 1, limit = 30)
+    assertEquals(2, res.list.size)
+    assertEquals(
+      "https://img4.kuwo.cn/star/albumcover/500/s4s78/37/2177495357.jpg",
+      res.list[0].img,
+    )
+    assertEquals(
+      "https://img1.kuwo.cn/star/starheads/300/s4s93/69/3535031247.jpg",
+      res.list[1].img,
+    )
   }
 }

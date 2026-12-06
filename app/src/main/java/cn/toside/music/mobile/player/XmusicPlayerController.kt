@@ -668,6 +668,10 @@ class XmusicPlayerController(
     PlaybackRecoveryStore.saveFavorite(service, favorite)
   }
 
+  fun setPlayMode(mode: String) {
+    notificationManager.setPlayMode(mode)
+  }
+
   /**
    * Attempts cold-start native playback resume (local or cached audio) when triggered
    * by a desktop widget or Bluetooth media key without an active RN JS instance.

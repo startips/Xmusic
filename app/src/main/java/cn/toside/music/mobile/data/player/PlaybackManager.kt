@@ -134,6 +134,7 @@ class PlaybackManager(
         softPlayPause = currentSettings.softPlayPause,
         crossfadeMs = currentSettings.crossfadeDurationSec * 1000,
       )
+      ctrl.setPlayMode(_state.value.playMode.name)
       if (!controllerDeferred.isCompleted) {
         controllerDeferred.complete(ctrl)
       }
@@ -314,7 +315,9 @@ class PlaybackManager(
             forceRefresh = forceRefreshUrl,
           )
         }
-        val artUrl = track.img?.takeIf { it.isNotBlank() } ?: effectiveTrack.img
+        val artUrl = track.img?.takeIf { it.isNotBlank() }
+          ?: effectiveTrack.img?.takeIf { it.isNotBlank() }
+          ?: _state.value.currentTrack?.takeIf { it.id == track.id }?.img?.takeIf { it.isNotBlank() }
 
         withContext(Dispatchers.Main) {
           if (_state.value.currentTrack?.id != track.id) return@withContext
@@ -339,6 +342,7 @@ class PlaybackManager(
             ),
             isPlayingOverride = true,
           )
+          ctrl.setPlayMode(_state.value.playMode.name)
           ctrl.setFavoriteState(playlistRepository.isFavorite(track.id))
           if (!forceRefreshUrl || lastStatsRecordedTrackId != track.id) {
             lastStatsRecordedTrackId = track.id
@@ -642,14 +646,18 @@ class PlaybackManager(
   }
 
   fun cyclePlayMode() {
+    var nextMode = PlayMode.LIST_LOOP
     _state.update {
-      val next = when (it.playMode) {
+      nextMode = when (it.playMode) {
         PlayMode.LIST_LOOP -> PlayMode.RANDOM
         PlayMode.RANDOM -> PlayMode.LIST
         PlayMode.LIST -> PlayMode.SINGLE_LOOP
         PlayMode.SINGLE_LOOP -> PlayMode.LIST_LOOP
       }
-      it.copy(playMode = next)
+      it.copy(playMode = nextMode)
+    }
+    scope.launch(Dispatchers.Main) {
+      binder?.controller?.setPlayMode(nextMode.name)
     }
   }
 
@@ -765,6 +773,7 @@ class PlaybackManager(
             }
           }
           "remote-toggle-favorite" -> toggleCurrentFavorite()
+          "remote-cycle-play-mode" -> cyclePlayMode()
           "playback-track-ended" -> {
             val st = _state.value
             if (st.sleepTimerWaitTrackEnd && st.sleepTimerRemainingSec == 0) {

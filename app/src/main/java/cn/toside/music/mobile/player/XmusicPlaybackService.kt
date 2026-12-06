@@ -61,16 +61,21 @@ class XmusicPlaybackService : Service() {
         promotePlaceholderIfStartedForeground()
       }
     }
-    if (action == XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE || action == "xmusic_toggle_favorite") {
+    val serviceEvent = when (action) {
+      XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE, "xmusic_toggle_favorite" -> "remote-toggle-favorite"
+      XmusicMediaNotificationManager.ACTION_CYCLE_PLAY_MODE -> "remote-cycle-play-mode"
+      else -> null
+    }
+    if (serviceEvent != null) {
       if (XmusicPlayerEventBus.hasActiveBridge()) {
-        XmusicPlayerEventBus.emit("remote-toggle-favorite")
+        XmusicPlayerEventBus.emit(serviceEvent)
         return START_NOT_STICKY
       }
       if (controller == null || !ensureController().notificationManager.session.isActive) {
         stopIfColdStart()
         return START_NOT_STICKY
       }
-      XmusicPlayerEventBus.emit("remote-toggle-favorite")
+      XmusicPlayerEventBus.emit(serviceEvent)
       return START_NOT_STICKY
     }
 

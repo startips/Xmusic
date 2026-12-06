@@ -137,8 +137,6 @@ fun PlayDetailOverlay(
   onCycleVisualizerMode: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
-  BackHandler(enabled = true) { onDismiss() }
-
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -156,39 +154,40 @@ fun PlayDetailOverlay(
   ) {
     val isLandscape = maxWidth >= 600.dp && (maxWidth / maxHeight) > 1.15f
 
+    BackHandler(enabled = true) {
+      when {
+        showQueueSheet -> showQueueSheet = false
+        !isLandscape && showLyricsPage -> showLyricsPage = false
+        else -> onDismiss()
+      }
+    }
+
     FluidBackdrop(
       enabled = dynamicBg,
       playing = state.isPlaying,
-      audioReactive = state.isPlaying,
+      audioReactive = state.isPlaying && (visualizerMode == "bars" || visualizerMode == "ribbon"),
       occluded = showQueueSheet,
       coverPaletteColors = state.coverPaletteColors,
       modifier = Modifier.fillMaxSize(),
     )
 
-    if (visualizerMode != "off") {
+    if (visualizerMode == "ambient") {
       val pColor = scheme.primary.toArgb()
       val sColor = scheme.secondary.toArgb()
       val tColor = scheme.tertiary.toArgb()
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(if (isLandscape) 128.dp else 188.dp)
-          .align(Alignment.BottomCenter)
-          .graphicsLayer { alpha = 0.46f },
-      ) {
-        AndroidView(
-          factory = { ctx -> SpectrumView(ctx) },
-          update = { view ->
-            view.setMode(visualizerMode)
-            view.setPrimaryColorValue(pColor)
-            view.setSecondaryColorValue(sColor)
-            view.setTertiaryColorValue(tColor)
-            view.setIntensityValue(0.85f)
-            view.setPlaying(state.isPlaying && !showQueueSheet)
-          },
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
+      val ambientIntensity = if (!isLandscape && showLyricsPage) 0.55f else 1.0f
+      AndroidView(
+        factory = { ctx -> SpectrumView(ctx) },
+        update = { view ->
+          view.setMode("ambient")
+          view.setPrimaryColorValue(pColor)
+          view.setSecondaryColorValue(sColor)
+          view.setTertiaryColorValue(tColor)
+          view.setIntensityValue(ambientIntensity)
+          view.setPlaying(state.isPlaying && !showQueueSheet)
+        },
+        modifier = Modifier.fillMaxSize(),
+      )
     }
 
     val timerActive = state.sleepTimerRemainingSec != null
@@ -614,6 +613,8 @@ fun PlayDetailOverlay(
         onSeekFraction = { frac ->
           if (duration > 0.0) onSeekTo(duration * frac)
         },
+        visualizerMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off",
+        coverPaletteColors = state.coverPaletteColors?.map { it.toArgb() },
         modifier = Modifier.fillMaxWidth(),
       )
 
