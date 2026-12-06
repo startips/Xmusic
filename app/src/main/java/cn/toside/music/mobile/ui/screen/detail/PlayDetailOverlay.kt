@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -104,6 +105,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveIconButton
 import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.player.WavyProgressBar
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicMotion
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -167,18 +169,26 @@ fun PlayDetailOverlay(
       val pColor = scheme.primary.toArgb()
       val sColor = scheme.secondary.toArgb()
       val tColor = scheme.tertiary.toArgb()
-      AndroidView(
-        factory = { ctx -> SpectrumView(ctx) },
-        update = { view ->
-          view.setMode(visualizerMode)
-          view.setPrimaryColorValue(pColor)
-          view.setSecondaryColorValue(sColor)
-          view.setTertiaryColorValue(tColor)
-          view.setIntensityValue(0.85f)
-          view.setPlaying(state.isPlaying && !showQueueSheet)
-        },
-        modifier = Modifier.fillMaxSize(),
-      )
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(if (isLandscape) 128.dp else 188.dp)
+          .align(Alignment.BottomCenter)
+          .graphicsLayer { alpha = 0.46f },
+      ) {
+        AndroidView(
+          factory = { ctx -> SpectrumView(ctx) },
+          update = { view ->
+            view.setMode(visualizerMode)
+            view.setPrimaryColorValue(pColor)
+            view.setSecondaryColorValue(sColor)
+            view.setTertiaryColorValue(tColor)
+            view.setIntensityValue(0.85f)
+            view.setPlaying(state.isPlaying && !showQueueSheet)
+          },
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
     }
 
     val timerActive = state.sleepTimerRemainingSec != null
@@ -360,6 +370,7 @@ fun PlayDetailOverlay(
               title = track?.name.orEmpty(),
               modifier = Modifier
                 .fillMaxHeight(0.86f)
+                .widthIn(max = 216.dp)
                 .aspectRatio(1f),
             )
           }
@@ -377,17 +388,19 @@ fun PlayDetailOverlay(
           )
         }
       } else {
-        Box(
+        Column(
           modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
-            .padding(vertical = XmusicSpacing.xs),
+            .padding(top = XmusicSpacing.xs),
         ) {
           AnimatedContent(
             targetState = showLyricsPage,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "coverLyricSwitch",
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxWidth(),
           ) { isLyrics ->
             if (isLyrics) {
               SyncedLyricList(
@@ -420,7 +433,7 @@ fun PlayDetailOverlay(
                   imgUrl = track?.img,
                   title = track?.name.orEmpty(),
                   modifier = Modifier
-                    .fillMaxWidth(0.78f)
+                    .fillMaxWidth(0.76f)
                     .aspectRatio(1f),
                 )
                 Spacer(Modifier.height(XmusicSpacing.md))
@@ -465,65 +478,67 @@ fun PlayDetailOverlay(
           }
 
           Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.align(Alignment.BottomEnd),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 6.dp),
           ) {
             ExpressiveIconButton(
               onClick = onOpenEqualizer,
-              size = 32.dp,
+              size = 36.dp,
               backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = scheme.onSurfaceVariant,
               icon = Icons.Rounded.Tune,
-              iconSize = 16.dp,
+              iconSize = 17.dp,
               modifier = Modifier.testTag("play_detail_eq_btn"),
             )
             ExpressiveIconButton(
               onClick = onOpenLyricPoster,
-              size = 32.dp,
+              size = 36.dp,
               backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = scheme.onSurfaceVariant,
               icon = Icons.Rounded.Share,
-              iconSize = 16.dp,
+              iconSize = 17.dp,
               modifier = Modifier.testTag("play_detail_poster_btn"),
             )
             ExpressiveIconButton(
               onClick = onOpenComments,
-              size = 32.dp,
+              size = 36.dp,
               backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = scheme.onSurfaceVariant,
               icon = Icons.AutoMirrored.Rounded.Chat,
-              iconSize = 16.dp,
+              iconSize = 17.dp,
               modifier = Modifier.testTag("play_detail_comments_btn"),
             )
             ExpressiveIconButton(
               onClick = onOpenSleepTimer,
               active = timerActive,
-              size = 32.dp,
+              size = 36.dp,
               backgroundColor = if (timerActive) scheme.primaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = if (timerActive) scheme.primary else scheme.onSurfaceVariant,
               icon = Icons.Rounded.Timer,
-              iconSize = 16.dp,
+              iconSize = 17.dp,
               modifier = Modifier.testTag("play_detail_sleep_btn"),
             )
             ExpressiveIconButton(
               onClick = onCycleVisualizerMode,
               active = visualizerActive,
-              size = 32.dp,
+              size = 36.dp,
               backgroundColor = if (visualizerActive) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = if (visualizerActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
               icon = Icons.Rounded.Equalizer,
-              iconSize = 16.dp,
+              iconSize = 17.dp,
               modifier = Modifier.testTag("play_detail_visualizer_btn"),
             )
             ExpressiveIconButton(
               onClick = { showLyricsPage = !showLyricsPage },
               active = showLyricsPage,
-              size = 32.dp,
+              size = 36.dp,
               backgroundColor = if (showLyricsPage) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.7f),
               contentColor = if (showLyricsPage) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
               icon = Icons.Rounded.Lyrics,
-              iconSize = 16.dp,
+              iconSize = 17.dp,
               modifier = Modifier.testTag("play_detail_lyrics_toggle"),
             )
           }
@@ -701,6 +716,7 @@ fun PlayDetailOverlay(
         scrimColor = scheme.scrim,
         shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
       ) {
+        SyncDialogSystemBars()
         Column(
           modifier = Modifier
             .fillMaxWidth()

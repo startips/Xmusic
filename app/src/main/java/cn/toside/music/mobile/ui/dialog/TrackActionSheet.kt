@@ -71,6 +71,7 @@ import cn.toside.music.mobile.ui.components.list.QualityTagBadge
 import cn.toside.music.mobile.ui.components.list.SourceTagBadge
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
@@ -111,6 +112,7 @@ fun TrackActionSheet(
     scrimColor = scheme.scrim,
     shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
   ) {
+    SyncDialogSystemBars()
     Column(
       modifier = Modifier
         .fillMaxWidth()

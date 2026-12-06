@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -149,6 +150,7 @@ import cn.toside.music.mobile.ui.screen.home.MyLibraryScreen
 import cn.toside.music.mobile.ui.screen.home.SearchScreen
 import cn.toside.music.mobile.ui.screen.home.SongListScreen
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicMotion
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -725,6 +727,7 @@ private fun FloatingPlayerBar(
   Surface(
     shape = RoundedCornerShape(22.dp),
     color = scheme.surfaceContainerHigh,
+    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.25f)),
     shadowElevation = 4.dp,
     modifier = Modifier
       .fillMaxWidth()
@@ -985,6 +988,8 @@ private fun SettingsSheetContent(
     batteryUnrestricted = BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName)
     overlayGranted = AppGraph.desktopLyricOverlay.hasOverlayPermission()
   }
+
+  SyncDialogSystemBars()
 
   fun importSource(url: String) {
     if (importing) return

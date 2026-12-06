@@ -45,6 +45,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonGroup
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import kotlinx.coroutines.launch
@@ -71,6 +72,7 @@ fun UpdateSheet(
     scrimColor = scheme.scrim,
     shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
   ) {
+    SyncDialogSystemBars()
     Column(
       modifier = Modifier
         .fillMaxWidth()

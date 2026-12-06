@@ -584,16 +584,20 @@ class UiTestRunnerV4:
         return hit is not None, sn
 
     def close_settings(self, profile: Profile, nodes: Optional[List[Node]] = None) -> None:
-        if nodes is None:
-            _, nodes = self.dump_nodes(profile, "_close_set")
-        if find_by_res_id(nodes, "settings_sheet") is None:
-            return
-        close_btn = find_by_res_id(nodes, "settings_close")
-        if close_btn:
-            t = find_clickable_ancestor(nodes, close_btn)
-            self.adb.tap(t.cx, t.cy)
-        else:
-            self.adb.key(4)
+        cur_nodes = nodes
+        for idx in range(4):
+            if cur_nodes is None:
+                _, cur_nodes = self.dump_nodes(profile, f"_close_set_{idx}")
+            if find_by_res_id(cur_nodes, "settings_sheet") is None and find_by_res_id(cur_nodes, "nav_search") is not None:
+                return
+            close_btn = find_by_res_id(cur_nodes, "settings_close")
+            if close_btn and 40 <= close_btn.cy <= profile.height - 60:
+                t = find_clickable_ancestor(cur_nodes, close_btn)
+                self.adb.tap(t.cx, t.cy)
+            else:
+                self.adb.key(4)
+            time.sleep(0.6)
+            cur_nodes = None
         self.wait_until(
             profile,
             "_wait_set_closed",
@@ -977,7 +981,8 @@ class UiTestRunnerV4:
                 lambda ns: find_by_res_id(ns, "songlist_detail_play_all"),
                 timeout_s=12.0,
             )
-            sl_detail_ok = sheet is not None and find_by_res_id(det_nodes, "track_item_0") is not None
+            has_collect = find_by_res_id(det_nodes, "songlist_detail_collect") is not None
+            sl_detail_ok = sheet is not None and has_collect and find_by_res_id(det_nodes, "track_item_0") is not None
         self.capture_and_audit(
             profile,
             "V4-07_songlist_detail",
@@ -1328,6 +1333,18 @@ class UiTestRunnerV4:
                     )
                     if scan_btn is not None:
                         self.adb.tap(find_clickable_ancestor(loc_nodes, scan_btn).cx, find_clickable_ancestor(loc_nodes, scan_btn).cy)
+                        time.sleep(0.8)
+                        _, perm_nodes = self.dump_nodes(profile, "_V4-09C_perm_chk")
+                        allow_btn = (
+                            find_by_res_id(perm_nodes, "com.android.permissioncontroller:id/permission_allow_button")
+                            or find_by_res_id(perm_nodes, "com.android.permissioncontroller:id/permission_allow_foreground_only_button")
+                            or find_by_texts(perm_nodes, ["ALLOW", "Allow", "允许", "仅在使用中允许", "始终允许"], exact=True)
+                        )
+                        if allow_btn is not None:
+                            ta = find_clickable_ancestor(perm_nodes, allow_btn)
+                            self.adb.tap(ta.cx, ta.cy)
+                            m3c_notes.append("audio_perm_allowed=True")
+                            time.sleep(1.0)
                         loc_tr0, loc_nodes2, _ = self.wait_until(
                             profile,
                             "V4-09C_loc_tr0",
@@ -1519,11 +1536,44 @@ class UiTestRunnerV4:
                         rc = find_clickable_ancestor(eq_nodes, rock_chip)
                         self.adb.tap(rc.cx, rc.cy)
                         time.sleep(0.4)
+                    # Verify custom EQ profile save + delete flow
+                    _, eq_pre_save = self.dump_nodes(profile, "_V4-11B_eq_pre_save")
+                    save_btn = find_by_res_id(eq_pre_save, "eq_save_profile_btn")
+                    if save_btn:
+                        sb = find_clickable_ancestor(eq_pre_save, save_btn)
+                        self.adb.tap(sb.cx, sb.cy)
+                        s_inp, s_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-11B_save_dlg",
+                            lambda ns: find_by_res_id(ns, "eq_save_name_input"),
+                            timeout_s=4.0,
+                        )
+                        if s_inp is not None:
+                            si = find_clickable_ancestor(s_nodes, s_inp)
+                            self.adb.tap(si.cx, si.cy)
+                            time.sleep(0.7)
+                            self.adb.text("M5EQ")
+                            time.sleep(0.7)
+                            _, s_typed = self.dump_nodes(profile, "_V4-11B_eq_typed")
+                            conf = find_by_res_id(s_typed, "eq_save_confirm_btn")
+                            if conf:
+                                cf = find_clickable_ancestor(s_typed, conf)
+                                self.adb.tap(cf.cx, cf.cy)
+                                time.sleep(0.9)
                     _, eq_after = self.dump_nodes(profile, "_V4-11B_eq_rock")
+                    saved_chip = find_by_texts(eq_after, ["M5EQ"], exact=True)
                     eq_ok = (
                         find_by_res_id(eq_after, "eq_enable_switch") is not None
                         and find_by_res_id(eq_after, "eq_band_slider_0") is not None
+                        and saved_chip is not None
                     )
+                    # Delete test custom EQ profile to leave clean user state
+                    for n in eq_after:
+                        if n.res_id.startswith("eq_delete_"):
+                            dn = find_clickable_ancestor(eq_after, n)
+                            self.adb.tap(dn.cx, dn.cy)
+                            time.sleep(0.3)
+                            break
             self.capture_and_audit(
                 profile,
                 "V4-11B_equalizer_sheet",
@@ -1706,6 +1756,26 @@ class UiTestRunnerV4:
                 self.adb.tap(find_clickable_ancestor(d_nodes, d_node).cx, find_clickable_ancestor(d_nodes, d_node).cy)
                 time.sleep(0.8)
                 dark_set_ok = True
+            if profile.id in {"compact_360dp", "flagship_411dp"}:
+                hx_inp, hx_nodes = self.scroll_settings_until(profile, "seed_custom_hex_input", direction="down", max_swipes=3)
+                if hx_inp:
+                    hi = find_clickable_ancestor(hx_nodes, hx_inp)
+                    self.adb.tap(hi.cx, hi.cy)
+                    time.sleep(0.6)
+                    self.adb.text("6366F1")
+                    time.sleep(0.6)
+                    _, hx_typed = self.dump_nodes(profile, "_V4-13A_hex_typed")
+                    ap_btn = find_by_res_id(hx_typed, "seed_custom_apply_btn")
+                    if ap_btn:
+                        ab = find_clickable_ancestor(hx_typed, ap_btn)
+                        self.adb.tap(ab.cx, ab.cy)
+                        time.sleep(0.5)
+                        _, hx_applied = self.dump_nodes(profile, "_V4-13A_hex_applied")
+                        rst_btn = find_by_res_id(hx_applied, "seed_custom_reset_btn")
+                        if rst_btn:
+                            rb = find_clickable_ancestor(hx_applied, rst_btn)
+                            self.adb.tap(rb.cx, rb.cy)
+                            time.sleep(0.4)
         self.capture_and_audit(
             profile,
             "V4-13A_settings_dark",
