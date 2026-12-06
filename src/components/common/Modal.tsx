@@ -5,7 +5,7 @@ import { useTheme } from '@/store/theme/hook'
 
 const EDGE_MODAL_VIEW = 'XmusicEdgeToEdgeModalView'
 const NativeEdgeToEdgeModalView = Platform.OS === 'android' && UIManager.getViewManagerConfig(EDGE_MODAL_VIEW) != null
-  ? requireNativeComponent<ViewProps & { darkStatusBarIcons?: boolean }>(EDGE_MODAL_VIEW)
+  ? requireNativeComponent<ViewProps & { darkStatusBarIcons?: boolean, onBackPress?: () => void }>(EDGE_MODAL_VIEW)
   : null
 
 export interface ModalProps extends Omit<_ModalProps, 'visible'> {
@@ -79,7 +79,7 @@ export default forwardRef<ModalType, ModalProps>(({
   const content = (
     <View style={{ flex: 1, backgroundColor: bgColor, paddingTop: statusBarPadding ? statusBarHeight : 0 }}>
       {NativeEdgeToEdgeModalView
-        ? <NativeEdgeToEdgeModalView pointerEvents="none" darkStatusBarIcons={!theme.isDark} style={{ position: 'absolute', width: 0, height: 0 }} />
+        ? <NativeEdgeToEdgeModalView pointerEvents="none" darkStatusBarIcons={!theme.isDark} onBackPress={handleRequestClose} style={{ position: 'absolute', width: 0, height: 0 }} />
         : null}
       {memoChildren}
     </View>
