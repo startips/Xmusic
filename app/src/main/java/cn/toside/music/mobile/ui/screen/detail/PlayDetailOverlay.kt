@@ -49,10 +49,12 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -128,6 +130,8 @@ fun PlayDetailOverlay(
   onPlayQueueIndex: (Int) -> Unit,
   onOpenComments: () -> Unit,
   onOpenSleepTimer: () -> Unit,
+  onOpenEqualizer: () -> Unit = {},
+  onOpenLyricPoster: () -> Unit = {},
   onCycleVisualizerMode: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
@@ -270,6 +274,24 @@ fun PlayDetailOverlay(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(end = 6.dp),
           ) {
+            ExpressiveIconButton(
+              onClick = onOpenEqualizer,
+              size = 36.dp,
+              backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Tune,
+              iconSize = 18.dp,
+              modifier = Modifier.testTag("play_detail_eq_btn"),
+            )
+            ExpressiveIconButton(
+              onClick = onOpenLyricPoster,
+              size = 36.dp,
+              backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Share,
+              iconSize = 18.dp,
+              modifier = Modifier.testTag("play_detail_poster_btn"),
+            )
             ExpressiveIconButton(
               onClick = onOpenComments,
               size = 36.dp,
@@ -443,47 +465,65 @@ fun PlayDetailOverlay(
           }
 
           Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.align(Alignment.BottomEnd),
           ) {
             ExpressiveIconButton(
+              onClick = onOpenEqualizer,
+              size = 32.dp,
+              backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Tune,
+              iconSize = 16.dp,
+              modifier = Modifier.testTag("play_detail_eq_btn"),
+            )
+            ExpressiveIconButton(
+              onClick = onOpenLyricPoster,
+              size = 32.dp,
+              backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
+              contentColor = scheme.onSurfaceVariant,
+              icon = Icons.Rounded.Share,
+              iconSize = 16.dp,
+              modifier = Modifier.testTag("play_detail_poster_btn"),
+            )
+            ExpressiveIconButton(
               onClick = onOpenComments,
-              size = 34.dp,
+              size = 32.dp,
               backgroundColor = scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = scheme.onSurfaceVariant,
               icon = Icons.AutoMirrored.Rounded.Chat,
-              iconSize = 17.dp,
+              iconSize = 16.dp,
               modifier = Modifier.testTag("play_detail_comments_btn"),
             )
             ExpressiveIconButton(
               onClick = onOpenSleepTimer,
               active = timerActive,
-              size = 34.dp,
+              size = 32.dp,
               backgroundColor = if (timerActive) scheme.primaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = if (timerActive) scheme.primary else scheme.onSurfaceVariant,
               icon = Icons.Rounded.Timer,
-              iconSize = 17.dp,
+              iconSize = 16.dp,
               modifier = Modifier.testTag("play_detail_sleep_btn"),
             )
             ExpressiveIconButton(
               onClick = onCycleVisualizerMode,
               active = visualizerActive,
-              size = 34.dp,
+              size = 32.dp,
               backgroundColor = if (visualizerActive) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.72f),
               contentColor = if (visualizerActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
               icon = Icons.Rounded.Equalizer,
-              iconSize = 17.dp,
+              iconSize = 16.dp,
               modifier = Modifier.testTag("play_detail_visualizer_btn"),
             )
             ExpressiveIconButton(
               onClick = { showLyricsPage = !showLyricsPage },
               active = showLyricsPage,
-              size = 34.dp,
+              size = 32.dp,
               backgroundColor = if (showLyricsPage) scheme.secondaryContainer else scheme.surfaceContainer.copy(alpha = 0.7f),
               contentColor = if (showLyricsPage) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
               icon = Icons.Rounded.Lyrics,
-              iconSize = 17.dp,
+              iconSize = 16.dp,
               modifier = Modifier.testTag("play_detail_lyrics_toggle"),
             )
           }

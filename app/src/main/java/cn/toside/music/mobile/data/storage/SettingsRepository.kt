@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class ThemeMode(val settingValue: String) {
@@ -42,6 +43,19 @@ data class AppSettings(
   val showLyricRoma: Boolean = false,
   val visualizerMode: String = "off",
   val cacheMaxSizeMb: Int = 1024,
+  val eqEnabled: Boolean = false,
+  val eqPreset: String = "flat",
+  val eqBands: List<Int> = listOf(0, 0, 0, 0, 0),
+  val bassBoost: Int = 0,
+  val loudnessGain: Int = 0,
+  val volumeNorm: Boolean = false,
+  val softPlayPause: Boolean = true,
+  val crossfadeDurationSec: Int = 0,
+  val showBluetoothLyric: Boolean = false,
+  val desktopLyricEnabled: Boolean = false,
+  val desktopLyricLocked: Boolean = false,
+  val desktopLyricFontSize: Int = 18,
+  val updateChannel: String = "stable",
 )
 
 /**
@@ -66,6 +80,14 @@ class SettingsRepository(
       val customSeedRaw = obj.opt("theme.customSeed")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() }
       val cacheRaw = obj.opt("player.cacheSize")?.takeIf { it !== JSONObject.NULL }?.toString()?.trim()
       val cacheMaxSizeMb = cacheRaw?.toIntOrNull()?.coerceIn(0, 65_536) ?: 1024
+      val eqBandsArray = obj.optJSONArray("player.eqBands")
+      val eqBands = if (eqBandsArray != null && eqBandsArray.length() == 5) {
+        List(5) { idx -> eqBandsArray.optInt(idx, 0).coerceIn(-1500, 1500) }
+      } else {
+        listOf(0, 0, 0, 0, 0)
+      }
+      val crossfadeRaw = obj.opt("player.crossfadeDuration")?.takeIf { it !== JSONObject.NULL }?.toString()?.trim()
+      val crossfadeDurationSec = crossfadeRaw?.toIntOrNull()?.coerceIn(0, 12) ?: 0
       return AppSettings(
         themeMode = ThemeMode.fromSetting(obj.optString("common.themeMode", "system")),
         themeSeedId = obj.optString("theme.id", "xmusic").ifBlank { "xmusic" },
@@ -87,6 +109,21 @@ class SettingsRepository(
           }
         },
         cacheMaxSizeMb = cacheMaxSizeMb,
+        eqEnabled = obj.optBoolean("player.eqEnabled", false),
+        eqPreset = obj.optString("player.eqPreset", "flat").ifBlank { "flat" },
+        eqBands = eqBands,
+        bassBoost = obj.optInt("player.bassBoost", 0).coerceIn(0, 1000),
+        loudnessGain = obj.optInt("player.loudnessGain", 0).coerceIn(0, 1500),
+        volumeNorm = obj.optBoolean("player.volumeNorm", false),
+        softPlayPause = obj.optBoolean("player.isSoftPlayPause", true),
+        crossfadeDurationSec = crossfadeDurationSec,
+        showBluetoothLyric = obj.optBoolean("player.isShowBluetoothLyric", false),
+        desktopLyricEnabled = obj.optBoolean("desktopLyric.enable", false),
+        desktopLyricLocked = obj.optBoolean("desktopLyric.isLock", false),
+        desktopLyricFontSize = obj.optInt("desktopLyric.textSize", 18).coerceIn(12, 32),
+        updateChannel = obj.optString("common.updateChannel", "stable").let { ch ->
+          if (ch == "dev") "dev" else "stable"
+        },
       )
     }
 
@@ -120,6 +157,22 @@ class SettingsRepository(
       obj.put("player.isShowLyricRoma", settings.showLyricRoma)
       obj.put("playDetail.visualizerMode", settings.visualizerMode)
       obj.put("player.cacheSize", settings.cacheMaxSizeMb.coerceIn(0, 65_536).toString())
+      obj.put("player.eqEnabled", settings.eqEnabled)
+      obj.put("player.eqPreset", settings.eqPreset)
+      val bandsArr = JSONArray()
+      val normalizedBands = if (settings.eqBands.size == 5) settings.eqBands else listOf(0, 0, 0, 0, 0)
+      normalizedBands.forEach { bandsArr.put(it.coerceIn(-1500, 1500)) }
+      obj.put("player.eqBands", bandsArr)
+      obj.put("player.bassBoost", settings.bassBoost.coerceIn(0, 1000))
+      obj.put("player.loudnessGain", settings.loudnessGain.coerceIn(0, 1500))
+      obj.put("player.volumeNorm", settings.volumeNorm)
+      obj.put("player.isSoftPlayPause", settings.softPlayPause)
+      obj.put("player.crossfadeDuration", settings.crossfadeDurationSec.coerceIn(0, 12).toString())
+      obj.put("player.isShowBluetoothLyric", settings.showBluetoothLyric)
+      obj.put("desktopLyric.enable", settings.desktopLyricEnabled)
+      obj.put("desktopLyric.isLock", settings.desktopLyricLocked)
+      obj.put("desktopLyric.textSize", settings.desktopLyricFontSize.coerceIn(12, 32))
+      obj.put("common.updateChannel", if (settings.updateChannel == "dev") "dev" else "stable")
       return obj.toString()
     }
   }

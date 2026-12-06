@@ -1,16 +1,23 @@
 package cn.toside.music.mobile.core
 
 import android.content.Context
+import cn.toside.music.mobile.data.backup.BackupRepository
+import cn.toside.music.mobile.data.backup.WebDavRepository
 import cn.toside.music.mobile.data.download.TrackDownloadManager
+import cn.toside.music.mobile.data.dsp.AudioEffectsRepository
 import cn.toside.music.mobile.data.local.LocalMusicRepository
 import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
 import cn.toside.music.mobile.data.player.PlaybackManager
+import cn.toside.music.mobile.data.stats.ListeningStatsRepository
 import cn.toside.music.mobile.data.storage.CacheManagerRepository
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.SearchHistoryRepository
 import cn.toside.music.mobile.data.storage.SettingsRepository
+import cn.toside.music.mobile.data.sync.LxSyncClient
+import cn.toside.music.mobile.data.update.AppUpdateRepository
 import cn.toside.music.mobile.data.userapi.UserApiRepository
+import cn.toside.music.mobile.lyric.DesktopLyricOverlay
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import cn.toside.music.mobile.userApi.QuickJsEngine
 import cn.toside.music.mobile.utils.DevicePermissionHelper
@@ -64,6 +71,20 @@ object AppGraph {
     private set
   lateinit var systemUiHelper: SystemUiHelper
     private set
+  lateinit var audioEffectsRepository: AudioEffectsRepository
+    private set
+  lateinit var listeningStatsRepository: ListeningStatsRepository
+    private set
+  lateinit var backupRepository: BackupRepository
+    private set
+  lateinit var webDavRepository: WebDavRepository
+    private set
+  lateinit var lxSyncClient: LxSyncClient
+    private set
+  lateinit var desktopLyricOverlay: DesktopLyricOverlay
+    private set
+  lateinit var appUpdateRepository: AppUpdateRepository
+    private set
 
   fun init(context: Context) {
     if (initialized) return
@@ -102,6 +123,23 @@ object AppGraph {
         downloadsDirProvider = { TrackDownloadManager.resolveDownloadsDir(ctx) },
         scope = appScope,
       )
+      permissionHelper = DevicePermissionHelper(ctx)
+      posterShareHelper = PosterShareHelper(ctx)
+      systemUiHelper = SystemUiHelper(ctx)
+      audioEffectsRepository = AudioEffectsRepository(storageEngine, settingsRepository, appScope)
+      listeningStatsRepository = ListeningStatsRepository(storageEngine, playlistRepository, appScope)
+      backupRepository = BackupRepository(
+        context = ctx,
+        storageEngine = storageEngine,
+        settingsRepository = settingsRepository,
+        playlistRepository = playlistRepository,
+        audioEffectsRepository = audioEffectsRepository,
+        listeningStatsRepository = listeningStatsRepository,
+      )
+      webDavRepository = WebDavRepository(storageEngine, backupRepository, appScope)
+      lxSyncClient = LxSyncClient(storageEngine, playlistRepository, permissionHelper, appScope)
+      desktopLyricOverlay = DesktopLyricOverlay(ctx)
+      appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper)
       playbackManager = PlaybackManager(
         context = ctx,
         scope = appScope,
@@ -110,10 +148,9 @@ object AppGraph {
         playlistRepository = playlistRepository,
         musicSdkRegistry = musicSdkRegistry,
         trackDownloadManager = trackDownloadManager,
+        listeningStatsRepository = listeningStatsRepository,
+        desktopLyricOverlay = desktopLyricOverlay,
       )
-      permissionHelper = DevicePermissionHelper(ctx)
-      posterShareHelper = PosterShareHelper(ctx)
-      systemUiHelper = SystemUiHelper(ctx)
       initialized = true
     }
   }

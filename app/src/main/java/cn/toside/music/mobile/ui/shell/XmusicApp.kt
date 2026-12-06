@@ -2,6 +2,9 @@ package cn.toside.music.mobile.ui.shell
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -47,6 +50,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -54,11 +59,15 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -125,10 +134,15 @@ import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
 import cn.toside.music.mobile.ui.dialog.AddToPlaylistSheet
+import cn.toside.music.mobile.ui.dialog.BackupSyncSheet
 import cn.toside.music.mobile.ui.dialog.CommentsSheet
+import cn.toside.music.mobile.ui.dialog.EqualizerSheet
+import cn.toside.music.mobile.ui.dialog.ListeningStatsSheet
 import cn.toside.music.mobile.ui.dialog.LocalTagEditorSheet
+import cn.toside.music.mobile.ui.dialog.LyricPosterSheet
 import cn.toside.music.mobile.ui.dialog.SleepTimerSheet
 import cn.toside.music.mobile.ui.dialog.TrackActionSheet
+import cn.toside.music.mobile.ui.dialog.UpdateSheet
 import cn.toside.music.mobile.ui.screen.detail.PlayDetailOverlay
 import cn.toside.music.mobile.ui.screen.home.LeaderboardScreen
 import cn.toside.music.mobile.ui.screen.home.MyLibraryScreen
@@ -140,6 +154,7 @@ import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.ui.theme.XmusicTheme
 import cn.toside.music.mobile.ui.theme.XmusicThemeSeeds
+import cn.toside.music.mobile.utils.BatteryOptimizationUtil
 import cn.toside.music.mobile.utils.HapticType
 import cn.toside.music.mobile.widget.XmusicCapsuleWidgetProvider
 import cn.toside.music.mobile.widget.XmusicCardWidgetProvider
@@ -190,6 +205,11 @@ fun XmusicApp() {
   var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
   var pendingPlaylistRequest by remember { mutableStateOf<PlaylistPickRequest?>(null) }
   var tagEditorTrack by remember { mutableStateOf<MusicTrack?>(null) }
+  var showEqualizerSheet by rememberSaveable { mutableStateOf(false) }
+  var showLyricPosterSheet by rememberSaveable { mutableStateOf(false) }
+  var showStatsSheet by rememberSaveable { mutableStateOf(false) }
+  var showBackupSyncSheet by rememberSaveable { mutableStateOf(false) }
+  var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
 
   XmusicTheme(
     settings = settings,
@@ -265,6 +285,7 @@ fun XmusicApp() {
               onBatchMoveToPlaylist = { list ->
                 pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
               },
+              onOpenStats = { showStatsSheet = true },
               modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             FloatingPlayerBar(
@@ -304,6 +325,7 @@ fun XmusicApp() {
             onBatchMoveToPlaylist = { list ->
               pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
             },
+            onOpenStats = { showStatsSheet = true },
             modifier = Modifier.weight(1f).fillMaxWidth(),
           )
           FloatingPlayerBar(
@@ -344,6 +366,8 @@ fun XmusicApp() {
           onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
           onOpenComments = { commentsTrack = playbackState.currentTrack },
           onOpenSleepTimer = { showSleepTimerSheet = true },
+          onOpenEqualizer = { showEqualizerSheet = true },
+          onOpenLyricPoster = { showLyricPosterSheet = true },
           onCycleVisualizerMode = {
             val order = listOf("off", "ambient", "bars", "ribbon")
             val nextIdx = (order.indexOf(settings.visualizerMode) + 1) % order.size
@@ -367,6 +391,18 @@ fun XmusicApp() {
             apis = userApis,
             apiStatus = userApiStatus,
             cacheStats = cacheStats,
+            onOpenEqualizer = {
+              showSettingsSheet = false
+              showEqualizerSheet = true
+            },
+            onOpenBackupSync = {
+              showSettingsSheet = false
+              showBackupSyncSheet = true
+            },
+            onOpenUpdate = {
+              showSettingsSheet = false
+              showUpdateSheet = true
+            },
             onClose = { showSettingsSheet = false },
           )
         }
@@ -462,6 +498,34 @@ fun XmusicApp() {
           onDismiss = { tagEditorTrack = null },
         )
       }
+
+      if (showEqualizerSheet) {
+        EqualizerSheet(onDismiss = { showEqualizerSheet = false })
+      }
+
+      if (showLyricPosterSheet) {
+        LyricPosterSheet(
+          track = playbackState.currentTrack,
+          lyrics = playbackState.lyrics,
+          activeIndex = playbackState.activeLyricIndex,
+          onDismiss = { showLyricPosterSheet = false },
+        )
+      }
+
+      if (showStatsSheet) {
+        ListeningStatsSheet(
+          onPlayTracks = { track, queue -> AppGraph.playbackManager.playTrack(track, queue) },
+          onDismiss = { showStatsSheet = false },
+        )
+      }
+
+      if (showBackupSyncSheet) {
+        BackupSyncSheet(onDismiss = { showBackupSyncSheet = false })
+      }
+
+      if (showUpdateSheet) {
+        UpdateSheet(onDismiss = { showUpdateSheet = false })
+      }
     }
   }
 }
@@ -482,6 +546,7 @@ private fun HomeTabContent(
   onOpenTrackActions: (MusicTrack) -> Unit,
   onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
   onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
+  onOpenStats: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scope = rememberCoroutineScope()
@@ -556,6 +621,7 @@ private fun HomeTabContent(
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
         onOpenTrackActions = onOpenTrackActions,
+        onOpenStats = onOpenStats,
       )
     }
   }
@@ -886,6 +952,9 @@ private fun SettingsSheetContent(
   apis: List<UserApiInfo>,
   apiStatus: UserApiStatus,
   cacheStats: CacheStats,
+  onOpenEqualizer: () -> Unit,
+  onOpenBackupSync: () -> Unit,
+  onOpenUpdate: () -> Unit,
   onClose: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -897,9 +966,24 @@ private fun SettingsSheetContent(
   var importing by remember { mutableStateOf(false) }
   var importError by remember { mutableStateOf<String?>(null) }
   var widgetPinMessage by remember { mutableStateOf<String?>(null) }
+  var customHexInput by remember(settings.customSeedColor) {
+    mutableStateOf(settings.customSeedColor.orEmpty())
+  }
+  var customHexError by remember { mutableStateOf<String?>(null) }
+  var desktopLyricPermTip by remember { mutableStateOf<String?>(null) }
+  var notificationsGranted by remember { mutableStateOf(true) }
+  var batteryUnrestricted by remember {
+    mutableStateOf(BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName))
+  }
+  var overlayGranted by remember {
+    mutableStateOf(AppGraph.desktopLyricOverlay.hasOverlayPermission())
+  }
 
   LaunchedEffect(Unit) {
     AppGraph.cacheManagerRepository.refreshStats()
+    notificationsGranted = AppGraph.permissionHelper.isNotificationsEnabled()
+    batteryUnrestricted = BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName)
+    overlayGranted = AppGraph.desktopLyricOverlay.hasOverlayPermission()
   }
 
   fun importSource(url: String) {
@@ -1238,6 +1322,7 @@ private fun SettingsSheetContent(
                     .clip(RoundedCornerShape(XmusicRadius.sm))
                     .clickable {
                       haptics.perform(HapticType.TICK)
+                      customHexError = null
                       AppGraph.settingsRepository.update {
                         it.copy(themeSeedId = option.id, customSeedColor = null)
                       }
@@ -1266,6 +1351,61 @@ private fun SettingsSheetContent(
                   )
                 }
               }
+            }
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              OutlinedTextField(
+                value = customHexInput,
+                onValueChange = {
+                  customHexInput = it
+                  customHexError = null
+                },
+                label = { Text(stringResource(R.string.settings_custom_seed_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("#6366F1") },
+                singleLine = true,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("seed_custom_hex_input"),
+              )
+              ExpressiveButton(
+                text = stringResource(R.string.settings_custom_seed_apply),
+                variant = ExpressiveButtonVariant.Tonal,
+                size = ExpressiveButtonSize.Sm,
+                onClick = {
+                  val normalized = customHexInput.trim().let { if (it.startsWith("#")) it else "#$it" }
+                  if (Regex("^#[0-9a-fA-F]{6}$").matches(normalized)) {
+                    customHexError = null
+                    AppGraph.settingsRepository.update { it.copy(customSeedColor = normalized) }
+                  } else {
+                    customHexError = context.getString(R.string.settings_custom_seed_invalid)
+                  }
+                },
+                modifier = Modifier.testTag("seed_custom_apply_btn"),
+              )
+              if (!settings.customSeedColor.isNullOrBlank()) {
+                ExpressiveButton(
+                  text = stringResource(R.string.settings_custom_seed_reset),
+                  variant = ExpressiveButtonVariant.Tonal,
+                  size = ExpressiveButtonSize.Sm,
+                  onClick = {
+                    customHexError = null
+                    AppGraph.settingsRepository.update { it.copy(customSeedColor = null) }
+                  },
+                  modifier = Modifier.testTag("seed_custom_reset_btn"),
+                )
+              }
+            }
+            if (customHexError != null) {
+              Spacer(Modifier.height(4.dp))
+              Text(
+                text = customHexError.orEmpty(),
+                color = scheme.error,
+                fontSize = 11.5.sp,
+              )
             }
           }
         }
@@ -1544,6 +1684,431 @@ private fun SettingsSheetContent(
                 modifier = Modifier.testTag("settings_widget_pin_feedback"),
               )
             }
+          }
+        }
+      }
+    }
+
+    // M4 Audio Effects, Transitions & Lyrics
+    item {
+      SegmentedCardGroup(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("settings_m4_audio_section"),
+      ) {
+        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+              Text(
+                text = stringResource(R.string.eq_title),
+                color = scheme.onSurface,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(if (settings.eqEnabled) R.string.eq_on else R.string.eq_off),
+                color = if (settings.eqEnabled) scheme.primary else scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            ExpressiveButton(
+              text = stringResource(R.string.eq_open_btn),
+              icon = Icons.Rounded.Tune,
+              variant = ExpressiveButtonVariant.Tonal,
+              size = ExpressiveButtonSize.Sm,
+              onClick = onOpenEqualizer,
+              modifier = Modifier.testTag("settings_open_eq_btn"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+              Text(
+                text = stringResource(R.string.settings_soft_play_pause),
+                color = scheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(R.string.settings_soft_play_pause_desc),
+                color = scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            ExpressiveSwitch(
+              checked = settings.softPlayPause,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(softPlayPause = enabled) }
+              },
+              modifier = Modifier.testTag("settings_soft_pause_switch"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
+            Text(
+              text = stringResource(R.string.setting_play_crossfade),
+              color = scheme.onSurface,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            ExpressiveButtonGroup(
+              options = listOf(
+                ExpressiveGroupOption(0, "0s", testTag = "crossfade_0"),
+                ExpressiveGroupOption(2, "2s", testTag = "crossfade_2"),
+                ExpressiveGroupOption(4, "4s", testTag = "crossfade_4"),
+                ExpressiveGroupOption(6, "6s", testTag = "crossfade_6"),
+              ),
+              selectedId = when (settings.crossfadeDurationSec) {
+                2, 4, 6 -> settings.crossfadeDurationSec
+                else -> 0
+              },
+              onSelect = { sec ->
+                AppGraph.settingsRepository.update { it.copy(crossfadeDurationSec = sec) }
+              },
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.setting_play_show_bluetooth_lyric),
+              color = scheme.onSurface,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+            )
+            ExpressiveSwitch(
+              checked = settings.showBluetoothLyric,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(showBluetoothLyric = enabled) }
+              },
+              modifier = Modifier.testTag("settings_bluetooth_lyric_switch"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+                Text(
+                  text = stringResource(R.string.settings_desktop_lyric),
+                  color = scheme.onSurface,
+                  fontSize = 14.sp,
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = stringResource(R.string.settings_desktop_lyric_desc),
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 11.5.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              ExpressiveSwitch(
+                checked = settings.desktopLyricEnabled,
+                onCheckedChange = { enabled ->
+                  if (enabled && !AppGraph.desktopLyricOverlay.hasOverlayPermission()) {
+                    desktopLyricPermTip = context.getString(R.string.settings_desktop_lyric_perm_tip)
+                    runCatching {
+                      context.startActivity(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                      )
+                    }
+                  } else {
+                    desktopLyricPermTip = null
+                    AppGraph.settingsRepository.update { it.copy(desktopLyricEnabled = enabled) }
+                  }
+                },
+                modifier = Modifier.testTag("settings_desktop_lyric_switch"),
+              )
+            }
+            if (settings.desktopLyricEnabled) {
+              Spacer(Modifier.height(6.dp))
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = stringResource(R.string.settings_desktop_lyric_lock),
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 13.sp,
+                  modifier = Modifier.weight(1f),
+                )
+                ExpressiveSwitch(
+                  checked = settings.desktopLyricLocked,
+                  onCheckedChange = { locked ->
+                    AppGraph.settingsRepository.update { it.copy(desktopLyricLocked = locked) }
+                  },
+                  modifier = Modifier.testTag("settings_desktop_lyric_lock_switch"),
+                )
+              }
+            }
+            if (desktopLyricPermTip != null) {
+              Spacer(Modifier.height(4.dp))
+              Text(
+                text = desktopLyricPermTip.orEmpty(),
+                color = scheme.primary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // M4 Backup, WebDAV & LX Sync
+    item {
+      SegmentedCardGroup(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("settings_m4_backup_sync_section"),
+      ) {
+        SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+              Text(
+                text = stringResource(R.string.setting_backup),
+                color = scheme.onSurface,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "${stringResource(R.string.setting_webdav_title)} · ${stringResource(R.string.setting_sync)}",
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            ExpressiveButton(
+              text = stringResource(R.string.setting_backup),
+              icon = Icons.Rounded.Backup,
+              variant = ExpressiveButtonVariant.Tonal,
+              size = ExpressiveButtonSize.Sm,
+              onClick = onOpenBackupSync,
+              modifier = Modifier.testTag("settings_open_backup_sync_btn"),
+            )
+          }
+        }
+      }
+    }
+
+    // M4 Permissions & In-App Updates
+    item {
+      SegmentedCardGroup(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("settings_m4_permissions_update_section"),
+      ) {
+        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                BatteryOptimizationUtil.requestIgnoreBatteryOptimization(context, context.packageName)
+                batteryUnrestricted = BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName)
+              }
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)
+              .testTag("settings_perm_battery_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = scheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = stringResource(R.string.settings_perm_battery),
+                color = scheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(
+                  if (batteryUnrestricted) R.string.settings_perm_battery_unrestricted
+                  else R.string.settings_perm_battery_restricted,
+                ),
+                color = if (batteryUnrestricted) scheme.primary else scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+
+        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                scope.launch {
+                  AppGraph.permissionHelper.openNotificationPermissionActivity()
+                  notificationsGranted = AppGraph.permissionHelper.isNotificationsEnabled()
+                }
+              }
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)
+              .testTag("settings_perm_notif_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = scheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = stringResource(R.string.settings_perm_notification),
+                color = scheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(
+                  if (notificationsGranted) R.string.settings_perm_granted
+                  else R.string.settings_perm_not_granted,
+                ),
+                color = if (notificationsGranted) scheme.primary else scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+
+        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                runCatching {
+                  context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                  )
+                }
+                overlayGranted = AppGraph.desktopLyricOverlay.hasOverlayPermission()
+              }
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)
+              .testTag("settings_perm_overlay_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, tint = scheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = stringResource(R.string.settings_perm_overlay),
+                color = scheme.onSurface,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(
+                  if (overlayGranted) R.string.settings_perm_granted
+                  else R.string.settings_perm_not_granted,
+                ),
+                color = if (overlayGranted) scheme.primary else scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+
+        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+              Text(
+                text = stringResource(R.string.setting_version),
+                color = scheme.onSurface,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = stringResource(
+                  if (settings.updateChannel == "dev") R.string.setting_version_channel_dev
+                  else R.string.setting_version_channel_stable,
+                ),
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            ExpressiveButton(
+              text = stringResource(R.string.version_check_btn),
+              icon = Icons.Rounded.SystemUpdate,
+              variant = ExpressiveButtonVariant.Tonal,
+              size = ExpressiveButtonSize.Sm,
+              onClick = onOpenUpdate,
+              modifier = Modifier.testTag("settings_open_update_btn"),
+            )
           }
         }
       }

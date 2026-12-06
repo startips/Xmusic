@@ -17,11 +17,13 @@ import cn.toside.music.mobile.data.download.TrackDownloadManager
 import cn.toside.music.mobile.data.local.LocalAudioTagEditor
 import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.data.stats.ListeningStatsRepository
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.data.userapi.ResolvedMusicUrl
 import cn.toside.music.mobile.data.userapi.UserApiRepository
 import cn.toside.music.mobile.data.userapi.UserApiStatus
+import cn.toside.music.mobile.lyric.DesktopLyricOverlay
 import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.lyric.LyricPlayer
 import cn.toside.music.mobile.player.AudioFormatSnapshot
@@ -93,6 +95,8 @@ class PlaybackManager(
   private val playlistRepository: PlaylistRepository,
   private val musicSdkRegistry: MusicSdkRegistry,
   private val trackDownloadManager: TrackDownloadManager,
+  private val listeningStatsRepository: ListeningStatsRepository,
+  private val desktopLyricOverlay: DesktopLyricOverlay,
 ) {
   private val appContext = context.applicationContext
 
@@ -103,6 +107,9 @@ class PlaybackManager(
   private var controllerDeferred = CompletableDeferred<XmusicPlayerController>()
   private var retriedRefreshForTrackId: String? = null
   private var lastWidgetLyric: String? = null
+  private var lastStatsRecordedTrackId: String? = null
+  private var statsAccumulatedMs: Long = 0L
+  private var lastStatsTickMs: Long = 0L
 
   private var playJob: Job? = null
   private var lyricJob: Job? = null
@@ -115,14 +122,18 @@ class PlaybackManager(
       val localBinder = service as? XmusicPlaybackService.LocalBinder ?: return
       binder = localBinder
       val ctrl = localBinder.controller
-      val cacheMb = settingsRepository.settings.value.cacheMaxSizeMb.coerceIn(0, 65_536)
+      val currentSettings = settingsRepository.settings.value
+      val cacheMb = currentSettings.cacheMaxSizeMb.coerceIn(0, 65_536)
       ctrl.setupPlayer(
         maxCacheSizeKb = cacheMb.toLong() * 1024L,
         maxBufferSec = 300.0,
         handleAudioFocus = true,
         audioOffload = false,
       )
-      ctrl.setAudioTransitionConfig(softPlayPause = true, crossfadeMs = 2000)
+      ctrl.setAudioTransitionConfig(
+        softPlayPause = currentSettings.softPlayPause,
+        crossfadeMs = currentSettings.crossfadeDurationSec * 1000,
+      )
       if (!controllerDeferred.isCompleted) {
         controllerDeferred.complete(ctrl)
       }
@@ -140,6 +151,15 @@ class PlaybackManager(
     scope.launch {
       XmusicPlayerEventBus.events.collect { event ->
         handlePlayerEvent(event)
+      }
+    }
+    scope.launch {
+      settingsRepository.settings.collect { s ->
+        binder?.controller?.setAudioTransitionConfig(
+          softPlayPause = s.softPlayPause,
+          crossfadeMs = s.crossfadeDurationSec * 1000,
+        )
+        syncDesktopLyricOverlay()
       }
     }
   }
@@ -320,6 +340,10 @@ class PlaybackManager(
             isPlayingOverride = true,
           )
           ctrl.setFavoriteState(playlistRepository.isFavorite(track.id))
+          if (!forceRefreshUrl || lastStatsRecordedTrackId != track.id) {
+            lastStatsRecordedTrackId = track.id
+            listeningStatsRepository.recordTrackPlayStarted(track)
+          }
           _state.update {
             val updatedTrack = if (it.currentTrack?.id == track.id && it.currentTrack.img.isNullOrBlank() && !artUrl.isNullOrBlank()) {
               it.currentTrack.copy(img = artUrl)
@@ -757,17 +781,51 @@ class PlaybackManager(
     }
   }
 
+  private fun syncDesktopLyricOverlay() {
+    val s = settingsRepository.settings.value
+    val st = _state.value
+    val line = st.lyrics.getOrNull(st.activeLyricIndex)
+    val accentArgb = (
+      st.coverSeedColor
+        ?: s.customSeedColor?.takeIf { it.isNotBlank() }?.let { XmusicColorEngine.parseColor(it) }
+        ?: XmusicThemeSeeds.findById(s.themeSeedId).seed
+      ).toArgb()
+    desktopLyricOverlay.update(
+      enabled = s.desktopLyricEnabled,
+      locked = s.desktopLyricLocked,
+      fontSizeSp = s.desktopLyricFontSize,
+      primaryLyric = line?.text.orEmpty(),
+      translation = if (s.showLyricTranslation) line?.extendedLyrics?.firstOrNull().orEmpty() else "",
+      accentArgb = accentArgb,
+    )
+  }
+
   private fun syncPolling(active: Boolean) {
     if (!active) {
       pollJob?.cancel()
       pollJob = null
+      lastStatsTickMs = 0L
       return
     }
     if (pollJob?.isActive == true) return
+    lastStatsTickMs = System.currentTimeMillis()
     pollJob = scope.launch(Dispatchers.Main) {
       while (isActive) {
         val ctrl = binder?.controller
         if (ctrl != null) {
+          val nowMs = System.currentTimeMillis()
+          val currentTrack = _state.value.currentTrack
+          if (_state.value.isPlaying && currentTrack != null && lastStatsTickMs > 0L) {
+            val elapsed = (nowMs - lastStatsTickMs).coerceIn(0L, 5000L)
+            statsAccumulatedMs += elapsed
+            if (statsAccumulatedMs >= 1000L) {
+              val wholeSec = statsAccumulatedMs / 1000L
+              statsAccumulatedMs %= 1000L
+              listeningStatsRepository.recordListeningSeconds(currentTrack, wholeSec.toDouble())
+            }
+          }
+          lastStatsTickMs = nowMs
+
           val pos = ctrl.getPositionSec()
           val dur = ctrl.getDurationSec().let { if (it > 0.0) it else _state.value.durationSec }
           val buf = ctrl.getBufferedPositionSec()
@@ -784,6 +842,15 @@ class PlaybackManager(
           val activeLyricText = lyricsSnapshot.getOrNull(idx)?.text.orEmpty()
           if (activeLyricText != lastWidgetLyric) {
             lastWidgetLyric = activeLyricText
+            syncDesktopLyricOverlay()
+            if (settingsRepository.settings.value.showBluetoothLyric && currentTrack != null) {
+              ctrl.updateTitles(
+                title = currentTrack.name,
+                artist = currentTrack.singer,
+                album = currentTrack.albumName.takeIf { it.isNotBlank() },
+                lyric = activeLyricText.takeIf { it.isNotBlank() },
+              )
+            }
             if (XmusicWidgetUpdater.hasActiveWidgets(appContext)) {
               syncWidgetState(partialOnly = true, forceLyric = activeLyricText)
             } else {

@@ -607,7 +607,7 @@ class UiTestRunnerV4:
         profile: Profile,
         target_tag: str,
         direction: str = "down",
-        max_swipes: int = 8,
+        max_swipes: int = 12,
     ) -> Tuple[Optional[Node], List[Node]]:
         safe_bottom = profile.height - max(80, int(profile.density * 68 / 160))
         for i in range(max_swipes + 1):
@@ -619,14 +619,14 @@ class UiTestRunnerV4:
             if sheet is None:
                 return None, ns
             sx = sheet.cx
-            top_y = max(sheet.bounds[1] + int(sheet.h * 0.25), int(profile.height * 0.28))
-            bot_y = min(sheet.bounds[3] - int(sheet.h * 0.15), int(profile.height * 0.85))
+            top_y = max(sheet.bounds[1] + int(sheet.h * 0.25), int(profile.height * 0.38))
+            bot_y = min(sheet.bounds[3] - int(sheet.h * 0.15), int(profile.height * 0.72))
             if bot_y <= top_y + 40:
-                top_y, bot_y = int(profile.height * 0.35), int(profile.height * 0.80)
+                top_y, bot_y = int(profile.height * 0.40), int(profile.height * 0.72)
             if direction == "down":
-                self.adb.swipe(sx, bot_y, sx, top_y, 320)
+                self.adb.swipe(sx, bot_y, sx, top_y, 650)
             else:
-                self.adb.swipe(sx, top_y, sx, bot_y, 320)
+                self.adb.swipe(sx, top_y, sx, bot_y, 650)
             time.sleep(0.45)
         _, ns = self.dump_nodes(profile, f"_scroll_set_{target_tag}_final")
         return find_by_res_id(ns, target_tag), ns
@@ -1068,6 +1068,48 @@ class UiTestRunnerV4:
             notes=[f"header={lib_hdr.text!r}" if lib_hdr else "header missing"],
         )
 
+        # V4-09D: Listening Stats Sheet (compact_360dp & flagship_411dp)
+        if profile.id in {"compact_360dp", "flagship_411dp"}:
+            t0_st = time.time()
+            st_ok = False
+            _, st_pre = self.dump_nodes(profile, "_V4-09D_pre")
+            st_btn = find_by_res_id(st_pre, "library_stats_btn")
+            if st_btn:
+                sb = find_clickable_ancestor(st_pre, st_btn)
+                self.adb.tap(sb.cx, sb.cy)
+                st_sheet, st_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-09D_sheet",
+                    lambda ns: find_by_res_id(ns, "listening_stats_sheet"),
+                    timeout_s=5.0,
+                )
+                if st_sheet:
+                    rtab = find_by_res_id(st_nodes, "stats_tab_recent")
+                    if rtab:
+                        rt = find_clickable_ancestor(st_nodes, rtab)
+                        self.adb.tap(rt.cx, rt.cy)
+                        time.sleep(0.4)
+                    _, st_mid = self.dump_nodes(profile, "_V4-09D_recent")
+                    otab = find_by_res_id(st_mid, "stats_tab_overview")
+                    if otab:
+                        ot = find_clickable_ancestor(st_mid, otab)
+                        self.adb.tap(ot.cx, ot.cy)
+                        time.sleep(0.4)
+                    _, st_end = self.dump_nodes(profile, "_V4-09D_overview")
+                    st_ok = (
+                        find_by_res_id(st_end, "stats_tab_overview") is not None
+                        and find_by_res_id(st_end, "stats_share_poster_btn") is not None
+                    )
+            self.capture_and_audit(
+                profile,
+                "V4-09D_listening_stats",
+                "曲库 - 本机听歌统计报表",
+                st_ok,
+                t0_st,
+            )
+            self.adb.key(4)
+            time.sleep(0.5)
+
         # V4-09B: Playlist CRUD, multi-select batch add & sorting (compact_360dp & flagship_411dp)
         if profile.id in {"compact_360dp", "flagship_411dp"}:
             t0_m3b = time.time()
@@ -1456,6 +1498,70 @@ class UiTestRunnerV4:
                 self.adb.tap(tl.cx, tl.cy)
                 time.sleep(0.5)
 
+        # V4-11B / V4-11C: EqualizerSheet & LyricPosterSheet inside PlayDetail (compact_360dp & flagship_411dp)
+        if pd_entered and profile.id in {"compact_360dp", "flagship_411dp"}:
+            t0_eq = time.time()
+            eq_ok = False
+            _, eq_pre = self.dump_nodes(profile, "_V4-11B_eq_pre")
+            eq_btn = find_by_res_id(eq_pre, "play_detail_eq_btn")
+            if eq_btn:
+                eb = find_clickable_ancestor(eq_pre, eq_btn)
+                self.adb.tap(eb.cx, eb.cy)
+                eq_sheet, eq_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-11B_eq_sheet",
+                    lambda ns: find_by_res_id(ns, "equalizer_sheet"),
+                    timeout_s=5.0,
+                )
+                if eq_sheet:
+                    rock_chip = find_by_res_id(eq_nodes, "eq_preset_rock")
+                    if rock_chip:
+                        rc = find_clickable_ancestor(eq_nodes, rock_chip)
+                        self.adb.tap(rc.cx, rc.cy)
+                        time.sleep(0.4)
+                    _, eq_after = self.dump_nodes(profile, "_V4-11B_eq_rock")
+                    eq_ok = (
+                        find_by_res_id(eq_after, "eq_enable_switch") is not None
+                        and find_by_res_id(eq_after, "eq_band_slider_0") is not None
+                    )
+            self.capture_and_audit(
+                profile,
+                "V4-11B_equalizer_sheet",
+                "播放页 - 5段参数DSP均衡器",
+                eq_ok,
+                t0_eq,
+            )
+            self.adb.key(4)
+            time.sleep(0.5)
+
+            t0_ps = time.time()
+            ps_ok = False
+            _, ps_pre = self.dump_nodes(profile, "_V4-11C_ps_pre")
+            ps_btn = find_by_res_id(ps_pre, "play_detail_poster_btn")
+            if ps_btn:
+                pb = find_clickable_ancestor(ps_pre, ps_btn)
+                self.adb.tap(pb.cx, pb.cy)
+                ps_sheet, ps_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-11C_ps_sheet",
+                    lambda ns: find_by_res_id(ns, "lyric_poster_sheet"),
+                    timeout_s=5.0,
+                )
+                if ps_sheet:
+                    ps_ok = (
+                        find_by_res_id(ps_nodes, "lyric_poster_preview") is not None
+                        and find_by_res_id(ps_nodes, "lyric_poster_share_btn") is not None
+                    )
+            self.capture_and_audit(
+                profile,
+                "V4-11C_lyric_poster_sheet",
+                "播放页 - 金句歌词海报生成",
+                ps_ok,
+                t0_ps,
+            )
+            self.adb.key(4)
+            time.sleep(0.5)
+
         # V4-12: PlayDetail Queue BottomSheet
         t0 = time.time()
         queue_ok = False
@@ -1643,7 +1749,95 @@ class UiTestRunnerV4:
                         cw_ok,
                         t0_cw,
                     )
+
+                    # V4-13D / V4-13E: Crossfade, Backup & Sync Sheet, and Update Check Sheet
+                    t0_bs = time.time()
+                    bs_ok = False
+                    cf_btn, cf_nodes = self.scroll_settings_until(profile, "crossfade_4", direction="down", max_swipes=10)
+                    if cf_btn:
+                        cb = find_clickable_ancestor(cf_nodes, cf_btn)
+                        self.adb.tap(cb.cx, cb.cy)
+                        time.sleep(0.3)
+                    bk_btn, bk_nodes = self.scroll_settings_until(profile, "settings_open_backup_sync_btn", direction="down", max_swipes=10)
+                    if bk_btn:
+                        bb = find_clickable_ancestor(bk_nodes, bk_btn)
+                        self.adb.tap(bb.cx, bb.cy)
+                        bs_sheet, bs_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-13D_bs_sheet",
+                            lambda ns: find_by_res_id(ns, "backup_sync_sheet"),
+                            timeout_s=5.0,
+                        )
+                        if bs_sheet:
+                            exp_btn = find_by_res_id(bs_nodes, "backup_local_export_btn")
+                            if exp_btn:
+                                eb = find_clickable_ancestor(bs_nodes, exp_btn)
+                                self.adb.tap(eb.cx, eb.cy)
+                                fb_node, fb_nodes, _ = self.wait_until(
+                                    profile,
+                                    "V4-13D_bs_fb",
+                                    lambda ns: find_by_res_id(ns, "backup_sync_feedback"),
+                                    timeout_s=5.0,
+                                )
+                                has_dav = fb_node is not None and find_by_res_id(fb_nodes, "webdav_url_input") is not None
+                                has_sync = find_by_res_id(fb_nodes, "sync_host_input") is not None
+                                if has_dav and not has_sync:
+                                    self.adb.swipe(
+                                        profile.width // 2,
+                                        int(profile.height * 0.72),
+                                        profile.width // 2,
+                                        int(profile.height * 0.36),
+                                        600,
+                                    )
+                                    time.sleep(0.4)
+                                    _, sync_nodes = self.dump_nodes(profile, "V4-13D_bs_sync")
+                                    has_sync = find_by_res_id(sync_nodes, "sync_host_input") is not None
+                                bs_ok = has_dav and has_sync
+                    self.capture_and_audit(
+                        profile,
+                        "V4-13D_settings_backup_sync",
+                        "设置 - 本地与WebDAV备份及LX同步",
+                        bs_ok,
+                        t0_bs,
+                    )
+                    self.adb.key(4)
+                    time.sleep(0.5)
+
+                    t0_up = time.time()
+                    up_ok = False
+                    if self.open_settings(profile, "V4-13E_open")[0]:
+                        up_btn, up_nodes = self.scroll_settings_until(profile, "settings_open_update_btn", direction="down", max_swipes=16)
+                        if up_btn:
+                            ub = find_clickable_ancestor(up_nodes, up_btn)
+                            self.adb.tap(ub.cx, ub.cy)
+                            up_sheet, up_sheet_nodes, _ = self.wait_until(
+                                profile,
+                                "V4-13E_up_sheet",
+                                lambda ns: find_by_res_id(ns, "update_sheet"),
+                                timeout_s=5.0,
+                            )
+                            if up_sheet:
+                                up_ok = (
+                                    find_by_res_id(up_sheet_nodes, "update_channel_stable") is not None
+                                    and find_by_res_id(up_sheet_nodes, "update_channel_dev") is not None
+                                )
+                    self.capture_and_audit(
+                        profile,
+                        "V4-13E_settings_update_check",
+                        "设置 - 权限检查与版本更新检测",
+                        up_ok,
+                        t0_up,
+                    )
+                    self.adb.key(4)
+                    time.sleep(0.5)
+                else:
+                    self.close_settings(profile)
+            elif self.open_settings(profile, "V4-13_close_chk")[0]:
                 self.close_settings(profile)
+            # Clear leftover settings modal if open
+            _, tail_nodes = self.dump_nodes(profile, "_V4-13_tail")
+            if find_by_res_id(tail_nodes, "settings_sheet") is not None:
+                self.close_settings(profile, tail_nodes)
 
         # V4-14: Cold restart persistence on flagship_411dp
         if profile.id == "flagship_411dp":
