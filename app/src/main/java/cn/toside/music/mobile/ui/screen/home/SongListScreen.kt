@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,6 +70,7 @@ import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
@@ -284,13 +286,13 @@ fun SongListScreen(
                   }
                 }
               }
-              Spacer(Modifier.height(5.dp))
+              Spacer(Modifier.height(6.dp))
               Text(
                 text = item.name,
                 color = scheme.onSurface,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                lineHeight = 18.sp,
+                lineHeight = 19.sp,
                 letterSpacing = (-0.1).sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -370,56 +372,93 @@ internal fun SongListDetailSheet(
     scrimColor = scheme.scrim,
     shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
   ) {
-    Column(
+    SyncDialogSystemBars()
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxWidth()
         .semantics { testTagsAsResourceId = true }
         .testTag("songlist_detail_sheet")
         .padding(horizontal = XmusicSpacing.md),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Box(
-          modifier = Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(XmusicRadius.sm))
-            .background(scheme.surfaceContainerHigh),
+      val wideHeader = maxWidth >= 520.dp
+      val tracks = detailResult?.list.orEmpty()
+      var playlistCollected by remember(playlist.id) { mutableStateOf(false) }
+
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          if (!playlist.img.isNullOrBlank()) {
-            AsyncImage(
-              model = playlist.img,
-              contentDescription = playlist.name,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.matchParentSize(),
-            )
+          Box(
+            modifier = Modifier
+              .size(56.dp)
+              .clip(RoundedCornerShape(XmusicRadius.sm))
+              .background(scheme.surfaceContainerHigh),
+          ) {
+            if (!playlist.img.isNullOrBlank()) {
+              AsyncImage(
+                model = playlist.img,
+                contentDescription = playlist.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+              )
+            }
           }
-        }
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = playlist.name,
-            color = scheme.onSurface,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-          if (playlist.author.isNotBlank()) {
+          Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = playlist.author,
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.sp,
-              maxLines = 1,
+              text = playlist.name,
+              color = scheme.onSurface,
+              fontSize = 16.sp,
+              fontWeight = FontWeight.SemiBold,
+              lineHeight = 22.sp,
+              maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
+            if (playlist.author.isNotBlank()) {
+              Text(
+                text = playlist.author,
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          if (wideHeader && tracks.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              if (onCollectPlaylist != null) {
+                ExpressiveButton(
+                  text = stringResource(if (playlistCollected) R.string.library_collected_playlist else R.string.library_collect_playlist),
+                  icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                  variant = ExpressiveButtonVariant.Tonal,
+                  size = ExpressiveButtonSize.Sm,
+                  enabled = !playlistCollected,
+                  onClick = {
+                    onCollectPlaylist(playlist, tracks)
+                    playlistCollected = true
+                  },
+                  modifier = Modifier.testTag("songlist_detail_collect"),
+                )
+              }
+              ExpressiveButton(
+                text = stringResource(R.string.play_all),
+                icon = Icons.Rounded.PlayArrow,
+                variant = ExpressiveButtonVariant.Filled,
+                size = ExpressiveButtonSize.Sm,
+                onClick = { onPlayTrack(tracks.first(), tracks) },
+                modifier = Modifier.testTag("songlist_detail_play_all"),
+              )
+            }
           }
         }
-        val tracks = detailResult?.list.orEmpty()
-        var playlistCollected by remember(playlist.id) { mutableStateOf(false) }
-        if (tracks.isNotEmpty()) {
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+        if (!wideHeader && tracks.isNotEmpty()) {
+          Spacer(Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
             if (onCollectPlaylist != null) {
               ExpressiveButton(
                 text = stringResource(if (playlistCollected) R.string.library_collected_playlist else R.string.library_collect_playlist),
@@ -431,7 +470,9 @@ internal fun SongListDetailSheet(
                   onCollectPlaylist(playlist, tracks)
                   playlistCollected = true
                 },
-                modifier = Modifier.testTag("songlist_detail_collect"),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("songlist_detail_collect"),
               )
             }
             ExpressiveButton(
@@ -440,11 +481,12 @@ internal fun SongListDetailSheet(
               variant = ExpressiveButtonVariant.Filled,
               size = ExpressiveButtonSize.Sm,
               onClick = { onPlayTrack(tracks.first(), tracks) },
-              modifier = Modifier.testTag("songlist_detail_play_all"),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("songlist_detail_play_all"),
             )
           }
         }
-      }
 
       Spacer(Modifier.height(XmusicSpacing.sm))
 
@@ -498,6 +540,7 @@ internal fun SongListDetailSheet(
           }
         }
       }
+    }
     }
   }
 }

@@ -247,116 +247,30 @@ fun MyLibraryScreen(
     }
 
     // Action Bar
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = XmusicSpacing.md, vertical = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      Text(
-        text = "$activeTitle (${displayTracks.size})",
-        color = scheme.onSurfaceVariant,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-          .weight(1f)
-          .testTag("library_header"),
-      )
       Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        IconButton(
-          onClick = onOpenStats,
+        Text(
+          text = "$activeTitle (${displayTracks.size})",
+          color = scheme.onSurface,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
           modifier = Modifier
-            .size(34.dp)
-            .testTag("library_stats_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.BarChart,
-            contentDescription = stringResource(R.string.stats_entry_btn),
-            tint = scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        IconButton(
-          onClick = {
-            showFilterBar = !showFilterBar
-            if (!showFilterBar) filterQuery = ""
-          },
-          modifier = Modifier
-            .size(34.dp)
-            .testTag("library_filter_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = if (showFilterBar) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        IconButton(
-          onClick = { showSortSheet = true },
-          modifier = Modifier
-            .size(34.dp)
-            .testTag("library_sort_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.SwapVert,
-            contentDescription = stringResource(R.string.list_sort),
-            tint = scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        IconButton(
-          onClick = {
-            selectionMode = !selectionMode
-            selectedIds = emptySet()
-          },
-          modifier = Modifier
-            .size(34.dp)
-            .testTag("library_multiselect_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Checklist,
-            contentDescription = stringResource(R.string.library_multiselect),
-            tint = if (selectionMode) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-        if (activeUserPlaylist != null) {
-          IconButton(
-            onClick = { showManageSheet = true },
-            modifier = Modifier
-              .size(34.dp)
-              .testTag("library_manage_playlist_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.MoreHoriz,
-              contentDescription = stringResource(R.string.library_playlist_manage),
-              tint = scheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
+            .weight(1f)
+            .padding(end = 8.dp)
+            .testTag("library_header"),
+        )
         if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) {
-          IconButton(
-            onClick = { folderLauncher.launch(null) },
-            modifier = Modifier
-              .size(34.dp)
-              .testTag("library_scan_folder_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.CreateNewFolder,
-              contentDescription = stringResource(R.string.library_scan_folder),
-              tint = scheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
-            )
-          }
           ExpressiveButton(
             text = stringResource(
               if (localScanState.isScanning) R.string.library_scanning else R.string.library_scan_local,
@@ -385,6 +299,131 @@ fun MyLibraryScreen(
             onClick = { onPlayTrack(displayTracks.first(), displayTracks) },
             modifier = Modifier.testTag("library_play_all"),
           )
+        }
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.full),
+          color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        ) {
+          IconButton(
+            onClick = onOpenStats,
+            modifier = Modifier
+              .size(34.dp)
+              .testTag("library_stats_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.BarChart,
+              contentDescription = stringResource(R.string.stats_entry_btn),
+              tint = scheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.full),
+          color = if (showFilterBar) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        ) {
+          IconButton(
+            onClick = {
+              showFilterBar = !showFilterBar
+              if (!showFilterBar) filterQuery = ""
+            },
+            modifier = Modifier
+              .size(34.dp)
+              .testTag("library_filter_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Search,
+              contentDescription = null,
+              tint = if (showFilterBar) scheme.primary else scheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.full),
+          color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        ) {
+          IconButton(
+            onClick = { showSortSheet = true },
+            modifier = Modifier
+              .size(34.dp)
+              .testTag("library_sort_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.SwapVert,
+              contentDescription = stringResource(R.string.list_sort),
+              tint = scheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.full),
+          color = if (selectionMode) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        ) {
+          IconButton(
+            onClick = {
+              selectionMode = !selectionMode
+              selectedIds = emptySet()
+            },
+            modifier = Modifier
+              .size(34.dp)
+              .testTag("library_multiselect_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Checklist,
+              contentDescription = stringResource(R.string.library_multiselect),
+              tint = if (selectionMode) scheme.primary else scheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+        if (activeUserPlaylist != null) {
+          Surface(
+            shape = RoundedCornerShape(XmusicRadius.full),
+            color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+          ) {
+            IconButton(
+              onClick = { showManageSheet = true },
+              modifier = Modifier
+                .size(34.dp)
+                .testTag("library_manage_playlist_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.MoreHoriz,
+                contentDescription = stringResource(R.string.library_playlist_manage),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        }
+        if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) {
+          Surface(
+            shape = RoundedCornerShape(XmusicRadius.full),
+            color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+          ) {
+            IconButton(
+              onClick = { folderLauncher.launch(null) },
+              modifier = Modifier
+                .size(34.dp)
+                .testTag("library_scan_folder_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.CreateNewFolder,
+                contentDescription = stringResource(R.string.library_scan_folder),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
         }
       }
     }

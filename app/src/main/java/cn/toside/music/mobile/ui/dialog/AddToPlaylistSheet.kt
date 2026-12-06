@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.UserPlaylistInfo
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 
@@ -76,6 +77,7 @@ fun AddToPlaylistSheet(
     scrimColor = scheme.scrim,
     shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
   ) {
+    SyncDialogSystemBars()
     Column(
       modifier = Modifier
         .fillMaxWidth()

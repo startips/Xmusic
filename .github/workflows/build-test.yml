@@ -21,25 +21,40 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
+      - name: Verify RN-free Kotlin architecture
+        run: |
+          if grep -rn "com\.facebook\.react\|com\.reactnativenavigation" app/src/; then
+            echo "Found forbidden React Native imports in app/src/"
+            exit 1
+          fi
+
       - name: Verify 3-locale XML string key parity
         run: |
           python3 - << 'PY'
           import xml.etree.ElementTree as ET
-          paths = [
-              'app/src/main/res/values/strings_i18n.xml',
-              'app/src/main/res/values-zh-rCN/strings_i18n.xml',
-              'app/src/main/res/values-zh-rTW/strings_i18n.xml',
-          ]
-          sets = []
-          for p in paths:
-              root = ET.parse(p).getroot()
-              sets.append({el.attrib['name'] for el in root.findall('string')})
-          assert sets[0] == sets[1] == sets[2], 'XML i18n key mismatch'
-          print(f'i18n XML parity OK ({len(sets[0])} keys)')
+          for group in [
+              ('i18n', [
+                  'app/src/main/res/values/strings_i18n.xml',
+                  'app/src/main/res/values-zh-rCN/strings_i18n.xml',
+                  'app/src/main/res/values-zh-rTW/strings_i18n.xml',
+              ]),
+              ('strings', [
+                  'app/src/main/res/values/strings.xml',
+                  'app/src/main/res/values-zh/strings.xml',
+                  'app/src/main/res/values-zh-rTW/strings.xml',
+              ]),
+          ]:
+              label, paths = group
+              sets = []
+              for p in paths:
+                  root = ET.parse(p).getroot()
+                  sets.append({el.attrib['name'] for el in root.findall('string')})
+              assert sets[0] == sets[1] == sets[2], f'XML {label} key mismatch'
+              print(f'{label} XML parity OK ({len(sets[0])} keys)')
           PY
 
       - name: Android JVM unit tests
-        run: ./gradlew testDebugUnitTest
+        run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --no-daemon

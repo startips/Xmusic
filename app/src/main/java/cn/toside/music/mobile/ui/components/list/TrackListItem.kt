@@ -130,10 +130,10 @@ fun TrackListItem(
       )
       Spacer(Modifier.width(4.dp))
     }
-    if (showCover && !track.img.isNullOrBlank()) {
+    if (showCover) {
       Box(
         modifier = Modifier
-          .size(42.dp)
+          .size(44.dp)
           .clip(RoundedCornerShape(10.dp))
           .background(scheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
@@ -141,15 +141,17 @@ fun TrackListItem(
         Icon(
           imageVector = Icons.Rounded.MusicNote,
           contentDescription = null,
-          tint = scheme.onSurfaceVariant.copy(alpha = 0.5f),
+          tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
           modifier = Modifier.size(20.dp),
         )
-        AsyncImage(
-          model = track.img,
-          contentDescription = track.name,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.matchParentSize(),
-        )
+        if (!track.img.isNullOrBlank()) {
+          AsyncImage(
+            model = track.img,
+            contentDescription = track.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+          )
+        }
       }
       Spacer(Modifier.width(10.dp))
     } else {

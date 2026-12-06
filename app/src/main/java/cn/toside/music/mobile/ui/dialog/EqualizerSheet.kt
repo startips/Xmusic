@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -31,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +60,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import java.util.Locale
@@ -71,9 +76,16 @@ fun EqualizerSheet(
   val repo = AppGraph.audioEffectsRepository
   val eqState by repo.state.collectAsState()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val presetListState = rememberLazyListState()
 
   var showSaveDialog by remember { mutableStateOf(false) }
   var profileNameInput by remember { mutableStateOf("") }
+
+  LaunchedEffect(eqState.customProfiles.firstOrNull()?.id) {
+    if (eqState.customProfiles.isNotEmpty()) {
+      presetListState.animateScrollToItem(0)
+    }
+  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -82,6 +94,7 @@ fun EqualizerSheet(
     scrimColor = scheme.scrim,
     shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
   ) {
+    SyncDialogSystemBars()
     LazyColumn(
       modifier = Modifier
         .fillMaxWidth()
@@ -217,9 +230,40 @@ fun EqualizerSheet(
             modifier = Modifier.padding(bottom = 6.dp),
           )
           LazyRow(
+            state = presetListState,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
           ) {
+            items(eqState.customProfiles, key = { it.id }) { custom ->
+              val selected = eqState.presetId == custom.id
+              FilterChip(
+                selected = selected,
+                onClick = { repo.selectPreset(custom.id) },
+                label = {
+                  Text(
+                    text = custom.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  )
+                },
+                trailingIcon = {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = null,
+                    modifier = Modifier
+                      .size(16.dp)
+                      .clickable { repo.deleteCustomProfile(custom.id) }
+                      .testTag("eq_delete_${custom.id}"),
+                  )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = scheme.secondaryContainer,
+                  selectedLabelColor = scheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.testTag("eq_custom_${custom.id}"),
+              )
+            }
             items(AudioEffectsRepository.BUILTIN_PRESETS.keys.toList(), key = { it }) { pid ->
               val selected = eqState.presetId == pid
               FilterChip(
@@ -238,26 +282,6 @@ fun EqualizerSheet(
                   selectedLabelColor = scheme.onPrimaryContainer,
                 ),
                 modifier = Modifier.testTag("eq_preset_$pid"),
-              )
-            }
-            items(eqState.customProfiles, key = { it.id }) { custom ->
-              val selected = eqState.presetId == custom.id
-              FilterChip(
-                selected = selected,
-                onClick = { repo.selectPreset(custom.id) },
-                label = {
-                  Text(
-                    text = custom.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                  )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = scheme.secondaryContainer,
-                  selectedLabelColor = scheme.onSecondaryContainer,
-                ),
-                modifier = Modifier.testTag("eq_custom_${custom.id}"),
               )
             }
           }
