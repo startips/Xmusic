@@ -23,7 +23,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,7 +82,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.OutlinedTextField
+import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -380,6 +379,16 @@ fun XmusicApp() {
             val nextIdx = (order.indexOf(settings.visualizerMode) + 1) % order.size
             AppGraph.settingsRepository.update { it.copy(visualizerMode = order[nextIdx]) }
           },
+          onSelectVisualizerMode = { mode ->
+            AppGraph.settingsRepository.update { it.copy(visualizerMode = mode) }
+          },
+          onToggleShowTranslation = { enabled ->
+            AppGraph.settingsRepository.update { it.copy(showLyricTranslation = enabled) }
+          },
+          onToggleShowRoma = { enabled ->
+            AppGraph.settingsRepository.update { it.copy(showLyricRoma = enabled) }
+          },
+          onOpenTrackActions = { actionTrack = playbackState.currentTrack },
           onOpenSettings = { showSettingsSheet = true },
         )
       }
@@ -662,9 +671,9 @@ private fun HomeTopBar(
       Text(
         text = targetTitle,
         color = scheme.onSurface,
-        fontSize = 22.sp,
+        fontSize = 24.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
+        letterSpacing = 0.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -706,9 +715,8 @@ private fun FloatingPlayerBar(
 
   Surface(
     shape = RoundedCornerShape(22.dp),
-    color = scheme.surfaceContainerHigh,
-    border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.25f)),
-    shadowElevation = 4.dp,
+    color = scheme.surfaceContainerHighest,
+    shadowElevation = 0.dp,
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = 10.dp)
@@ -752,7 +760,7 @@ private fun FloatingPlayerBar(
         Text(
           text = track?.name ?: "Xmusic",
           color = scheme.onSurface,
-          fontSize = 15.sp,
+          fontSize = 15.5.sp,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -769,7 +777,7 @@ private fun FloatingPlayerBar(
         Text(
           text = subText,
           color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
-          fontSize = 12.5.sp,
+          fontSize = 13.sp,
           fontWeight = FontWeight.Medium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -916,8 +924,8 @@ private fun BottomNavBar(
             Text(
               text = stringResource(tab.labelRes),
               color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
-              fontSize = 11.5.sp,
-              fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+              fontSize = 12.sp,
+              fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -953,10 +961,6 @@ private fun SettingsSheetContent(
   }
   var cacheGbInput by remember(settings.cacheMaxSizeMb) { mutableStateOf(storedCacheGb.toString()) }
   var widgetPinMessage by remember { mutableStateOf<String?>(null) }
-  var customHexInput by remember(settings.customSeedColor) {
-    mutableStateOf(settings.customSeedColor.orEmpty())
-  }
-  var customHexError by remember { mutableStateOf<String?>(null) }
   var desktopLyricPermTip by remember { mutableStateOf<String?>(null) }
   var notificationsGranted by remember { mutableStateOf(true) }
   var batteryUnrestricted by remember {
@@ -1118,7 +1122,7 @@ private fun SettingsSheetContent(
 
             Spacer(Modifier.height(XmusicSpacing.xs))
 
-            OutlinedTextField(
+            XmusicFilledTextField(
               value = urlInput,
               onValueChange = {
                 urlInput = it
@@ -1353,7 +1357,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_basic_theme_seed),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
+              fontSize = 15.5.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1364,7 +1368,7 @@ private fun SettingsSheetContent(
               horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.xs),
             ) {
               XmusicThemeSeeds.options.forEach { option ->
-                val selected = settings.themeSeedId == option.id && settings.customSeedColor == null
+                val selected = settings.themeSeedId == option.id
                 Column(
                   modifier = Modifier
                     .weight(1f)
@@ -1372,7 +1376,6 @@ private fun SettingsSheetContent(
                     .clip(RoundedCornerShape(XmusicRadius.sm))
                     .clickable {
                       haptics.perform(HapticType.TICK)
-                      customHexError = null
                       AppGraph.settingsRepository.update {
                         it.copy(themeSeedId = option.id, customSeedColor = null)
                       }
@@ -1394,68 +1397,13 @@ private fun SettingsSheetContent(
                   Text(
                     text = stringResource(option.nameRes),
                     color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
-            }
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              OutlinedTextField(
-                value = customHexInput,
-                onValueChange = {
-                  customHexInput = it
-                  customHexError = null
-                },
-                label = { Text(stringResource(R.string.settings_custom_seed_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                placeholder = { Text("#6366F1") },
-                singleLine = true,
-                modifier = Modifier
-                  .weight(1f)
-                  .testTag("seed_custom_hex_input"),
-              )
-              ExpressiveButton(
-                text = stringResource(R.string.settings_custom_seed_apply),
-                variant = ExpressiveButtonVariant.Tonal,
-                size = ExpressiveButtonSize.Sm,
-                onClick = {
-                  val normalized = customHexInput.trim().let { if (it.startsWith("#")) it else "#$it" }
-                  if (Regex("^#[0-9a-fA-F]{6}$").matches(normalized)) {
-                    customHexError = null
-                    AppGraph.settingsRepository.update { it.copy(customSeedColor = normalized) }
-                  } else {
-                    customHexError = context.getString(R.string.settings_custom_seed_invalid)
-                  }
-                },
-                modifier = Modifier.testTag("seed_custom_apply_btn"),
-              )
-              if (!settings.customSeedColor.isNullOrBlank()) {
-                ExpressiveButton(
-                  text = stringResource(R.string.settings_custom_seed_reset),
-                  variant = ExpressiveButtonVariant.Tonal,
-                  size = ExpressiveButtonSize.Sm,
-                  onClick = {
-                    customHexError = null
-                    AppGraph.settingsRepository.update { it.copy(customSeedColor = null) }
-                  },
-                  modifier = Modifier.testTag("seed_custom_reset_btn"),
-                )
-              }
-            }
-            if (customHexError != null) {
-              Spacer(Modifier.height(4.dp))
-              Text(
-                text = customHexError.orEmpty(),
-                color = scheme.error,
-                fontSize = 11.5.sp,
-              )
             }
           }
         }
@@ -1662,7 +1610,7 @@ private fun SettingsSheetContent(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              OutlinedTextField(
+              XmusicFilledTextField(
                 value = cacheGbInput,
                 onValueChange = { raw ->
                   cacheGbInput = raw.filter { it.isDigit() }.take(2)

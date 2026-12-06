@@ -3,7 +3,6 @@ package cn.toside.music.mobile.ui.components.m3e
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -49,8 +48,7 @@ fun ExpressiveSwitch(
   val thumbX by animateDpAsState(targetX, XmusicMotion.shapeMorph(), label = "swThumbX")
 
   val trackBg = if (checked) scheme.primary else scheme.surfaceContainerHighest
-  val trackBorder = if (checked) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.45f)
-  val thumbBg = if (checked) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.85f)
+  val thumbBg = if (checked) scheme.onPrimary else scheme.onSurfaceVariant.copy(alpha = 0.72f)
 
   Box(
     modifier = modifier
@@ -71,8 +69,7 @@ fun ExpressiveSwitch(
       modifier = Modifier
         .size(width = 48.dp, height = 28.dp)
         .clip(CircleShape)
-        .background(trackBg)
-        .border(1.5.dp, trackBorder, CircleShape),
+        .background(trackBg),
       contentAlignment = Alignment.CenterStart,
     ) {
       Box(

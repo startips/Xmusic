@@ -27,7 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -427,7 +427,7 @@ fun EqualizerSheet(
       modifier = Modifier.semantics { testTagsAsResourceId = true },
       title = { Text(stringResource(R.string.eq_save_modal_title)) },
       text = {
-        OutlinedTextField(
+        XmusicFilledTextField(
           value = profileNameInput,
           onValueChange = { profileNameInput = it },
           singleLine = true,

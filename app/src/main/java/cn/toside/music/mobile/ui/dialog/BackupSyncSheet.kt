@@ -26,7 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -259,7 +259,7 @@ fun BackupSyncSheet(
               fontSize = 14.5.sp,
               fontWeight = FontWeight.SemiBold,
             )
-            OutlinedTextField(
+            XmusicFilledTextField(
               value = davUrl,
               onValueChange = { davUrl = it },
               label = { Text(stringResource(R.string.setting_webdav_url)) },
@@ -272,7 +272,7 @@ fun BackupSyncSheet(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              OutlinedTextField(
+              XmusicFilledTextField(
                 value = davUser,
                 onValueChange = { davUser = it },
                 label = { Text(stringResource(R.string.setting_webdav_username)) },
@@ -281,7 +281,7 @@ fun BackupSyncSheet(
                   .weight(1f)
                   .testTag("webdav_user_input"),
               )
-              OutlinedTextField(
+              XmusicFilledTextField(
                 value = davPass,
                 onValueChange = { davPass = it },
                 label = { Text(stringResource(R.string.setting_webdav_password)) },
@@ -292,7 +292,7 @@ fun BackupSyncSheet(
                   .testTag("webdav_pass_input"),
               )
             }
-            OutlinedTextField(
+            XmusicFilledTextField(
               value = davDir,
               onValueChange = { davDir = it },
               label = { Text(stringResource(R.string.setting_webdav_dir)) },
@@ -428,7 +428,7 @@ fun BackupSyncSheet(
                 modifier = Modifier.testTag("sync_status_badge"),
               )
             }
-            OutlinedTextField(
+            XmusicFilledTextField(
               value = syncHost,
               onValueChange = { syncHost = it },
               label = { Text(stringResource(R.string.setting_sync_host_label)) },
@@ -438,7 +438,7 @@ fun BackupSyncSheet(
                 .fillMaxWidth()
                 .testTag("sync_host_input"),
             )
-            OutlinedTextField(
+            XmusicFilledTextField(
               value = syncCode,
               onValueChange = { syncCode = it },
               label = { Text(stringResource(R.string.setting_sync_code_label)) },

@@ -21,7 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -159,7 +159,7 @@ fun LocalTagEditorSheet(
 
       Spacer(Modifier.height(XmusicSpacing.sm))
 
-      OutlinedTextField(
+      XmusicFilledTextField(
         value = name,
         onValueChange = { name = it },
         singleLine = true,
@@ -170,7 +170,7 @@ fun LocalTagEditorSheet(
       )
       Spacer(Modifier.height(8.dp))
 
-      OutlinedTextField(
+      XmusicFilledTextField(
         value = singer,
         onValueChange = { singer = it },
         singleLine = true,
@@ -181,7 +181,7 @@ fun LocalTagEditorSheet(
       )
       Spacer(Modifier.height(8.dp))
 
-      OutlinedTextField(
+      XmusicFilledTextField(
         value = album,
         onValueChange = { album = it },
         singleLine = true,
@@ -246,9 +246,10 @@ fun LocalTagEditorSheet(
 
       Spacer(Modifier.height(6.dp))
 
-      OutlinedTextField(
+      XmusicFilledTextField(
         value = lyric,
         onValueChange = { lyric = it },
+        singleLine = false,
         minLines = 3,
         maxLines = 6,
         modifier = Modifier

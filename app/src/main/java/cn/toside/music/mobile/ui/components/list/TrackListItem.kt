@@ -66,7 +66,7 @@ fun QualityTagBadge(badge: QualityBadge) {
     Text(
       text = badge.text,
       color = textColor,
-      fontSize = 9.5.sp,
+      fontSize = 10.5.sp,
       fontWeight = FontWeight.Bold,
       letterSpacing = 0.sp,
       maxLines = 1,
@@ -158,7 +158,7 @@ fun TrackListItem(
       Text(
         text = "${index + 1}",
         color = if (isTop3 || isPlayingTrack) scheme.primary else scheme.onSurfaceVariant,
-        fontSize = 13.5.sp,
+        fontSize = 14.sp,
         fontWeight = if (isTop3 || isPlayingTrack) FontWeight.Bold else FontWeight.SemiBold,
         textAlign = TextAlign.Center,
         style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
@@ -175,9 +175,9 @@ fun TrackListItem(
       Text(
         text = track.name,
         color = titleColor,
-        fontSize = 15.5.sp,
-        fontWeight = if (isPlayingTrack) FontWeight.Bold else FontWeight.Medium,
-        letterSpacing = (-0.1).sp,
+        fontSize = 16.sp,
+        fontWeight = if (isPlayingTrack) FontWeight.Bold else FontWeight.SemiBold,
+        letterSpacing = 0.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
@@ -202,7 +202,7 @@ fun TrackListItem(
         Text(
           text = subtitle,
           color = subColor,
-          fontSize = 12.5.sp,
+          fontSize = 13.5.sp,
           fontWeight = FontWeight.Medium,
           letterSpacing = 0.sp,
           maxLines = 1,
@@ -227,7 +227,7 @@ fun TrackListItem(
       Text(
         text = track.interval,
         color = subColor,
-        fontSize = 11.5.sp,
+        fontSize = 12.5.sp,
         fontWeight = FontWeight.Medium,
         style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
         maxLines = 1,

@@ -1,6 +1,8 @@
 package cn.toside.music.mobile.ui.screen.home
 
 import android.Manifest
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,7 +60,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import cn.toside.music.mobile.core.AppGraph
+import cn.toside.music.mobile.data.backup.BackupRepository
+import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
+import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -149,6 +156,13 @@ fun MyLibraryScreen(
   var showManageSheet by remember { mutableStateOf(false) }
   var deleteConfirmTarget by remember { mutableStateOf<UserPlaylistInfo?>(null) }
   var showSortSheet by remember { mutableStateOf(false) }
+  var showImportSheet by remember { mutableStateOf(false) }
+  var showUrlImportDialog by remember { mutableStateOf(false) }
+  var urlImportInput by remember { mutableStateOf("") }
+  var urlImportSource by remember { mutableStateOf("wy") }
+  var urlImporting by remember { mutableStateOf(false) }
+  var importFeedback by remember { mutableStateOf<String?>(null) }
+  var pendingExportTarget by remember { mutableStateOf<UserPlaylistInfo?>(null) }
 
   val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     Manifest.permission.READ_MEDIA_AUDIO
@@ -165,6 +179,37 @@ fun MyLibraryScreen(
   ) { uri ->
     if (uri != null) {
       scope.launch { onScanFolderUri(uri) }
+    }
+  }
+  val importPlaylistFileLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      runCatching { AppGraph.backupRepository.importSinglePlaylistFromUri(uri) }
+        .onSuccess { (pl, count) ->
+          onSelectPlaylist(pl.id)
+          importFeedback = "${pl.name} ($count)"
+        }
+        .onFailure { err ->
+          importFeedback = err.message ?: context.getString(R.string.list_import_tip__failed)
+        }
+    }
+  }
+  val exportPlaylistFileLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.CreateDocument("application/json"),
+  ) { uri ->
+    val target = pendingExportTarget
+    pendingExportTarget = null
+    if (uri == null || target == null) return@rememberLauncherForActivityResult
+    scope.launch {
+      runCatching { AppGraph.backupRepository.exportSinglePlaylistToUri(target.id, target.name, uri) }
+        .onSuccess {
+          importFeedback = "${target.name} · ${context.getString(R.string.list_export)}"
+        }
+        .onFailure { err ->
+          importFeedback = err.message ?: context.getString(R.string.list_import_tip__failed)
+        }
     }
   }
 
@@ -261,7 +306,7 @@ fun MyLibraryScreen(
         Text(
           text = "$activeTitle (${displayTracks.size})",
           color = scheme.onSurface,
-          fontSize = 14.sp,
+          fontSize = 15.5.sp,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -307,6 +352,24 @@ fun MyLibraryScreen(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.horizontalScroll(rememberScrollState()),
       ) {
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.full),
+          color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        ) {
+          IconButton(
+            onClick = { showImportSheet = true },
+            modifier = Modifier
+              .size(34.dp)
+              .testTag("library_import_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Download,
+              contentDescription = stringResource(R.string.list_import),
+              tint = scheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
         Surface(
           shape = RoundedCornerShape(XmusicRadius.full),
           color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
@@ -428,12 +491,35 @@ fun MyLibraryScreen(
       }
     }
 
+    if (!importFeedback.isNullOrBlank()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = XmusicSpacing.md, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = importFeedback.orEmpty(),
+          color = scheme.primary,
+          fontSize = 13.sp,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = { importFeedback = null }, modifier = Modifier.size(28.dp)) {
+          Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+        }
+      }
+    }
+
     AnimatedVisibility(visible = showFilterBar) {
-      OutlinedTextField(
+      XmusicFilledTextField(
         value = filterQuery,
         onValueChange = { filterQuery = it },
         singleLine = true,
-        placeholder = { Text(stringResource(R.string.library_filter_hint), fontSize = 13.sp) },
+        placeholder = { Text(stringResource(R.string.library_filter_hint), fontSize = 13.5.sp) },
         trailingIcon = {
           if (filterQuery.isNotEmpty()) {
             IconButton(onClick = { filterQuery = "" }) {
@@ -671,7 +757,7 @@ fun MyLibraryScreen(
         )
       },
       text = {
-        OutlinedTextField(
+        XmusicFilledTextField(
           value = playlistNameInput,
           onValueChange = { playlistNameInput = it },
           singleLine = true,
@@ -738,7 +824,7 @@ fun MyLibraryScreen(
         )
         Spacer(Modifier.height(XmusicSpacing.sm))
         SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-          SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
             ManageRow(
               icon = Icons.Rounded.Edit,
               label = stringResource(R.string.list_rename),
@@ -751,7 +837,20 @@ fun MyLibraryScreen(
               },
             )
           }
-          SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
+            ManageRow(
+              icon = Icons.Rounded.IosShare,
+              label = stringResource(R.string.list_export),
+              testTag = "playlist_manage_export",
+              onClick = {
+                showManageSheet = false
+                pendingExportTarget = targetForManage
+                val safeName = targetForManage.name.replace(Regex("[^a-zA-Z0-9_\\-\\u4e00-\\u9fa5]"), "_").ifBlank { "playlist" }
+                exportPlaylistFileLauncher.launch("xmusic_$safeName.json")
+              },
+            )
+          }
+          SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
             ManageRow(
               icon = Icons.Rounded.ArrowUpward,
               label = stringResource(R.string.library_playlist_move_up),
@@ -762,7 +861,7 @@ fun MyLibraryScreen(
               },
             )
           }
-          SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
             ManageRow(
               icon = Icons.Rounded.ArrowDownward,
               label = stringResource(R.string.library_playlist_move_down),
@@ -773,7 +872,7 @@ fun MyLibraryScreen(
               },
             )
           }
-          SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
             ManageRow(
               icon = Icons.Rounded.DeleteOutline,
               label = stringResource(R.string.common_delete),
@@ -899,6 +998,156 @@ fun MyLibraryScreen(
         )
       }
     }
+  }
+
+  if (showImportSheet) {
+    val importSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+      onDismissRequest = { showImportSheet = false },
+      sheetState = importSheetState,
+      containerColor = scheme.surfaceContainerLow,
+      scrimColor = scheme.scrim,
+      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .semantics { testTagsAsResourceId = true }
+          .testTag("library_import_sheet")
+          .padding(horizontal = XmusicSpacing.md)
+          .padding(bottom = XmusicSpacing.lg),
+      ) {
+        Text(
+          text = stringResource(R.string.list_import),
+          color = scheme.onSurface,
+          fontSize = 18.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(XmusicSpacing.sm))
+        SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
+            ManageRow(
+              icon = Icons.Rounded.Link,
+              label = stringResource(R.string.songlist_open_input_placeholder),
+              testTag = "library_import_url_option",
+              onClick = {
+                showImportSheet = false
+                val clip = runCatching {
+                  val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                  cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                }.getOrNull().orEmpty()
+                if (clip.contains("http://") || clip.contains("https://")) {
+                  urlImportInput = clip
+                  urlImportSource = BackupRepository.detectSourceFromPlaylistInput(clip, urlImportSource)
+                } else {
+                  urlImportInput = ""
+                }
+                showUrlImportDialog = true
+              },
+            )
+          }
+          SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
+            ManageRow(
+              icon = Icons.Rounded.FolderOpen,
+              label = stringResource(R.string.list_import_part_desc),
+              testTag = "library_import_file_option",
+              onClick = {
+                showImportSheet = false
+                importPlaylistFileLauncher.launch(arrayOf("*/*"))
+              },
+            )
+          }
+        }
+      }
+    }
+  }
+
+  if (showUrlImportDialog) {
+    AlertDialog(
+      onDismissRequest = { if (!urlImporting) showUrlImportDialog = false },
+      modifier = Modifier
+        .semantics { testTagsAsResourceId = true }
+        .testTag("library_import_url_dialog"),
+      title = { Text(stringResource(R.string.list_import)) },
+      text = {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          SourceSelectorRow(
+            sources = AppGraph.musicSdkRegistry.orderedSources,
+            selectedSource = urlImportSource,
+            onSelect = { urlImportSource = it },
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier.fillMaxWidth(),
+          )
+          XmusicFilledTextField(
+            value = urlImportInput,
+            onValueChange = { value ->
+              urlImportInput = value
+              val detected = BackupRepository.detectSourceFromPlaylistInput(value, urlImportSource)
+              if (detected != urlImportSource) {
+                urlImportSource = detected
+              }
+            },
+            placeholder = { Text(stringResource(R.string.songlist_open_input_placeholder), fontSize = 13.sp) },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("library_import_url_input"),
+          )
+          Text(
+            text = stringResource(R.string.songlist_open_input_tip),
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(
+          enabled = !urlImporting && urlImportInput.isNotBlank(),
+          onClick = {
+            val clean = urlImportInput.trim()
+            val src = BackupRepository.detectSourceFromPlaylistInput(clean, urlImportSource)
+            urlImporting = true
+            scope.launch {
+              runCatching {
+                val sdk = AppGraph.musicSdkRegistry.get(src) ?: AppGraph.wySdk
+                val detail = sdk.getSongListDetail(clean, page = 1)
+                val title = detail.info.name.ifBlank { clean }
+                val created = AppGraph.playlistRepository.createUserPlaylist(
+                  name = title,
+                  source = src,
+                  sourceListId = clean,
+                  initialTracks = detail.list,
+                )
+                created to detail.list.size
+              }.onSuccess { (created, count) ->
+                urlImporting = false
+                showUrlImportDialog = false
+                onSelectPlaylist(created.id)
+                importFeedback = "${created.name} ($count)"
+              }.onFailure { err ->
+                urlImporting = false
+                importFeedback = err.message ?: context.getString(R.string.list_import_tip__failed)
+              }
+            }
+          },
+          modifier = Modifier.testTag("library_import_url_confirm"),
+        ) {
+          Text(if (urlImporting) "..." else stringResource(R.string.common_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          enabled = !urlImporting,
+          onClick = { showUrlImportDialog = false },
+        ) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
   }
 }
 

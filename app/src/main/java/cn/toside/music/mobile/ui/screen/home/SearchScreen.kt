@@ -432,7 +432,7 @@ fun SearchScreen(
                     Text(
                       text = word,
                       color = scheme.onSurface,
-                      fontSize = 13.sp,
+                      fontSize = 14.sp,
                       fontWeight = FontWeight.Medium,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
@@ -447,7 +447,7 @@ fun SearchScreen(
               Text(
                 text = stringResource(R.string.search_hot_search),
                 color = scheme.onSurfaceVariant,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(vertical = 6.dp),
               )
@@ -473,7 +473,7 @@ fun SearchScreen(
                     Text(
                       text = word,
                       color = scheme.onSurface,
-                      fontSize = 13.sp,
+                      fontSize = 14.sp,
                       fontWeight = FontWeight.Medium,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
