@@ -51,7 +51,11 @@ jobs:
           TARGET_VER="${{ github.event.inputs.target_version }}"
           if [ -z "$TARGET_VER" ]; then
             IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
-            TARGET_VER="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            if [ "${MAJOR:-0}" -lt 4 ]; then
+              TARGET_VER="4.0.0"
+            else
+              TARGET_VER="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
           fi
 
           DEV_NUM="${{ github.event.inputs.dev_num }}"

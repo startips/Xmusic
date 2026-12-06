@@ -225,6 +225,30 @@ class M4AdvancedFeaturesUnitTest {
     assertEquals("https://example.com/v8.apk", AppUpdateRepository.selectApkDownloadUrl(assets, listOf("arm64-v8a")))
     assertEquals("https://example.com/v7.apk", AppUpdateRepository.selectApkDownloadUrl(assets, listOf("armeabi-v7a")))
     assertNull(AppUpdateRepository.selectApkDownloadUrl(null, listOf("arm64-v8a")))
+
+    assertEquals(
+      "https://github.com/startips/Xmusic/releases/download/v4.0.0/xmusic-v4.0.0-arm64-v8a.apk",
+      AppUpdateRepository.fallbackApkUrl("4.0.0"),
+    )
+    assertEquals(
+      "https://github.com/startips/Xmusic/releases/download/v4.0.0-dev.1/xmusic-v4.0.0-dev.1-arm64-v8a.apk",
+      AppUpdateRepository.fallbackApkUrl("v4.0.0-dev.1"),
+    )
+
+    val hotfixFirst = JSONArray().apply {
+      put(JSONObject().put("tag_name", "v3.2.2").put("draft", false).put("prerelease", false))
+      put(JSONObject().put("tag_name", "v4.0.0-dev.2").put("draft", false).put("prerelease", true))
+      put(JSONObject().put("tag_name", "v4.0.0-dev.10").put("draft", true).put("prerelease", true))
+      put(JSONObject().put("tag_name", "v4.0.0-dev.1").put("draft", false).put("prerelease", true))
+    }
+    assertEquals("v4.0.0-dev.2", AppUpdateRepository.pickHighestRelease(hotfixFirst)?.getString("tag_name"))
+
+    val stableAfterDev = JSONArray().apply {
+      put(JSONObject().put("tag_name", "v4.0.0-dev.3").put("draft", false).put("prerelease", true))
+      put(JSONObject().put("tag_name", "v4.0.0").put("draft", false).put("prerelease", false))
+      put(JSONObject().put("tag_name", "v3.2.1").put("draft", false).put("prerelease", false))
+    }
+    assertEquals("v4.0.0", AppUpdateRepository.pickHighestRelease(stableAfterDev)?.getString("tag_name"))
   }
 
   @Test

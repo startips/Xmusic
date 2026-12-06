@@ -10,7 +10,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val customVersionCode = project.findProperty("MYAPP_VERSION_CODE")?.toString()?.trim()?.toIntOrNull() ?: 91
+val customVersionCode = project.findProperty("MYAPP_VERSION_CODE")?.toString()?.trim()?.toIntOrNull() ?: 100
 val customVersionName = project.findProperty("MYAPP_VERSION_NAME")?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "4.0.0-alpha.1"
 val customVersionSuffix = project.findProperty("MYAPP_VERSION_SUFFIX")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
 val fullVersionName = if (customVersionSuffix != null) "$customVersionName-$customVersionSuffix" else customVersionName
