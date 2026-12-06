@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -130,6 +131,7 @@ fun MyLibraryScreen(
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  onOpenStats: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -268,6 +270,19 @@ fun MyLibraryScreen(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.horizontalScroll(rememberScrollState()),
       ) {
+        IconButton(
+          onClick = onOpenStats,
+          modifier = Modifier
+            .size(34.dp)
+            .testTag("library_stats_btn"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.BarChart,
+            contentDescription = stringResource(R.string.stats_entry_btn),
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+        }
         IconButton(
           onClick = {
             showFilterBar = !showFilterBar
