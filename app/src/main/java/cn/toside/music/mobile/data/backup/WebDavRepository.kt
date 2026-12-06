@@ -1,0 +1,277 @@
+package cn.toside.music.mobile.data.backup
+
+import androidx.compose.runtime.Immutable
+import cn.toside.music.mobile.net.XmusicHttpClients
+import cn.toside.music.mobile.storage.XmusicStorageEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.w3c.dom.Element
+import java.io.ByteArrayInputStream
+import java.net.URI
+import java.net.URLDecoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
+
+@Immutable
+data class WebDavConfig(
+  val url: String = "",
+  val username: String = "",
+  val password: String = "",
+  val remoteDir: String = "/Xmusic/",
+  val autoBackup: Boolean = false,
+  val maxSnapshots: Int = 7,
+  val lastBackupAt: Long = 0L,
+)
+
+@Immutable
+data class WebDavSnapshot(
+  val name: String,
+  val href: String,
+  val lastModified: String = "",
+  val contentLength: Long = 0L,
+)
+
+/**
+ * WebDAV cloud backup & snapshot restore client storing configuration in `@xmusic_webdav_config_v1`.
+ */
+class WebDavRepository(
+  private val storageEngine: XmusicStorageEngine,
+  private val backupRepository: BackupRepository,
+  private val scope: CoroutineScope,
+) {
+  companion object {
+    const val KEY_WEBDAV = "@xmusic_webdav_config_v1"
+
+    internal fun normalizeRemoteDir(dir: String?): String {
+      val trimmed = dir?.trim().orEmpty().ifEmpty { "/Xmusic/" }
+      val withLeading = if (trimmed.startsWith('/')) trimmed else "/$trimmed"
+      return if (withLeading.endsWith('/')) withLeading else "$withLeading/"
+    }
+
+    internal fun buildTargetUrl(baseUrl: String, remoteDir: String, fileName: String = ""): String {
+      val cleanBase = baseUrl.trim().trimEnd('/')
+      val cleanDir = normalizeRemoteDir(remoteDir).trimStart('/')
+      val dirUrl = "$cleanBase/$cleanDir"
+      return if (fileName.isBlank()) dirUrl else "$dirUrl${fileName.trimStart('/')}"
+    }
+
+    internal fun parsePropfindXml(xml: String, baseUriPath: String = ""): List<WebDavSnapshot> {
+      if (xml.isBlank()) return emptyList()
+      return try {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+          isNamespaceAware = true
+        }
+        val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+        val responses = doc.getElementsByTagNameNS("*", "response")
+        val results = mutableListOf<WebDavSnapshot>()
+        val cleanBasePath = baseUriPath.trimEnd('/')
+        for (i in 0 until responses.length) {
+          val el = responses.item(i) as? Element ?: continue
+          val href = firstTagText(el, "href").trim()
+          if (href.isEmpty() || href.endsWith('/')) continue
+          val decodedName = URLDecoder.decode(href.substringAfterLast('/'), "UTF-8")
+          if (!decodedName.endsWith(".json", ignoreCase = true)) continue
+          if (cleanBasePath.isNotEmpty() && href.trimEnd('/') == cleanBasePath) continue
+          val lastMod = firstTagText(el, "getlastmodified").trim()
+          val len = firstTagText(el, "getcontentlength").trim().toLongOrNull() ?: 0L
+          results.add(
+            WebDavSnapshot(
+              name = decodedName,
+              href = href,
+              lastModified = lastMod,
+              contentLength = len,
+            ),
+          )
+        }
+        results.sortedByDescending { it.name }
+      } catch (_: Exception) {
+        emptyList()
+      }
+    }
+
+    private fun firstTagText(parent: Element, localName: String): String {
+      val list = parent.getElementsByTagNameNS("*", localName)
+      if (list.length > 0) return list.item(0)?.textContent.orEmpty()
+      val fallback = parent.getElementsByTagName(localName)
+      return if (fallback.length > 0) fallback.item(0)?.textContent.orEmpty() else ""
+    }
+
+    internal fun parseConfigJson(raw: String?): WebDavConfig {
+      if (raw.isNullOrBlank()) return WebDavConfig()
+      return try {
+        val obj = JSONObject(raw)
+        WebDavConfig(
+          url = obj.optString("url", ""),
+          username = obj.optString("username", ""),
+          password = obj.optString("password", ""),
+          remoteDir = normalizeRemoteDir(obj.optString("remoteDir", "/Xmusic/")),
+          autoBackup = obj.optBoolean("autoBackup", false),
+          maxSnapshots = obj.optInt("maxSnapshots", 7).coerceIn(1, 30),
+          lastBackupAt = obj.optLong("lastBackupAt", 0L),
+        )
+      } catch (_: Exception) {
+        WebDavConfig()
+      }
+    }
+
+    internal fun serializeConfigJson(cfg: WebDavConfig): String = JSONObject().apply {
+      put("url", cfg.url.trim())
+      put("username", cfg.username.trim())
+      put("password", cfg.password)
+      put("remoteDir", normalizeRemoteDir(cfg.remoteDir))
+      put("autoBackup", cfg.autoBackup)
+      put("maxSnapshots", cfg.maxSnapshots.coerceIn(1, 30))
+      put("lastBackupAt", cfg.lastBackupAt)
+    }.toString()
+  }
+
+  private val _config = MutableStateFlow(parseConfigJson(storageEngine.getItem(KEY_WEBDAV)))
+  val config: StateFlow<WebDavConfig> = _config.asStateFlow()
+
+  private val _snapshots = MutableStateFlow<List<WebDavSnapshot>>(emptyList())
+  val snapshots: StateFlow<List<WebDavSnapshot>> = _snapshots.asStateFlow()
+
+  fun updateConfig(transform: (WebDavConfig) -> WebDavConfig) {
+    val next = transform(_config.value)
+    _config.value = next
+    scope.launch(Dispatchers.IO) {
+      storageEngine.setItem(KEY_WEBDAV, serializeConfigJson(next))
+    }
+  }
+
+  private fun authHeader(cfg: WebDavConfig): String {
+    return Credentials.basic(cfg.username.trim(), cfg.password, Charsets.UTF_8)
+  }
+
+  suspend fun testConnection(cfg: WebDavConfig = _config.value): Result<Unit> = withContext(Dispatchers.IO) {
+    runCatching {
+      require(cfg.url.isNotBlank()) { "WebDAV URL is empty" }
+      val url = buildTargetUrl(cfg.url, cfg.remoteDir)
+      ensureDirectory(cfg)
+      val req = Request.Builder()
+        .url(url)
+        .header("Authorization", authHeader(cfg))
+        .header("Depth", "0")
+        .method(
+          "PROPFIND",
+          "<?xml version=\"1.0\" encoding=\"utf-8\"?><propfind xmlns=\"DAV:\"><prop><resourcetype/></prop></propfind>"
+            .toRequestBody("application/xml; charset=utf-8".toMediaType()),
+        )
+        .build()
+      XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful && resp.code != 207) {
+          error("HTTP ${resp.code}")
+        }
+      }
+    }
+  }
+
+  suspend fun uploadBackup(cfg: WebDavConfig = _config.value): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+      require(cfg.url.isNotBlank()) { "WebDAV URL is empty" }
+      ensureDirectory(cfg)
+      val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+      val fileName = "xmusic-backup-$stamp.json"
+      val targetUrl = buildTargetUrl(cfg.url, cfg.remoteDir, fileName)
+      val json = backupRepository.exportAllBackupJson()
+      val req = Request.Builder()
+        .url(targetUrl)
+        .header("Authorization", authHeader(cfg))
+        .put(json.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        .build()
+      XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("PUT failed HTTP ${resp.code}")
+      }
+      updateConfig { it.copy(lastBackupAt = System.currentTimeMillis()) }
+      pruneOldSnapshots(cfg)
+      listSnapshots(cfg)
+      fileName
+    }
+  }
+
+  suspend fun listSnapshots(cfg: WebDavConfig = _config.value): Result<List<WebDavSnapshot>> = withContext(Dispatchers.IO) {
+    runCatching {
+      require(cfg.url.isNotBlank()) { "WebDAV URL is empty" }
+      val targetUrl = buildTargetUrl(cfg.url, cfg.remoteDir)
+      val req = Request.Builder()
+        .url(targetUrl)
+        .header("Authorization", authHeader(cfg))
+        .header("Depth", "1")
+        .method(
+          "PROPFIND",
+          "<?xml version=\"1.0\" encoding=\"utf-8\"?><propfind xmlns=\"DAV:\"><prop><getlastmodified/><getcontentlength/></prop></propfind>"
+            .toRequestBody("application/xml; charset=utf-8".toMediaType()),
+        )
+        .build()
+      val xml = XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful && resp.code != 207) error("PROPFIND failed HTTP ${resp.code}")
+        resp.body?.string().orEmpty()
+      }
+      val basePath = runCatching { URI(targetUrl).path.orEmpty() }.getOrDefault("")
+      val list = parsePropfindXml(xml, basePath)
+      _snapshots.value = list
+      list
+    }
+  }
+
+  suspend fun restoreSnapshot(snapshot: WebDavSnapshot, cfg: WebDavConfig = _config.value): Result<BackupRestoreSummary> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val url = buildTargetUrl(cfg.url, cfg.remoteDir, snapshot.name)
+        val req = Request.Builder()
+          .url(url)
+          .header("Authorization", authHeader(cfg))
+          .get()
+          .build()
+        val body = XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
+          if (!resp.isSuccessful) error("GET failed HTTP ${resp.code}")
+          resp.body?.string().orEmpty()
+        }
+        backupRepository.restoreAllBackupJson(body)
+      }
+    }
+
+  private fun ensureDirectory(cfg: WebDavConfig) {
+    val cleanBase = cfg.url.trim().trimEnd('/')
+    val parts = normalizeRemoteDir(cfg.remoteDir).trim('/').split('/').filter { it.isNotEmpty() }
+    var current = cleanBase
+    for (p in parts) {
+      current = "$current/$p"
+      val req = Request.Builder()
+        .url("$current/")
+        .header("Authorization", authHeader(cfg))
+        .method("MKCOL", ByteArray(0).toRequestBody(null))
+        .build()
+      runCatching {
+        XmusicHttpClients.baseClient.newCall(req).execute().close()
+      }
+    }
+  }
+
+  private suspend fun pruneOldSnapshots(cfg: WebDavConfig) {
+    val maxKeep = cfg.maxSnapshots.coerceIn(1, 30)
+    val list = listSnapshots(cfg).getOrNull() ?: return
+    if (list.size <= maxKeep) return
+    for (stale in list.drop(maxKeep)) {
+      val delUrl = buildTargetUrl(cfg.url, cfg.remoteDir, stale.name)
+      val req = Request.Builder()
+        .url(delUrl)
+        .header("Authorization", authHeader(cfg))
+        .delete()
+        .build()
+      runCatching { XmusicHttpClients.baseClient.newCall(req).execute().close() }
+    }
+  }
+}

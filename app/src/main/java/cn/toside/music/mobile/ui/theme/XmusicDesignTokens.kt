@@ -1,0 +1,81 @@
+package cn.toside.music.mobile.ui.theme
+
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import cn.toside.music.mobile.utils.HapticType
+
+object XmusicSpacing {
+  val xxs: Dp = 4.dp
+  val xs: Dp = 8.dp
+  val sm: Dp = 12.dp
+  val md: Dp = 16.dp
+  val lg: Dp = 20.dp
+  val xl: Dp = 24.dp
+  val xxl: Dp = 32.dp
+}
+
+object XmusicRadius {
+  val normal: Dp = 4.dp
+  val xs: Dp = 8.dp
+  val sm: Dp = 12.dp
+  val md: Dp = 16.dp
+  val lg: Dp = 20.dp
+  val xl: Dp = 28.dp
+  val full: Dp = 9999.dp
+}
+
+/**
+ * Material 3 Expressive spring physics matching DESIGN.md (`M3Motion`).
+ * In Compose, `dampingRatio = damping / (2 * sqrt(stiffness * mass))` approximates
+ * RN Animated spring damping/stiffness/mass behavior natively on the UI thread.
+ */
+object XmusicMotion {
+  fun <T> spatialFast(): SpringSpec<T> = spring(
+    dampingRatio = 0.58f,
+    stiffness = 329f,
+  )
+
+  fun <T> spatialDefault(): SpringSpec<T> = spring(
+    dampingRatio = 0.69f,
+    stiffness = 210f,
+  )
+
+  fun <T> expressiveBounce(): SpringSpec<T> = spring(
+    dampingRatio = 0.42f,
+    stiffness = 410f,
+  )
+
+  fun <T> shapeMorph(): SpringSpec<T> = spring(
+    dampingRatio = 0.56f,
+    stiffness = 362f,
+  )
+
+  fun <T> pressSpring(): SpringSpec<T> = spring(
+    dampingRatio = 0.45f,
+    stiffness = 472f,
+  )
+}
+
+fun interface XmusicHapticsDispatcher {
+  fun perform(type: HapticType)
+}
+
+val LocalXmusicHaptics = staticCompositionLocalOf {
+  XmusicHapticsDispatcher {}
+}
+
+val LocalXmusicExtraColors = staticCompositionLocalOf {
+  XmusicExtraColors(
+    isDark = false,
+    seedColor = XmusicThemeSeeds.DEFAULT_SEED_COLOR,
+    scrim = Color.Black.copy(alpha = 0.36f),
+    badgePrimary = XmusicThemeSeeds.DEFAULT_SEED_COLOR,
+    badgeSecondary = XmusicThemeSeeds.DEFAULT_SEED_COLOR,
+    badgeTertiary = XmusicThemeSeeds.DEFAULT_SEED_COLOR,
+    updateDot = Color(0xFFE53935),
+  )
+}
