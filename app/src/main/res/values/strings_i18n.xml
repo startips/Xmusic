@@ -504,7 +504,7 @@
   <string name="songlist_tag_default" formatted="false">Default</string>
   <string name="songlist_tag_hot" formatted="false">Top</string>
   <string name="songlist_tags" formatted="false">Playlist Category</string>
-  <string name="source_alias_all" formatted="false">Aggregated</string>
+  <string name="source_alias_all" formatted="false">All</string>
   <string name="source_alias_kg" formatted="false">KG Music</string>
   <string name="source_alias_kw" formatted="false">KW Music</string>
   <string name="source_alias_mg" formatted="false">MG Music</string>

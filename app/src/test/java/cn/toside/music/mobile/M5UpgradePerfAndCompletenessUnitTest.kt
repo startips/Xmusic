@@ -221,4 +221,47 @@ class M5UpgradePerfAndCompletenessUnitTest {
       res.list[1].img,
     )
   }
+
+  @Test
+  fun playlistUrlSourceDetectionAndSinglePlaylistImportWorkCorrectly() {
+    assertEquals("wy", cn.toside.music.mobile.data.backup.BackupRepository.detectSourceFromPlaylistInput("https://music.163.com/playlist?id=12345", "kw"))
+    assertEquals("tx", cn.toside.music.mobile.data.backup.BackupRepository.detectSourceFromPlaylistInput("https://y.qq.com/n/ryqq/playlist/999", "wy"))
+    assertEquals("kw", cn.toside.music.mobile.data.backup.BackupRepository.detectSourceFromPlaylistInput("https://www.kuwo.cn/playlist_detail/555", "wy"))
+    assertEquals("kg", cn.toside.music.mobile.data.backup.BackupRepository.detectSourceFromPlaylistInput("https://www.kugou.com/yy/special/single/777.html", "wy"))
+    assertEquals("mg", cn.toside.music.mobile.data.backup.BackupRepository.detectSourceFromPlaylistInput("https://music.migu.cn/v3/music/playlist/888", "wy"))
+    assertEquals("tx", cn.toside.music.mobile.data.backup.BackupRepository.detectSourceFromPlaylistInput("123456789", "tx"))
+
+    val payload = """
+      {
+        "type": "playListPart_v2",
+        "data": {
+          "id": "userlist_1",
+          "name": "Road Trip",
+          "list": [
+            {
+              "id": "wy_1001",
+              "name": "Mojito",
+              "singer": "周杰伦",
+              "source": "wy",
+              "interval": "03:05",
+              "meta": { "songId": "1001", "albumName": "Mojito" }
+            }
+          ]
+        }
+      }
+    """.trimIndent()
+    val (namePlain, tracksPlain) = cn.toside.music.mobile.data.backup.BackupRepository.parseSinglePlaylistBytes(
+      payload.toByteArray(Charsets.UTF_8),
+    )
+    assertEquals("Road Trip", namePlain)
+    assertEquals(1, tracksPlain.size)
+    assertEquals("Mojito", tracksPlain[0].name)
+
+    val gzOut = java.io.ByteArrayOutputStream()
+    java.util.zip.GZIPOutputStream(gzOut).use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+    val (nameGz, tracksGz) = cn.toside.music.mobile.data.backup.BackupRepository.parseSinglePlaylistBytes(gzOut.toByteArray())
+    assertEquals("Road Trip", nameGz)
+    assertEquals(1, tracksGz.size)
+    assertEquals("周杰伦", tracksGz[0].singer)
+  }
 }

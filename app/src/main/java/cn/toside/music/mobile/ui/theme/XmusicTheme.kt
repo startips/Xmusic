@@ -10,12 +10,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import cn.toside.music.mobile.core.AppGraph
@@ -31,89 +34,89 @@ private val XmusicLineHeightStyle = LineHeightStyle(
 
 private val XmusicTypography = Typography(
   headlineMedium = TextStyle(
-    fontSize = 22.sp,
+    fontSize = 24.sp,
     fontWeight = FontWeight.Bold,
-    lineHeight = 28.sp,
-    letterSpacing = (-0.3).sp,
-    platformStyle = XmusicPlatformTextStyle,
-    lineHeightStyle = XmusicLineHeightStyle,
-  ),
-  headlineSmall = TextStyle(
-    fontSize = 20.sp,
-    fontWeight = FontWeight.Bold,
-    lineHeight = 26.sp,
-    letterSpacing = (-0.25).sp,
-    platformStyle = XmusicPlatformTextStyle,
-    lineHeightStyle = XmusicLineHeightStyle,
-  ),
-  titleLarge = TextStyle(
-    fontSize = 18.sp,
-    fontWeight = FontWeight.Bold,
-    lineHeight = 24.sp,
-    letterSpacing = (-0.2).sp,
-    platformStyle = XmusicPlatformTextStyle,
-    lineHeightStyle = XmusicLineHeightStyle,
-  ),
-  titleMedium = TextStyle(
-    fontSize = 16.sp,
-    fontWeight = FontWeight.SemiBold,
-    lineHeight = 21.sp,
-    letterSpacing = (-0.15).sp,
-    platformStyle = XmusicPlatformTextStyle,
-    lineHeightStyle = XmusicLineHeightStyle,
-  ),
-  titleSmall = TextStyle(
-    fontSize = 14.5.sp,
-    fontWeight = FontWeight.SemiBold,
-    lineHeight = 19.sp,
-    letterSpacing = (-0.1).sp,
-    platformStyle = XmusicPlatformTextStyle,
-    lineHeightStyle = XmusicLineHeightStyle,
-  ),
-  bodyLarge = TextStyle(
-    fontSize = 15.5.sp,
-    fontWeight = FontWeight.Medium,
-    lineHeight = 20.sp,
-    letterSpacing = (-0.1).sp,
-    platformStyle = XmusicPlatformTextStyle,
-    lineHeightStyle = XmusicLineHeightStyle,
-  ),
-  bodyMedium = TextStyle(
-    fontSize = 14.5.sp,
-    fontWeight = FontWeight.Medium,
-    lineHeight = 19.sp,
-    letterSpacing = (-0.05).sp,
-    platformStyle = XmusicPlatformTextStyle,
-    lineHeightStyle = XmusicLineHeightStyle,
-  ),
-  bodySmall = TextStyle(
-    fontSize = 12.5.sp,
-    fontWeight = FontWeight.Medium,
-    lineHeight = 16.sp,
+    lineHeight = 30.sp,
     letterSpacing = 0.sp,
     platformStyle = XmusicPlatformTextStyle,
     lineHeightStyle = XmusicLineHeightStyle,
   ),
-  labelLarge = TextStyle(
-    fontSize = 14.sp,
+  headlineSmall = TextStyle(
+    fontSize = 21.sp,
+    fontWeight = FontWeight.Bold,
+    lineHeight = 27.sp,
+    letterSpacing = 0.sp,
+    platformStyle = XmusicPlatformTextStyle,
+    lineHeightStyle = XmusicLineHeightStyle,
+  ),
+  titleLarge = TextStyle(
+    fontSize = 19.sp,
+    fontWeight = FontWeight.Bold,
+    lineHeight = 25.sp,
+    letterSpacing = 0.sp,
+    platformStyle = XmusicPlatformTextStyle,
+    lineHeightStyle = XmusicLineHeightStyle,
+  ),
+  titleMedium = TextStyle(
+    fontSize = 16.5.sp,
     fontWeight = FontWeight.SemiBold,
+    lineHeight = 22.sp,
+    letterSpacing = 0.sp,
+    platformStyle = XmusicPlatformTextStyle,
+    lineHeightStyle = XmusicLineHeightStyle,
+  ),
+  titleSmall = TextStyle(
+    fontSize = 15.sp,
+    fontWeight = FontWeight.SemiBold,
+    lineHeight = 20.sp,
+    letterSpacing = 0.sp,
+    platformStyle = XmusicPlatformTextStyle,
+    lineHeightStyle = XmusicLineHeightStyle,
+  ),
+  bodyLarge = TextStyle(
+    fontSize = 16.sp,
+    fontWeight = FontWeight.Medium,
+    lineHeight = 21.sp,
+    letterSpacing = 0.sp,
+    platformStyle = XmusicPlatformTextStyle,
+    lineHeightStyle = XmusicLineHeightStyle,
+  ),
+  bodyMedium = TextStyle(
+    fontSize = 15.sp,
+    fontWeight = FontWeight.Medium,
+    lineHeight = 20.sp,
+    letterSpacing = 0.sp,
+    platformStyle = XmusicPlatformTextStyle,
+    lineHeightStyle = XmusicLineHeightStyle,
+  ),
+  bodySmall = TextStyle(
+    fontSize = 13.5.sp,
+    fontWeight = FontWeight.Medium,
     lineHeight = 18.sp,
     letterSpacing = 0.sp,
     platformStyle = XmusicPlatformTextStyle,
     lineHeightStyle = XmusicLineHeightStyle,
   ),
-  labelMedium = TextStyle(
-    fontSize = 12.5.sp,
+  labelLarge = TextStyle(
+    fontSize = 14.5.sp,
     fontWeight = FontWeight.SemiBold,
-    lineHeight = 16.sp,
+    lineHeight = 19.sp,
+    letterSpacing = 0.sp,
+    platformStyle = XmusicPlatformTextStyle,
+    lineHeightStyle = XmusicLineHeightStyle,
+  ),
+  labelMedium = TextStyle(
+    fontSize = 13.sp,
+    fontWeight = FontWeight.SemiBold,
+    lineHeight = 17.sp,
     letterSpacing = 0.sp,
     platformStyle = XmusicPlatformTextStyle,
     lineHeightStyle = XmusicLineHeightStyle,
   ),
   labelSmall = TextStyle(
-    fontSize = 11.sp,
+    fontSize = 12.sp,
     fontWeight = FontWeight.SemiBold,
-    lineHeight = 14.sp,
+    lineHeight = 15.sp,
     letterSpacing = 0.sp,
     platformStyle = XmusicPlatformTextStyle,
     lineHeightStyle = XmusicLineHeightStyle,
@@ -170,7 +173,15 @@ fun XmusicTheme(
     }
   }
 
+  val config = LocalConfiguration.current
+  val baseDensity = LocalDensity.current
+  val effectiveDensity = remember(config.screenWidthDp, baseDensity.density, baseDensity.fontScale) {
+    val boost = if (config.screenWidthDp >= 400 && baseDensity.fontScale <= 1.15f) 1.07f else 1.0f
+    Density(baseDensity.density, baseDensity.fontScale * boost)
+  }
+
   CompositionLocalProvider(
+    LocalDensity provides effectiveDensity,
     LocalXmusicExtraColors provides palette.extra,
     LocalXmusicHaptics provides hapticsDispatcher,
   ) {

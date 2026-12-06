@@ -989,12 +989,28 @@ class UiTestRunnerV4:
             lambda ns: find_by_res_id(ns, "songlist_card_0"),
             timeout_s=12.0,
         )
+        sl_import_ok = find_by_res_id(sl_nodes, "songlist_open_url_btn") is not None
+        if sl_import_ok and profile.id in {"compact_360dp", "xiaomi14u_2k"}:
+            sopen = find_by_res_id(sl_nodes, "songlist_open_url_btn")
+            if sopen is not None:
+                so = find_clickable_ancestor(sl_nodes, sopen)
+                self.adb.tap(so.cx, so.cy)
+                sdlg, _, _ = self.wait_until(
+                    profile,
+                    "V4-06_import_dlg",
+                    lambda ns: find_by_res_id(ns, "songlist_import_url_dialog"),
+                    timeout_s=4.0,
+                )
+                sl_import_ok = sdlg is not None
+                self.adb.key(4)
+                time.sleep(0.4)
         self.capture_and_audit(
             profile,
             "V4-06_songlist_grid",
             "首页 - 歌单广场",
-            nav_sl and card0 is not None,
+            nav_sl and card0 is not None and sl_import_ok,
             t0,
+            notes=[f"import_url_btn={sl_import_ok}"],
         )
 
         # V4-07: Songlist Detail BottomSheet
@@ -1092,13 +1108,32 @@ class UiTestRunnerV4:
             timeout_s=6.0,
         )
         lib_has_track = find_by_res_id(lib_nodes, "track_item_0") is not None
+        lib_import_ok = find_by_res_id(lib_nodes, "library_import_btn") is not None
+        if lib_import_ok and profile.id in {"compact_360dp", "xiaomi14u_2k"}:
+            ibtn = find_by_res_id(lib_nodes, "library_import_btn")
+            if ibtn is not None:
+                ib = find_clickable_ancestor(lib_nodes, ibtn)
+                self.adb.tap(ib.cx, ib.cy)
+                isheet, inodes, _ = self.wait_until(
+                    profile,
+                    "V4-09_import_sheet",
+                    lambda ns: find_by_res_id(ns, "library_import_sheet"),
+                    timeout_s=4.0,
+                )
+                lib_import_ok = (
+                    isheet is not None
+                    and find_by_res_id(inodes, "library_import_url_option") is not None
+                    and find_by_res_id(inodes, "library_import_file_option") is not None
+                )
+                self.adb.key(4)
+                time.sleep(0.4)
         self.capture_and_audit(
             profile,
             "V4-09_my_library",
             "首页 - 我的列表",
-            nav_love and lib_hdr is not None and lib_has_track,
+            nav_love and lib_hdr is not None and lib_has_track and lib_import_ok,
             t0,
-            notes=[f"header={lib_hdr.text!r}" if lib_hdr else "header missing"],
+            notes=[f"header={lib_hdr.text!r}" if lib_hdr else "header missing", f"import_sheet={lib_import_ok}"],
         )
 
         # V4-09D: Listening Stats Sheet (compact_360dp & flagship_411dp)
@@ -1503,45 +1538,63 @@ class UiTestRunnerV4:
             notes=live_notes,
         )
 
+        # Helper to open PlayDetail settings sheet and tap a target tag inside it
+        def open_play_setting_and_tap(step_prefix: str, target_tag: str, dismiss_after: bool = False) -> bool:
+            _, pd_s0 = self.dump_nodes(profile, f"_{step_prefix}_pre")
+            sbtn = find_by_res_id(pd_s0, "play_detail_settings_btn")
+            if sbtn is None:
+                return False
+            sb = find_clickable_ancestor(pd_s0, sbtn)
+            self.adb.tap(sb.cx, sb.cy)
+            sh_hit, sh_nodes, _ = self.wait_until(
+                profile,
+                f"{step_prefix}_sheet",
+                lambda ns: find_by_res_id(ns, "play_detail_settings_sheet"),
+                timeout_s=5.0,
+            )
+            if sh_hit is None:
+                return False
+            tgt = find_by_res_id(sh_nodes, target_tag)
+            if tgt is None:
+                self.adb.key(4)
+                time.sleep(0.4)
+                return False
+            tb = find_clickable_ancestor(sh_nodes, tgt)
+            self.adb.tap(tb.cx, tb.cy)
+            time.sleep(0.4)
+            if dismiss_after:
+                self.adb.key(4)
+                time.sleep(0.5)
+            return True
+
         # V4-10B / V4-10C: Fused progress bar visualizer modes (bars + LED dots)
         if pd_entered and profile.id in {"compact_360dp", "flagship_411dp", "xiaomi14u_2k"}:
             t0_vis = time.time()
-            _, pd_vis0 = self.dump_nodes(profile, "_V4-10B_pre")
-            vis_btn = find_by_res_id(pd_vis0, "play_detail_visualizer_btn")
-            bars_ok = False
-            dots_ok = False
-            if vis_btn is not None:
-                vb = find_clickable_ancestor(pd_vis0, vis_btn)
-                # off -> ambient -> bars
-                self.adb.tap(vb.cx, vb.cy)
-                time.sleep(0.4)
-                self.adb.tap(vb.cx, vb.cy)
-                time.sleep(1.2)
-                bars_ok = find_by_res_id(self.dump_nodes(profile, "_V4-10B_bars")[1], "play_detail_progress_bar") is not None
-                self.capture_and_audit(
-                    profile,
-                    "V4-10B_progress_bars",
-                    "播放详情页 - 进度条柱状频谱特效",
-                    bars_ok,
-                    t0_vis,
-                )
-                t0_dots = time.time()
-                # bars -> ribbon (LED dots)
-                self.adb.tap(vb.cx, vb.cy)
-                time.sleep(1.2)
-                dots_ok = find_by_res_id(self.dump_nodes(profile, "_V4-10C_dots")[1], "play_detail_progress_bar") is not None
-                self.capture_and_audit(
-                    profile,
-                    "V4-10C_progress_dots",
-                    "播放详情页 - 进度条点阵频谱特效",
-                    dots_ok,
-                    t0_dots,
-                )
-                # ribbon -> off to restore clean default
-                self.adb.tap(vb.cx, vb.cy)
-                time.sleep(0.3)
+            bars_selected = open_play_setting_and_tap("V4-10B", "play_detail_vis_bars", dismiss_after=True)
+            time.sleep(1.0)
+            bars_ok = bars_selected and find_by_res_id(self.dump_nodes(profile, "_V4-10B_bars")[1], "play_detail_progress_bar") is not None
+            self.capture_and_audit(
+                profile,
+                "V4-10B_progress_bars",
+                "播放详情页 - 进度条柱状频谱特效",
+                bars_ok,
+                t0_vis,
+            )
+            t0_dots = time.time()
+            dots_selected = open_play_setting_and_tap("V4-10C", "play_detail_vis_ribbon", dismiss_after=True)
+            time.sleep(1.0)
+            dots_ok = dots_selected and find_by_res_id(self.dump_nodes(profile, "_V4-10C_dots")[1], "play_detail_progress_bar") is not None
+            self.capture_and_audit(
+                profile,
+                "V4-10C_progress_dots",
+                "播放详情页 - 进度条点阵频谱特效",
+                dots_ok,
+                t0_dots,
+            )
+            # Restore off mode
+            open_play_setting_and_tap("V4-10C_off", "play_detail_vis_off", dismiss_after=True)
 
-        # V4-11: PlayDetail Lyrics view & Back from Lyrics -> Cover (not Home)
+        # V4-11: PlayDetail Lyrics view (tap MiniLyric) & Back from Lyrics -> Cover (not Home)
         t0 = time.time()
         lyrics_ok = False
         lyr_back_notes: List[str] = []
@@ -1556,17 +1609,19 @@ class UiTestRunnerV4:
                 lyrics_ok = lyr is not None
             else:
                 _, pd_n = self.dump_nodes(profile, "_V4-11_before")
-                tog_lyr = find_by_res_id(pd_n, "play_detail_lyrics_toggle")
-                if tog_lyr:
-                    tl = find_clickable_ancestor(pd_n, tog_lyr)
+                mini_lyr = find_by_res_id(pd_n, "play_detail_mini_lyric")
+                if mini_lyr:
+                    tl = find_clickable_ancestor(pd_n, mini_lyr)
                     self.adb.tap(tl.cx, tl.cy)
-                    lyr, _, _ = self.wait_until(
+                    lyr, lyr_nodes, _ = self.wait_until(
                         profile,
                         "V4-11_lyr_port",
                         lambda ns: find_by_res_id(ns, "play_detail_lyrics_list"),
                         timeout_s=5.0,
                     )
-                    lyrics_ok = lyr is not None
+                    has_poster_btn = find_by_res_id(lyr_nodes, "play_detail_poster_btn") is not None
+                    lyrics_ok = lyr is not None and has_poster_btn
+                    lyr_back_notes.append(f"poster_btn_on_lyrics={has_poster_btn}")
         self.capture_and_audit(
             profile,
             "V4-11_play_detail_lyrics",
@@ -1582,11 +1637,11 @@ class UiTestRunnerV4:
             cover_hit, _, _ = self.wait_until(
                 profile,
                 "V4-11_back_to_cover",
-                lambda ns: find_by_res_id(ns, "play_detail_root") if find_by_res_id(ns, "play_detail_lyrics_list") is None else None,
-                timeout_s=4.0,
+                lambda ns: find_by_res_id(ns, "play_detail_mini_lyric") if find_by_res_id(ns, "play_detail_lyrics_list") is None else None,
+                timeout_s=5.0,
             )
             back_to_cover_ok = cover_hit is not None
-            if profile.id in {"compact_360dp", "flagship_411dp"}:
+            if profile.id in {"compact_360dp", "flagship_411dp", "xiaomi14u_2k"}:
                 self.capture_and_audit(
                     profile,
                     "V4-11D_lyrics_back_to_cover",
@@ -1594,23 +1649,12 @@ class UiTestRunnerV4:
                     back_to_cover_ok,
                     t0_lb,
                 )
-        if pd_entered and not profile.is_landscape:
-            _, pd_n = self.dump_nodes(profile, "_V4-11_restore")
-            tog_lyr = find_by_res_id(pd_n, "play_detail_lyrics_toggle")
-            if tog_lyr and find_by_res_id(pd_n, "play_detail_lyrics_list") is not None:
-                tl = find_clickable_ancestor(pd_n, tog_lyr)
-                self.adb.tap(tl.cx, tl.cy)
-                time.sleep(0.5)
 
-        # V4-11B / V4-11C: EqualizerSheet & LyricPosterSheet inside PlayDetail (compact_360dp & flagship_411dp)
+        # V4-11B / V4-11C: EqualizerSheet & LyricPosterSheet via Play Settings Sheet (compact_360dp & flagship_411dp)
         if pd_entered and profile.id in {"compact_360dp", "flagship_411dp"}:
             t0_eq = time.time()
             eq_ok = False
-            _, eq_pre = self.dump_nodes(profile, "_V4-11B_eq_pre")
-            eq_btn = find_by_res_id(eq_pre, "play_detail_eq_btn")
-            if eq_btn:
-                eb = find_clickable_ancestor(eq_pre, eq_btn)
-                self.adb.tap(eb.cx, eb.cy)
+            if open_play_setting_and_tap("V4-11B", "play_detail_eq_btn", dismiss_after=False):
                 eq_sheet, eq_nodes, _ = self.wait_until(
                     profile,
                     "V4-11B_eq_sheet",
@@ -1673,11 +1717,7 @@ class UiTestRunnerV4:
 
             t0_ps = time.time()
             ps_ok = False
-            _, ps_pre = self.dump_nodes(profile, "_V4-11C_ps_pre")
-            ps_btn = find_by_res_id(ps_pre, "play_detail_poster_btn")
-            if ps_btn:
-                pb = find_clickable_ancestor(ps_pre, ps_btn)
-                self.adb.tap(pb.cx, pb.cy)
+            if open_play_setting_and_tap("V4-11C", "play_detail_settings_poster_btn", dismiss_after=False):
                 ps_sheet, ps_nodes, _ = self.wait_until(
                     profile,
                     "V4-11C_ps_sheet",
@@ -1723,20 +1763,18 @@ class UiTestRunnerV4:
             t0,
         )
 
-        # V4-12B: SleepTimerSheet inside PlayDetail (compact_360dp & flagship_411dp)
+        # V4-12B: SleepTimerSheet via Play Settings Sheet (compact_360dp & flagship_411dp)
         if pd_entered and profile.id in {"compact_360dp", "flagship_411dp"}:
             t0_slp = time.time()
             sleep_ok = False
             self.adb.key(4)  # Dismiss QueueSheet back to PlayDetailOverlay
-            sleep_btn, pd_s_nodes, _ = self.wait_until(
+            self.wait_until(
                 profile,
-                "V4-12B_wait_btn",
-                lambda ns: find_by_res_id(ns, "play_detail_sleep_btn") if find_by_res_id(ns, "play_detail_queue_sheet") is None else None,
+                "V4-12B_wait_close",
+                lambda ns: find_by_res_id(ns, "play_detail_settings_btn") if find_by_res_id(ns, "play_detail_queue_sheet") is None else None,
                 timeout_s=5.0,
             )
-            if sleep_btn is not None:
-                ts = find_clickable_ancestor(pd_s_nodes, sleep_btn)
-                self.adb.tap(ts.cx, ts.cy)
+            if open_play_setting_and_tap("V4-12B", "play_detail_sleep_btn", dismiss_after=False):
                 slp_sheet, slp_nodes, _ = self.wait_until(
                     profile,
                     "V4-12B_sheet",
@@ -1865,26 +1903,6 @@ class UiTestRunnerV4:
                 self.adb.tap(find_clickable_ancestor(d_nodes, d_node).cx, find_clickable_ancestor(d_nodes, d_node).cy)
                 time.sleep(0.8)
                 dark_set_ok = True
-            if profile.id in {"compact_360dp", "flagship_411dp"}:
-                hx_inp, hx_nodes = self.scroll_settings_until(profile, "seed_custom_hex_input", direction="down", max_swipes=3)
-                if hx_inp:
-                    hi = find_clickable_ancestor(hx_nodes, hx_inp)
-                    self.adb.tap(hi.cx, hi.cy)
-                    time.sleep(0.6)
-                    self.adb.text("6366F1")
-                    time.sleep(0.6)
-                    _, hx_typed = self.dump_nodes(profile, "_V4-13A_hex_typed")
-                    ap_btn = find_by_res_id(hx_typed, "seed_custom_apply_btn")
-                    if ap_btn:
-                        ab = find_clickable_ancestor(hx_typed, ap_btn)
-                        self.adb.tap(ab.cx, ab.cy)
-                        time.sleep(0.5)
-                        _, hx_applied = self.dump_nodes(profile, "_V4-13A_hex_applied")
-                        rst_btn = find_by_res_id(hx_applied, "seed_custom_reset_btn")
-                        if rst_btn:
-                            rb = find_clickable_ancestor(hx_applied, rst_btn)
-                            self.adb.tap(rb.cx, rb.cy)
-                            time.sleep(0.4)
         self.capture_and_audit(
             profile,
             "V4-13A_settings_dark",

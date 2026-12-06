@@ -25,7 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -175,7 +175,7 @@ fun AddToPlaylistSheet(
       onDismissRequest = { showCreateDialog = false },
       title = { Text(stringResource(R.string.list_create)) },
       text = {
-        OutlinedTextField(
+        XmusicFilledTextField(
           value = newName,
           onValueChange = { newName = it },
           singleLine = true,

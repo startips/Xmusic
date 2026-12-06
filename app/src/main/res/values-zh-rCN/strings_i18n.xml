@@ -504,7 +504,7 @@
   <string name="songlist_tag_default" formatted="false">默认</string>
   <string name="songlist_tag_hot" formatted="false">热门</string>
   <string name="songlist_tags" formatted="false">歌单类别</string>
-  <string name="source_alias_all" formatted="false">聚合大会</string>
+  <string name="source_alias_all" formatted="false">综合</string>
   <string name="source_alias_kg" formatted="false">小枸音乐</string>
   <string name="source_alias_kw" formatted="false">小蜗音乐</string>
   <string name="source_alias_mg" formatted="false">小蜜音乐</string>

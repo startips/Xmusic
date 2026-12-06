@@ -14,10 +14,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 
 data class BackupRestoreSummary(
   val restoredPlaylistCount: Int,
@@ -108,6 +110,53 @@ class BackupRepository(
         }
       }
     }
+
+    /**
+     * Auto-detect music source platform from a pasted playlist URL or share text.
+     */
+    fun detectSourceFromPlaylistInput(input: String, fallbackSource: String): String {
+      val lower = input.lowercase(Locale.ROOT)
+      return when {
+        "163.com" in lower || "163cn.tv" in lower -> "wy"
+        "qq.com" in lower -> "tx"
+        "kuwo.cn" in lower -> "kw"
+        "kugou.com" in lower || "kugou" in lower -> "kg"
+        "migu.cn" in lower -> "mg"
+        else -> fallbackSource.ifBlank { "wy" }
+      }
+    }
+
+    /**
+     * Parses single-playlist backup files in either GZIP-compressed `.lxmc` format
+     * or plain UTF-8 `.json` (`playListPart`, `playListPart_v2`, or generic `{name, list/tracks}`).
+     */
+    fun parseSinglePlaylistBytes(rawBytes: ByteArray): Pair<String, List<MusicTrack>> {
+      require(rawBytes.isNotEmpty()) { "Empty playlist file" }
+      val jsonText = if (rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()) {
+        GZIPInputStream(ByteArrayInputStream(rawBytes)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+      } else {
+        rawBytes.toString(Charsets.UTF_8)
+      }
+      val root = JSONObject(jsonText.trim().removePrefix("\uFEFF"))
+      val type = root.optString("type", "")
+      if (type == "playListPart" || type == "playListPart_v2") {
+        val data = root.optJSONObject("data") ?: error("Missing data in $type")
+        val name = data.optString("name", "").trim().ifBlank { "Imported Playlist" }
+        val tracks = parseTrackArray(data.optJSONArray("list"))
+        return name to tracks
+      }
+      if (root.has("list") || root.has("tracks")) {
+        val name = root.optString("name", "").trim().ifBlank { "Imported Playlist" }
+        val arr = root.optJSONArray("list") ?: root.optJSONArray("tracks")
+        return name to parseTrackArray(arr)
+      }
+      val (defaultList, loveList, userLists) = parsePlaylistPayload(root)
+      val firstUser = userLists.firstOrNull()
+      if (firstUser != null) return firstUser.first.name to firstUser.second
+      if (loveList.isNotEmpty()) return "Imported Favorites" to loveList
+      if (defaultList.isNotEmpty()) return "Imported List" to defaultList
+      error("Unsupported playlist file format")
+    }
   }
 
   fun exportAllBackupJson(): String {
@@ -159,6 +208,33 @@ class BackupRepository(
     val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
       ?: error("Cannot read backup file")
     restoreAllBackupJson(raw)
+  }
+
+  suspend fun importSinglePlaylistFromUri(uri: Uri): Pair<UserPlaylistInfo, Int> = withContext(Dispatchers.IO) {
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+      ?: error("Cannot read playlist file")
+    val (name, tracks) = parseSinglePlaylistBytes(bytes)
+    val created = playlistRepository.createUserPlaylist(name = name, initialTracks = tracks)
+    created to tracks.size
+  }
+
+  suspend fun exportSinglePlaylistToUri(listId: String, name: String, uri: Uri) = withContext(Dispatchers.IO) {
+    val tracks = playlistRepository.getTracksSnapshot(listId)
+    val payload = JSONObject().apply {
+      put("type", "playListPart_v2")
+      put(
+        "data",
+        JSONObject().apply {
+          put("id", listId)
+          put("name", name)
+          put("list", JSONArray().apply { tracks.forEach { put(it.toStorageJson()) } })
+        },
+      )
+    }.toString(2)
+    context.contentResolver.openOutputStream(uri)?.use { out ->
+      out.write(payload.toByteArray(Charsets.UTF_8))
+      out.flush()
+    } ?: error("Cannot open output stream for playlist export")
   }
 
   fun restoreAllBackupJson(rawJson: String): BackupRestoreSummary {
