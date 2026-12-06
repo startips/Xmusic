@@ -235,9 +235,9 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 
 每次在 Xmusic 中新增页面或调整 UI 样式时，按以下 4 步执行闭环：
 
-1. **对齐规范**：动手前先对照本 `DESIGN.md` 确认色彩角色、表面容器层级、圆角/间距与 M3E 组件选型；若需要同时探索全新版式，可参考 `AGENTS.md` 中的设计与工程约束。
+1. **对齐规范**：动手前先对照本 `DESIGN.md` 确认色彩角色、表面容器层级、圆角/间距与 M3E 组件选型。
 2. **按规范编码**：优先复用 `src/components/common/m3e/*`、`Text`、`Dialog`、`Popup` 与 `M3Motion` / `M3Spacing` / `M3Radius`，保持中英双语 i18n 文案与安全区适配完整。
 3. **静态检查**：修改后运行 `npm run lint` 与 TypeScript 类型检查（`npx tsc --noEmit`），确保无类型或样式规范报错。
-4. **双语多 DP 实机/远程验收**：按 [AGENTS.md](AGENTS.md) 与 [xmusic-ui-test SKILL.md](.agents/skills/xmusic-ui-test/SKILL.md) 流程在 `us-oracle-02` Redroid Android 15 环境完成 **简体中文（`zh_cn`）** 与 **英文（`en_us`）** 双语、多 DP 尺寸截图检查，确认无文本截断、重叠或遮挡后再清理进程。
+4. **双语多 DP 实机/远程验收**：按 [TEST_CASES_V4.md](tools/ui-test/TEST_CASES_V4.md) 流程在远程 Redroid Android 15 环境完成 **简体中文（`zh_cn`）** 与 **英文（`en_us`）** 双语、多 DP 尺寸截图检查，确认无文本截断、重叠或遮挡后再清理进程。
 
 > **维护约定**：当 `src/theme/*`、`src/components/common/m3e/*` 或核心导航/播控结构发生设计系统级变更时，须同步更新本 `DESIGN.md`。

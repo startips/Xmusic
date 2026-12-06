@@ -12,6 +12,7 @@ import argparse
 import datetime as dt
 import html
 import json
+import os
 import re
 import shutil
 import struct
@@ -26,7 +27,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 PKG = "com.startips.xmusic"
 ACTIVITY = "com.startips.xmusic/cn.toside.music.mobile.MainActivity"
-DEFAULT_SOURCE_URL = "https://m-api.ceseet.me/script"
+DEFAULT_SOURCE_URL = os.environ.get("XMUSIC_TEST_SOURCE_URL", "")
 TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
 BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 BILINGUAL_PROFILES = {"compact_360dp", "flagship_411dp", "landscape_851dp"}
