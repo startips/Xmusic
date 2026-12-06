@@ -42,12 +42,15 @@ class AppUpdateRepository(
   private val permissionHelper: DevicePermissionHelper,
 ) {
   companion object {
+    private const val RAW_GITHUB_VERSION_JSON =
+      "https://raw.githubusercontent.com/startips/Xmusic/master/publish/version.json"
     private const val JSDELIVR_VERSION_JSON =
       "https://cdn.jsdelivr.net/gh/startips/Xmusic@master/publish/version.json"
     private const val GITHUB_LATEST_RELEASE =
       "https://api.github.com/repos/startips/Xmusic/releases/latest"
     private const val GITHUB_RELEASES_LIST =
-      "https://api.github.com/repos/startips/Xmusic/releases?per_page=10"
+      "https://api.github.com/repos/startips/Xmusic/releases?per_page=15"
+    private val SEMVER_TAG_REGEX = Regex("""^\d+\.\d+""")
 
     /**
      * Compares semver strings (including optional `-dev.N` / `-alpha.N` suffix).
@@ -81,6 +84,27 @@ class AppUpdateRepository(
       val trimmed = raw.trim().removePrefix("v").removePrefix("V")
       val dash = trimmed.indexOf('-')
       return if (dash < 0) trimmed to null else trimmed.substring(0, dash) to trimmed.substring(dash + 1)
+    }
+
+    internal fun fallbackApkUrl(version: String): String {
+      val cleanVer = version.trim().removePrefix("v").removePrefix("V")
+      return "https://github.com/startips/Xmusic/releases/download/v$cleanVer/xmusic-v$cleanVer-arm64-v8a.apk"
+    }
+
+    internal fun pickHighestRelease(releases: JSONArray): JSONObject? {
+      var bestRelease: JSONObject? = null
+      var bestVersion = ""
+      for (i in 0 until releases.length()) {
+        val rel = releases.optJSONObject(i) ?: continue
+        if (rel.optBoolean("draft", false)) continue
+        val ver = rel.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
+        if (ver.isBlank() || !SEMVER_TAG_REGEX.containsMatchIn(ver)) continue
+        if (bestRelease == null || compareVersions(ver, bestVersion) > 0) {
+          bestRelease = rel
+          bestVersion = ver
+        }
+      }
+      return bestRelease
     }
 
     internal fun selectApkDownloadUrl(assets: JSONArray?, supportedAbis: List<String>): String? {
@@ -168,11 +192,11 @@ class AppUpdateRepository(
 
   private fun fetchStableRelease(): UpdateCheckResult {
     val abis = permissionHelper.getSupportedAbis()
-    val gh = runCatching { fetchJson(GITHUB_LATEST_RELEASE) }.getOrNull()
+    val gh = runCatching { fetchJson(GITHUB_LATEST_RELEASE, bustCache = false) }.getOrNull()
     if (gh != null && gh.optString("tag_name").isNotBlank()) {
-      val ver = gh.optString("tag_name").removePrefix("v")
+      val ver = gh.optString("tag_name").trim().removePrefix("v").removePrefix("V")
       val desc = gh.optString("body", "")
-      val apkUrl = selectApkDownloadUrl(gh.optJSONArray("assets"), abis)
+      val apkUrl = selectApkDownloadUrl(gh.optJSONArray("assets"), abis) ?: fallbackApkUrl(ver)
       return UpdateCheckResult(
         currentVersion = BuildConfig.VERSION_NAME,
         latestVersion = ver,
@@ -182,16 +206,15 @@ class AppUpdateRepository(
         hasUpdate = compareVersions(ver, BuildConfig.VERSION_NAME) > 0,
       )
     }
-    val jsd = fetchJson(JSDELIVR_VERSION_JSON)
-    val ver = jsd.optString("version", "").removePrefix("v")
-    val desc = jsd.optString("desc", "")
+    val jsonManifest = runCatching { fetchJson(RAW_GITHUB_VERSION_JSON, bustCache = true) }.getOrNull()
+      ?: fetchJson(JSDELIVR_VERSION_JSON, bustCache = true)
+    val ver = jsonManifest.optString("version", "").trim().removePrefix("v").removePrefix("V")
+    val desc = jsonManifest.optString("desc", "")
     return UpdateCheckResult(
       currentVersion = BuildConfig.VERSION_NAME,
       latestVersion = ver,
       releaseNotes = desc,
-      downloadUrl = if (ver.isNotBlank()) {
-        "https://github.com/startips/Xmusic/releases/download/v$ver/Xmusic-$ver-arm64-v8a.apk"
-      } else null,
+      downloadUrl = if (ver.isNotBlank()) fallbackApkUrl(ver) else null,
       isDevRelease = false,
       hasUpdate = ver.isNotBlank() && compareVersions(ver, BuildConfig.VERSION_NAME) > 0,
     )
@@ -199,30 +222,46 @@ class AppUpdateRepository(
 
   private fun fetchDevRelease(): UpdateCheckResult {
     val abis = permissionHelper.getSupportedAbis()
-    val req = Request.Builder().url(GITHUB_RELEASES_LIST).header("Accept", "application/vnd.github+json").get().build()
+    val req = Request.Builder()
+      .url(GITHUB_RELEASES_LIST)
+      .header("Accept", "application/vnd.github+json")
+      .header("Cache-Control", "no-cache, no-store, max-age=0")
+      .header("Pragma", "no-cache")
+      .get()
+      .build()
     val arr = XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
       if (!resp.isSuccessful) error("HTTP ${resp.code}")
       JSONArray(resp.body?.string().orEmpty())
     }
-    for (i in 0 until arr.length()) {
-      val rel = arr.optJSONObject(i) ?: continue
-      if (rel.optBoolean("draft", false)) continue
-      val ver = rel.optString("tag_name", "").removePrefix("v")
-      if (ver.isBlank()) continue
+    val rel = pickHighestRelease(arr)
+    if (rel != null) {
+      val ver = rel.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
       return UpdateCheckResult(
         currentVersion = BuildConfig.VERSION_NAME,
         latestVersion = ver,
         releaseNotes = rel.optString("body", ""),
-        downloadUrl = selectApkDownloadUrl(rel.optJSONArray("assets"), abis),
-        isDevRelease = rel.optBoolean("prerelease", false) || ver.contains("-dev"),
+        downloadUrl = selectApkDownloadUrl(rel.optJSONArray("assets"), abis) ?: fallbackApkUrl(ver),
+        isDevRelease = rel.optBoolean("prerelease", false) || ver.contains("-"),
         hasUpdate = compareVersions(ver, BuildConfig.VERSION_NAME) > 0,
       )
     }
     return fetchStableRelease()
   }
 
-  private fun fetchJson(url: String): JSONObject {
-    val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
+  private fun fetchJson(url: String, bustCache: Boolean = true): JSONObject {
+    val targetUrl = if (bustCache) {
+      val sep = if ('?' in url) '&' else '?'
+      "$url${sep}t=${System.currentTimeMillis()}"
+    } else {
+      url
+    }
+    val req = Request.Builder()
+      .url(targetUrl)
+      .header("Accept", "application/json")
+      .header("Cache-Control", "no-cache, no-store, max-age=0")
+      .header("Pragma", "no-cache")
+      .get()
+      .build()
     return XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
       if (!resp.isSuccessful) error("HTTP ${resp.code}")
       JSONObject(resp.body?.string().orEmpty())
