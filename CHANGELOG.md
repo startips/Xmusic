@@ -6,6 +6,13 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [3.2.1](https://github.com/startips/Xmusic/compare/v3.2.0...v3.2.1) - 2026-12-06
+
+### 修复
+
+- 修复播放详情页「接下来播放」弹窗关闭后大概率无法再次点开的问题（加固弹窗动画与手势状态机，消除卸载重建时序竞态）
+- 修复 Android 边缘侧滑返回关闭弹窗后因未处理 `OnBackInvokedCallback` 导致弹窗无法再次打开的问题
+
 ## [3.2.0](https://github.com/startips/Xmusic/compare/v3.1.0...v3.2.0) - 2026-12-05
 
 ### 新增
