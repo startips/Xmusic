@@ -107,8 +107,10 @@ export default forwardRef<PopupType, PopupProps>(({
   const isOpenRef = useRef(false)
   const isClosingRef = useRef(false)
   const pendingEnterAnimRef = useRef(false)
+  const transitionTokenRef = useRef(0)
   const openRafRef = useRef<number | null>(null)
   const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closeFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const sheetSizeRef = useRef({ width: 0, height: 0 })
   const fluidPauseReleaseRef = useRef<(() => void) | null>(null)
 
@@ -130,25 +132,36 @@ export default forwardRef<PopupType, PopupProps>(({
     }
   }, [])
 
+  const cancelCloseFallbackTimer = useCallback(() => {
+    if (closeFallbackTimerRef.current != null) {
+      clearTimeout(closeFallbackTimerRef.current)
+      closeFallbackTimerRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     return () => {
+      transitionTokenRef.current += 1
       pendingEnterAnimRef.current = false
       cancelPendingOpenTimers()
+      cancelCloseFallbackTimer()
       releaseFluidPause()
     }
-  }, [cancelPendingOpenTimers, releaseFluidPause])
+  }, [cancelCloseFallbackTimer, cancelPendingOpenTimers, releaseFluidPause])
 
-  const startEnterAnimation = useCallback((exactOffVal: number) => {
+  const startEnterAnimation = useCallback((exactOffVal: number, expectedToken?: number) => {
+    if (expectedToken != null && transitionTokenRef.current !== expectedToken) return
     if (!pendingEnterAnimRef.current || !isOpenRef.current || isClosingRef.current) return
     pendingEnterAnimRef.current = false
     cancelPendingOpenTimers()
+    const enterToken = transitionTokenRef.current
     slideOffset.stopAnimation()
     scrimAnim.stopAnimation()
     slideOffset.setValue(exactOffVal)
     scrimAnim.setValue(0)
     openRafRef.current = requestAnimationFrame(() => {
       openRafRef.current = null
-      if (!isOpenRef.current || isClosingRef.current) return
+      if (transitionTokenRef.current !== enterToken || !isOpenRef.current || isClosingRef.current) return
       Animated.parallel([
         Animated.timing(slideOffset, {
           toValue: 0,
@@ -175,18 +188,33 @@ export default forwardRef<PopupType, PopupProps>(({
   }, [position, startEnterAnimation])
 
   const handleModalHide = useCallback(() => {
+    transitionTokenRef.current += 1
     pendingEnterAnimRef.current = false
     cancelPendingOpenTimers()
+    cancelCloseFallbackTimer()
     releaseFluidPause()
     isOpenRef.current = false
     isClosingRef.current = false
     onHide()
-  }, [cancelPendingOpenTimers, onHide, releaseFluidPause])
+  }, [cancelCloseFallbackTimer, cancelPendingOpenTimers, onHide, releaseFluidPause])
 
-  const dismissSheet = useCallback(() => {
+  const finalizeClose = useCallback((closeToken: number, offVal: number) => {
+    if (transitionTokenRef.current !== closeToken) return
+    transitionTokenRef.current += 1
+    cancelCloseFallbackTimer()
+    isClosingRef.current = false
+    isOpenRef.current = false
+    releaseFluidPause()
+    slideOffset.setValue(offVal)
+    scrimAnim.setValue(0)
+    modalRef.current?.setVisible(false)
+  }, [cancelCloseFallbackTimer, releaseFluidPause, scrimAnim, slideOffset])
+
+  const runCloseAnimation = useCallback((durationSlide: number, durationScrim: number) => {
     pendingEnterAnimRef.current = false
     cancelPendingOpenTimers()
     if (!isOpenRef.current) {
+      cancelCloseFallbackTimer()
       isClosingRef.current = false
       releaseFluidPause()
       modalRef.current?.setVisible(false)
@@ -194,36 +222,43 @@ export default forwardRef<PopupType, PopupProps>(({
     }
     if (isClosingRef.current) return
     isClosingRef.current = true
+    const closeToken = ++transitionTokenRef.current
     slideOffset.stopAnimation()
     scrimAnim.stopAnimation()
     const offVal = getMeasuredOffscreenOffset(position, sheetSizeRef.current)
+    cancelCloseFallbackTimer()
+    closeFallbackTimerRef.current = setTimeout(() => {
+      closeFallbackTimerRef.current = null
+      finalizeClose(closeToken, offVal)
+    }, Math.max(durationSlide, durationScrim) + 120)
     Animated.parallel([
       Animated.timing(slideOffset, {
         toValue: offVal,
-        duration: 200,
+        duration: durationSlide,
         easing: Easing.bezier(0.3, 0, 0.8, 0.15),
         useNativeDriver: true,
       }),
       Animated.timing(scrimAnim, {
         toValue: 0,
-        duration: 180,
+        duration: durationScrim,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }),
-    ]).start(({ finished }) => {
-      isClosingRef.current = false
-      if (!finished) return
-      isOpenRef.current = false
-      modalRef.current?.setVisible(false)
-      slideOffset.setValue(offVal)
-      scrimAnim.setValue(0)
+    ]).start(() => {
+      finalizeClose(closeToken, offVal)
     })
-  }, [cancelPendingOpenTimers, position, releaseFluidPause, scrimAnim, slideOffset])
+  }, [cancelCloseFallbackTimer, cancelPendingOpenTimers, finalizeClose, position, releaseFluidPause, scrimAnim, slideOffset])
+
+  const dismissSheet = useCallback(() => {
+    runCloseAnimation(200, 180)
+  }, [runCloseAnimation])
 
   useImperativeHandle(ref, () => ({
     setVisible(visible: boolean) {
       if (visible) {
+        const openToken = ++transitionTokenRef.current
         cancelPendingOpenTimers()
+        cancelCloseFallbackTimer()
         fluidPauseReleaseRef.current ??= acquireFluidPause()
         isClosingRef.current = false
         isOpenRef.current = true
@@ -236,8 +271,8 @@ export default forwardRef<PopupType, PopupProps>(({
         modalRef.current?.setVisible(true)
         fallbackTimerRef.current = setTimeout(() => {
           fallbackTimerRef.current = null
-          startEnterAnimation(getMeasuredOffscreenOffset(position, sheetSizeRef.current))
-        }, 48)
+          startEnterAnimation(getMeasuredOffscreenOffset(position, sheetSizeRef.current), openToken)
+        }, 64)
       } else {
         dismissSheet()
       }
@@ -245,42 +280,24 @@ export default forwardRef<PopupType, PopupProps>(({
   }))
 
   const sheetPanResponder = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => position === 'bottom',
+    onStartShouldSetPanResponder: () => position === 'bottom' && isOpenRef.current && !isClosingRef.current,
     onMoveShouldSetPanResponder: (_evt, gestureState) =>
-      position === 'bottom' && gestureState.dy > 6 && Math.abs(gestureState.dy) > Math.abs(gestureState.dx),
+      position === 'bottom' &&
+      isOpenRef.current &&
+      !isClosingRef.current &&
+      gestureState.dy > 6 &&
+      Math.abs(gestureState.dy) > Math.abs(gestureState.dx),
     onPanResponderMove: (_evt, gestureState) => {
+      if (!isOpenRef.current || isClosingRef.current) return
       const clampedDy = Math.max(0, gestureState.dy)
       slideOffset.setValue(clampedDy)
       const denom = Math.max(sheetSizeRef.current.height || 320, 220)
       scrimAnim.setValue(Math.max(0, Math.min(1, 1 - clampedDy / denom)))
     },
     onPanResponderRelease: (_evt, gestureState) => {
+      if (!isOpenRef.current || isClosingRef.current) return
       if (gestureState.dy > 72 || gestureState.vy > 0.7) {
-        pendingEnterAnimRef.current = false
-        cancelPendingOpenTimers()
-        isClosingRef.current = true
-        const offY = getMeasuredOffscreenOffset('bottom', sheetSizeRef.current)
-        Animated.parallel([
-          Animated.timing(slideOffset, {
-            toValue: offY,
-            duration: 180,
-            easing: Easing.bezier(0.3, 0, 0.8, 0.15),
-            useNativeDriver: true,
-          }),
-          Animated.timing(scrimAnim, {
-            toValue: 0,
-            duration: 160,
-            easing: Easing.out(Easing.quad),
-            useNativeDriver: true,
-          }),
-        ]).start(({ finished }) => {
-          isClosingRef.current = false
-          if (!finished) return
-          isOpenRef.current = false
-          modalRef.current?.setVisible(false)
-          slideOffset.setValue(offY)
-          scrimAnim.setValue(0)
-        })
+        runCloseAnimation(180, 160)
       } else {
         Animated.parallel([
           Animated.spring(slideOffset, {
@@ -295,6 +312,7 @@ export default forwardRef<PopupType, PopupProps>(({
       }
     },
     onPanResponderTerminate: () => {
+      if (!isOpenRef.current || isClosingRef.current) return
       Animated.parallel([
         Animated.spring(slideOffset, {
           toValue: 0,
@@ -306,7 +324,7 @@ export default forwardRef<PopupType, PopupProps>(({
         }),
       ]).start()
     },
-  }), [cancelPendingOpenTimers, position, scrimAnim, slideOffset])
+  }), [position, runCloseAnimation, scrimAnim, slideOffset])
 
   const closeBtnComponent = useMemo(() => closeBtn
     ? <ExpressiveIconButton

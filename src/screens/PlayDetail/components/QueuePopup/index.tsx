@@ -461,31 +461,32 @@ const QueueBody = () => {
 }
 
 export default forwardRef<QueuePopupType, QueuePopupProps>((props, ref) => {
-  const [visible, setVisible] = useState(false)
+  const [mounted, setMounted] = useState(false)
   const popupRef = useRef<PopupType>(null)
+  const pendingShowRef = useRef(false)
   const t = useI18n()
+
+  useEffect(() => {
+    if (!mounted || !pendingShowRef.current) return
+    pendingShowRef.current = false
+    popupRef.current?.setVisible(true)
+  }, [mounted])
 
   useImperativeHandle(ref, () => ({
     show() {
-      if (visible) popupRef.current?.setVisible(true)
-      else {
-        setVisible(true)
-        requestAnimationFrame(() => {
-          popupRef.current?.setVisible(true)
-        })
+      if (popupRef.current) {
+        pendingShowRef.current = false
+        popupRef.current.setVisible(true)
+      } else {
+        pendingShowRef.current = true
+        setMounted(true)
       }
     },
-  }))
+  }), [])
 
-  const { onHide: propOnHide } = props
-  const handleHide = useCallback(() => {
-    setVisible(false)
-    propOnHide?.()
-  }, [propOnHide])
-
-  return visible
+  return mounted
     ? (
-        <Popup ref={popupRef} title={t('queue_title')} {...props} onHide={handleHide}>
+        <Popup ref={popupRef} title={t('queue_title')} {...props}>
           <QueueBody />
         </Popup>
       )
