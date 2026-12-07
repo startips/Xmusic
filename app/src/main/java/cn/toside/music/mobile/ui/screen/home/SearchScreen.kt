@@ -72,6 +72,7 @@ import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
+import cn.toside.music.mobile.data.storage.BrowseCacheRepository
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
@@ -79,6 +80,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -109,7 +111,11 @@ fun SearchScreen(
   var searchMode by rememberSaveable { mutableStateOf(SearchMode.MUSIC) }
   var query by rememberSaveable { mutableStateOf("") }
   var submittedQuery by rememberSaveable { mutableStateOf("") }
-  var hotWords by remember { mutableStateOf<List<String>>(emptyList()) }
+  var hotWords by remember {
+    mutableStateOf(
+      AppGraph.browseCacheRepository.peekHotSearch(if (selectedSource == "all") "wy" else selectedSource)?.value.orEmpty(),
+    )
+  }
   var results by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
   var playlistResults by remember { mutableStateOf<List<SongListItem>>(emptyList()) }
   var page by remember { mutableIntStateOf(1) }
@@ -123,15 +129,20 @@ fun SearchScreen(
   var detailError by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(selectedSource) {
+    val cache = AppGraph.browseCacheRepository
     val target = if (selectedSource == "all") "wy" else selectedSource
+    cache.peekHotSearch(target)?.let { hit ->
+      hotWords = hit.value
+      if (hit.isFresh(BrowseCacheRepository.TTL_META_MS)) return@LaunchedEffect
+    }
     val fetched = try {
-      AppGraph.musicSdkRegistry.get(target)?.getHotSearch().orEmpty()
+      cache.fetchHotSearch(target)
     } catch (_: Exception) {
       emptyList()
     }
     hotWords = fetched.ifEmpty {
       try {
-        AppGraph.wySdk.getHotSearch()
+        cache.fetchHotSearch("wy")
       } catch (_: Exception) {
         emptyList()
       }
@@ -139,18 +150,55 @@ fun SearchScreen(
   }
 
   fun openPlaylistDetail(item: SongListItem) {
+    val cache = AppGraph.browseCacheRepository
     openedPlaylist = item
+    detailError = null
+    val memHit = cache.peekSongListDetail(item.source, item.id)
+    if (memHit != null) {
+      detailResult = memHit.value
+      detailLoading = false
+      if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) return
+      scope.launch {
+        runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
+          .onSuccess { fresh ->
+            if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
+              detailResult = fresh
+            }
+          }
+      }
+      return
+    }
     detailResult = null
     detailLoading = true
-    detailError = null
     scope.launch {
       try {
-        val sdk = AppGraph.musicSdkRegistry.get(item.source) ?: AppGraph.wySdk
-        detailResult = sdk.getSongListDetail(item.id, page = 1)
+        val diskHit = cache.readCachedSongListDetail(item.source, item.id)
+        if (diskHit != null) {
+          if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
+            detailResult = diskHit.data
+            detailLoading = false
+          }
+          if (!diskHit.isStale) return@launch
+          runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
+            .onSuccess { fresh ->
+              if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
+                detailResult = fresh
+              }
+            }
+          return@launch
+        }
+        val fetched = cache.fetchSongListDetail(item.source, item.id, forceRefresh = false)
+        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
+          detailResult = fetched
+        }
       } catch (e: Exception) {
-        detailError = e.message ?: "Failed to load playlist detail"
+        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && detailResult == null) {
+          detailError = e.message ?: "Failed to load playlist detail"
+        }
       } finally {
-        detailLoading = false
+        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
+          detailLoading = false
+        }
       }
     }
   }
@@ -271,8 +319,8 @@ fun SearchScreen(
             Text(
               text = "${stringResource(R.string.nav_search)} (${stringResource(sourceDisplayNameRes(selectedSource))})",
               color = scheme.onSurfaceVariant,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 15.sp,
+              fontWeight = XmusicSecondaryWeight,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -283,8 +331,8 @@ fun SearchScreen(
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(
               color = scheme.onSurface,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
             ),
             cursorBrush = SolidColor(scheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -346,8 +394,8 @@ fun SearchScreen(
         Text(
           text = stringResource(if (searchMode == SearchMode.MUSIC) R.string.search_type_music else R.string.search_type_songlist),
           color = if (searchMode == SearchMode.SONGLIST) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.Medium,
+          fontSize = 13.5.sp,
+          fontWeight = FontWeight.SemiBold,
           maxLines = 1,
         )
       }
@@ -391,7 +439,7 @@ fun SearchScreen(
                 Text(
                   text = stringResource(R.string.search_history_search),
                   color = scheme.onSurfaceVariant,
-                  fontSize = 13.sp,
+                  fontSize = 13.5.sp,
                   fontWeight = FontWeight.SemiBold,
                 )
                 IconButton(
@@ -432,8 +480,8 @@ fun SearchScreen(
                     Text(
                       text = word,
                       color = scheme.onSurface,
-                      fontSize = 13.sp,
-                      fontWeight = FontWeight.Normal,
+                      fontSize = 13.5.sp,
+                      fontWeight = FontWeight.Medium,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
@@ -447,7 +495,7 @@ fun SearchScreen(
               Text(
                 text = stringResource(R.string.search_hot_search),
                 color = scheme.onSurfaceVariant,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(vertical = 6.dp),
               )
@@ -473,8 +521,8 @@ fun SearchScreen(
                     Text(
                       text = word,
                       color = scheme.onSurface,
-                      fontSize = 13.sp,
-                      fontWeight = FontWeight.Normal,
+                      fontSize = 13.5.sp,
+                      fontWeight = FontWeight.Medium,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
@@ -541,7 +589,7 @@ fun SearchScreen(
                 .testTag("songlist_card_$index")
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { openPlaylistDetail(item) }
-                .padding(bottom = 2.dp),
+                .padding(bottom = 4.dp),
             ) {
               Box(
                 modifier = Modifier
@@ -572,9 +620,9 @@ fun SearchScreen(
                 text = item.name,
                 color = scheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Normal,
-                lineHeight = 18.sp,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 19.5.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 2.dp),

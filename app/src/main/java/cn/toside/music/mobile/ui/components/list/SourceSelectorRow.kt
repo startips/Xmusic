@@ -59,14 +59,14 @@ fun SourceSelectorRow(
           .clip(RoundedCornerShape(XmusicRadius.full))
           .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
           .clickable { onSelect(src) }
-          .padding(horizontal = 11.dp, vertical = 6.dp),
+          .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
       ) {
         Text(
           text = stringResource(sourceDisplayNameRes(src)),
           color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-          fontSize = 13.sp,
-          fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+          fontSize = 14.sp,
+          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
           letterSpacing = 0.sp,
           maxLines = 1,
           softWrap = false,
@@ -94,8 +94,8 @@ fun SourceTagBadge(
       text = stringResource(sourceDisplayNameRes(sourceId)),
       color = scheme.onSecondaryContainer,
       style = MaterialTheme.typography.labelSmall,
-      fontSize = 10.sp,
-      fontWeight = FontWeight.Medium,
+      fontSize = 10.5.sp,
+      fontWeight = FontWeight.SemiBold,
       letterSpacing = 0.sp,
       maxLines = 1,
       softWrap = false,

@@ -950,34 +950,72 @@ class UiTestRunnerV4:
             )
             self.ensure_on_home(profile)
 
-        # V4-05C: Kw (小蜗音乐) search results cover rendering check (compact_360dp)
-        if profile.id == "compact_360dp":
-            t0_kw = time.time()
-            kw_cov_ok = False
-            _, sr_kw_init = self.dump_nodes(profile, "_V4-05C_pre")
-            kw_chip = find_by_res_id(sr_kw_init, "source_chip_kw")
-            if kw_chip is not None:
-                tkw = find_clickable_ancestor(sr_kw_init, kw_chip)
-                self.adb.tap(tkw.cx, tkw.cy)
-                tr0_kw, _, _ = self.wait_until(
+        # V4-05C / V4-05D: Kw (小蜗音乐) & Kg (小枸音乐) search results cover rendering check
+        if profile.id in {"compact_360dp", "xiaomi14u_2k"}:
+            if profile.id == "compact_360dp":
+                t0_kw = time.time()
+                kw_cov_ok = False
+                _, sr_kw_init = self.dump_nodes(profile, "_V4-05C_pre")
+                kw_chip = find_by_res_id(sr_kw_init, "source_chip_kw")
+                if kw_chip is not None:
+                    tkw = find_clickable_ancestor(sr_kw_init, kw_chip)
+                    self.adb.tap(tkw.cx, tkw.cy)
+                    tr0_kw, _, _ = self.wait_until(
+                        profile,
+                        "V4-05C_kw",
+                        lambda ns: find_by_res_id(ns, "track_item_0"),
+                        timeout_s=10.0,
+                    )
+                    time.sleep(1.8)
+                    kw_cov_ok = tr0_kw is not None
+                self.capture_and_audit(
                     profile,
-                    "V4-05C_kw",
-                    lambda ns: find_by_res_id(ns, "track_item_0"),
-                    timeout_s=10.0,
+                    "V4-05C_kw_search_covers",
+                    "首页 - 小蜗音乐搜索封面显示",
+                    kw_cov_ok,
+                    t0_kw,
                 )
-                time.sleep(1.8)
-                kw_cov_ok = tr0_kw is not None
+
+            t0_kg = time.time()
+            kg_cov_ok = False
+            _, sr_kg_init = self.dump_nodes(profile, "_V4-05D_pre")
+            kg_chip = find_by_res_id(sr_kg_init, "source_chip_kg")
+            if kg_chip is None:
+                kw_ref = find_by_res_id(sr_kg_init, "source_chip_kw") or find_by_res_id(sr_kg_init, "source_chip_wy")
+                if kw_ref is not None:
+                    self.adb.swipe(int(profile.width * 0.85), kw_ref.cy, int(profile.width * 0.15), kw_ref.cy, 350)
+                    time.sleep(0.5)
+                    _, sr_kg_init = self.dump_nodes(profile, "_V4-05D_pre2")
+                    kg_chip = find_by_res_id(sr_kg_init, "source_chip_kg")
+            if kg_chip is not None:
+                tkg = find_clickable_ancestor(sr_kg_init, kg_chip)
+                self.adb.tap(tkg.cx, tkg.cy)
+                tr0_kg, _, _ = self.wait_until(
+                    profile,
+                    "V4-05D_kg",
+                    lambda ns: find_by_res_id(ns, "track_item_0"),
+                    timeout_s=12.0,
+                )
+                time.sleep(2.0)
+                kg_cov_ok = tr0_kg is not None
             self.capture_and_audit(
                 profile,
-                "V4-05C_kw_search_covers",
-                "首页 - 小蜗音乐搜索封面显示",
-                kw_cov_ok,
-                t0_kw,
+                "V4-05D_kg_search_covers",
+                "首页 - 小枸音乐搜索封面显示",
+                kg_cov_ok,
+                t0_kg,
             )
-            _, sr_kw_end = self.dump_nodes(profile, "_V4-05C_post")
-            all_chip = find_by_res_id(sr_kw_end, "source_chip_all")
+            _, sr_end = self.dump_nodes(profile, "_V4-05D_post")
+            all_chip = find_by_res_id(sr_end, "source_chip_all")
+            if all_chip is None:
+                ref_chip = find_by_res_id(sr_end, "source_chip_kg") or find_by_res_id(sr_end, "source_chip_tx")
+                if ref_chip is not None:
+                    self.adb.swipe(int(profile.width * 0.15), ref_chip.cy, int(profile.width * 0.85), ref_chip.cy, 350)
+                    time.sleep(0.4)
+                    _, sr_end = self.dump_nodes(profile, "_V4-05D_post2")
+                    all_chip = find_by_res_id(sr_end, "source_chip_all")
             if all_chip is not None:
-                self.adb.tap(find_clickable_ancestor(sr_kw_end, all_chip).cx, find_clickable_ancestor(sr_kw_end, all_chip).cy)
+                self.adb.tap(find_clickable_ancestor(sr_end, all_chip).cx, find_clickable_ancestor(sr_end, all_chip).cy)
                 time.sleep(0.4)
 
         # V4-06: Songlist Grid
@@ -1096,6 +1134,36 @@ class UiTestRunnerV4:
                 kw_ok and tx_ok,
                 t0_ms,
                 notes=ms_notes,
+            )
+
+        # V4-08C: Browse cache instant tab switch (Songlist <-> Leaderboard without re-spin)
+        if profile.id in {"compact_360dp", "xiaomi14u_2k"}:
+            t0_bc = time.time()
+            bc_sl_nav = self.tap_nav(profile, "nav_songlist")
+            t_sl_start = time.time()
+            bc_card, _, _ = self.wait_until(
+                profile,
+                "V4-08C_sl",
+                lambda ns: find_by_res_id(ns, "songlist_card_0"),
+                timeout_s=2.5,
+            )
+            sl_elapsed = time.time() - t_sl_start
+            bc_top_nav = self.tap_nav(profile, "nav_top")
+            t_top_start = time.time()
+            bc_top, _, _ = self.wait_until(
+                profile,
+                "V4-08C_top",
+                lambda ns: find_by_res_id(ns, "track_item_0") if find_by_res_id(ns, "leaderboard_list") is not None else None,
+                timeout_s=2.5,
+            )
+            top_elapsed = time.time() - t_top_start
+            self.capture_and_audit(
+                profile,
+                "V4-08C_browse_cache_switch",
+                "缓存切换 - 歌单/排行榜秒开验证",
+                bc_sl_nav and bc_card is not None and bc_top_nav and bc_top is not None,
+                t0_bc,
+                notes=[f"sl_hit={sl_elapsed:.2f}s", f"top_hit={top_elapsed:.2f}s"],
             )
 
         # V4-09: My Library
@@ -1895,27 +1963,27 @@ class UiTestRunnerV4:
             fav_indices = [ca_line.find(lbl) for lbl in fav_labels if ca_line.find(lbl) >= 0]
             mode_idx = min(mode_indices) if mode_indices else -1
             fav_idx = min(fav_indices) if fav_indices else -1
-            heart_on_right = (0 <= mode_idx < fav_idx)
+            no_play_mode_fav_only = (mode_idx == -1 and fav_idx >= 0)
 
             notif_dump = self.adb.shell("dumpsys notification --noredact", check=False)
             nr_pos = notif_dump.find("pkg=com.startips.xmusic")
             nr_end = notif_dump.find("NotificationRecord(", nr_pos + 1) if nr_pos >= 0 else -1
             notif_slice = notif_dump[nr_pos : (nr_end if 0 < nr_end - nr_pos <= 8000 else nr_pos + 8000)] if nr_pos >= 0 else ""
             notif_art_bitmap = ("android.largeIcon=Icon (Icon(typ=BITMAP" in notif_slice)
-            notif_actions_5 = ("actions=5" in notif_slice)
+            notif_actions_4 = ("actions=4" in notif_slice)
             self.capture_and_audit(
                 profile,
                 "V4-12C_widget_sync_and_actions",
                 "桌面微件与超级岛状态同步验证",
-                has_title and has_playing and paused_synced and heart_on_right and notif_art_bitmap and notif_actions_5,
+                has_title and has_playing and paused_synced and no_play_mode_fav_only and notif_art_bitmap and notif_actions_4,
                 t0_w,
                 notes=[
                     f"widget_title={has_title}",
                     f"playing_synced={has_playing}",
                     f"widget_pause_synced={paused_synced}",
-                    f"heart_on_right={heart_on_right}",
+                    f"no_play_mode_fav_only={no_play_mode_fav_only}",
                     f"notif_art_bitmap={notif_art_bitmap}",
-                    f"notif_actions_5={notif_actions_5}",
+                    f"notif_actions_4={notif_actions_4}",
                 ],
             )
         else:
@@ -1999,6 +2067,7 @@ class UiTestRunnerV4:
                     bs_ok = False
                     cf_btn, cf_nodes = self.scroll_settings_until(profile, "settings_crossfade_switch", direction="down", max_swipes=10)
                     no_soft_pause = find_by_res_id(cf_nodes, "settings_soft_pause_switch") is None
+                    has_save_play_time = find_by_res_id(cf_nodes, "settings_save_play_time_switch") is not None
                     if cf_btn:
                         cb = find_clickable_ancestor(cf_nodes, cf_btn)
                         self.adb.tap(cb.cx, cb.cy)
@@ -2039,14 +2108,14 @@ class UiTestRunnerV4:
                                     time.sleep(0.4)
                                     _, sync_nodes = self.dump_nodes(profile, "V4-13D_bs_sync")
                                     has_sync = find_by_res_id(sync_nodes, "sync_host_input") is not None
-                                bs_ok = no_soft_pause and has_dav and has_sync
+                                bs_ok = no_soft_pause and has_save_play_time and has_dav and has_sync
                     self.capture_and_audit(
                         profile,
                         "V4-13D_settings_backup_sync",
                         "设置 - 本地与WebDAV备份及LX同步",
                         bs_ok,
                         t0_bs,
-                        notes=[f"no_soft_pause={no_soft_pause}"],
+                        notes=[f"no_soft_pause={no_soft_pause}", f"save_play_time={has_save_play_time}"],
                     )
                     self.adb.key(4)
                     time.sleep(0.5)
@@ -2105,6 +2174,60 @@ class UiTestRunnerV4:
             _, tail_nodes = self.dump_nodes(profile, "_V4-13_tail")
             if find_by_res_id(tail_nodes, "settings_sheet") is not None:
                 self.close_settings(profile, tail_nodes)
+
+        # V4-14: Cold restart playback progress restoration on xiaomi14u_2k
+        if profile.id == "xiaomi14u_2k":
+            t0_rp = time.time()
+            self.adb.force_stop()
+            time.sleep(0.8)
+            self.adb.launch_app()
+            def _find_restored_bar(ns: List[Node]) -> Optional[Node]:
+                pb = find_by_res_id(ns, "player_bar")
+                if pb is None:
+                    return None
+                return pb if any("Mojito" in t for t in collect_descendant_texts(ns, pb.idx)) else None
+
+            pb_hit, pb_nodes, _ = self.wait_until(
+                profile,
+                "V4-14_restore_bar",
+                _find_restored_bar,
+                timeout_s=10.0,
+            )
+            restored_sec: Optional[int] = None
+            resumed_sec: Optional[int] = None
+            rp_ok = False
+            if pb_hit is not None:
+                pbc = find_clickable_ancestor(pb_nodes, pb_hit)
+                self.adb.tap(pbc.cx, pbc.cy)
+                pd_r, pd_r_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-14_restore_pd",
+                    lambda ns: find_by_res_id(ns, "play_detail_position"),
+                    timeout_s=6.0,
+                )
+                if pd_r is not None:
+                    restored_sec = parse_mmss(pd_r.text)
+                    rp_ok = restored_sec is not None and restored_sec > 0
+            self.capture_and_audit(
+                profile,
+                "V4-14_restored_progress",
+                "冷重启 - 退出保存进度恢复验证",
+                rp_ok,
+                t0_rp,
+                notes=[f"restored_sec={restored_sec}"],
+            )
+            if rp_ok:
+                _, tog_nodes = self.dump_nodes(profile, "_V4-14_tog")
+                tog = find_by_res_id(tog_nodes, "play_detail_toggle")
+                if tog is not None:
+                    tt = find_clickable_ancestor(tog_nodes, tog)
+                    self.adb.tap(tt.cx, tt.cy)
+                    time.sleep(4.0)
+                    _, res_nodes = self.dump_nodes(profile, "_V4-14_resumed")
+                    pos_res = find_by_res_id(res_nodes, "play_detail_position")
+                    resumed_sec = parse_mmss(pos_res.text) if pos_res else None
+                self.adb.key(4)
+                time.sleep(0.5)
 
         # V4-14: Cold restart persistence on flagship_411dp
         if profile.id == "flagship_411dp":

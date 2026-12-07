@@ -62,7 +62,6 @@ class XmusicMediaNotificationManager(
     const val NOTIFICATION_ID = 1
     const val CHANNEL_ID = "cn.toside.music.mobile.playback"
     const val ACTION_TOGGLE_FAVORITE = "xmusic_toggle_favorite"
-    const val ACTION_CYCLE_PLAY_MODE = "xmusic_cycle_play_mode"
     private const val ACTION_WIDGET_STATE_CHANGED = "com.startips.xmusic.WIDGET_STATE_CHANGED"
     private const val METADATA_KEY_LYRICS = "android.media.metadata.LYRICS"
 
@@ -101,7 +100,6 @@ class XmusicMediaNotificationManager(
   private var artworkTarget: CustomTarget<Bitmap>? = null
 
   private var isFavorite: Boolean = false
-  private var playMode: String = "LIST_LOOP"
   private var lastPlaying: Boolean = false
   private var lastReportedDurationMs: Long = 0L
   private var lastWidgetTitle: String = ""
@@ -143,9 +141,8 @@ class XmusicMediaNotificationManager(
       }
 
       override fun onCustomAction(action: String?, extras: Bundle?) {
-        when (action) {
-          ACTION_TOGGLE_FAVORITE -> XmusicPlayerEventBus.emit("remote-toggle-favorite")
-          ACTION_CYCLE_PLAY_MODE -> XmusicPlayerEventBus.emit("remote-cycle-play-mode")
+        if (ACTION_TOGGLE_FAVORITE == action) {
+          XmusicPlayerEventBus.emit("remote-toggle-favorite")
         }
       }
     })
@@ -235,16 +232,6 @@ class XmusicMediaNotificationManager(
   fun setFavoriteState(favorite: Boolean) {
     if (isFavorite == favorite) return
     isFavorite = favorite
-    val snap = snapshotProvider()
-    updatePlaybackActions(snap.isPlaying)
-    updatePlaybackState(snap)
-    updateNotification()
-  }
-
-  fun setPlayMode(mode: String) {
-    val normalized = mode.ifBlank { "LIST_LOOP" }
-    if (playMode == normalized) return
-    playMode = normalized
     val snap = snapshotProvider()
     updatePlaybackActions(snap.isPlaying)
     updatePlaybackState(snap)
@@ -442,41 +429,18 @@ class XmusicMediaNotificationManager(
     broadcastWidgetState()
 
     builder.mActions.clear()
-    builder.mActions.add(createPlayModeAction()) // index 0 (left custom slot)
-    builder.mActions.add(prevAction) // index 1
-    builder.mActions.add(if (playing) pauseAction else playAction) // index 2
-    builder.mActions.add(nextAction) // index 3
-    builder.mActions.add(createFavoriteAction()) // index 4 (right custom slot)
+    builder.mActions.add(prevAction) // index 0
+    builder.mActions.add(if (playing) pauseAction else playAction) // index 1
+    builder.mActions.add(nextAction) // index 2
+    builder.mActions.add(createFavoriteAction()) // index 3
 
     if (!Build.MANUFACTURER.lowercase(Locale.ROOT).contains("huawei") || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       val style = MediaStyle()
         .setMediaSession(session.sessionToken)
-        .setShowActionsInCompactView(1, 2, 3)
+        .setShowActionsInCompactView(0, 1, 2)
         .setShowCancelButton(false)
       builder.setStyle(style)
     }
-  }
-
-  private fun resolvePlayModeMeta(): Pair<Int, Int> = when (playMode) {
-    "RANDOM" -> R.drawable.ic_notif_mode_random to R.string.play_list_loop_random
-    "SINGLE_LOOP" -> R.drawable.ic_notif_mode_single to R.string.play_list_loop_singleloop
-    "LIST" -> R.drawable.ic_notif_mode_list to R.string.play_list_loop_list
-    else -> R.drawable.ic_notif_mode_loop to R.string.play_list_loop_listloop
-  }
-
-  @SuppressLint("UnspecifiedImmutableFlag")
-  private fun createPlayModeAction(): NotificationCompat.Action {
-    val (modeIcon, modeLabelRes) = resolvePlayModeMeta()
-    val intent = Intent(service, XmusicPlaybackService::class.java).apply {
-      action = ACTION_CYCLE_PLAY_MODE
-    }
-    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    } else {
-      PendingIntent.FLAG_UPDATE_CURRENT
-    }
-    val pi = PendingIntent.getService(service, 1002, intent, flags)
-    return NotificationCompat.Action(modeIcon, service.getString(modeLabelRes), pi)
   }
 
   @SuppressLint("UnspecifiedImmutableFlag")
@@ -502,16 +466,6 @@ class XmusicMediaNotificationManager(
       .setActions(SUPPORTED_ACTIONS)
       .setState(snap.state, snap.positionMs, snap.rate)
       .setBufferedPosition(snap.bufferedMs)
-
-    // Left custom slot: play mode; Right custom slot: favorite heart
-    val (modeIcon, modeLabelRes) = resolvePlayModeMeta()
-    pb.addCustomAction(
-      PlaybackStateCompat.CustomAction.Builder(
-        ACTION_CYCLE_PLAY_MODE,
-        service.getString(modeLabelRes),
-        modeIcon,
-      ).build()
-    )
 
     val favIcon = if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_media_favorite_off
     val extras = Bundle().apply { putBoolean("isFavorite", isFavorite) }

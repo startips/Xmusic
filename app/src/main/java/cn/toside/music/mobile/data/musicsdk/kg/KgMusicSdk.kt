@@ -79,6 +79,31 @@ class KgMusicSdk : MusicPlatformSdk {
 
     private fun buildTrackId(songId: String, hash: String): String = "${songId}_$hash"
 
+    internal fun normalizeKgCover(raw: String?, size: Int = 400): String? {
+      val trimmed = raw?.trim().orEmpty()
+      if (trimmed.isEmpty()) return null
+      if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return null
+      return trimmed
+        .replace("{size}", size.toString())
+        .replace("http://imge.kugou.com/", "https://imge.kugou.com/")
+        .replace("http://singerimg.kugou.com/", "https://singerimg.kugou.com/")
+    }
+
+    internal fun extractKgCover(obj: JSONObject, size: Int = 400): String? {
+      val candidates = listOf(
+        obj.optString("Image", ""),
+        obj.optString("album_sizable_cover", ""),
+        obj.optJSONObject("album_info")?.optString("sizable_cover", "").orEmpty(),
+        obj.optJSONObject("trans_param")?.optString("union_cover", "").orEmpty(),
+        obj.optString("img", ""),
+        obj.optString("imgurl", ""),
+      )
+      for (c in candidates) {
+        normalizeKgCover(c, size)?.let { return it }
+      }
+      return null
+    }
+
     internal fun parseSearchTrack(raw: JSONObject): MusicTrack? {
       val hash = raw.optString("FileHash", "").trim()
       val audioId = raw.opt("Audioid")?.toString()?.trim().orEmpty()
@@ -112,7 +137,44 @@ class KgMusicSdk : MusicPlatformSdk {
         albumId = raw.opt("AlbumID")?.toString()?.takeIf { it.isNotBlank() && it != "0" },
         interval = if (durSec > 0) formatPlayTime(durSec.toDouble()) else "",
         durationSec = durSec.toDouble(),
-        img = null,
+        img = extractKgCover(raw),
+        qualities = quals,
+        hash = hash,
+      )
+    }
+
+    internal fun parseMobileSearchTrack(raw: JSONObject): MusicTrack? {
+      val hash = raw.optString("hash", "").trim()
+      val audioId = raw.opt("album_audio_id")?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "0" }
+        ?: raw.opt("audio_id")?.toString()?.trim().orEmpty()
+      if (hash.isEmpty() || audioId.isEmpty()) return null
+
+      val quals = ArrayList<QualityInfo>()
+      val f128 = raw.optLong("filesize", 0L)
+      if (f128 > 0L) quals.add(QualityInfo("128k", formatFileSize(f128), hash))
+      val f320 = raw.optLong("320filesize", 0L)
+      val h320 = raw.optString("320hash", "")
+      if (f320 > 0L && h320.isNotBlank()) quals.add(QualityInfo("320k", formatFileSize(f320), h320))
+      val fSq = raw.optLong("sqfilesize", 0L)
+      val hSq = raw.optString("sqhash", "")
+      if (fSq > 0L && hSq.isNotBlank()) quals.add(QualityInfo("flac", formatFileSize(fSq), hSq))
+      val fHi = raw.optLong("filesize_high", 0L)
+      val hHi = raw.optString("hash_high", "")
+      if (fHi > 0L && hHi.isNotBlank()) quals.add(QualityInfo("flac24bit", formatFileSize(fHi), hHi))
+
+      val durSec = raw.optInt("duration", 0)
+      val rawName = raw.optString("songname_original", "").ifBlank { raw.optString("songname", "") }
+      return MusicTrack(
+        id = buildTrackId(audioId, hash),
+        source = "kg",
+        songId = audioId,
+        name = SdkCryptoUtils.decodeHtmlEntities(rawName),
+        singer = SdkCryptoUtils.decodeHtmlEntities(raw.optString("singername", "")),
+        albumName = SdkCryptoUtils.decodeHtmlEntities(raw.optString("album_name", "")),
+        albumId = raw.opt("album_id")?.toString()?.takeIf { it.isNotBlank() && it != "0" },
+        interval = if (durSec > 0) formatPlayTime(durSec.toDouble()) else "",
+        durationSec = durSec.toDouble(),
+        img = extractKgCover(raw),
         qualities = quals,
         hash = hash,
       )
@@ -124,7 +186,7 @@ class KgMusicSdk : MusicPlatformSdk {
     for (attempt in 0..2) {
       try {
         val url = "https://songsearch.kugou.com/song_search_v2?keyword=${SdkCryptoUtils.urlEncode(keyword)}" +
-          "&page=$page&pagesize=$limit&userid=0&clientver=&platform=WebFilter&filter=2" +
+          "&page=$page&pagesize=$limit&userid=0&clientver=11451&platform=AndroidFilter&filter=2" +
           "&iscorrection=1&privilege_filter=0&area_code=1"
         val body = JSONObject(SdkHttp.getText(url).body)
         if (body.optInt("error_code", -1) != 0) continue
@@ -145,6 +207,10 @@ class KgMusicSdk : MusicPlatformSdk {
             }
           }
         }
+        if (tracks.isEmpty() && page == 1) {
+          val fallback = searchMusicMobileFallback(keyword, page, limit)
+          if (fallback != null && fallback.list.isNotEmpty()) return fallback
+        }
         val total = data.optInt("total", tracks.size)
         return SearchMusicResult(
           source = "kg",
@@ -158,7 +224,43 @@ class KgMusicSdk : MusicPlatformSdk {
         lastErr = e
       }
     }
+    searchMusicMobileFallback(keyword, page, limit)?.let { return it }
     throw lastErr ?: IllegalStateException("Kugou search failed")
+  }
+
+  private suspend fun searchMusicMobileFallback(keyword: String, page: Int, limit: Int): SearchMusicResult? {
+    return runCatching {
+      val url = "http://mobilecdn.kugou.com/api/v3/search/song?format=json" +
+        "&keyword=${SdkCryptoUtils.urlEncode(keyword)}&page=$page&pagesize=$limit&showtype=1"
+      val body = JSONObject(SdkHttp.getText(url).body)
+      if (body.optInt("errcode", -1) != 0) return@runCatching null
+      val data = body.optJSONObject("data") ?: JSONObject()
+      val info = data.optJSONArray("info") ?: JSONArray()
+      val seen = HashSet<String>()
+      val tracks = ArrayList<MusicTrack>(info.length())
+      for (i in 0 until info.length()) {
+        val item = info.optJSONObject(i) ?: continue
+        parseMobileSearchTrack(item)?.let { t ->
+          if (seen.add(t.id)) tracks.add(t)
+        }
+        val group = item.optJSONArray("group") ?: continue
+        for (j in 0 until group.length()) {
+          val child = group.optJSONObject(j) ?: continue
+          parseMobileSearchTrack(child)?.let { ct ->
+            if (seen.add(ct.id)) tracks.add(ct)
+          }
+        }
+      }
+      val total = data.optInt("total", tracks.size)
+      SearchMusicResult(
+        source = "kg",
+        list = tracks,
+        total = total,
+        page = page,
+        limit = limit,
+        allPage = ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1),
+      )
+    }.getOrNull()
   }
 
   override suspend fun getHotSearch(): List<String> {
@@ -230,7 +332,7 @@ class KgMusicSdk : MusicPlatformSdk {
           albumId = item.opt("album_id")?.toString()?.takeIf { it.isNotBlank() && it != "0" },
           interval = if (durSec > 0) formatPlayTime(durSec.toDouble()) else "",
           durationSec = durSec.toDouble(),
-          img = null,
+          img = extractKgCover(item),
           qualities = quals,
           hash = hash,
         ),
@@ -301,7 +403,7 @@ class KgMusicSdk : MusicPlatformSdk {
         id = "id_" + it.opt("specialid")?.toString().orEmpty(),
         name = SdkCryptoUtils.decodeHtmlEntities(it.optString("specialname")),
         author = it.optString("nickname"),
-        img = (it.optString("img").takeIf { s -> s.isNotBlank() } ?: it.optString("imgurl")).takeIf { s -> s.isNotBlank() },
+        img = normalizeKgCover(it.optString("img").takeIf { s -> s.isNotBlank() } ?: it.optString("imgurl")),
         playCount = pcStr,
         time = it.optString("publish_time").ifBlank { it.optString("publishtime") },
         total = it.optInt("songcount", 0),
@@ -337,7 +439,7 @@ class KgMusicSdk : MusicPlatformSdk {
           put("dfid", "-")
           put("clienttime", System.currentTimeMillis())
           put("key", "OIlwieks28dk2k092lksi2UIkp")
-          put("fields", "album_info,author_name,audio_info,ori_audio_name,base,songname")
+          put("fields", "album_info,author_name,audio_info,ori_audio_name,base,songname,trans_param")
           put("data", JSONArray(chunk.map { h -> JSONObject().put("hash", h) }))
         }.toString()
         val body = JSONObject(SdkHttp.postJson(url, payload, headers).body)
@@ -381,7 +483,7 @@ class KgMusicSdk : MusicPlatformSdk {
             albumId = albumInfo?.opt("album_id")?.toString()?.takeIf { it.isNotBlank() && it != "0" },
             interval = if (durMs > 0L) formatPlayTime(durMs / 1000.0) else "",
             durationSec = durMs / 1000.0,
-            img = null,
+            img = extractKgCover(item),
             qualities = quals,
             hash = hash,
           ),
@@ -581,7 +683,7 @@ class KgMusicSdk : MusicPlatformSdk {
     val info = body.optJSONArray("data")?.optJSONObject(0)?.optJSONObject("info") ?: return null
     val image = info.optString("image", "")
     val size0 = info.optJSONArray("imgsize")?.optString(0).orEmpty()
-    val resolved = if (size0.isNotBlank()) image.replace("{size}", size0) else image
-    return resolved.takeIf { it.startsWith("http") }
+    val targetSize = size0.toIntOrNull() ?: 400
+    return normalizeKgCover(image, targetSize)
   }
 }

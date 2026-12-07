@@ -51,6 +51,7 @@ data class AppSettings(
   val loudnessGain: Int = 0,
   val volumeNorm: Boolean = false,
   val softPlayPause: Boolean = true,
+  val savePlayTime: Boolean = true,
   val crossfadeDurationSec: Int = 2,
   val showBluetoothLyric: Boolean = false,
   val desktopLyricEnabled: Boolean = false,
@@ -118,6 +119,7 @@ class SettingsRepository(
         loudnessGain = obj.optInt("player.loudnessGain", 0).coerceIn(0, 1500),
         volumeNorm = obj.optBoolean("player.volumeNorm", false),
         softPlayPause = obj.optBoolean("player.isSoftPlayPause", true),
+        savePlayTime = obj.optBoolean("player.isSavePlayTime", true),
         crossfadeDurationSec = crossfadeDurationSec,
         showBluetoothLyric = obj.optBoolean("player.isShowBluetoothLyric", false),
         desktopLyricEnabled = obj.optBoolean("desktopLyric.enable", false),
@@ -170,6 +172,7 @@ class SettingsRepository(
       obj.put("player.loudnessGain", settings.loudnessGain.coerceIn(0, 1500))
       obj.put("player.volumeNorm", settings.volumeNorm)
       obj.put("player.isSoftPlayPause", settings.softPlayPause)
+      obj.put("player.isSavePlayTime", settings.savePlayTime)
       obj.put("player.crossfadeDuration", settings.crossfadeDurationSec.coerceIn(0, 12).toString())
       obj.put("player.isShowBluetoothLyric", settings.showBluetoothLyric)
       obj.put("desktopLyric.enable", settings.desktopLyricEnabled)

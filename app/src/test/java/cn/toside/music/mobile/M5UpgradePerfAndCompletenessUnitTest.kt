@@ -275,4 +275,228 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertTrue(parsed.showAlbumName)
     assertTrue(JSONObject(merged).getBoolean("list.isShowAlbumName"))
   }
+
+  @Test
+  fun kgKwMgCoverUrlExtractionAndNormalizationWorkAcrossAllEndpoints() {
+    val kgItem = JSONObject(
+      """
+      {
+        "FileHash": "65634C769BC962C5AC395F72A1EAA459",
+        "Audioid": 74516471,
+        "FileSize": 2968552,
+        "OriSongName": "Mojito",
+        "AlbumName": "最伟大的作品",
+        "AlbumID": "58849245",
+        "Duration": 185,
+        "Singers": [{ "name": "周杰伦" }],
+        "Image": "http://imge.kugou.com/stdmusic/{size}/20220714/20220714213006413283.jpg",
+        "trans_param": {
+          "union_cover": "http://imge.kugou.com/stdmusic/{size}/20220714/20220714213006413283.jpg"
+        }
+      }
+      """.trimIndent(),
+    )
+    val kgTrack = cn.toside.music.mobile.data.musicsdk.kg.KgMusicSdk.parseSearchTrack(kgItem)
+    assertEquals(
+      "https://imge.kugou.com/stdmusic/400/20220714/20220714213006413283.jpg",
+      kgTrack?.img,
+    )
+
+    val kgMobileItem = JSONObject(
+      """
+      {
+        "hash": "1f7e7659b9fff4fb6f71562a61bbc25f",
+        "album_audio_id": 32029513,
+        "songname": "发如雪",
+        "singername": "周杰伦",
+        "album_name": "十一月的萧邦",
+        "album_id": "958909",
+        "duration": 299,
+        "filesize": 4791000,
+        "trans_param": {
+          "union_cover": "http://imge.kugou.com/stdmusic/{size}/20250125/20250125121901851911.jpg"
+        }
+      }
+      """.trimIndent(),
+    )
+    val kgMobTrack = cn.toside.music.mobile.data.musicsdk.kg.KgMusicSdk.parseMobileSearchTrack(kgMobileItem)
+    assertEquals(
+      "https://imge.kugou.com/stdmusic/400/20250125/20250125121901851911.jpg",
+      kgMobTrack?.img,
+    )
+
+    val kwPlaylistItem = JSONObject(
+      """
+      {
+        "albumpic": "http://img3.kuwo.cn/star/albumcover/120/5/26/3892882077.jpg",
+        "artistPic": "http://img3.kuwo.cn/star/starheads/120/66/52/1284182140.jpg"
+      }
+      """.trimIndent(),
+    )
+    assertEquals(
+      "https://img3.kuwo.cn/star/albumcover/500/5/26/3892882077.jpg",
+      KwMusicSdk.resolveKuwoSearchPic(kwPlaylistItem),
+    )
+
+    assertEquals(
+      "https://d.musicapp.migu.cn/data/oss/cover.jpg",
+      cn.toside.music.mobile.data.musicsdk.mg.MgMusicSdk.normalizeMiguImg("/data/oss/cover.jpg"),
+    )
+    assertEquals(
+      "https://d.musicapp.migu.cn/data/oss/cover.jpg",
+      cn.toside.music.mobile.data.musicsdk.mg.MgMusicSdk.normalizeMiguImg("http://d.musicapp.migu.cn/data/oss/cover.jpg"),
+    )
+  }
+
+  @Test
+  fun playbackSessionSerializationAndSavePlayTimeSettingWorkCorrectly() {
+    val defaults = SettingsRepository.parseSettingsJson(null)
+    assertTrue(defaults.savePlayTime)
+    val disabledJson = SettingsRepository.mergeSettingsJson(null, defaults.copy(savePlayTime = false))
+    assertFalse(SettingsRepository.parseSettingsJson(disabledJson).savePlayTime)
+    assertFalse(JSONObject(disabledJson).getBoolean("player.isSavePlayTime"))
+
+    val tracks = (0 until 240).map { idx ->
+      cn.toside.music.mobile.data.musicsdk.common.MusicTrack(
+        id = "wy_$idx",
+        source = "wy",
+        songId = idx.toString(),
+        name = "Track $idx",
+        singer = "Artist",
+        albumName = "Album",
+        interval = "03:20",
+        durationSec = 200.0,
+      )
+    }
+    val session = cn.toside.music.mobile.data.player.PlaybackManager.Companion.SavedPlaySession(
+      queue = tracks,
+      currentIndex = 180,
+      playMode = cn.toside.music.mobile.data.player.PlayMode.RANDOM,
+      positionSec = 67.5,
+      durationSec = 200.0,
+      activeQuality = "flac",
+      resolvedSource = "wy",
+    )
+    val raw = cn.toside.music.mobile.data.player.PlaybackManager.serializePlaySession(session)
+    val parsed = cn.toside.music.mobile.data.player.PlaybackManager.parsePlaySession(raw)!!
+    assertEquals(200, parsed.queue.size)
+    assertEquals("wy_180", parsed.queue[parsed.currentIndex].id)
+    assertEquals(cn.toside.music.mobile.data.player.PlayMode.RANDOM, parsed.playMode)
+    assertEquals(67.5, parsed.positionSec, 0.01)
+    assertEquals("flac", parsed.activeQuality)
+  }
+
+  @Test
+  fun browseCacheSerializationAndFreshnessWorkCorrectly() {
+    val now = 1_700_000_000_000L
+    val fresh = cn.toside.music.mobile.data.storage.CachedEntry("v", now - 60_000L)
+    val stale = cn.toside.music.mobile.data.storage.CachedEntry("v", now - 40L * 60_000L)
+    assertTrue(fresh.isFresh(cn.toside.music.mobile.data.storage.BrowseCacheRepository.TTL_LIST_MS, now))
+    assertFalse(stale.isFresh(cn.toside.music.mobile.data.storage.BrowseCacheRepository.TTL_LIST_MS, now))
+    assertEquals("all", cn.toside.music.mobile.data.storage.BrowseCacheRepository.safeKeySegment(""))
+    assertTrue(
+      cn.toside.music.mobile.data.storage.BrowseCacheRepository.safeKeySegment("https://music.163.com/#/playlist?id=1234567890&foo=bar").length <= 40,
+    )
+
+    val tags = listOf(
+      cn.toside.music.mobile.data.musicsdk.common.SongListTag(id = "huayu", name = "华语", source = "wy"),
+    )
+    val tagsRaw = cn.toside.music.mobile.data.storage.BrowseCacheRepository.serializeTags(
+      cn.toside.music.mobile.data.storage.CachedEntry(tags, now),
+    )
+    val tagsParsed = cn.toside.music.mobile.data.storage.BrowseCacheRepository.parseTags(tagsRaw)!!
+    assertEquals(now, tagsParsed.cachedAtMs)
+    assertEquals("华语", tagsParsed.value.first().name)
+
+    val page = cn.toside.music.mobile.data.storage.CachedSongListPage(
+      list = listOf(
+        cn.toside.music.mobile.data.musicsdk.common.SongListItem(
+          id = "pl_1",
+          name = "经典华语精选",
+          author = "Editor",
+          img = "https://img.example.com/1.jpg",
+          playCount = "12.3万",
+          source = "wy",
+        ),
+      ),
+      total = 100,
+      loadedPage = 2,
+      hasMore = true,
+    )
+    val pageRaw = cn.toside.music.mobile.data.storage.BrowseCacheRepository.serializeSongListPage(
+      cn.toside.music.mobile.data.storage.CachedEntry(page, now),
+    )
+    val pageParsed = cn.toside.music.mobile.data.storage.BrowseCacheRepository.parseSongListPage(pageRaw)!!
+    assertEquals(2, pageParsed.value.loadedPage)
+    assertTrue(pageParsed.value.hasMore)
+    assertEquals("经典华语精选", pageParsed.value.list.first().name)
+
+    val sampleTrack = MusicTrack(
+      id = "wy_1001",
+      source = "wy",
+      songId = "1001",
+      name = "稻香",
+      singer = "周杰伦",
+      albumName = "魔杰座",
+      interval = "03:43",
+      durationSec = 223.0,
+      img = "https://img.example.com/track.jpg",
+    )
+    val detail = cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult(
+      list = listOf(sampleTrack),
+      page = 1,
+      limit = 30,
+      total = 1,
+      source = "wy",
+      info = cn.toside.music.mobile.data.musicsdk.common.SongListDetailInfo(
+        name = "经典华语精选",
+        img = "https://img.example.com/1.jpg",
+        desc = "desc",
+        author = "Editor",
+        playCount = "12.3万",
+      ),
+    )
+    val detailRaw = cn.toside.music.mobile.data.storage.BrowseCacheRepository.serializeSongListDetail(
+      cn.toside.music.mobile.data.storage.CachedEntry(detail, now),
+    )
+    val detailParsed = cn.toside.music.mobile.data.storage.BrowseCacheRepository.parseSongListDetail(detailRaw)!!
+    assertEquals("稻香", detailParsed.value.list.first().name)
+    assertEquals("Editor", detailParsed.value.info.author)
+
+    val boards = listOf(
+      cn.toside.music.mobile.data.musicsdk.common.LeaderboardItem(
+        id = "wy__19723756",
+        name = "飙升榜",
+        bangId = "19723756",
+        source = "wy",
+      ),
+    )
+    val boardsRaw = cn.toside.music.mobile.data.storage.BrowseCacheRepository.serializeLeaderboards(
+      cn.toside.music.mobile.data.storage.CachedEntry(boards, now),
+    )
+    val boardsParsed = cn.toside.music.mobile.data.storage.BrowseCacheRepository.parseLeaderboards(boardsRaw)!!
+    assertEquals("飙升榜", boardsParsed.value.first().name)
+
+    val lbDetail = cn.toside.music.mobile.data.musicsdk.common.LeaderboardDetailResult(
+      source = "wy",
+      list = listOf(sampleTrack),
+      total = 1,
+      page = 1,
+      limit = 30,
+    )
+    val lbRaw = cn.toside.music.mobile.data.storage.BrowseCacheRepository.serializeLeaderboardDetail(
+      cn.toside.music.mobile.data.storage.CachedEntry(lbDetail, now),
+    )
+    val lbParsed = cn.toside.music.mobile.data.storage.BrowseCacheRepository.parseLeaderboardDetail(lbRaw)!!
+    assertEquals("wy_1001", lbParsed.value.list.first().id)
+  }
+
+  @Test
+  fun adaptiveFontBoostCurveRespectsDpAndAccessibilityScale() {
+    assertEquals(1.0f, cn.toside.music.mobile.ui.theme.computeAdaptiveFontBoost(360, 1.0f), 0.0001f)
+    assertEquals(1.0f, cn.toside.music.mobile.ui.theme.computeAdaptiveFontBoost(380, 1.0f), 0.0001f)
+    assertEquals(1.031f, cn.toside.music.mobile.ui.theme.computeAdaptiveFontBoost(411, 1.0f), 0.001f)
+    assertEquals(1.05f, cn.toside.music.mobile.ui.theme.computeAdaptiveFontBoost(440, 1.0f), 0.0001f)
+    assertEquals(1.0f, cn.toside.music.mobile.ui.theme.computeAdaptiveFontBoost(411, 1.25f), 0.0001f)
+  }
 }

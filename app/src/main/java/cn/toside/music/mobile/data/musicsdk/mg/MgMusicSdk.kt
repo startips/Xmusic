@@ -103,14 +103,24 @@ class MgMusicSdk : MusicPlatformSdk {
       return quals
     }
 
+    internal fun normalizeMiguImg(raw: String?): String? {
+      val trimmed = raw?.trim().orEmpty()
+      if (trimmed.isEmpty()) return null
+      val resolved = when {
+        trimmed.startsWith("https://") -> trimmed
+        trimmed.startsWith("http://d.musicapp.migu.cn") -> trimmed.replaceFirst("http://", "https://")
+        trimmed.startsWith("http://") -> trimmed
+        trimmed.startsWith("/") -> "https://d.musicapp.migu.cn$trimmed"
+        else -> return null
+      }
+      return resolved
+    }
+
     internal fun parseSearchTrack(data: JSONObject): MusicTrack? {
       val songId = data.optString("songId", "").trim()
       val copyrightId = data.optString("copyrightId", "").trim()
       if (songId.isEmpty() || copyrightId.isEmpty()) return null
-      var img = data.optString("img3").ifBlank { data.optString("img2").ifBlank { data.optString("img1") } }
-      if (img.isNotBlank() && !img.startsWith("http")) {
-        img = "http://d.musicapp.migu.cn$img"
-      }
+      val img = normalizeMiguImg(data.optString("img3").ifBlank { data.optString("img2").ifBlank { data.optString("img1") } })
       val durSec = data.optInt("duration", 0)
       return MusicTrack(
         id = "mg_$songId",
@@ -122,7 +132,7 @@ class MgMusicSdk : MusicPlatformSdk {
         albumId = data.optString("albumId").takeIf { it.isNotBlank() },
         interval = if (durSec > 0) formatPlayTime(durSec.toDouble()) else "",
         durationSec = durSec.toDouble(),
-        img = img.takeIf { it.isNotBlank() },
+        img = img,
         qualities = mapFormats(data.optJSONArray("audioFormats"), isSearchFormat = true),
         copyrightId = copyrightId,
         lrcUrl = data.optString("lrcUrl").takeIf { it.isNotBlank() },
@@ -141,7 +151,7 @@ class MgMusicSdk : MusicPlatformSdk {
         if (songId.isEmpty() || !seen.add(songId)) continue
         val lengthStr = item.optString("length", "")
         val interval = LENGTH_TAIL_RXP.find(lengthStr)?.groupValues?.getOrNull(1).orEmpty()
-        val img = item.optJSONArray("albumImgs")?.optJSONObject(0)?.optString("img")?.takeIf { it.isNotBlank() }
+        val img = normalizeMiguImg(item.optJSONArray("albumImgs")?.optJSONObject(0)?.optString("img"))
         tracks.add(
           MusicTrack(
             id = "mg_$songId",
@@ -174,7 +184,7 @@ class MgMusicSdk : MusicPlatformSdk {
         val songId = item.optString("songId", "").trim()
         if (songId.isEmpty() || !seen.add(songId)) continue
         val durSec = item.optInt("duration", 0)
-        val img = item.optString("img3").ifBlank { item.optString("img2").ifBlank { item.optString("img1") } }
+        val img = normalizeMiguImg(item.optString("img3").ifBlank { item.optString("img2").ifBlank { item.optString("img1") } })
         tracks.add(
           MusicTrack(
             id = "mg_$songId",
@@ -186,7 +196,7 @@ class MgMusicSdk : MusicPlatformSdk {
             albumId = item.optString("albumId").takeIf { it.isNotBlank() },
             interval = if (durSec > 0) formatPlayTime(durSec.toDouble()) else "",
             durationSec = durSec.toDouble(),
-            img = img.takeIf { it.startsWith("http") },
+            img = img,
             qualities = mapFormats(item.optJSONArray("audioFormats"), isSearchFormat = false),
             copyrightId = item.optString("copyrightId").takeIf { it.isNotBlank() },
             lrcUrl = item.optString("lrcUrl").takeIf { it.isNotBlank() },

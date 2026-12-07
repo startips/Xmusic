@@ -13,6 +13,7 @@ import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media.session.MediaButtonReceiver
 import androidx.media3.common.util.UnstableApi
 import cn.toside.music.mobile.MainActivity
+import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.player.session.XmusicMediaNotificationManager
 
 /**
@@ -63,7 +64,6 @@ class XmusicPlaybackService : Service() {
     }
     val serviceEvent = when (action) {
       XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE, "xmusic_toggle_favorite" -> "remote-toggle-favorite"
-      XmusicMediaNotificationManager.ACTION_CYCLE_PLAY_MODE -> "remote-cycle-play-mode"
       else -> null
     }
     if (serviceEvent != null) {
@@ -189,6 +189,7 @@ class XmusicPlaybackService : Service() {
     super.onTaskRemoved(rootIntent)
     val ctrl = controller
     ctrl?.persistRecoveryPosition()
+    runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
     if (ctrl == null || ctrl.shouldStopWithApp()) {
       ctrl?.stop()
       ctrl?.destroy()

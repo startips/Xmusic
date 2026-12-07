@@ -137,8 +137,8 @@ fun <T> ExpressiveButtonGroup(
         Text(
           text = option.label,
           color = fgColor,
-          fontSize = if (size == ExpressiveGroupSize.Sm) 12.sp else 13.sp,
-          fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+          fontSize = if (size == ExpressiveGroupSize.Sm) 13.sp else 14.sp,
+          fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )

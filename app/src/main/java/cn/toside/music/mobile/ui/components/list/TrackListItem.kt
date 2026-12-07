@@ -46,6 +46,7 @@ import cn.toside.music.mobile.ui.theme.LocalShowAlbumName
 import cn.toside.music.mobile.ui.theme.LocalXmusicExtraColors
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.utils.HapticType
 import coil3.compose.AsyncImage
@@ -68,8 +69,8 @@ fun QualityTagBadge(badge: QualityBadge) {
     Text(
       text = badge.text,
       color = textColor,
-      fontSize = 10.sp,
-      fontWeight = FontWeight.Medium,
+      fontSize = 10.5.sp,
+      fontWeight = FontWeight.SemiBold,
       letterSpacing = 0.sp,
       maxLines = 1,
     )
@@ -109,7 +110,7 @@ fun TrackListItem(
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .defaultMinSize(minHeight = 56.dp)
+      .defaultMinSize(minHeight = 58.dp)
       .testTag("track_item_$index")
       .clip(RoundedCornerShape(XmusicRadius.sm))
       .background(bgColor)
@@ -161,7 +162,7 @@ fun TrackListItem(
       Text(
         text = "${index + 1}",
         color = if (isTop3 || isPlayingTrack) scheme.primary else scheme.onSurfaceVariant,
-        fontSize = 13.sp,
+        fontSize = 13.5.sp,
         fontWeight = if (isTop3 || isPlayingTrack) FontWeight.SemiBold else FontWeight.Medium,
         textAlign = TextAlign.Center,
         style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
@@ -178,7 +179,7 @@ fun TrackListItem(
       Text(
         text = track.name,
         color = titleColor,
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         fontWeight = if (isPlayingTrack) FontWeight.SemiBold else FontWeight.Medium,
         letterSpacing = 0.sp,
         maxLines = 1,
@@ -205,8 +206,8 @@ fun TrackListItem(
         Text(
           text = subtitle,
           color = subColor,
-          fontSize = 12.5.sp,
-          fontWeight = FontWeight.Normal,
+          fontSize = 13.sp,
+          fontWeight = XmusicSecondaryWeight,
           letterSpacing = 0.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -230,8 +231,8 @@ fun TrackListItem(
       Text(
         text = track.interval,
         color = subColor,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Normal,
+        fontSize = 12.5.sp,
+        fontWeight = XmusicSecondaryWeight,
         style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
         maxLines = 1,
         modifier = Modifier.padding(start = 6.dp),

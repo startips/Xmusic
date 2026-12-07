@@ -50,7 +50,13 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  override fun onStop() {
+    runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
+    super.onStop()
+  }
+
   override fun onDestroy() {
+    runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
     XmusicSplashController.onActivityDestroyed(this)
     super.onDestroy()
   }

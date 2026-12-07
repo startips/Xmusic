@@ -160,6 +160,7 @@ import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicMotion
 import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.ui.theme.XmusicTheme
 import cn.toside.music.mobile.ui.theme.XmusicThemeSeeds
@@ -258,8 +259,8 @@ fun XmusicApp() {
                 label = {
                   Text(
                     text = stringResource(tab.labelRes),
-                    fontSize = 11.5.sp,
-                    fontWeight = if (activeTab == tab) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 12.sp,
+                    fontWeight = if (activeTab == tab) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -673,7 +674,7 @@ private fun HomeTopBar(
         text = targetTitle,
         color = scheme.onSurface,
         style = MaterialTheme.typography.headlineMedium,
-        fontSize = 22.sp,
+        fontSize = 23.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.sp,
         maxLines = 1,
@@ -762,8 +763,8 @@ private fun FloatingPlayerBar(
         Text(
           text = track?.name ?: "Xmusic",
           color = scheme.onSurface,
-          fontSize = 14.5.sp,
-          fontWeight = FontWeight.Medium,
+          fontSize = 15.5.sp,
+          fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -779,8 +780,8 @@ private fun FloatingPlayerBar(
         Text(
           text = subText,
           color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
-          fontSize = 12.5.sp,
-          fontWeight = FontWeight.Normal,
+          fontSize = 13.sp,
+          fontWeight = XmusicSecondaryWeight,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -926,8 +927,8 @@ private fun BottomNavBar(
             Text(
               text = stringResource(tab.labelRes),
               color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
-              fontSize = 11.5.sp,
-              fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+              fontSize = 12.sp,
+              fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1068,8 +1069,8 @@ private fun SettingsSheetContent(
         Text(
           text = stringResource(R.string.nav_setting),
           color = scheme.onSurface,
-          fontSize = 18.sp,
-          fontWeight = FontWeight.SemiBold,
+          fontSize = 19.sp,
+          fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -1097,7 +1098,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.setting_basic_source),
                 color = scheme.onSurface,
-                fontSize = 15.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
               )
               val statusLabel = when (apiStatus) {
@@ -1113,7 +1114,8 @@ private fun SettingsSheetContent(
                   is UserApiStatus.Failed -> scheme.error
                   else -> scheme.onSurfaceVariant
                 },
-                fontSize = 11.sp,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -1213,7 +1215,7 @@ private fun SettingsSheetContent(
                     Text(
                       text = "${api.name} ${api.version}".trim(),
                       color = scheme.onSurface,
-                      fontSize = 13.sp,
+                      fontSize = 14.sp,
                       fontWeight = FontWeight.Medium,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
@@ -1222,7 +1224,8 @@ private fun SettingsSheetContent(
                       Text(
                         text = api.description,
                         color = scheme.onSurfaceVariant,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
+                        fontWeight = XmusicSecondaryWeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                       )
@@ -1253,7 +1256,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_play_play_quality),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
+              fontSize = 15.5.sp,
               fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(XmusicSpacing.xs))
@@ -1282,7 +1285,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_play_show_translation),
               color = scheme.onSurface,
-              fontSize = 14.sp,
+              fontSize = 15.sp,
               fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1308,7 +1311,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_play_show_roma),
               color = scheme.onSurface,
-              fontSize = 14.sp,
+              fontSize = 15.sp,
               fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1333,7 +1336,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_basic_theme_mode),
               color = scheme.onSurface,
-              fontSize = 14.sp,
+              fontSize = 15.5.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1359,7 +1362,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_basic_theme_seed),
               color = scheme.onSurface,
-              fontSize = 14.sp,
+              fontSize = 15.5.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1399,8 +1402,8 @@ private fun SettingsSheetContent(
                   Text(
                     text = stringResource(option.nameRes),
                     color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-                    fontSize = 11.5.sp,
-                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 12.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -1421,8 +1424,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_basic_theme_dynamic_cover_color),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1448,8 +1451,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_basic_theme_dynamic_bg),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1474,8 +1477,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_list_show_album_name),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1501,8 +1504,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_common_enable_haptics),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1521,7 +1524,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.play_detail_setting_visualizer),
               color = scheme.onSurface,
-              fontSize = 14.sp,
+              fontSize = 15.5.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1553,7 +1556,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_basic_lang),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
+              fontSize = 15.5.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1596,7 +1599,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.setting_storage_cache),
                 color = scheme.onSurface,
-                fontSize = 14.5.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1604,7 +1607,7 @@ private fun SettingsSheetContent(
               Text(
                 text = CacheManagerRepository.formatBytes(cacheStats.totalCacheBytes),
                 color = scheme.primary,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("settings_cache_total_text"),
               )
@@ -1614,14 +1617,16 @@ private fun SettingsSheetContent(
               text = "${stringResource(R.string.settings_cache_media)}: ${CacheManagerRepository.formatBytes(cacheStats.mediaCacheBytes)} · " +
                 "${stringResource(R.string.settings_cache_app)}: ${CacheManagerRepository.formatBytes(cacheStats.appCacheBytes)}",
               color = scheme.onSurfaceVariant,
-              fontSize = 12.sp,
+              fontSize = 12.5.sp,
+              fontWeight = XmusicSecondaryWeight,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
               text = "${stringResource(R.string.settings_cache_downloads)}: ${CacheManagerRepository.formatBytes(cacheStats.downloadsBytes)} (${cacheStats.downloadsCount})",
               color = scheme.onSurfaceVariant,
-              fontSize = 12.sp,
+              fontSize = 12.5.sp,
+              fontWeight = XmusicSecondaryWeight,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1648,7 +1653,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.setting_storage_cache_limit),
                 color = scheme.onSurface,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1656,7 +1661,7 @@ private fun SettingsSheetContent(
               Text(
                 text = if (storedCacheGb <= 0) stringResource(R.string.setting_storage_cache_off) else "$storedCacheGb GB",
                 color = scheme.primary,
-                fontSize = 12.5.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
               )
             }
@@ -1695,7 +1700,8 @@ private fun SettingsSheetContent(
             Text(
               text = "0 GB = ${stringResource(R.string.setting_storage_cache_off)}",
               color = scheme.onSurfaceVariant,
-              fontSize = 11.5.sp,
+              fontSize = 12.5.sp,
+              fontWeight = XmusicSecondaryWeight,
             )
           }
         }
@@ -1714,7 +1720,7 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.settings_widgets_title),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
+              fontSize = 15.5.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1779,7 +1785,7 @@ private fun SettingsSheetContent(
           .fillMaxWidth()
           .testTag("settings_m4_audio_section"),
       ) {
-        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1791,7 +1797,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.eq_title),
                 color = scheme.onSurface,
-                fontSize = 14.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1799,7 +1805,8 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(if (settings.eqEnabled) R.string.eq_on else R.string.eq_off),
                 color = if (settings.eqEnabled) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -1815,7 +1822,34 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.setting_player_save_play_time),
+              color = scheme.onSurface,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+            )
+            ExpressiveSwitch(
+              checked = settings.savePlayTime,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(savePlayTime = enabled) }
+              },
+              modifier = Modifier.testTag("settings_save_play_time_switch"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1827,15 +1861,16 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.setting_play_crossfade),
                 color = scheme.onSurface,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Normal,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
                 text = if (settings.crossfadeDurationSec > 0) "2s" else stringResource(R.string.setting_storage_cache_off),
                 color = if (settings.crossfadeDurationSec > 0) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -1850,7 +1885,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1861,8 +1896,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_play_show_bluetooth_lyric),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1877,7 +1912,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -1888,7 +1923,7 @@ private fun SettingsSheetContent(
                 Text(
                   text = stringResource(R.string.settings_desktop_lyric),
                   color = scheme.onSurface,
-                  fontSize = 14.sp,
+                  fontSize = 15.sp,
                   fontWeight = FontWeight.Medium,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
@@ -1896,7 +1931,8 @@ private fun SettingsSheetContent(
                 Text(
                   text = stringResource(R.string.settings_desktop_lyric_desc),
                   color = scheme.onSurfaceVariant,
-                  fontSize = 11.5.sp,
+                  fontSize = 12.5.sp,
+                  fontWeight = XmusicSecondaryWeight,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -1975,7 +2011,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.setting_backup),
                 color = scheme.onSurface,
-                fontSize = 14.5.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1983,7 +2019,8 @@ private fun SettingsSheetContent(
               Text(
                 text = "${stringResource(R.string.setting_webdav_title)} · ${stringResource(R.string.setting_sync)}",
                 color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -2026,7 +2063,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.settings_perm_battery),
                 color = scheme.onSurface,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2037,7 +2074,8 @@ private fun SettingsSheetContent(
                   else R.string.settings_perm_battery_restricted,
                 ),
                 color = if (batteryUnrestricted) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -2065,7 +2103,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.settings_perm_notification),
                 color = scheme.onSurface,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2076,7 +2114,8 @@ private fun SettingsSheetContent(
                   else R.string.settings_perm_not_granted,
                 ),
                 color = if (notificationsGranted) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -2107,7 +2146,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.settings_perm_overlay),
                 color = scheme.onSurface,
-                fontSize = 14.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2118,7 +2157,8 @@ private fun SettingsSheetContent(
                   else R.string.settings_perm_not_granted,
                 ),
                 color = if (overlayGranted) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -2138,7 +2178,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.setting_version),
                 color = scheme.onSurface,
-                fontSize = 14.5.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2149,7 +2189,8 @@ private fun SettingsSheetContent(
                   else R.string.setting_version_channel_stable,
                 ),
                 color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )

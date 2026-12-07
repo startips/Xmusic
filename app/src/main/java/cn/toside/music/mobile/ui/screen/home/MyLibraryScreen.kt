@@ -306,7 +306,7 @@ fun MyLibraryScreen(
         Text(
           text = "$activeTitle (${displayTracks.size})",
           color = scheme.onSurface,
-          fontSize = 15.sp,
+          fontSize = 16.sp,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -1171,8 +1171,8 @@ private fun PlaylistTabChip(
     Text(
       text = label,
       color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-      fontSize = 13.sp,
-      fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+      fontSize = 13.5.sp,
+      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
@@ -1239,8 +1239,8 @@ private fun ManageRow(
     Text(
       text = label,
       color = if (isError) scheme.error else scheme.onSurface,
-      fontSize = 14.5.sp,
-      fontWeight = FontWeight.Normal,
+      fontSize = 15.sp,
+      fontWeight = FontWeight.Medium,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

@@ -60,9 +60,9 @@ enum class ExpressiveButtonSize(
   val defaultPressRadius: Dp,
   val maxRestingRadius: Dp,
 ) {
-  Sm(30.dp, 12.dp, 5.dp, 12.sp, 14.dp, 8.dp, 16.dp),
-  Md(36.dp, 16.dp, 8.dp, 13.sp, 16.dp, 11.dp, 19.dp),
-  Lg(42.dp, 20.dp, 10.dp, 14.sp, 18.dp, 13.dp, 22.dp),
+  Sm(32.dp, 12.dp, 5.dp, 13.sp, 15.dp, 8.dp, 16.dp),
+  Md(38.dp, 16.dp, 8.dp, 14.sp, 16.dp, 11.dp, 19.dp),
+  Lg(44.dp, 20.dp, 10.dp, 15.sp, 18.dp, 13.dp, 22.dp),
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -164,7 +164,7 @@ fun ExpressiveButton(
         text = text,
         color = fgColor,
         fontSize = size.textSize,
-        fontWeight = FontWeight.Medium,
+        fontWeight = if (variant == ExpressiveButtonVariant.Filled) FontWeight.SemiBold else FontWeight.Medium,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )

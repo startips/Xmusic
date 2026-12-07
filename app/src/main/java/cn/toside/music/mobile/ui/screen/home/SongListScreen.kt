@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +73,7 @@ import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
 import cn.toside.music.mobile.data.musicsdk.common.SongListTag
+import cn.toside.music.mobile.data.storage.BrowseCacheRepository
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -81,6 +83,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveIconButton
 import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -99,17 +102,24 @@ fun SongListScreen(
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val cache = AppGraph.browseCacheRepository
 
-  var selectedSource by rememberSaveable { mutableStateOf("wy") }
+  var selectedSource by rememberSaveable { mutableStateOf(cache.lastSongListSource) }
   var showOpenUrlDialog by remember { mutableStateOf(false) }
   var openUrlInput by remember { mutableStateOf("") }
-  var openUrlSource by remember { mutableStateOf("wy") }
-  var hotTags by remember { mutableStateOf<List<SongListTag>>(emptyList()) }
-  var selectedTagId by remember { mutableStateOf("") }
-  var playlists by remember { mutableStateOf<List<SongListItem>>(emptyList()) }
-  var page by remember { mutableIntStateOf(1) }
-  var hasMore by remember { mutableStateOf(false) }
+  var openUrlSource by remember { mutableStateOf(selectedSource) }
+
+  val initialTag = remember(selectedSource) { cache.getLastSongListTag(selectedSource) }
+  val initialTags = remember(selectedSource) { cache.peekTags(selectedSource)?.value.orEmpty() }
+  val initialPage = remember(selectedSource, initialTag) { cache.peekSongList(selectedSource, initialTag)?.value }
+
+  var hotTags by remember { mutableStateOf(initialTags) }
+  var selectedTagId by remember { mutableStateOf(initialTag) }
+  var playlists by remember { mutableStateOf(initialPage?.list.orEmpty()) }
+  var page by remember { mutableIntStateOf(initialPage?.loadedPage ?: 1) }
+  var hasMore by remember { mutableStateOf(initialPage?.hasMore ?: false) }
   var isLoading by remember { mutableStateOf(false) }
+  var isRefreshing by remember { mutableStateOf(false) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
 
   var openedPlaylist by remember { mutableStateOf<SongListItem?>(null) }
@@ -117,26 +127,100 @@ fun SongListScreen(
   var detailLoading by remember { mutableStateOf(false) }
   var detailError by remember { mutableStateOf<String?>(null) }
 
-  fun loadPlaylists(tagId: String, targetPage: Int, targetSource: String = selectedSource) {
+  fun loadPlaylists(
+    tagId: String,
+    targetPage: Int,
+    targetSource: String = selectedSource,
+    forceRefresh: Boolean = false,
+  ) {
     selectedTagId = tagId
-    isLoading = true
+    cache.setLastSongListTag(targetSource, tagId)
     errorMsg = null
+
+    if (targetPage == 1 && !forceRefresh) {
+      val memHit = cache.peekSongList(targetSource, tagId)
+      if (memHit != null) {
+        playlists = memHit.value.list
+        page = memHit.value.loadedPage
+        hasMore = memHit.value.hasMore
+        isLoading = false
+        isRefreshing = false
+        if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) {
+          return
+        }
+        // Stale-While-Revalidate: keep cached list visible and refresh silently
+        scope.launch {
+          runCatching {
+            cache.fetchSongListPage(targetSource, tagId, page = 1, forceRefresh = true)
+          }.onSuccess { fresh ->
+            if (targetSource == selectedSource && tagId == selectedTagId && fresh.list.isNotEmpty()) {
+              playlists = fresh.list
+              page = fresh.loadedPage
+              hasMore = fresh.hasMore
+            }
+          }
+        }
+        return
+      }
+    }
+
+    if (forceRefresh) {
+      isRefreshing = true
+    } else if (targetPage > 1) {
+      isLoading = true
+    }
+
     scope.launch {
       try {
-        val sdk = AppGraph.musicSdkRegistry.get(targetSource) ?: AppGraph.wySdk
-        val res = sdk.getSongLists(sortId = "hot", tagId = tagId, page = targetPage)
-        if (targetSource == selectedSource) {
-          playlists = if (targetPage == 1) res.list else playlists + res.list
-          page = targetPage
-          hasMore = playlists.size < res.total && res.list.isNotEmpty()
+        if (targetPage == 1 && !forceRefresh) {
+          val diskHit = cache.readCachedSongList(targetSource, tagId)
+          if (diskHit != null) {
+            if (targetSource == selectedSource && tagId == selectedTagId) {
+              playlists = diskHit.data.list
+              page = diskHit.data.loadedPage
+              hasMore = diskHit.data.hasMore
+              isLoading = false
+            }
+            if (!diskHit.isStale) return@launch
+            // Stale disk cache: refresh silently without blanking UI
+            runCatching {
+              cache.fetchSongListPage(targetSource, tagId, page = 1, forceRefresh = true)
+            }.onSuccess { fresh ->
+              if (targetSource == selectedSource && tagId == selectedTagId && fresh.list.isNotEmpty()) {
+                playlists = fresh.list
+                page = fresh.loadedPage
+                hasMore = fresh.hasMore
+              }
+            }
+            return@launch
+          }
+          if (targetSource == selectedSource && tagId == selectedTagId) {
+            playlists = emptyList()
+            isLoading = true
+          }
+        }
+
+        val res = cache.fetchSongListPage(
+          source = targetSource,
+          tagId = tagId,
+          page = targetPage,
+          forceRefresh = forceRefresh,
+        )
+        if (targetSource == selectedSource && tagId == selectedTagId) {
+          if (res.list.isNotEmpty() || playlists.isEmpty()) {
+            playlists = res.list
+            page = res.loadedPage
+            hasMore = res.hasMore
+          }
         }
       } catch (e: Exception) {
-        if (targetSource == selectedSource) {
+        if (targetSource == selectedSource && tagId == selectedTagId && playlists.isEmpty()) {
           errorMsg = e.message ?: "Failed to load playlists"
         }
       } finally {
-        if (targetSource == selectedSource) {
+        if (targetSource == selectedSource && tagId == selectedTagId) {
           isLoading = false
+          isRefreshing = false
         }
       }
     }
@@ -144,34 +228,88 @@ fun SongListScreen(
 
   fun openPlaylistDetail(item: SongListItem) {
     openedPlaylist = item
+    detailError = null
+    val memHit = cache.peekSongListDetail(item.source, item.id)
+    if (memHit != null) {
+      detailResult = memHit.value
+      detailLoading = false
+      if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) return
+      scope.launch {
+        runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
+          .onSuccess { fresh ->
+            if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
+              detailResult = fresh
+            }
+          }
+      }
+      return
+    }
     detailResult = null
     detailLoading = true
-    detailError = null
     scope.launch {
       try {
-        val sdk = AppGraph.musicSdkRegistry.get(item.source) ?: AppGraph.wySdk
-        detailResult = sdk.getSongListDetail(item.id, page = 1)
+        val diskHit = cache.readCachedSongListDetail(item.source, item.id)
+        if (diskHit != null) {
+          if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
+            detailResult = diskHit.data
+            detailLoading = false
+          }
+          if (!diskHit.isStale) return@launch
+          runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
+            .onSuccess { fresh ->
+              if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
+                detailResult = fresh
+              }
+            }
+          return@launch
+        }
+        val fetched = cache.fetchSongListDetail(item.source, item.id, forceRefresh = false)
+        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
+          detailResult = fetched
+        }
       } catch (e: Exception) {
-        detailError = e.message ?: "Failed to load playlist detail"
+        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && detailResult == null) {
+          detailError = e.message ?: "Failed to load playlist detail"
+        }
       } finally {
-        detailLoading = false
+        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
+          detailLoading = false
+        }
       }
     }
   }
 
   LaunchedEffect(selectedSource) {
     val src = selectedSource
-    hotTags = emptyList()
-    playlists = emptyList()
-    selectedTagId = ""
-    launch {
-      try {
-        val tags = (AppGraph.musicSdkRegistry.get(src) ?: AppGraph.wySdk).getSongListTags().hotTags
-        if (src == selectedSource) hotTags = tags
-      } catch (_: Exception) {
+    cache.lastSongListSource = src
+    val savedTag = cache.getLastSongListTag(src)
+    selectedTagId = savedTag
+    val memTags = cache.peekTags(src)
+    if (memTags != null) {
+      hotTags = memTags.value
+      if (!memTags.isFresh(BrowseCacheRepository.TTL_META_MS)) {
+        launch {
+          runCatching { cache.fetchTags(src, forceRefresh = true) }
+            .onSuccess { if (src == selectedSource && it.isNotEmpty()) hotTags = it }
+        }
+      }
+    } else {
+      hotTags = emptyList()
+      launch {
+        val diskTags = cache.readCachedTags(src)
+        if (diskTags != null) {
+          if (src == selectedSource) hotTags = diskTags.data
+          if (diskTags.isStale) {
+            runCatching { cache.fetchTags(src, forceRefresh = true) }
+              .onSuccess { if (src == selectedSource && it.isNotEmpty()) hotTags = it }
+          }
+        } else {
+          runCatching { cache.fetchTags(src, forceRefresh = false) }
+            .onSuccess { if (src == selectedSource) hotTags = it }
+        }
       }
     }
-    loadPlaylists("", 1, src)
+    loadPlaylists(savedTag, 1, src, forceRefresh = false)
   }
 
   Column(modifier = modifier.fillMaxSize()) {
@@ -242,133 +380,141 @@ fun SongListScreen(
 
     Spacer(Modifier.height(XmusicSpacing.sm))
 
-    when {
-      isLoading && playlists.isEmpty() -> {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          CircularProgressIndicator(color = scheme.primary)
-        }
-      }
-
-      errorMsg != null && playlists.isEmpty() -> {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(errorMsg.orEmpty(), color = scheme.error, fontSize = 13.sp)
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButton(
-              text = stringResource(R.string.lyric__retry),
-              onClick = { loadPlaylists(selectedTagId, 1) },
-              size = ExpressiveButtonSize.Sm,
-            )
+    PullToRefreshBox(
+      isRefreshing = isRefreshing,
+      onRefresh = { loadPlaylists(selectedTagId, 1, selectedSource, forceRefresh = true) },
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth(),
+    ) {
+      when {
+        isLoading && playlists.isEmpty() -> {
+          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = scheme.primary)
           }
         }
-      }
 
-      else -> {
-        LazyVerticalGrid(
-          columns = GridCells.Adaptive(minSize = 148.dp),
-          contentPadding = PaddingValues(
-            start = XmusicSpacing.md,
-            end = XmusicSpacing.md,
-            bottom = XmusicSpacing.md,
-          ),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
-          modifier = Modifier
-            .fillMaxSize()
-            .testTag("songlist_grid"),
-        ) {
-          itemsIndexed(
-            items = playlists,
-            key = { idx, item -> "${item.id}_$idx" },
-            contentType = { _, _ -> "playlist_card" },
-          ) { index, item ->
-            Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("songlist_card_$index")
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { openPlaylistDetail(item) }
-                .padding(bottom = 2.dp),
-            ) {
-              Box(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .aspectRatio(1f)
-                  .clip(RoundedCornerShape(XmusicRadius.md))
-                  .background(scheme.surfaceContainerHigh),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Album,
-                  contentDescription = null,
-                  tint = scheme.onSurfaceVariant.copy(alpha = 0.4f),
-                  modifier = Modifier
-                    .size(36.dp)
-                    .align(Alignment.Center),
-                )
-                if (!item.img.isNullOrBlank()) {
-                  AsyncImage(
-                    model = item.img,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                  )
-                }
-                if (!item.playCount.isNullOrBlank()) {
-                  Box(
-                    modifier = Modifier
-                      .align(Alignment.TopEnd)
-                      .padding(6.dp)
-                      .clip(RoundedCornerShape(XmusicRadius.full))
-                      .background(Color.Black.copy(alpha = 0.52f))
-                      .padding(horizontal = 7.dp, vertical = 2.dp),
-                  ) {
-                    Text(
-                      text = item.playCount,
-                      color = Color.White,
-                      fontSize = 10.5.sp,
-                      fontWeight = FontWeight.SemiBold,
-                      maxLines = 1,
-                    )
-                  }
-                }
-              }
-              Spacer(Modifier.height(6.dp))
-              Text(
-                text = item.name,
-                color = scheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Normal,
-                lineHeight = 18.sp,
-                letterSpacing = 0.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 2.dp),
+        errorMsg != null && playlists.isEmpty() -> {
+          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text(errorMsg.orEmpty(), color = scheme.error, fontSize = 13.sp)
+              Spacer(Modifier.height(XmusicSpacing.xs))
+              ExpressiveButton(
+                text = stringResource(R.string.lyric__retry),
+                onClick = { loadPlaylists(selectedTagId, 1, selectedSource, forceRefresh = true) },
+                size = ExpressiveButtonSize.Sm,
               )
             }
           }
+        }
 
-          if (hasMore) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = "load_more_playlists") {
-              Box(
+        else -> {
+          LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 148.dp),
+            contentPadding = PaddingValues(
+              start = XmusicSpacing.md,
+              end = XmusicSpacing.md,
+              bottom = XmusicSpacing.md,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+              .fillMaxSize()
+              .testTag("songlist_grid"),
+          ) {
+            itemsIndexed(
+              items = playlists,
+              key = { idx, item -> "${item.id}_$idx" },
+              contentType = { _, _ -> "playlist_card" },
+            ) { index, item ->
+              Column(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(vertical = XmusicSpacing.xs),
-                contentAlignment = Alignment.Center,
+                  .testTag("songlist_card_$index")
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable { openPlaylistDetail(item) }
+                  .padding(bottom = 4.dp),
               ) {
-                if (isLoading) {
-                  CircularProgressIndicator(
-                    color = scheme.primary,
-                    modifier = Modifier.size(24.dp),
-                    strokeWidth = 2.5.dp,
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(XmusicRadius.md))
+                    .background(scheme.surfaceContainerHigh),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Album,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier
+                      .size(36.dp)
+                      .align(Alignment.Center),
                   )
-                } else {
-                  ExpressiveButton(
-                    text = stringResource(R.string.loading),
-                    onClick = { loadPlaylists(selectedTagId, page + 1) },
-                    variant = ExpressiveButtonVariant.Surface,
-                    size = ExpressiveButtonSize.Sm,
-                  )
+                  if (!item.img.isNullOrBlank()) {
+                    AsyncImage(
+                      model = item.img,
+                      contentDescription = item.name,
+                      contentScale = ContentScale.Crop,
+                      modifier = Modifier.matchParentSize(),
+                    )
+                  }
+                  if (!item.playCount.isNullOrBlank()) {
+                    Box(
+                      modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(XmusicRadius.full))
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                      Text(
+                        text = item.playCount,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                      )
+                    }
+                  }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                  text = item.name,
+                  color = scheme.onSurface,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontSize = 14.sp,
+                  fontWeight = FontWeight.Medium,
+                  lineHeight = 19.5.sp,
+                  letterSpacing = 0.sp,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 2.dp),
+                )
+              }
+            }
+
+            if (hasMore) {
+              item(span = { GridItemSpan(maxLineSpan) }, key = "load_more_playlists") {
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = XmusicSpacing.xs),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  if (isLoading) {
+                    CircularProgressIndicator(
+                      color = scheme.primary,
+                      modifier = Modifier.size(24.dp),
+                      strokeWidth = 2.5.dp,
+                    )
+                  } else {
+                    ExpressiveButton(
+                      text = stringResource(R.string.loading),
+                      onClick = { loadPlaylists(selectedTagId, page + 1) },
+                      variant = ExpressiveButtonVariant.Surface,
+                      size = ExpressiveButtonSize.Sm,
+                    )
+                  }
                 }
               }
             }
@@ -532,9 +678,9 @@ internal fun SongListDetailSheet(
             Text(
               text = playlist.name,
               color = scheme.onSurface,
-              fontSize = 16.sp,
+              fontSize = 17.sp,
               fontWeight = FontWeight.SemiBold,
-              lineHeight = 22.sp,
+              lineHeight = 23.sp,
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
@@ -542,7 +688,8 @@ internal fun SongListDetailSheet(
               Text(
                 text = playlist.author,
                 color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
+                fontWeight = XmusicSecondaryWeight,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -686,8 +833,8 @@ internal fun TagChip(
     Text(
       text = label,
       color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-      fontSize = 13.sp,
-      fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+      fontSize = 13.5.sp,
+      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
       letterSpacing = 0.sp,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,

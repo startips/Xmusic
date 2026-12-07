@@ -41,6 +41,7 @@ class CacheManagerRepository(
   private val storageEngine: XmusicStorageEngine,
   private val downloadsDirProvider: () -> File,
   private val scope: CoroutineScope,
+  private val onClearExtraCaches: () -> Unit = {},
 ) {
   private val appContext = context.applicationContext
 
@@ -71,7 +72,10 @@ class CacheManagerRepository(
 
       val allKeys = storageEngine.getAllKeys()
       val metaKeysCount = allKeys.count {
-        it.startsWith("@music_url__") || it.startsWith("@lyric__") || it.startsWith("@music_other_source__")
+        it.startsWith("@music_url__") ||
+          it.startsWith("@lyric__") ||
+          it.startsWith("@music_other_source__") ||
+          it.startsWith(BrowseCacheRepository.KEY_PREFIX)
       }
 
       val dlDir = downloadsDirProvider()
@@ -105,11 +109,15 @@ class CacheManagerRepository(
           clearDirectoryChildren(ext, preserveNames = setOf("media3_cache"))
         }
         val metaKeys = storageEngine.getAllKeys().filter {
-          it.startsWith("@music_url__") || it.startsWith("@lyric__") || it.startsWith("@music_other_source__")
+          it.startsWith("@music_url__") ||
+            it.startsWith("@lyric__") ||
+            it.startsWith("@music_other_source__") ||
+            it.startsWith(BrowseCacheRepository.KEY_PREFIX)
         }
         if (metaKeys.isNotEmpty()) {
           storageEngine.multiRemove(metaKeys)
         }
+        onClearExtraCaches()
       } catch (_: Exception) {
       }
       refreshStats()

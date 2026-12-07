@@ -80,18 +80,30 @@ class KwMusicSdk : MusicPlatformSdk {
       return ranked.map { it.second }
     }
 
+    private fun normalizeKuwoFullPicUrl(raw: String): String? {
+      val trimmed = raw.trim()
+      if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return null
+      return trimmed
+        .replace("/star/albumcover/120/", "/star/albumcover/500/")
+        .replace("/star/starheads/120/", "/star/starheads/300/")
+        .replace(Regex("^http://(img\\d+\\.kuwo\\.cn/)"), "https://$1")
+    }
+
     internal fun resolveKuwoSearchPic(info: JSONObject): String? {
+      for (key in listOf("pic", "albumpic", "musicPic")) {
+        normalizeKuwoFullPicUrl(info.optString(key, ""))?.let { return it }
+      }
       val albumShort = info.optString("web_albumpic_short", "").trim()
       if (albumShort.isNotEmpty()) {
-        if (albumShort.startsWith("http://") || albumShort.startsWith("https://")) return albumShort
+        normalizeKuwoFullPicUrl(albumShort)?.let { return it }
         val normalized = if (albumShort.startsWith("120/")) "500/${albumShort.removePrefix("120/")}" else albumShort.trimStart('/')
         return "https://img4.kuwo.cn/star/albumcover/$normalized"
       }
-      val mvPic = info.optString("hts_MVPIC", "").trim()
-      if (mvPic.startsWith("http://") || mvPic.startsWith("https://")) return mvPic
+      normalizeKuwoFullPicUrl(info.optString("hts_MVPIC", ""))?.let { return it }
+      normalizeKuwoFullPicUrl(info.optString("artistPic", ""))?.let { return it }
       val artistShort = info.optString("web_artistpic_short", "").trim()
       if (artistShort.isNotEmpty()) {
-        if (artistShort.startsWith("http://") || artistShort.startsWith("https://")) return artistShort
+        normalizeKuwoFullPicUrl(artistShort)?.let { return it }
         val normalized = if (artistShort.startsWith("120/")) "300/${artistShort.removePrefix("120/")}" else artistShort.trimStart('/')
         return "https://img1.kuwo.cn/star/starheads/$normalized"
       }
@@ -271,7 +283,7 @@ class KwMusicSdk : MusicPlatformSdk {
               albumId = item.opt("albumId")?.toString()?.takeIf { it.isNotBlank() },
               interval = formatPlayTime(durSec.toDouble()),
               durationSec = durSec.toDouble(),
-              img = item.optString("pic").takeIf { it.startsWith("http") },
+              img = resolveKuwoSearchPic(item),
               qualities = parseMinfoQualities(item.optString("n_minfo")),
             ),
           )
@@ -448,7 +460,7 @@ class KwMusicSdk : MusicPlatformSdk {
         albumId = item.opt("albumid")?.toString()?.takeIf { it.isNotBlank() },
         interval = formatPlayTime(durSec.toDouble()),
         durationSec = durSec.toDouble(),
-        img = item.optString("pic").takeIf { it.startsWith("http") } ?: resolveKuwoSearchPic(item),
+        img = resolveKuwoSearchPic(item),
         qualities = parseMinfoQualities(item.optString("N_MINFO")),
       )
     }.filterNotNull()

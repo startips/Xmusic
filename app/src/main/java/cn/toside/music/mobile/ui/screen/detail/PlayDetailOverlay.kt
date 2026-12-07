@@ -126,6 +126,7 @@ import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicMotion
 import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.utils.HapticType
 import cn.toside.music.mobile.view.SpectrumView
@@ -307,8 +308,8 @@ fun PlayDetailOverlay(
           Text(
             text = track?.name ?: "Xmusic",
             color = scheme.onSurface,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
             letterSpacing = 0.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -317,8 +318,8 @@ fun PlayDetailOverlay(
             Text(
               text = track?.singer.orEmpty(),
               color = scheme.onSurfaceVariant,
-              fontSize = 13.5.sp,
-              fontWeight = FontWeight.Normal,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -340,8 +341,8 @@ fun PlayDetailOverlay(
               Text(
                 text = formatBadge,
                 color = scheme.onPrimaryContainer,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 modifier = Modifier.testTag("play_detail_format_badge"),
               )
@@ -516,7 +517,7 @@ fun PlayDetailOverlay(
                   Text(
                     text = primaryText,
                     color = scheme.onSurface.copy(alpha = 0.92f),
-                    fontSize = 15.5.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -527,8 +528,8 @@ fun PlayDetailOverlay(
                     Text(
                       text = secondaryText,
                       color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
-                      fontSize = 13.sp,
-                      fontWeight = FontWeight.Normal,
+                      fontSize = 13.5.sp,
+                      fontWeight = XmusicSecondaryWeight,
                       textAlign = TextAlign.Center,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
@@ -637,8 +638,8 @@ fun PlayDetailOverlay(
               Text(
                 text = formatBadge,
                 color = scheme.onPrimaryContainer,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.sp,
                 maxLines = 1,
                 softWrap = false,
@@ -779,8 +780,8 @@ fun PlayDetailOverlay(
           Text(
             text = formatPlayTime(state.positionSec),
             color = scheme.onSurfaceVariant,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Normal,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             modifier = Modifier.testTag("play_detail_position"),
@@ -788,8 +789,8 @@ fun PlayDetailOverlay(
           Text(
             text = formatPlayTime(duration),
             color = scheme.onSurfaceVariant,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Normal,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             modifier = Modifier.testTag("play_detail_duration"),
@@ -862,8 +863,8 @@ fun PlayDetailOverlay(
           Text(
             text = stringResource(R.string.play_detail_setting_title),
             color = scheme.onSurface,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.5.sp,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(bottom = 4.dp),
           )
 
@@ -912,7 +913,7 @@ fun PlayDetailOverlay(
                   Text(
                     text = stringResource(R.string.play_detail_setting_visualizer),
                     color = scheme.onSurface,
-                    fontSize = 14.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                   )
                 }
@@ -946,8 +947,8 @@ fun PlayDetailOverlay(
                 Text(
                   text = stringResource(R.string.setting_play_show_translation),
                   color = scheme.onSurface,
-                  fontSize = 14.5.sp,
-                  fontWeight = FontWeight.Normal,
+                  fontSize = 15.sp,
+                  fontWeight = FontWeight.Medium,
                   modifier = Modifier.weight(1f),
                 )
                 ExpressiveSwitch(
@@ -967,8 +968,8 @@ fun PlayDetailOverlay(
                 Text(
                   text = stringResource(R.string.setting_play_show_roma),
                   color = scheme.onSurface,
-                  fontSize = 14.5.sp,
-                  fontWeight = FontWeight.Normal,
+                  fontSize = 15.sp,
+                  fontWeight = FontWeight.Medium,
                   modifier = Modifier.weight(1f),
                 )
                 ExpressiveSwitch(
@@ -1029,8 +1030,8 @@ fun PlayDetailOverlay(
           Text(
             text = "${stringResource(R.string.queue_title)} (${state.queue.size})",
             color = scheme.onSurface,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.5.sp,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(bottom = XmusicSpacing.xs),
           )
           LazyColumn(
@@ -1096,8 +1097,8 @@ private fun PlaySettingActionRow(
     Text(
       text = title,
       color = scheme.onSurface,
-      fontSize = 14.5.sp,
-      fontWeight = FontWeight.Normal,
+      fontSize = 15.sp,
+      fontWeight = FontWeight.Medium,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f),
@@ -1257,9 +1258,9 @@ private fun SyncedLyricList(
         Text(
           text = line.text,
           color = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.8f),
-          fontSize = if (active) 20.sp else 15.5.sp,
-          lineHeight = if (active) 28.sp else 22.sp,
-          fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+          fontSize = if (active) 21.sp else 16.sp,
+          lineHeight = if (active) 29.sp else 23.sp,
+          fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
           letterSpacing = 0.sp,
           textAlign = TextAlign.Center,
         )
@@ -1269,8 +1270,8 @@ private fun SyncedLyricList(
           Text(
             text = ext,
             color = if (active) scheme.onSurface.copy(alpha = 0.9f) else scheme.onSurfaceVariant.copy(alpha = 0.65f),
-            fontSize = if (active) 14.sp else 12.5.sp,
-            fontWeight = FontWeight.Normal,
+            fontSize = if (active) 14.5.sp else 13.sp,
+            fontWeight = XmusicSecondaryWeight,
             textAlign = TextAlign.Center,
           )
         }
@@ -1280,8 +1281,8 @@ private fun SyncedLyricList(
           Text(
             text = roma,
             color = if (active) scheme.onSurface.copy(alpha = 0.8f) else scheme.onSurfaceVariant.copy(alpha = 0.55f),
-            fontSize = if (active) 12.5.sp else 11.5.sp,
-            fontWeight = FontWeight.Normal,
+            fontSize = if (active) 13.sp else 12.sp,
+            fontWeight = XmusicSecondaryWeight,
             textAlign = TextAlign.Center,
           )
         }

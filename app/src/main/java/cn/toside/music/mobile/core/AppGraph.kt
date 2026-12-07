@@ -10,6 +10,7 @@ import cn.toside.music.mobile.data.musicsdk.MusicSdkRegistry
 import cn.toside.music.mobile.data.musicsdk.wy.WyMusicSdk
 import cn.toside.music.mobile.data.player.PlaybackManager
 import cn.toside.music.mobile.data.stats.ListeningStatsRepository
+import cn.toside.music.mobile.data.storage.BrowseCacheRepository
 import cn.toside.music.mobile.data.storage.CacheManagerRepository
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.SearchHistoryRepository
@@ -52,6 +53,8 @@ object AppGraph {
   lateinit var userApiRepository: UserApiRepository
     private set
   lateinit var musicSdkRegistry: MusicSdkRegistry
+    private set
+  lateinit var browseCacheRepository: BrowseCacheRepository
     private set
   val wySdk: WyMusicSdk
     get() = musicSdkRegistry.wy
@@ -100,6 +103,7 @@ object AppGraph {
       quickJsEngine = QuickJsEngine(ctx)
       userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope)
       musicSdkRegistry = MusicSdkRegistry()
+      browseCacheRepository = BrowseCacheRepository(storageEngine, musicSdkRegistry, appScope)
       downloadHelper = NativeDownloadHelper()
       localMusicRepository = LocalMusicRepository(
         context = ctx,
@@ -122,6 +126,7 @@ object AppGraph {
         storageEngine = storageEngine,
         downloadsDirProvider = { TrackDownloadManager.resolveDownloadsDir(ctx) },
         scope = appScope,
+        onClearExtraCaches = { browseCacheRepository.clearMemory() },
       )
       permissionHelper = DevicePermissionHelper(ctx)
       posterShareHelper = PosterShareHelper(ctx)
@@ -143,6 +148,7 @@ object AppGraph {
       playbackManager = PlaybackManager(
         context = ctx,
         scope = appScope,
+        storageEngine = storageEngine,
         settingsRepository = settingsRepository,
         userApiRepository = userApiRepository,
         playlistRepository = playlistRepository,
