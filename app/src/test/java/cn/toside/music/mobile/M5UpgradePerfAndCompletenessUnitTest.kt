@@ -264,4 +264,15 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertEquals(1, tracksGz.size)
     assertEquals("周杰伦", tracksGz[0].singer)
   }
+
+  @Test
+  fun showAlbumNameDefaultsFalseAndRoundTripsThroughSettingsJson() {
+    val defaults = SettingsRepository.parseSettingsJson(null)
+    assertFalse(defaults.showAlbumName)
+
+    val merged = SettingsRepository.mergeSettingsJson(null, defaults.copy(showAlbumName = true))
+    val parsed = SettingsRepository.parseSettingsJson(merged)
+    assertTrue(parsed.showAlbumName)
+    assertTrue(JSONObject(merged).getBoolean("list.isShowAlbumName"))
+  }
 }

@@ -271,8 +271,8 @@ fun SearchScreen(
             Text(
               text = "${stringResource(R.string.nav_search)} (${stringResource(sourceDisplayNameRes(selectedSource))})",
               color = scheme.onSurfaceVariant,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Medium,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Normal,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -283,8 +283,8 @@ fun SearchScreen(
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Medium,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.Normal,
             ),
             cursorBrush = SolidColor(scheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -347,7 +347,7 @@ fun SearchScreen(
           text = stringResource(if (searchMode == SearchMode.MUSIC) R.string.search_type_music else R.string.search_type_songlist),
           color = if (searchMode == SearchMode.SONGLIST) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
           fontSize = 13.sp,
-          fontWeight = FontWeight.SemiBold,
+          fontWeight = FontWeight.Medium,
           maxLines = 1,
         )
       }
@@ -392,7 +392,7 @@ fun SearchScreen(
                   text = stringResource(R.string.search_history_search),
                   color = scheme.onSurfaceVariant,
                   fontSize = 13.sp,
-                  fontWeight = FontWeight.Bold,
+                  fontWeight = FontWeight.SemiBold,
                 )
                 IconButton(
                   onClick = { AppGraph.searchHistoryRepository.clear() },
@@ -432,8 +432,8 @@ fun SearchScreen(
                     Text(
                       text = word,
                       color = scheme.onSurface,
-                      fontSize = 14.sp,
-                      fontWeight = FontWeight.Medium,
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Normal,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
@@ -447,8 +447,8 @@ fun SearchScreen(
               Text(
                 text = stringResource(R.string.search_hot_search),
                 color = scheme.onSurfaceVariant,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(vertical = 6.dp),
               )
             }
@@ -473,8 +473,8 @@ fun SearchScreen(
                     Text(
                       text = word,
                       color = scheme.onSurface,
-                      fontSize = 14.sp,
-                      fontWeight = FontWeight.Medium,
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Normal,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
@@ -539,8 +539,9 @@ fun SearchScreen(
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("songlist_card_$index")
-                .clip(RoundedCornerShape(XmusicRadius.md))
-                .clickable { openPlaylistDetail(item) },
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { openPlaylistDetail(item) }
+                .padding(bottom = 2.dp),
             ) {
               Box(
                 modifier = Modifier
@@ -566,15 +567,17 @@ fun SearchScreen(
                   )
                 }
               }
-              Spacer(Modifier.height(5.dp))
+              Spacer(Modifier.height(6.dp))
               Text(
                 text = item.name,
                 color = scheme.onSurface,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Normal,
                 lineHeight = 18.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
               )
             }
           }

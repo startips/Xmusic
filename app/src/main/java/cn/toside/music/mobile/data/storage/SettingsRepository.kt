@@ -41,6 +41,7 @@ data class AppSettings(
   val playQuality: String = "320k",
   val showLyricTranslation: Boolean = true,
   val showLyricRoma: Boolean = false,
+  val showAlbumName: Boolean = false,
   val visualizerMode: String = "off",
   val cacheMaxSizeMb: Int = 1024,
   val eqEnabled: Boolean = false,
@@ -102,6 +103,7 @@ class SettingsRepository(
         playQuality = obj.optString("player.playQuality", "320k").ifBlank { "320k" },
         showLyricTranslation = obj.optBoolean("player.isShowLyricTranslation", true),
         showLyricRoma = obj.optBoolean("player.isShowLyricRoma", false),
+        showAlbumName = obj.optBoolean("list.isShowAlbumName", false),
         visualizerMode = obj.optString("playDetail.visualizerMode", "off").let { mode ->
           when (mode) {
             "ambient", "bars", "ribbon" -> mode
@@ -155,6 +157,7 @@ class SettingsRepository(
       obj.put("player.playQuality", settings.playQuality)
       obj.put("player.isShowLyricTranslation", settings.showLyricTranslation)
       obj.put("player.isShowLyricRoma", settings.showLyricRoma)
+      obj.put("list.isShowAlbumName", settings.showAlbumName)
       obj.put("playDetail.visualizerMode", settings.visualizerMode)
       obj.put("player.cacheSize", settings.cacheMaxSizeMb.coerceIn(0, 65_536).toString())
       obj.put("player.eqEnabled", settings.eqEnabled)

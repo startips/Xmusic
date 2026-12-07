@@ -236,7 +236,7 @@ fun XmusicApp() {
         enabled = settings.dynamicBg,
         playing = playbackState.isPlaying,
         occluded = showSettingsSheet || showPlayDetail,
-        coverPaletteColors = playbackState.coverPaletteColors,
+        coverPaletteColors = if (settings.dynamicCoverColor) playbackState.coverPaletteColors else null,
         modifier = Modifier.fillMaxSize(),
       )
 
@@ -259,7 +259,7 @@ fun XmusicApp() {
                   Text(
                     text = stringResource(tab.labelRes),
                     fontSize = 11.5.sp,
-                    fontWeight = if (activeTab == tab) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (activeTab == tab) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -358,9 +358,12 @@ fun XmusicApp() {
         PlayDetailOverlay(
           state = playbackState,
           dynamicBg = settings.dynamicBg,
+          dynamicCoverColor = settings.dynamicCoverColor,
           showTranslation = settings.showLyricTranslation,
           showRoma = settings.showLyricRoma,
           visualizerMode = settings.visualizerMode,
+          preferredQuality = settings.playQuality,
+          userApiStatus = userApiStatus,
           isFavorite = playbackState.currentTrack?.id in favoriteIds,
           onDismiss = { showPlayDetail = false },
           onTogglePlayPause = { AppGraph.playbackManager.togglePlayPause() },
@@ -370,6 +373,7 @@ fun XmusicApp() {
           onCyclePlayMode = { AppGraph.playbackManager.cyclePlayMode() },
           onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
           onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
+          onSelectQuality = { q -> AppGraph.playbackManager.switchPlayQuality(q) },
           onOpenComments = { commentsTrack = playbackState.currentTrack },
           onOpenSleepTimer = { showSleepTimerSheet = true },
           onOpenEqualizer = { showEqualizerSheet = true },
@@ -408,15 +412,12 @@ fun XmusicApp() {
             apiStatus = userApiStatus,
             cacheStats = cacheStats,
             onOpenEqualizer = {
-              showSettingsSheet = false
               showEqualizerSheet = true
             },
             onOpenBackupSync = {
-              showSettingsSheet = false
               showBackupSyncSheet = true
             },
             onOpenUpdate = {
-              showSettingsSheet = false
               showUpdateSheet = true
             },
             onClose = { showSettingsSheet = false },
@@ -671,7 +672,8 @@ private fun HomeTopBar(
       Text(
         text = targetTitle,
         color = scheme.onSurface,
-        fontSize = 24.sp,
+        style = MaterialTheme.typography.headlineMedium,
+        fontSize = 22.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.sp,
         maxLines = 1,
@@ -760,8 +762,8 @@ private fun FloatingPlayerBar(
         Text(
           text = track?.name ?: "Xmusic",
           color = scheme.onSurface,
-          fontSize = 15.5.sp,
-          fontWeight = FontWeight.SemiBold,
+          fontSize = 14.5.sp,
+          fontWeight = FontWeight.Medium,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -777,8 +779,8 @@ private fun FloatingPlayerBar(
         Text(
           text = subText,
           color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.Medium,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Normal,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -924,8 +926,8 @@ private fun BottomNavBar(
             Text(
               text = stringResource(tab.labelRes),
               color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
-              fontSize = 12.sp,
-              fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+              fontSize = 11.5.sp,
+              fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -1066,8 +1068,8 @@ private fun SettingsSheetContent(
         Text(
           text = stringResource(R.string.nav_setting),
           color = scheme.onSurface,
-          fontSize = 20.sp,
-          fontWeight = FontWeight.Bold,
+          fontSize = 18.sp,
+          fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -1326,12 +1328,12 @@ private fun SettingsSheetContent(
     // Theme & Appearance
     item {
       SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_mode),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1352,12 +1354,12 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_seed),
               color = scheme.onSurface,
-              fontSize = 15.5.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1368,7 +1370,7 @@ private fun SettingsSheetContent(
               horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.xs),
             ) {
               XmusicThemeSeeds.options.forEach { option ->
-                val selected = settings.themeSeedId == option.id
+                val selected = !settings.dynamicCoverColor && settings.themeSeedId == option.id
                 Column(
                   modifier = Modifier
                     .weight(1f)
@@ -1377,7 +1379,7 @@ private fun SettingsSheetContent(
                     .clickable {
                       haptics.perform(HapticType.TICK)
                       AppGraph.settingsRepository.update {
-                        it.copy(themeSeedId = option.id, customSeedColor = null)
+                        it.copy(themeSeedId = option.id, customSeedColor = null, dynamicCoverColor = false)
                       }
                     }
                     .padding(vertical = 6.dp),
@@ -1397,8 +1399,8 @@ private fun SettingsSheetContent(
                   Text(
                     text = stringResource(option.nameRes),
                     color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -1408,7 +1410,34 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 7, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.setting_basic_theme_dynamic_cover_color),
+              color = scheme.onSurface,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.Normal,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+            )
+            ExpressiveSwitch(
+              checked = settings.dynamicCoverColor,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(dynamicCoverColor = enabled) }
+              },
+              modifier = Modifier.testTag("settings_dynamic_cover_color_switch"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 3, count = 7, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1419,8 +1448,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_basic_theme_dynamic_bg),
               color = scheme.onSurface,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Medium,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.Normal,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1434,7 +1463,34 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 7, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = stringResource(R.string.setting_list_show_album_name),
+              color = scheme.onSurface,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.Normal,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+            )
+            ExpressiveSwitch(
+              checked = settings.showAlbumName,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(showAlbumName = enabled) }
+              },
+              modifier = Modifier.testTag("settings_show_album_name_switch"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 5, count = 7, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1445,8 +1501,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_common_enable_haptics),
               color = scheme.onSurface,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Medium,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.Normal,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1460,12 +1516,12 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 6, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.play_detail_setting_visualizer),
               color = scheme.onSurface,
-              fontSize = 14.5.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.SemiBold,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -1723,7 +1779,7 @@ private fun SettingsSheetContent(
           .fillMaxWidth()
           .testTag("settings_m4_audio_section"),
       ) {
-        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1735,7 +1791,7 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.eq_title),
                 color = scheme.onSurface,
-                fontSize = 14.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1759,42 +1815,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-              Text(
-                text = stringResource(R.string.settings_soft_play_pause),
-                color = scheme.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = stringResource(R.string.settings_soft_play_pause_desc),
-                color = scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            ExpressiveSwitch(
-              checked = settings.softPlayPause,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(softPlayPause = enabled) }
-              },
-              modifier = Modifier.testTag("settings_soft_pause_switch"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1806,15 +1827,15 @@ private fun SettingsSheetContent(
               Text(
                 text = stringResource(R.string.setting_play_crossfade),
                 color = scheme.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
                 text = if (settings.crossfadeDurationSec > 0) "2s" else stringResource(R.string.setting_storage_cache_off),
                 color = if (settings.crossfadeDurationSec > 0) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -1829,7 +1850,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1840,8 +1861,8 @@ private fun SettingsSheetContent(
             Text(
               text = stringResource(R.string.setting_play_show_bluetooth_lyric),
               color = scheme.onSurface,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Medium,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.Normal,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
@@ -1856,7 +1877,7 @@ private fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)) {
             Row(
               modifier = Modifier.fillMaxWidth(),

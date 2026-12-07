@@ -180,6 +180,7 @@ fun SongListScreen(
         .fillMaxWidth()
         .padding(end = XmusicSpacing.md),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       SourceSelectorRow(
         sources = AppGraph.musicSdkRegistry.orderedSources,
@@ -189,6 +190,7 @@ fun SongListScreen(
             selectedSource = src
           }
         },
+        contentPadding = PaddingValues(start = XmusicSpacing.md, end = 4.dp),
         modifier = Modifier.weight(1f),
       )
       ExpressiveIconButton(
@@ -284,8 +286,9 @@ fun SongListScreen(
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("songlist_card_$index")
-                .clip(RoundedCornerShape(XmusicRadius.md))
-                .clickable { openPlaylistDetail(item) },
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { openPlaylistDetail(item) }
+                .padding(bottom = 2.dp),
             ) {
               Box(
                 modifier = Modifier
@@ -333,12 +336,14 @@ fun SongListScreen(
               Text(
                 text = item.name,
                 color = scheme.onSurface,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 19.sp,
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Normal,
+                lineHeight = 18.sp,
                 letterSpacing = 0.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
               )
             }
           }
@@ -681,8 +686,8 @@ internal fun TagChip(
     Text(
       text = label,
       color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-      fontSize = 13.5.sp,
-      fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+      fontSize = 13.sp,
+      fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
       letterSpacing = 0.sp,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,

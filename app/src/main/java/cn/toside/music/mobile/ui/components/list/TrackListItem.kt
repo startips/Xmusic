@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.QualityBadge
+import cn.toside.music.mobile.ui.theme.LocalShowAlbumName
 import cn.toside.music.mobile.ui.theme.LocalXmusicExtraColors
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.XmusicRadius
@@ -66,8 +68,8 @@ fun QualityTagBadge(badge: QualityBadge) {
     Text(
       text = badge.text,
       color = textColor,
-      fontSize = 10.5.sp,
-      fontWeight = FontWeight.Bold,
+      fontSize = 10.sp,
+      fontWeight = FontWeight.Medium,
       letterSpacing = 0.sp,
       maxLines = 1,
     )
@@ -86,6 +88,7 @@ fun TrackListItem(
   modifier: Modifier = Modifier,
   showCover: Boolean = true,
   showSourceBadge: Boolean = false,
+  showAlbumName: Boolean = LocalShowAlbumName.current,
   onMoreClick: (() -> Unit)? = null,
   selectionMode: Boolean = false,
   isSelected: Boolean = false,
@@ -106,7 +109,7 @@ fun TrackListItem(
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .height(58.dp)
+      .defaultMinSize(minHeight = 56.dp)
       .testTag("track_item_$index")
       .clip(RoundedCornerShape(XmusicRadius.sm))
       .background(bgColor)
@@ -117,7 +120,7 @@ fun TrackListItem(
           Modifier.clickable(onClick = onClick)
         },
       )
-      .padding(horizontal = 6.dp),
+      .padding(horizontal = 6.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     if (selectionMode) {
@@ -158,8 +161,8 @@ fun TrackListItem(
       Text(
         text = "${index + 1}",
         color = if (isTop3 || isPlayingTrack) scheme.primary else scheme.onSurfaceVariant,
-        fontSize = 14.sp,
-        fontWeight = if (isTop3 || isPlayingTrack) FontWeight.Bold else FontWeight.SemiBold,
+        fontSize = 13.sp,
+        fontWeight = if (isTop3 || isPlayingTrack) FontWeight.SemiBold else FontWeight.Medium,
         textAlign = TextAlign.Center,
         style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
         maxLines = 1,
@@ -175,13 +178,13 @@ fun TrackListItem(
       Text(
         text = track.name,
         color = titleColor,
-        fontSize = 16.sp,
-        fontWeight = if (isPlayingTrack) FontWeight.Bold else FontWeight.SemiBold,
+        fontSize = 15.sp,
+        fontWeight = if (isPlayingTrack) FontWeight.SemiBold else FontWeight.Medium,
         letterSpacing = 0.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      Spacer(Modifier.height(1.dp))
+      Spacer(Modifier.height(2.dp))
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -194,7 +197,7 @@ fun TrackListItem(
         }
         val subtitle = buildString {
           append(track.singer)
-          if (track.albumName.isNotBlank()) {
+          if (showAlbumName && track.albumName.isNotBlank()) {
             append(" · ")
             append(track.albumName)
           }
@@ -202,8 +205,8 @@ fun TrackListItem(
         Text(
           text = subtitle,
           color = subColor,
-          fontSize = 13.5.sp,
-          fontWeight = FontWeight.Medium,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Normal,
           letterSpacing = 0.sp,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -227,8 +230,8 @@ fun TrackListItem(
       Text(
         text = track.interval,
         color = subColor,
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Normal,
         style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
         maxLines = 1,
         modifier = Modifier.padding(start = 6.dp),

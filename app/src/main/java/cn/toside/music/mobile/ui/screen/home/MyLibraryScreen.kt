@@ -306,8 +306,8 @@ fun MyLibraryScreen(
         Text(
           text = "$activeTitle (${displayTracks.size})",
           color = scheme.onSurface,
-          fontSize = 15.5.sp,
-          fontWeight = FontWeight.Bold,
+          fontSize = 15.sp,
+          fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier
@@ -779,6 +779,7 @@ fun MyLibraryScreen(
                 onCreatePlaylist(clean)
               }
               showCreateDialog = false
+              showManageSheet = false
             }
           },
           modifier = Modifier
@@ -830,7 +831,6 @@ fun MyLibraryScreen(
               label = stringResource(R.string.list_rename),
               testTag = "playlist_manage_rename",
               onClick = {
-                showManageSheet = false
                 renameTarget = targetForManage
                 playlistNameInput = targetForManage.name
                 showCreateDialog = true
@@ -879,7 +879,6 @@ fun MyLibraryScreen(
               testTag = "playlist_manage_delete",
               isError = true,
               onClick = {
-                showManageSheet = false
                 deleteConfirmTarget = targetForManage
               },
             )
@@ -904,6 +903,7 @@ fun MyLibraryScreen(
           onClick = {
             onDeletePlaylist(pendingDelete.id)
             deleteConfirmTarget = null
+            showManageSheet = false
           },
           modifier = Modifier
             .semantics { testTagsAsResourceId = true }
@@ -1031,7 +1031,6 @@ fun MyLibraryScreen(
               label = stringResource(R.string.songlist_open_input_placeholder),
               testTag = "library_import_url_option",
               onClick = {
-                showImportSheet = false
                 val clip = runCatching {
                   val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                   cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
@@ -1126,6 +1125,7 @@ fun MyLibraryScreen(
               }.onSuccess { (created, count) ->
                 urlImporting = false
                 showUrlImportDialog = false
+                showImportSheet = false
                 onSelectPlaylist(created.id)
                 importFeedback = "${created.name} ($count)"
               }.onFailure { err ->
@@ -1172,7 +1172,7 @@ private fun PlaylistTabChip(
       text = label,
       color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
       fontSize = 13.sp,
-      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
@@ -1240,7 +1240,7 @@ private fun ManageRow(
       text = label,
       color = if (isError) scheme.error else scheme.onSurface,
       fontSize = 14.5.sp,
-      fontWeight = FontWeight.Medium,
+      fontWeight = FontWeight.Normal,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )

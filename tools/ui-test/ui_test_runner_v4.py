@@ -1538,6 +1538,41 @@ class UiTestRunnerV4:
             notes=live_notes,
         )
 
+        # V4-10D: Quality Badge opens dedicated QualitySwitchSheet (not PlaySettingsSheet)
+        if pd_entered and profile.id in {"compact_360dp", "flagship_411dp", "xiaomi14u_2k"}:
+            t0_q = time.time()
+            q_ok = False
+            q_notes: List[str] = []
+            _, q_pre_nodes = self.dump_nodes(profile, "_V4-10D_pre")
+            q_badge = find_by_res_id(q_pre_nodes, "play_detail_format_badge")
+            if q_badge is not None:
+                qb = find_clickable_ancestor(q_pre_nodes, q_badge)
+                self.adb.tap(qb.cx, qb.cy)
+                q_sheet, q_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-10D_sheet",
+                    lambda ns: find_by_res_id(ns, "play_detail_quality_sheet"),
+                    timeout_s=5.0,
+                )
+                if q_sheet is not None:
+                    has_all_opts = all(
+                        find_by_res_id(q_nodes, f"quality_sheet_opt_{qid}") is not None
+                        for qid in ("flac24bit", "flac", "320k", "128k")
+                    )
+                    not_settings = find_by_res_id(q_nodes, "play_detail_settings_sheet") is None
+                    q_ok = has_all_opts and not_settings
+                    q_notes.append(f"all_4_opts={has_all_opts}, not_settings={not_settings}")
+            self.capture_and_audit(
+                profile,
+                "V4-10D_quality_sheet",
+                "播放详情页 - 品质徽章音质切换弹窗",
+                q_ok,
+                t0_q,
+                notes=q_notes,
+            )
+            self.adb.key(4)
+            time.sleep(0.5)
+
         # Helper to open PlayDetail settings sheet and tap a target tag inside it
         def open_play_setting_and_tap(step_prefix: str, target_tag: str, dismiss_after: bool = False) -> bool:
             _, pd_s0 = self.dump_nodes(profile, f"_{step_prefix}_pre")
@@ -1901,8 +1936,14 @@ class UiTestRunnerV4:
             d_node, d_nodes = self.scroll_settings_until(profile, "theme_dark", direction="down", max_swipes=6)
             if d_node:
                 self.adb.tap(find_clickable_ancestor(d_nodes, d_node).cx, find_clickable_ancestor(d_nodes, d_node).cy)
-                time.sleep(0.8)
-                dark_set_ok = True
+                time.sleep(0.5)
+                ocean_node, ocean_nodes = self.scroll_settings_until(profile, "seed_ocean", direction="down", max_swipes=3)
+                if ocean_node:
+                    self.adb.tap(find_clickable_ancestor(ocean_nodes, ocean_node).cx, find_clickable_ancestor(ocean_nodes, ocean_node).cy)
+                    time.sleep(0.5)
+                dyn_sw, _ = self.scroll_settings_until(profile, "settings_dynamic_cover_color_switch", direction="down", max_swipes=3)
+                alb_sw, _ = self.scroll_settings_until(profile, "settings_show_album_name_switch", direction="down", max_swipes=3)
+                dark_set_ok = ocean_node is not None and dyn_sw is not None and alb_sw is not None
         self.capture_and_audit(
             profile,
             "V4-13A_settings_dark",
@@ -1953,10 +1994,11 @@ class UiTestRunnerV4:
                         notes=[f"cache_gb={gb_inp.text!r}" if gb_inp else "cache_gb missing"],
                     )
 
-                    # V4-13D / V4-13E: Crossfade switch, Backup & Sync Sheet, and Update Check Sheet
+                    # V4-13D / V4-13E: Crossfade switch (no soft_pause switch), Backup & Sync Sheet, and Update Check Sheet with Settings Back Stack
                     t0_bs = time.time()
                     bs_ok = False
                     cf_btn, cf_nodes = self.scroll_settings_until(profile, "settings_crossfade_switch", direction="down", max_swipes=10)
+                    no_soft_pause = find_by_res_id(cf_nodes, "settings_soft_pause_switch") is None
                     if cf_btn:
                         cb = find_clickable_ancestor(cf_nodes, cf_btn)
                         self.adb.tap(cb.cx, cb.cy)
@@ -1997,21 +2039,29 @@ class UiTestRunnerV4:
                                     time.sleep(0.4)
                                     _, sync_nodes = self.dump_nodes(profile, "V4-13D_bs_sync")
                                     has_sync = find_by_res_id(sync_nodes, "sync_host_input") is not None
-                                bs_ok = has_dav and has_sync
+                                bs_ok = no_soft_pause and has_dav and has_sync
                     self.capture_and_audit(
                         profile,
                         "V4-13D_settings_backup_sync",
                         "设置 - 本地与WebDAV备份及LX同步",
                         bs_ok,
                         t0_bs,
+                        notes=[f"no_soft_pause={no_soft_pause}"],
                     )
                     self.adb.key(4)
                     time.sleep(0.5)
 
                     t0_up = time.time()
                     up_ok = False
-                    if self.open_settings(profile, "V4-13E_open")[0]:
-                        up_btn, up_nodes = self.scroll_settings_until(profile, "settings_open_update_btn", direction="down", max_swipes=16)
+                    back_to_settings_from_bs, _, _ = self.wait_until(
+                        profile,
+                        "V4-13E_back_settings_bs",
+                        lambda ns: find_by_res_id(ns, "settings_sheet"),
+                        timeout_s=4.0,
+                    )
+                    back_to_settings_from_up = None
+                    if back_to_settings_from_bs is not None:
+                        up_btn, up_nodes = self.scroll_settings_until(profile, "settings_open_update_btn", direction="down", max_swipes=10)
                         if up_btn:
                             ub = find_clickable_ancestor(up_nodes, up_btn)
                             self.adb.tap(ub.cx, ub.cy)
@@ -2022,19 +2072,31 @@ class UiTestRunnerV4:
                                 timeout_s=5.0,
                             )
                             if up_sheet:
-                                up_ok = (
+                                has_channels = (
                                     find_by_res_id(up_sheet_nodes, "update_channel_stable") is not None
                                     and find_by_res_id(up_sheet_nodes, "update_channel_dev") is not None
                                 )
+                                self.adb.key(4)
+                                time.sleep(0.5)
+                                back_to_settings_from_up, _, _ = self.wait_until(
+                                    profile,
+                                    "V4-13E_back_settings_up",
+                                    lambda ns: find_by_res_id(ns, "settings_sheet"),
+                                    timeout_s=4.0,
+                                )
+                                up_ok = has_channels and back_to_settings_from_up is not None
                     self.capture_and_audit(
                         profile,
                         "V4-13E_settings_update_check",
-                        "设置 - 权限检查与版本更新检测",
+                        "设置 - 权限检查与版本更新检测(返回栈)",
                         up_ok,
                         t0_up,
+                        notes=[
+                            f"back_from_bs={back_to_settings_from_bs is not None}",
+                            f"back_from_up={back_to_settings_from_up is not None}",
+                        ],
                     )
-                    self.adb.key(4)
-                    time.sleep(0.5)
+                    self.close_settings(profile)
                 else:
                     self.close_settings(profile)
             elif self.open_settings(profile, "V4-13_close_chk")[0]:

@@ -105,7 +105,9 @@ import cn.toside.music.mobile.R
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
 import cn.toside.music.mobile.data.player.PlayMode
 import cn.toside.music.mobile.data.player.PlaybackUiState
+import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.lyric.LyricLine
+import cn.toside.music.mobile.ui.dialog.QualitySwitchSheet
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -135,9 +137,12 @@ import kotlinx.coroutines.launch
 fun PlayDetailOverlay(
   state: PlaybackUiState,
   dynamicBg: Boolean,
+  dynamicCoverColor: Boolean = true,
   showTranslation: Boolean,
   showRoma: Boolean,
   visualizerMode: String,
+  preferredQuality: String = "320k",
+  userApiStatus: UserApiStatus = UserApiStatus.Idle,
   isFavorite: Boolean,
   onDismiss: () -> Unit,
   onTogglePlayPause: () -> Unit,
@@ -147,6 +152,7 @@ fun PlayDetailOverlay(
   onCyclePlayMode: () -> Unit,
   onToggleFavorite: () -> Unit,
   onPlayQueueIndex: (Int) -> Unit,
+  onSelectQuality: (String) -> Unit = {},
   onOpenComments: () -> Unit,
   onOpenSleepTimer: () -> Unit,
   onOpenEqualizer: () -> Unit = {},
@@ -167,6 +173,7 @@ fun PlayDetailOverlay(
   val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
   var showQueueSheet by rememberSaveable { mutableStateOf(false) }
   var showPlaySettingsSheet by rememberSaveable { mutableStateOf(false) }
+  var showQualitySheet by rememberSaveable { mutableStateOf(false) }
   val track = state.currentTrack
 
   BoxWithConstraints(
@@ -182,6 +189,7 @@ fun PlayDetailOverlay(
 
     BackHandler(enabled = true) {
       when {
+        showQualitySheet -> showQualitySheet = false
         showPlaySettingsSheet -> showPlaySettingsSheet = false
         showQueueSheet -> showQueueSheet = false
         isLyricsPage -> scope.launch { pagerState.animateScrollToPage(0) }
@@ -189,13 +197,15 @@ fun PlayDetailOverlay(
       }
     }
 
+    val effectivePalette = if (dynamicCoverColor) state.coverPaletteColors else null
+
     // 1. Fluid Ambient Backdrop
     FluidBackdrop(
       enabled = dynamicBg,
       playing = state.isPlaying,
       audioReactive = state.isPlaying && (visualizerMode == "bars" || visualizerMode == "ribbon"),
-      occluded = showQueueSheet || showPlaySettingsSheet,
-      coverPaletteColors = state.coverPaletteColors,
+      occluded = showQueueSheet || showPlaySettingsSheet || showQualitySheet,
+      coverPaletteColors = effectivePalette,
       modifier = Modifier.fillMaxSize(),
     )
 
@@ -213,7 +223,7 @@ fun PlayDetailOverlay(
           view.setSecondaryColorValue(sColor)
           view.setTertiaryColorValue(tColor)
           view.setIntensityValue(ambientIntensity)
-          view.setPlaying(state.isPlaying && !showQueueSheet && !showPlaySettingsSheet)
+          view.setPlaying(state.isPlaying && !showQueueSheet && !showPlaySettingsSheet && !showQualitySheet)
         },
         modifier = Modifier.fillMaxSize(),
       )
@@ -297,8 +307,8 @@ fun PlayDetailOverlay(
           Text(
             text = track?.name ?: "Xmusic",
             color = scheme.onSurface,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -307,8 +317,8 @@ fun PlayDetailOverlay(
             Text(
               text = track?.singer.orEmpty(),
               color = scheme.onSurfaceVariant,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Medium,
+              fontSize = 13.5.sp,
+              fontWeight = FontWeight.Normal,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -324,14 +334,14 @@ fun PlayDetailOverlay(
               modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .background(scheme.primaryContainer.copy(alpha = 0.72f))
-                .clickable { showPlaySettingsSheet = true }
+                .clickable { showQualitySheet = true }
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
               Text(
                 text = formatBadge,
                 color = scheme.onPrimaryContainer,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 modifier = Modifier.testTag("play_detail_format_badge"),
               )
@@ -506,8 +516,8 @@ fun PlayDetailOverlay(
                   Text(
                     text = primaryText,
                     color = scheme.onSurface.copy(alpha = 0.92f),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -517,8 +527,8 @@ fun PlayDetailOverlay(
                     Text(
                       text = secondaryText,
                       color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
-                      fontSize = 13.5.sp,
-                      fontWeight = FontWeight.Medium,
+                      fontSize = 13.sp,
+                      fontWeight = FontWeight.Normal,
                       textAlign = TextAlign.Center,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
@@ -621,14 +631,14 @@ fun PlayDetailOverlay(
               modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .background(scheme.primaryContainer.copy(alpha = 0.72f))
-                .clickable { showPlaySettingsSheet = true }
+                .clickable { showQualitySheet = true }
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
               Text(
                 text = formatBadge,
                 color = scheme.onPrimaryContainer,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 letterSpacing = 0.sp,
                 maxLines = 1,
                 softWrap = false,
@@ -756,7 +766,7 @@ fun PlayDetailOverlay(
             if (duration > 0.0) onSeekTo(duration * frac)
           },
           visualizerMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off",
-          coverPaletteColors = state.coverPaletteColors?.map { it.toArgb() },
+          coverPaletteColors = effectivePalette?.map { it.toArgb() },
           modifier = Modifier.fillMaxWidth(),
         )
 
@@ -769,8 +779,8 @@ fun PlayDetailOverlay(
           Text(
             text = formatPlayTime(state.positionSec),
             color = scheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Normal,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             modifier = Modifier.testTag("play_detail_position"),
@@ -778,8 +788,8 @@ fun PlayDetailOverlay(
           Text(
             text = formatPlayTime(duration),
             color = scheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Normal,
             style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             modifier = Modifier.testTag("play_detail_duration"),
@@ -816,6 +826,18 @@ fun PlayDetailOverlay(
       }
     }
 
+    // Audio Quality Switch Sheet
+    if (showQualitySheet) {
+      QualitySwitchSheet(
+        state = state,
+        preferredQuality = preferredQuality,
+        userApiStatus = userApiStatus,
+        formatSummary = formatBadge,
+        onSelectQuality = onSelectQuality,
+        onDismiss = { showQualitySheet = false },
+      )
+    }
+
     // Play Settings Sheet (EQ, Sleep Timer, Visualizer, Lyrics Options, Poster, Track Actions)
     if (showPlaySettingsSheet) {
       val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -841,7 +863,7 @@ fun PlayDetailOverlay(
             text = stringResource(R.string.play_detail_setting_title),
             color = scheme.onSurface,
             fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(bottom = 4.dp),
           )
 
@@ -890,8 +912,8 @@ fun PlayDetailOverlay(
                   Text(
                     text = stringResource(R.string.play_detail_setting_visualizer),
                     color = scheme.onSurface,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
                   )
                 }
                 Spacer(Modifier.height(XmusicSpacing.xs))
@@ -924,8 +946,8 @@ fun PlayDetailOverlay(
                 Text(
                   text = stringResource(R.string.setting_play_show_translation),
                   color = scheme.onSurface,
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.Medium,
+                  fontSize = 14.5.sp,
+                  fontWeight = FontWeight.Normal,
                   modifier = Modifier.weight(1f),
                 )
                 ExpressiveSwitch(
@@ -945,8 +967,8 @@ fun PlayDetailOverlay(
                 Text(
                   text = stringResource(R.string.setting_play_show_roma),
                   color = scheme.onSurface,
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.Medium,
+                  fontSize = 14.5.sp,
+                  fontWeight = FontWeight.Normal,
                   modifier = Modifier.weight(1f),
                 )
                 ExpressiveSwitch(
@@ -1007,8 +1029,8 @@ fun PlayDetailOverlay(
           Text(
             text = "${stringResource(R.string.queue_title)} (${state.queue.size})",
             color = scheme.onSurface,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(bottom = XmusicSpacing.xs),
           )
           LazyColumn(
@@ -1074,8 +1096,8 @@ private fun PlaySettingActionRow(
     Text(
       text = title,
       color = scheme.onSurface,
-      fontSize = 15.sp,
-      fontWeight = FontWeight.SemiBold,
+      fontSize = 14.5.sp,
+      fontWeight = FontWeight.Normal,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f),
@@ -1235,8 +1257,9 @@ private fun SyncedLyricList(
         Text(
           text = line.text,
           color = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.8f),
-          fontSize = if (active) 21.sp else 16.5.sp,
-          fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+          fontSize = if (active) 20.sp else 15.5.sp,
+          lineHeight = if (active) 28.sp else 22.sp,
+          fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
           letterSpacing = 0.sp,
           textAlign = TextAlign.Center,
         )
@@ -1246,8 +1269,8 @@ private fun SyncedLyricList(
           Text(
             text = ext,
             color = if (active) scheme.onSurface.copy(alpha = 0.9f) else scheme.onSurfaceVariant.copy(alpha = 0.65f),
-            fontSize = if (active) 15.sp else 13.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = if (active) 14.sp else 12.5.sp,
+            fontWeight = FontWeight.Normal,
             textAlign = TextAlign.Center,
           )
         }
@@ -1257,8 +1280,8 @@ private fun SyncedLyricList(
           Text(
             text = roma,
             color = if (active) scheme.onSurface.copy(alpha = 0.8f) else scheme.onSurfaceVariant.copy(alpha = 0.55f),
-            fontSize = if (active) 13.5.sp else 12.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = if (active) 12.5.sp else 11.5.sp,
+            fontWeight = FontWeight.Normal,
             textAlign = TextAlign.Center,
           )
         }

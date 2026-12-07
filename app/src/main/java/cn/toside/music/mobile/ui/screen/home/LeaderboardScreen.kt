@@ -153,8 +153,8 @@ fun LeaderboardScreen(
         Text(
           text = "${selectedBoard?.name.orEmpty()} (${tracks.size})",
           color = scheme.onSurfaceVariant,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Medium,
+          fontSize = 12.5.sp,
+          fontWeight = FontWeight.Normal,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),

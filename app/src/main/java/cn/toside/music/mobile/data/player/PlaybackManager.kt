@@ -69,6 +69,7 @@ data class PlaybackUiState(
   val isPlaying: Boolean = false,
   val isBuffering: Boolean = false,
   val isLoadingUrl: Boolean = false,
+  val isSwitchingQuality: Boolean = false,
   val activeQuality: String? = null,
   val resolvedSource: String? = null,
   val statusHint: String? = null,
@@ -110,6 +111,7 @@ class PlaybackManager(
   private var lastStatsRecordedTrackId: String? = null
   private var statsAccumulatedMs: Long = 0L
   private var lastStatsTickMs: Long = 0L
+  private var lastThemeAccentKey: Pair<String, Boolean>? = null
 
   private var playJob: Job? = null
   private var lyricJob: Job? = null
@@ -131,7 +133,7 @@ class PlaybackManager(
         audioOffload = false,
       )
       ctrl.setAudioTransitionConfig(
-        softPlayPause = currentSettings.softPlayPause,
+        softPlayPause = true,
         crossfadeMs = currentSettings.crossfadeDurationSec * 1000,
       )
       ctrl.setPlayMode(_state.value.playMode.name)
@@ -157,10 +159,15 @@ class PlaybackManager(
     scope.launch {
       settingsRepository.settings.collect { s ->
         binder?.controller?.setAudioTransitionConfig(
-          softPlayPause = s.softPlayPause,
+          softPlayPause = true,
           crossfadeMs = s.crossfadeDurationSec * 1000,
         )
         syncDesktopLyricOverlay()
+        val accentKey = s.themeSeedId to s.dynamicCoverColor
+        if (lastThemeAccentKey != null && lastThemeAccentKey != accentKey) {
+          syncWidgetState(partialOnly = false)
+        }
+        lastThemeAccentKey = accentKey
       }
     }
   }
@@ -212,6 +219,61 @@ class PlaybackManager(
       playAtIndex(updatedQueue, s.currentIndex, forceRefreshUrl = true)
     } else {
       playTrack(targetTrack, listOf(targetTrack))
+    }
+  }
+
+  fun switchPlayQuality(targetQuality: String) {
+    settingsRepository.update { it.copy(playQuality = targetQuality) }
+    val st = _state.value
+    val track = st.currentTrack ?: return
+    if (track.isLocal || resolveLocalPlayableUri(track) != null) return
+
+    playJob?.cancel()
+    _state.update { it.copy(isSwitchingQuality = true) }
+    playJob = scope.launch {
+      try {
+        val ctrl = awaitController()
+        val resumePosSec = withContext(Dispatchers.Main) {
+          ctrl.getPositionSec().takeIf { it > 0.0 } ?: _state.value.positionSec
+        }
+        val wasPlaying = _state.value.isPlaying
+        val (resolved, effectiveTrack) = resolveWithCrossSourceFallback(
+          track = track,
+          preferredQuality = targetQuality,
+          forceRefresh = true,
+        )
+        if (_state.value.currentTrack?.id != track.id) return@launch
+        if (resolved.actualQuality == _state.value.activeQuality && effectiveTrack.source == _state.value.resolvedSource) {
+          _state.update { it.copy(isSwitchingQuality = false) }
+          return@launch
+        }
+        withContext(Dispatchers.Main) {
+          if (_state.value.currentTrack?.id != track.id) return@withContext
+          ctrl.loadTrack(
+            url = resolved.url,
+            userAgent = null,
+            headers = null,
+            cacheKey = "${effectiveTrack.id}_${resolved.actualQuality}",
+            durationSec = track.durationSec,
+            startTimeSec = resumePosSec.coerceAtLeast(0.0),
+            autoPlay = wasPlaying,
+            trackId = track.id,
+          )
+          _state.update {
+            it.copy(
+              isSwitchingQuality = false,
+              activeQuality = resolved.actualQuality,
+              resolvedSource = effectiveTrack.source,
+              audioFormat = null,
+              errorMessage = null,
+            )
+          }
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        _state.update { it.copy(isSwitchingQuality = false) }
+      }
     }
   }
 
@@ -675,12 +737,16 @@ class PlaybackManager(
     forceLyric: String? = null,
   ) {
     val st = _state.value
+    val s = settingsRepository.settings.value
     val track = st.currentTrack
     val lyricText = forceLyric ?: st.lyrics.getOrNull(st.activeLyricIndex)?.text.orEmpty()
     val seedArgb = (
-      st.coverSeedColor
-        ?: XmusicThemeSeeds.options.firstOrNull { it.id == settingsRepository.settings.value.themeSeedId }?.seed
-        ?: XmusicThemeSeeds.DEFAULT_SEED_COLOR
+      if (s.dynamicCoverColor && st.coverSeedColor != null) {
+        st.coverSeedColor
+      } else {
+        s.customSeedColor?.takeIf { it.isNotBlank() }?.let { XmusicColorEngine.parseColor(it) }
+          ?: XmusicThemeSeeds.findById(s.themeSeedId).seed
+      }
       ).toArgb()
     val isFav = track?.id?.let { playlistRepository.isFavorite(it) } ?: false
     XmusicWidgetUpdater.saveStateAndRefresh(
@@ -795,9 +861,12 @@ class PlaybackManager(
     val st = _state.value
     val line = st.lyrics.getOrNull(st.activeLyricIndex)
     val accentArgb = (
-      st.coverSeedColor
-        ?: s.customSeedColor?.takeIf { it.isNotBlank() }?.let { XmusicColorEngine.parseColor(it) }
-        ?: XmusicThemeSeeds.findById(s.themeSeedId).seed
+      if (s.dynamicCoverColor && st.coverSeedColor != null) {
+        st.coverSeedColor
+      } else {
+        s.customSeedColor?.takeIf { it.isNotBlank() }?.let { XmusicColorEngine.parseColor(it) }
+          ?: XmusicThemeSeeds.findById(s.themeSeedId).seed
+      }
       ).toArgb()
     desktopLyricOverlay.update(
       enabled = s.desktopLyricEnabled,
