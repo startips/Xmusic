@@ -888,9 +888,15 @@ class UiTestRunnerV4:
                 time.sleep(2.5)
                 _, post_play = self.dump_nodes(profile, "_V4-05_after_play")
                 pbar = find_by_res_id(post_play, "player_bar")
+                pbar_prog = find_by_res_id(post_play, "player_bar_progress")
                 pbar_texts = collect_descendant_texts(post_play, pbar.idx) if pbar else []
-                play_started_ok = pbar is not None and any(t and t != "Xmusic" for t in pbar_texts)
+                play_started_ok = (
+                    pbar is not None
+                    and pbar_prog is not None
+                    and any(t and t != "Xmusic" for t in pbar_texts)
+                )
                 search_notes.append(f"player_bar_texts={pbar_texts[:3]}")
+                search_notes.append(f"player_bar_progress={pbar_prog is not None}")
         self.capture_and_audit(
             profile,
             "V4-05_search_and_play",
@@ -1016,6 +1022,50 @@ class UiTestRunnerV4:
                     all_chip = find_by_res_id(sr_end, "source_chip_all")
             if all_chip is not None:
                 self.adb.tap(find_clickable_ancestor(sr_end, all_chip).cx, find_clickable_ancestor(sr_end, all_chip).cy)
+                time.sleep(0.4)
+
+        # V4-05E: Search Songlist mode -> open detail -> verify Collect Playlist button exists
+        if profile.id in {"compact_360dp", "xiaomi14u_2k"}:
+            t0_se = time.time()
+            se_collect_ok = False
+            _, se_pre = self.dump_nodes(profile, "_V4-05E_pre")
+            mode_btn = find_by_res_id(se_pre, "search_mode_toggle")
+            if mode_btn is not None:
+                mb = find_clickable_ancestor(se_pre, mode_btn)
+                self.adb.tap(mb.cx, mb.cy)
+                card0_se, se_cards, _ = self.wait_until(
+                    profile,
+                    "V4-05E_cards",
+                    lambda ns: find_by_res_id(ns, "songlist_card_0"),
+                    timeout_s=12.0,
+                )
+                if card0_se is not None:
+                    sc = find_clickable_ancestor(se_cards, card0_se)
+                    self.adb.tap(sc.cx, sc.cy)
+                    _, se_det, _ = self.wait_until(
+                        profile,
+                        "V4-05E_det",
+                        lambda ns: find_by_res_id(ns, "songlist_detail_play_all"),
+                        timeout_s=12.0,
+                    )
+                    se_collect_ok = (
+                        find_by_res_id(se_det, "songlist_detail_collect") is not None
+                        and find_by_res_id(se_det, "track_item_0") is not None
+                    )
+            self.capture_and_audit(
+                profile,
+                "V4-05E_search_songlist_collect",
+                "搜索歌单 - 详情页收藏按钮验证",
+                se_collect_ok,
+                t0_se,
+                notes=[f"collect_btn={se_collect_ok}"],
+            )
+            self.ensure_on_home(profile)
+            _, se_post = self.dump_nodes(profile, "_V4-05E_post")
+            mode_btn2 = find_by_res_id(se_post, "search_mode_toggle")
+            if mode_btn2 is not None:
+                mb2 = find_clickable_ancestor(se_post, mode_btn2)
+                self.adb.tap(mb2.cx, mb2.cy)
                 time.sleep(0.4)
 
         # V4-06: Songlist Grid

@@ -115,3 +115,63 @@ fun WavyProgressBar(
     )
   }
 }
+
+/**
+ * Compact, display-only progress bar for FloatingPlayerBar that stays visually synced
+ * with PlayDetail's visualizerMode ("off"/"ambient" wavy, "bars" spectrum bars, "ribbon" dots).
+ */
+@Composable
+fun MiniWavyProgressBar(
+  progress: Float,
+  buffered: Float,
+  playing: Boolean,
+  modifier: Modifier = Modifier,
+  visualizerMode: String = "off",
+  coverPaletteColors: List<Int>? = null,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val activeArgb = scheme.primary.toArgb()
+  val bufferedArgb = scheme.primary.copy(alpha = 0.28f).toArgb()
+  val trackArgb = scheme.onSurface.copy(alpha = 0.14f).toArgb()
+  val resolvedSecondary = coverPaletteColors?.getOrNull(1)?.let { lerp(scheme.primary, Color(it), 0.78f) }
+    ?: scheme.secondary
+  val resolvedTertiary = coverPaletteColors?.getOrNull(2)?.let { lerp(scheme.primary, Color(it), 0.78f) }
+    ?: scheme.tertiary
+  val secondaryArgb = resolvedSecondary.toArgb()
+  val tertiaryArgb = resolvedTertiary.toArgb()
+  val effectiveMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off"
+  val safeProgress = progress.coerceIn(0f, 1f)
+  val safeBuffered = buffered.coerceIn(0f, 1f)
+
+  Box(
+    modifier = modifier
+      .height(if (effectiveMode == "off") 10.dp else 14.dp)
+      .testTag("player_bar_progress"),
+  ) {
+    AndroidView(
+      factory = { context ->
+        WavyProgressView(context).apply {
+          setAmplitude(1.15f)
+          setWavelength(24f)
+          setWaveSpeed(1.8f)
+          setStrokeWidthDp(2.4f)
+          setInactiveStrokeWidthDp(2.2f)
+          setShowThumb(false)
+        }
+      },
+      update = { view ->
+        view.setProgress(safeProgress)
+        view.setBuffered(safeBuffered)
+        view.setPlaying(playing)
+        view.setDragging(false)
+        view.setActiveColor(activeArgb)
+        view.setBufferedColor(bufferedArgb)
+        view.setTrackColor(trackArgb)
+        view.setSecondaryColor(secondaryArgb)
+        view.setTertiaryColor(tertiaryArgb)
+        view.setVisualizerMode(effectiveMode)
+      },
+      modifier = Modifier.fillMaxSize(),
+    )
+  }
+}

@@ -96,6 +96,7 @@ fun SongListScreen(
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  collectedSourceListKeys: Set<String> = emptySet(),
   onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
@@ -611,6 +612,7 @@ fun SongListScreen(
       onPlayTrack = onPlayTrack,
       onToggleFavorite = onToggleFavorite,
       onOpenTrackActions = onOpenTrackActions,
+      isAlreadyCollected = "${activeSheetPlaylist.source}|${activeSheetPlaylist.id}" in collectedSourceListKeys,
       onCollectPlaylist = onCollectPlaylist,
       onDismiss = { openedPlaylist = null },
     )
@@ -629,6 +631,7 @@ internal fun SongListDetailSheet(
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  isAlreadyCollected: Boolean = false,
   onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
@@ -651,7 +654,7 @@ internal fun SongListDetailSheet(
     ) {
       val wideHeader = maxWidth >= 520.dp
       val tracks = detailResult?.list.orEmpty()
-      var playlistCollected by remember(playlist.id) { mutableStateOf(false) }
+      var playlistCollected by remember(playlist.id, isAlreadyCollected) { mutableStateOf(isAlreadyCollected) }
 
       Column(modifier = Modifier.fillMaxWidth()) {
         Row(

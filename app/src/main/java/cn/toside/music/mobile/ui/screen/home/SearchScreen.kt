@@ -100,6 +100,8 @@ fun SearchScreen(
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  collectedSourceListKeys: Set<String> = emptySet(),
+  onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -722,6 +724,8 @@ fun SearchScreen(
       onPlayTrack = onPlayTrack,
       onToggleFavorite = onToggleFavorite,
       onOpenTrackActions = onOpenTrackActions,
+      isAlreadyCollected = "${activeSheetPlaylist.source}|${activeSheetPlaylist.id}" in collectedSourceListKeys,
+      onCollectPlaylist = onCollectPlaylist,
       onDismiss = { openedPlaylist = null },
     )
   }

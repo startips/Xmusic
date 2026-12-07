@@ -230,31 +230,19 @@ fun PlayDetailOverlay(
       )
     }
 
-    // 3. Soft Top & Bottom Readability Scrims (lightweight, preserves FluidBackdrop transparency)
+    // 3. Soft Bottom Readability Scrim (Portrait only; Top readability scrim is layered above artwork below floating TopBar)
     if (!isLandscape) {
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .fillMaxHeight(0.26f)
-          .align(Alignment.TopCenter)
-          .background(
-            Brush.verticalGradient(
-              0.0f to scheme.background.copy(alpha = 0.68f),
-              0.55f to scheme.background.copy(alpha = 0.25f),
-              1.0f to Color.Transparent,
-            ),
-          ),
-      )
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .fillMaxHeight(0.34f)
+          .fillMaxHeight(0.32f)
           .align(Alignment.BottomCenter)
           .background(
             Brush.verticalGradient(
-              0.0f to Color.Transparent,
-              0.5f to scheme.background.copy(alpha = 0.35f),
-              1.0f to scheme.background.copy(alpha = 0.74f),
+              0.00f to Color.Transparent,
+              0.35f to scheme.background.copy(alpha = 0.16f),
+              0.70f to scheme.background.copy(alpha = 0.46f),
+              1.00f to scheme.background.copy(alpha = 0.72f),
             ),
           ),
       )
@@ -276,14 +264,9 @@ fun PlayDetailOverlay(
     val portraitBottomExtra = (screenHeight * 0.065f).coerceIn(36.dp, 62.dp)
     val bottomPadding = if (isLandscape) navBottom + 10.dp else navBottom + portraitBottomExtra
 
-    Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(top = statusBarTop, bottom = bottomPadding),
-    ) {
-      // Top Bar: Back + Title/Artist + Play Settings (clean, uncluttered)
+    val topBarRow: @Composable (Modifier) -> Unit = { barModifier ->
       Row(
-        modifier = Modifier
+        modifier = barModifier
           .fillMaxWidth()
           .height(56.dp)
           .padding(horizontal = XmusicSpacing.md),
@@ -404,6 +387,16 @@ fun PlayDetailOverlay(
           modifier = Modifier.testTag("play_detail_settings_btn"),
         )
       }
+    }
+
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(top = if (isLandscape) statusBarTop else 0.dp, bottom = bottomPadding),
+    ) {
+      if (isLandscape) {
+        topBarRow(Modifier)
+      }
 
       // Main Stage: Cover + Lyrics
       if (isLandscape) {
@@ -457,15 +450,16 @@ fun PlayDetailOverlay(
               .fillMaxWidth(),
           ) { page ->
             if (page == 0) {
-              // Page 0: Full-bleed soft-faded artwork + 2-line MiniLyric
+              // Page 0: Full-bleed soft-faded artwork extending behind floating TopBar + 2-line MiniLyric
               Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
               ) {
-                BoxWithConstraints(
+                Box(
                   modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .padding(top = statusBarTop + 8.dp)
                     .clickable(
                       interactionSource = remember { MutableInteractionSource() },
                       indication = null,
@@ -474,13 +468,10 @@ fun PlayDetailOverlay(
                     },
                   contentAlignment = Alignment.Center,
                 ) {
-                  val targetH = minOf(maxWidth * 1.05f, maxHeight)
                   FadeArtworkStage(
                     imgUrl = track?.img,
                     title = track?.name.orEmpty(),
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .height(targetH),
+                    modifier = Modifier.fillMaxSize(),
                   )
                 }
 
@@ -542,6 +533,7 @@ fun PlayDetailOverlay(
               Box(
                 modifier = Modifier
                   .fillMaxSize()
+                  .padding(top = statusBarTop + 56.dp)
                   .padding(horizontal = XmusicSpacing.md),
               ) {
                 SyncedLyricList(
@@ -825,6 +817,29 @@ fun PlayDetailOverlay(
           )
         }
       }
+    }
+
+    // Floating Portrait Top Readability Scrim + TopBar layered cleanly over feathered cover
+    if (!isLandscape) {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .fillMaxHeight(0.28f)
+          .align(Alignment.TopCenter)
+          .background(
+            Brush.verticalGradient(
+              0.00f to scheme.background.copy(alpha = 0.72f),
+              0.38f to scheme.background.copy(alpha = 0.40f),
+              0.72f to scheme.background.copy(alpha = 0.12f),
+              1.00f to Color.Transparent,
+            ),
+          ),
+      )
+      topBarRow(
+        Modifier
+          .align(Alignment.TopCenter)
+          .padding(top = statusBarTop),
+      )
     }
 
     // Audio Quality Switch Sheet
@@ -1127,6 +1142,8 @@ private fun FadeArtworkStage(
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
+  var coverLoaded by remember(imgUrl) { mutableStateOf(false) }
+
   Box(
     modifier = modifier
       .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -1134,36 +1151,55 @@ private fun FadeArtworkStage(
         drawContent()
         drawRect(
           brush = Brush.verticalGradient(
-            0.0f to Color.Transparent,
-            0.18f to Color.Black,
-            0.72f to Color.Black,
-            1.0f to Color.Transparent,
+            // 8-stop Smoothstep S-curve top (0.00 -> 0.34) & bottom (0.66 -> 1.00) feathering
+            0.00f to Color.Transparent,
+            0.02f to Color.Transparent,
+            0.06f to Color.Black.copy(alpha = 0.024f),
+            0.10f to Color.Black.copy(alpha = 0.094f),
+            0.14f to Color.Black.copy(alpha = 0.243f),
+            0.19f to Color.Black.copy(alpha = 0.463f),
+            0.24f to Color.Black.copy(alpha = 0.706f),
+            0.29f to Color.Black.copy(alpha = 0.902f),
+            0.34f to Color.Black,
+            0.66f to Color.Black,
+            0.71f to Color.Black.copy(alpha = 0.902f),
+            0.76f to Color.Black.copy(alpha = 0.706f),
+            0.81f to Color.Black.copy(alpha = 0.463f),
+            0.86f to Color.Black.copy(alpha = 0.243f),
+            0.90f to Color.Black.copy(alpha = 0.094f),
+            0.94f to Color.Black.copy(alpha = 0.024f),
+            0.98f to Color.Transparent,
+            1.00f to Color.Transparent,
           ),
           blendMode = BlendMode.DstIn,
         )
       },
     contentAlignment = Alignment.Center,
   ) {
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .background(scheme.primaryContainer.copy(alpha = 0.45f)),
-      contentAlignment = Alignment.Center,
-    ) {
-      Icon(
-        imageVector = Icons.Rounded.MusicNote,
-        contentDescription = null,
-        tint = scheme.onPrimaryContainer.copy(alpha = 0.45f),
-        modifier = Modifier.size(72.dp),
-      )
-      if (!imgUrl.isNullOrBlank()) {
-        AsyncImage(
-          model = imgUrl,
-          contentDescription = title,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
+    if (!coverLoaded || imgUrl.isNullOrBlank()) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(scheme.primaryContainer.copy(alpha = 0.45f)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.MusicNote,
+          contentDescription = null,
+          tint = scheme.onPrimaryContainer.copy(alpha = 0.45f),
+          modifier = Modifier.size(72.dp),
         )
       }
+    }
+    if (!imgUrl.isNullOrBlank()) {
+      AsyncImage(
+        model = imgUrl,
+        contentDescription = title,
+        contentScale = ContentScale.Crop,
+        onSuccess = { coverLoaded = true },
+        onError = { coverLoaded = false },
+        modifier = Modifier.fillMaxSize(),
+      )
     }
   }
 }

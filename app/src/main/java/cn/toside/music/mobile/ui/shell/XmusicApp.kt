@@ -78,6 +78,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
@@ -99,6 +100,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -123,6 +125,8 @@ import cn.toside.music.mobile.core.LocaleManager
 import cn.toside.music.mobile.data.download.DownloadTaskItem
 import cn.toside.music.mobile.data.local.LocalScanState
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.data.musicsdk.common.SongListItem
+import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
 import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.data.storage.AppSettings
 import cn.toside.music.mobile.data.storage.CacheManagerRepository
@@ -141,6 +145,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.player.MiniWavyProgressBar
 import cn.toside.music.mobile.ui.dialog.AddToPlaylistSheet
 import cn.toside.music.mobile.ui.dialog.BackupSyncSheet
 import cn.toside.music.mobile.ui.dialog.CommentsSheet
@@ -300,6 +305,9 @@ fun XmusicApp() {
               state = playbackState,
               isFavorite = playbackState.currentTrack?.id in favoriteIds,
               isHorizontal = true,
+              visualizerMode = settings.visualizerMode,
+              dynamicCoverColor = settings.dynamicCoverColor,
+              occluded = showPlayDetail || showSettingsSheet,
               onOpenDetail = { showPlayDetail = true },
               onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
               onNext = { AppGraph.playbackManager.playNext() },
@@ -339,6 +347,9 @@ fun XmusicApp() {
             state = playbackState,
             isFavorite = playbackState.currentTrack?.id in favoriteIds,
             isHorizontal = false,
+            visualizerMode = settings.visualizerMode,
+            dynamicCoverColor = settings.dynamicCoverColor,
+            occluded = showPlayDetail || showSettingsSheet,
             onOpenDetail = { showPlayDetail = true },
             onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
             onNext = { AppGraph.playbackManager.playNext() },
@@ -576,6 +587,24 @@ private fun HomeTabContent(
     AppGraph.playlistRepository.toggleFavorite(track)
     Unit
   }
+  val collectedSourceListKeys = remember(userPlaylists) {
+    userPlaylists.mapNotNull { pl ->
+      val s = pl.source
+      val sid = pl.sourceListId
+      if (!s.isNullOrBlank() && !sid.isNullOrBlank()) "$s|$sid" else null
+    }.toSet()
+  }
+  val collectPlaylistAction: (SongListItem, List<MusicTrack>) -> Unit = { item, list ->
+    val key = "${item.source}|${item.id}"
+    if (key !in collectedSourceListKeys) {
+      AppGraph.playlistRepository.createUserPlaylist(
+        name = item.name,
+        source = item.source,
+        sourceListId = item.id,
+        initialTracks = list,
+      )
+    }
+  }
 
   Box(modifier = modifier) {
     when (activeTab) {
@@ -586,6 +615,8 @@ private fun HomeTabContent(
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
         onOpenTrackActions = onOpenTrackActions,
+        collectedSourceListKeys = collectedSourceListKeys,
+        onCollectPlaylist = collectPlaylistAction,
       )
       HomeTab.SONGLIST -> SongListScreen(
         currentTrackId = currentId,
@@ -593,14 +624,8 @@ private fun HomeTabContent(
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
         onOpenTrackActions = onOpenTrackActions,
-        onCollectPlaylist = { item, list ->
-          AppGraph.playlistRepository.createUserPlaylist(
-            name = item.name,
-            source = item.source,
-            sourceListId = item.id,
-            initialTracks = list,
-          )
-        },
+        collectedSourceListKeys = collectedSourceListKeys,
+        onCollectPlaylist = collectPlaylistAction,
       )
       HomeTab.TOP -> LeaderboardScreen(
         currentTrackId = currentId,
@@ -705,6 +730,9 @@ private fun FloatingPlayerBar(
   state: PlaybackUiState,
   isFavorite: Boolean,
   isHorizontal: Boolean,
+  visualizerMode: String,
+  dynamicCoverColor: Boolean,
+  occluded: Boolean,
   onOpenDetail: () -> Unit,
   onTogglePlay: () -> Unit,
   onNext: () -> Unit,
@@ -715,6 +743,12 @@ private fun FloatingPlayerBar(
   val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val bottomMargin = if (isHorizontal) 14.dp + navBottom else 8.dp
   val track = state.currentTrack
+  val duration = state.durationSec.coerceAtLeast(0.0)
+  val progressFrac = if (duration > 0.0) (state.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  val bufferedFrac = if (duration > 0.0) (state.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  val paletteInts = remember(dynamicCoverColor, state.coverPaletteColors) {
+    if (dynamicCoverColor) state.coverPaletteColors?.map { it.toArgb() } else null
+  }
 
   Surface(
     shape = RoundedCornerShape(22.dp),
@@ -763,7 +797,7 @@ private fun FloatingPlayerBar(
         Text(
           text = track?.name ?: "Xmusic",
           color = scheme.onSurface,
-          fontSize = 15.5.sp,
+          fontSize = 15.sp,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -777,14 +811,43 @@ private fun FloatingPlayerBar(
           }
           else -> stringResource(R.string.widget_card_idle_artist)
         }
-        Text(
-          text = subText,
-          color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
-          fontSize = 13.sp,
-          fontWeight = XmusicSecondaryWeight,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = subText,
+            color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            fontWeight = XmusicSecondaryWeight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          if (track != null && duration > 0.0) {
+            Text(
+              text = "${formatPlayTime(state.positionSec)} / ${formatPlayTime(duration)}",
+              color = scheme.onSurfaceVariant,
+              fontSize = 11.sp,
+              fontWeight = XmusicSecondaryWeight,
+              style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+              maxLines = 1,
+              modifier = Modifier.padding(start = 6.dp),
+            )
+          }
+        }
+        if (track != null) {
+          Spacer(Modifier.height(3.dp))
+          MiniWavyProgressBar(
+            progress = progressFrac,
+            buffered = bufferedFrac,
+            playing = state.isPlaying && !occluded,
+            visualizerMode = visualizerMode,
+            coverPaletteColors = paletteInts,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
       }
 
       Row(

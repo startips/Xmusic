@@ -6,8 +6,8 @@
 
 ## 1. 视觉定位与整体氛围（Visual Identity & Atmosphere）
 
-- **技术基线**：Android-first 裸 React Native `0.73.11` + `react-native-navigation` + 自研 Material 3 Expressive（M3E）动态主题引擎。
-  - 动画基于原生 `Animated` API（`useNativeDriver` 优先）与原生自定义视图（如 `XmusicFluidBgView`、`XmusicWavyProgressView`）；不假设 `react-native-reanimated`、`NativeWind` 或 `@react-navigation/*`。
+- **技术基线**：Android-first 纯原生 **Kotlin + Jetpack Compose + Material 3 Expressive（Compose v4）** 架构，搭配自研单种子动态主题引擎（[XmusicTheme.kt](app/src/main/java/cn/toside/music/mobile/ui/theme/XmusicTheme.kt)、[XmusicColorEngine.kt](app/src/main/java/cn/toside/music/mobile/ui/theme/XmusicColorEngine.kt)）。
+  - 动效基于 Compose Spring 动画（`XmusicMotion`）与原生自定义渲染视图（[FluidBackdrop.kt](app/src/main/java/cn/toside/music/mobile/ui/components/m3e/FluidBackdrop.kt)、[WavyProgressBar.kt](app/src/main/java/cn/toside/music/mobile/ui/components/player/WavyProgressBar.kt)、[SpectrumView.kt](app/src/main/java/cn/toside/music/mobile/view/SpectrumView.kt)）。
 - **整体调性**：**触感化（Tactile）、弹簧物理驱动（Spring-Driven）、色调分层（Tonal-Layered）、专辑封面联动（Cover-Reactive）** 的移动端音乐播放器体验。
   - **信息密度**：日常均衡密度（5/10）——列表清晰易扫视，弹窗/均衡器/统计面板结构克制。
   - **动态表达**：富有弹性的微交互（7/10）——按下形变圆角、连接式胶囊控件、弹性导航指示器与波形进度条。
@@ -79,30 +79,67 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 
 ---
 
-## 3. 排版与双语缩放规范（Typography & Bilingual Scaling）
+## 3. 排版、字重与多 DP 字体缩放规范（Typography, Weight & Adaptive DP Scaling）
 
-> 核心实现：[Text.tsx](src/components/common/Text.tsx)、[pixelRatio.ts](src/utils/pixelRatio.ts)。
+> 核心实现：[XmusicTheme.kt](app/src/main/java/cn/toside/music/mobile/ui/theme/XmusicTheme.kt)（`XmusicTypography`、`XmusicSecondaryWeight`、`computeAdaptiveFontBoost`）。
 
-- **统一文本组件**：界面文字必须使用 `@/components/common/Text` 导出的 `<Text>`、`<AnimatedText>` 或 `<AnimatedColorText>`，禁止直接引入 React Native 原生 `Text`。
-- **缩放机制**：`setSpText(size)` 以 `375 × 667` 为设计基准按屏幕宽高比自适应（上限 `1.3x`），并叠加应用内字号倍率 `global.lx.fontSize`。
+本规范针对中文（CJK）界面与主流国产旗舰可变字体（如小米 HyperOS `MiSans`）以及标准 `Noto Sans CJK` 完成了多机型实机校准，旨在消除“发虚偏细”与“大字裁切”两个极端。
 
-### 3.1 字号阶梯（Scale Hierarchy）
+### 3.1 排版基底与字重校准原则
 
-| 层级角色 | `size`（传参） | 字重（`fontWeight`） | 默认色彩角色 | 典型组件 |
+1. **统一排版基线**：所有 `XmusicTypography` 角色强制开启 `PlatformTextStyle(includeFontPadding = false)`、`LineHeightStyle(Alignment.Center, Trim.None)` 与 `letterSpacing = 0.sp`，保证中英文混排垂直居中对齐、避免紧缩字距与顶底裁切。
+2. **字重分层校准（针对 `MiSans` 等细骨可变字体）**：
+   - **禁止使用 `FontWeight.Normal (400)` 作为常规界面中文文案字重**（在 HyperOS `MiSans` 可变字体下 `400` 光学明显偏细发虚）；
+   - **`XmusicSecondaryWeight = FontWeight(450)`**：用于次级元信息（歌手名、歌曲时长、设置副说明、次行歌词），视觉比 `400` 更清晰扎实，同时与 `500 Medium` 主标题保持清晰层级；
+   - **`FontWeight.Medium (500)`**：用于主列表歌名、歌单卡片标题、芯片标签、输入框、设置开关项、次级按钮；
+   - **`FontWeight.SemiBold (600)`**：用于选中/激活态（当前播放歌名、选中芯片/底栏/分段项）、设置卡片组标题、`Filled` 主按钮、音质/音源徽章；
+   - **`FontWeight.Bold (700)`**：用于页面顶栏大标题、弹窗/抽屉标题、播放页主歌名、全屏活跃歌词行。
+3. **温和的 `smallestScreenWidthDp` 线性自适应缩放（`computeAdaptiveFontBoost`）**：
+   - 仅依据屏幕短边 `smallestScreenWidthDp`（横屏不误放大）进行平滑补偿，避免阶梯突变或与系统大字体叠加撑破布局：
+     - 当系统 `fontScale > 1.15f` 或 `smallestWidthDp <= 380`（如 `360dp` 小屏）：缩放倍率固定 **`1.00×`**；
+     - 当 `380dp < smallestWidthDp < 430dp`：线性平滑递增 `1.0f + ((smallestWidthDp - 380f) / 50f) * 0.05f`（例如 `393dp` → `1.013×`，小米 14 Ultra `411dp` → **`1.031×`**）；
+     - 当 `smallestWidthDp >= 430dp`：封顶 **`1.05×`**。
+   - 在 `XmusicTheme` 根部通过 `LocalDensity provides Density(baseDensity.density, baseDensity.fontScale * boost)` 统一注入，**禁止在子页面二次叠乘 `fontScale`**。
+
+### 3.2 `XmusicTypography` 全局字号阶梯
+
+| Material 3 Role | 字号（`sp`） | 字重（`FontWeight`） | 行高（`sp`） | 典型用途 |
 | :--- | :--- | :--- | :--- | :--- |
-| 页面主标题（Home / Setting） | `21` / `20` | `'700'` | `m3-on-surface` | [Home Header](src/screens/Home/Vertical/Header.tsx)、[Setting Header](src/screens/Setting/index.tsx) |
-| 弹窗 / 面板标题 | `16` | `'600'` / `'700'` | `m3-on-surface` | [Dialog](src/components/common/Dialog.tsx)、[Popup](src/components/common/Popup.tsx) |
-| 曲目标题 / 默认正文 | `15` | `'400'`～`'500'` | `m3-on-surface` | `Text` 默认值、[ListItem](src/components/OnlineList/ListItem.tsx) |
-| 大按钮 / 输入框 | `14` | `'600'`（按钮）/ `'400'`（输入） | `m3-on-*` / `m3-on-surface` | `ExpressiveButton(lg)`、[Input](src/components/common/Input.tsx) |
-| 中按钮 / 排行序号 / 分段选项 | `13`～`13.5` | `'600'`～`'700'`（激活态） | Top3 `m3-primary` / `m3-on-surface-variant` | `ExpressiveButton(md)`、`ExpressiveButtonGroup` |
-| 小按钮 / 副标题（歌手·专辑） | `12` | `'500'`～`'600'` | `m3-on-surface-variant` | `ExpressiveButton(sm)`、副标题元数据 |
-| 底部导航标签 | `11` | `'700'`（选中）/ `'400'`（未选） | `m3-on-surface` / `m3-on-surface-variant` | [BottomNavBar](src/screens/Home/Vertical/BottomNavBar.tsx) |
-| 音质微徽章 | `9` | `'600'` | `c-badge-*` | [Badge](src/components/common/Badge.tsx) |
+| `headlineMedium` | `23.sp` | `Bold (700)` | `29.sp` | 首页顶栏页面大标题（`HomeTopBar`） |
+| `headlineSmall` | `20.sp` | `Bold (700)` | `26.sp` | 大区块主标题 |
+| `titleLarge` | `18.5.sp` | `Bold (700)` | `25.sp` | 弹窗 / 底部抽屉标题（设置、队列、播放设置） |
+| `titleMedium` | `16.sp` | `Medium (500)` | `22.sp` | 歌曲列表主标题、曲库分组标题 |
+| `titleSmall` | `15.sp` | `SemiBold (600)` | `20.sp` | 设置卡片组标题、面板小节标题 |
+| `bodyLarge` | `15.5.sp` | `Medium (500)` | `21.sp` | 默认正文、设置开关项与操作行 |
+| `bodyMedium` | `14.sp` | `Medium (500)` | `19.5.sp` | 歌单卡片双行标题、次级正文 |
+| `bodySmall` | `13.sp` | `XmusicSecondaryWeight (450)` | `18.sp` | 歌手名、设置辅助说明、常规元信息 |
+| `labelLarge` | `14.sp` | `Medium (500)` | `19.sp` | 音源/分类/歌单芯片、`Md` 按钮 |
+| `labelMedium` | `12.5.sp` | `Medium (500)` | `16.sp` | 底部导航标签、`Sm` 按钮、时长/时间戳 |
+| `labelSmall` | `10.5.sp` | `SemiBold (600)` | `14.sp` | 音质徽章（`HR`/`SQ`/`HQ`）、音源微徽章 |
 
-### 3.2 中英双语（`zh_cn` / `en_us`）与数字排版规则
+### 3.3 核心组件与页面字体映射基准
 
-1. **英文溢出防御**：英文文案通常比简体中文长 `30%–60%`。所有单行标题、按钮、分段选项与底部 Tab 标签**必须**显式声明 `numberOfLines={1}`，且父容器允许 `flexShrink: 1`，防止换行撑破顶栏或按钮高度。
-2. **动态数字防抖**：播放时长、总时长、榜单序号、听歌统计、均衡器频段 dB 值等实时跳变或对齐数字，统一使用 `fontVariant: ['tabular-nums']`（见 `ProgressBar.tsx`、`PlayInfo.tsx`、`EqualizerModal`、`ListeningStatsModal`）。
+> 以下参数均在 `compact_360dp`（`360×800dp`）、`xiaomi14u_2k`（`411×914dp`）与 `landscape_851dp` 三档分辨率实机验收通过（0 裁切、0 告警）。
+
+| 组件 / 页面 | 元素 | 字号 / 行高 | 字重 | 布局防裁切约束 |
+| :--- | :--- | :--- | :--- | :--- |
+| `HomeTopBar` | 页面大标题 | `23.sp` | `Bold` | `maxLines = 1`，`Ellipsis` |
+| `TrackListItem` | 歌名 / 歌手 / 时长 / 序号 | `16.sp` / `13.sp` / `12.5.sp` / `13.5.sp` | `Medium`(播中`SemiBold`) / `W450` / `W450` / `Medium`(Top3`SemiBold`) | 行容器 `defaultMinSize(minHeight = 58.dp)` |
+| `SongListScreen` / `SearchScreen` | 歌单网格卡片标题 / 播放量 | `14.sp` (`lineHeight = 19.5.sp`) / `11.sp` | `Medium` / `SemiBold` | `maxLines = 2`，**严禁写死标题容器高度**，卡片底部留 `padding(bottom = 4.dp)` |
+| `SourceSelectorRow` / `TagChip` / `PlaylistTabChip` | 音源与分类胶囊 | `14.sp`（音源）/ `13.5.sp`（标签） | 未选 `Medium` / 选中 `SemiBold` | `maxLines = 1`，`softWrap = false` |
+| `SearchScreen` | 搜索输入 / 占位 / 切换胶囊 | `15.sp` / `15.sp` / `13.5.sp` | `Medium` / `W450` / `SemiBold` | `singleLine = true` |
+| `FloatingPlayerBar` | 歌名 / 歌手或实时歌词 | `15.5.sp` / `13.sp` | `SemiBold` / `W450` | `maxLines = 1`，`Ellipsis` |
+| `BottomNavBar` / `NavigationRail` | 导航标签 | `12.sp` | 未选 `Medium` / 选中 `SemiBold` | `maxLines = 1`，`Ellipsis` |
+| `SettingsSheetContent` | 顶栏 / 组标题 / 开关行 / 副说明 / 色卡名 | `19.sp` / `15.5.sp` / `15.sp` / `12.5.sp` / `12.sp` | `Bold` / `SemiBold` / `Medium` / `W450` / `Medium`(选中`SemiBold`) | 所有标题行 `maxLines = 1` + `weight(1f)` |
+| `PlayDetailOverlay` | 歌名 / 歌手 / MiniLyric / 音质徽章 / 时间戳 | `18.sp` / `14.sp` / `16.sp & 13.5.sp` / `11.5.sp` / `12.5.sp` | `Bold` / `Medium` / `Medium & W450` / `SemiBold` / `Medium` | 时间戳启用 `tnum` |
+| `SyncedLyricList` | 活跃歌词 / 非活跃歌词 / 翻译 / 罗马音 | `21.sp(29)` / `16.sp(23)` / `14.5 & 13.sp` / `13 & 12.sp` | `Bold` / `Medium` / `W450` / `W450` | 居中换行，留足行间距 |
+| `ExpressiveButton` / `ExpressiveButtonGroup` | `Sm` / `Md` / `Lg` 文案 | `13.sp` / `14.sp` / `15.sp` | `Filled` 或激活态 `SemiBold`，其余 `Medium` | `Sm 32dp` / `Md 38dp` / `Lg 44dp` |
+| `QualityTagBadge` / `SourceTagBadge` | 音质与音源微徽章 | `10.5.sp` | `SemiBold` | `maxLines = 1`，`softWrap = false` |
+
+### 3.4 中英双语（`zh_cn` / `en_us`）与数字排版规则
+
+1. **英文溢出防御**：英文文案通常比简体中文长 `30%–60%`。所有单行标题、按钮、分段选项与底部 Tab 标签**必须**显式声明 `maxLines = 1` 与 `overflow = TextOverflow.Ellipsis`（胶囊徽章加 `softWrap = false`），且父容器合理分配 `Modifier.weight(1f)`，防止换行撑破顶栏或按钮高度。
+2. **动态数字防抖**：播放时长、总时长、榜单序号、听歌统计、均衡器频段 dB 值等实时跳变或对齐数字，统一使用 `LocalTextStyle.current.copy(fontFeatureSettings = "tnum")`（见 `TrackListItem.kt`、`PlayDetailOverlay.kt`、`EqualizerSheet.kt`、`ListeningStatsSheet.kt`）。
 
 ---
 
@@ -179,7 +216,7 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 ## 6. 核心组件与页面范式（Component & Screen Blueprints）
 
 1. **M3E 基础组件库**（`src/components/common/m3e/`）：
-   - `ExpressiveButton`：4 种变体 `filled`（`m3-primary`）、`tonal`（`m3-primary-container`）、`secondary`（`m3-secondary-container`）、`surface`（`m3-surface-container-highest`）；3 档尺寸 `sm`（高 `30`）/ `md`（高 `36`）/ `lg`（高 `42`）。
+   - `ExpressiveButton`：4 种变体 `Filled`（`primary`）、`Tonal`（`primaryContainer`）、`Secondary`（`secondaryContainer`）、`Surface`（`surfaceContainerHighest`）；3 档尺寸 `Sm`（高 `32dp`，`13sp`）/ `Md`（高 `38dp`，`14sp`）/ `Lg`（高 `44dp`，`15sp`）。
    - `ExpressiveIconButton`：默认 `36dp`（顶栏常用 `40dp` / `36dp`），带 `hitSlop={4}`。
    - `ExpressiveSwitch`：`48 × 28` 跑道胶囊，按压态滑块膨胀形变，激活态内置纯 `View` 对勾。
    - `ExpressiveButtonGroup` & `SegmentedCardGroup`/`SegmentedCardItem`：用于排序/类型切换与分组设置卡片。
@@ -223,8 +260,9 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 | 使用纯黑 `#000000` 或高饱和 AI 霓虹紫/青外发光渐变 | 暗色用带种子倾向的深炭色阶梯；强调色严格受单种子系统约束 |
 | 在新建或重构代码里继续新增 `c-*` 旧版兼容 Token | 新代码一律使用 `m3-*`（如 `m3-surface-container-high`、`m3-on-surface`） |
 | 无意义地“卡片套卡片”、四处堆砌 `elevation` 阴影或粗边框 | 用 `m3-surface-container-*` 色调阶差与留白/分组卡片区分层级 |
-| 直接从 `react-native` 引入原生 `Text` | 统一使用 `@/components/common/Text` 以接入 `setSpText` 与全局字号 |
-| 按钮/标题/Tab 不加 `numberOfLines={1}` 导致英文折行撑高 | 关键单行文本必须设 `numberOfLines={1}` + `flexShrink: 1` |
+| 直接使用 `FontWeight.Normal (400)` 写中文主/副文案导致 `MiSans` 发虚偏细 | 副文案统一用 `XmusicSecondaryWeight (450)`，主文案/标签/开关项用 `Medium (500)`，激活态/分组标题用 `SemiBold (600)` |
+| 给歌单双行标题套固定高度容器或在子页面二次叠乘 `fontScale` | 歌单卡片标题采用 `14.sp Medium` / `lineHeight = 19.5.sp` / `maxLines = 2` 且不写死高度；DP 缩放仅由 `XmusicTheme` 的 `computeAdaptiveFontBoost` 统一注入 |
+| 按钮/标题/Tab 不加 `maxLines = 1` 导致英文折行撑高 | 关键单行文本必须设 `maxLines = 1` + `TextOverflow.Ellipsis` + `Modifier.weight(1f)` |
 | 引入 `vw`/`vh`、`box-shadow`、`:hover` 或未安装的库（`reanimated` / `NativeWind`） | 使用 RN Flexbox、`Platform` 样式与 `Animated` + `M3Motion` |
 | 后台或被弹窗遮挡时继续跑高频全屏动画 | 使用页面焦点/栈顶状态与 `acquireFluidPause()` 暂停底层动画，防软件渲染 CPU 打满 |
 | 用单调居中大转圈应付加载或空白状态 | 提供贴合布局的骨架/占位提示与清晰可操作的空状态/错误恢复入口 |
@@ -237,7 +275,7 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 
 1. **对齐规范**：动手前先对照本 `DESIGN.md` 确认色彩角色、表面容器层级、圆角/间距与 M3E 组件选型。
 2. **按规范编码**：优先复用 `src/components/common/m3e/*`、`Text`、`Dialog`、`Popup` 与 `M3Motion` / `M3Spacing` / `M3Radius`，保持中英双语 i18n 文案与安全区适配完整。
-3. **静态检查**：修改后运行 `npm run lint` 与 TypeScript 类型检查（`npx tsc --noEmit`），确保无类型或样式规范报错。
-4. **双语多 DP 实机/远程验收**：按 [TEST_CASES_V4.md](tools/ui-test/TEST_CASES_V4.md) 流程在远程 Redroid Android 15 环境完成 **简体中文（`zh_cn`）** 与 **英文（`en_us`）** 双语、多 DP 尺寸截图检查，确认无文本截断、重叠或遮挡后再清理进程。
+3. **单元测试与编译检查**：修改后运行 `./gradlew testDebugUnitTest`（覆盖 `adaptiveFontBoostCurveRespectsDpAndAccessibilityScale` 等主题/排版单测）并验证 Release 编译通过。
+4. **双语多 DP 实机/远程验收**：按 [TEST_CASES_V4.md](tools/ui-test/TEST_CASES_V4.md) 流程在远程 Redroid Android 15 环境完成 `compact_360dp`、`xiaomi14u_2k`、`landscape_851dp` 多 DP 与 **简体中文（`zh_cn`）** / **英文（`en_us`）** 双语截图检查，确认 0 文本裁切、0 重叠告警后再清理进程。
 
-> **维护约定**：当 `src/theme/*`、`src/components/common/m3e/*` 或核心导航/播控结构发生设计系统级变更时，须同步更新本 `DESIGN.md`。
+> **维护约定**：当 `ui/theme/*`、`ui/components/m3e/*` 或核心导航/播控结构发生设计系统级变更时，须同步更新本 `DESIGN.md`。

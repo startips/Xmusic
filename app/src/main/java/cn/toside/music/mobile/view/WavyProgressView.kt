@@ -655,17 +655,22 @@ class WavyProgressView(context: Context) : View(context) {
   ) {
     ensureSpectrumShaders(width, height)
 
-    val curThumbW = (thumbWidthDp + 1.2f * dragFactor) * density
-    val curThumbH = (thumbHeightDp + 4.0f * dragFactor) * density
-    val padX = max(curThumbW * 0.5f + 2f * density, strokeWidthDp * 0.5f * density)
+    val curThumbW = if (showThumb) (thumbWidthDp + 1.2f * dragFactor) * density else 0f
+    val curThumbH = if (showThumb) (thumbHeightDp + 4.0f * dragFactor) * density else 0f
+    val padX = if (showThumb) {
+      max(curThumbW * 0.5f + 2f * density, strokeWidthDp * 0.5f * density)
+    } else {
+      strokeWidthDp * 0.5f * density
+    }
     val trackStart = padX
     val trackEnd = width - padX
     val trackW = max(1f, trackEnd - trackStart)
     val curX = trackStart + trackW * progress
     val bufX = trackStart + trackW * max(progress, buffered)
-    val gapPx = thumbGapDp * density
-    val activeEnd = max(trackStart, curX - curThumbW * 0.5f - gapPx)
-    val inactiveStart = min(trackEnd, curX + curThumbW * 0.5f + gapPx)
+    val gapPx = if (showThumb) thumbGapDp * density else 0f
+    val activeEnd = if (showThumb) max(trackStart, curX - curThumbW * 0.5f - gapPx) else curX
+    val inactiveStart = if (showThumb) min(trackEnd, curX + curThumbW * 0.5f + gapPx) else curX
+    val isCompact = height <= 18f * density
 
     val rightStrokePx = inactiveStrokeWidthDp * density
     val ks = spectrumFactor * spectrumFactor * (3f - 2f * spectrumFactor)
@@ -687,13 +692,15 @@ class WavyProgressView(context: Context) : View(context) {
         activePaint.strokeWidth = (strokeWidthDp + 0.4f) * density
         canvas.drawLine(trackStart, cy, activeEnd, cy, activePaint)
       }
-      thumbRect.set(
-        curX - curThumbW * 0.5f,
-        cy - curThumbH * 0.5f,
-        curX + curThumbW * 0.5f,
-        cy + curThumbH * 0.5f,
-      )
-      canvas.drawRoundRect(thumbRect, curThumbW * 0.5f, curThumbW * 0.5f, thumbPaint)
+      if (showThumb) {
+        thumbRect.set(
+          curX - curThumbW * 0.5f,
+          cy - curThumbH * 0.5f,
+          curX + curThumbW * 0.5f,
+          cy + curThumbH * 0.5f,
+        )
+        canvas.drawRoundRect(thumbRect, curThumbW * 0.5f, curThumbW * 0.5f, thumbPaint)
+      }
       return
     }
 
@@ -728,17 +735,25 @@ class WavyProgressView(context: Context) : View(context) {
       capsuleInactivePaint.color = scaleAlpha(baseInactive, ks)
 
       val slotW = trackW / BANDS.toFloat()
-      val barW = max(2.2f * density, min(slotW * 0.56f, 5.2f * density))
+      val barW = if (isCompact) {
+        max(1.6f * density, min(slotW * 0.55f, 3.0f * density))
+      } else {
+        max(2.2f * density, min(slotW * 0.56f, 5.2f * density))
+      }
       val radius = barW * 0.5f
       val minHalfH = strokeWidthDp * 0.5f * density
-      val maxHalfH = max(minHalfH + 2f * density, height * 0.5f - 2.5f * density)
+      val maxHalfH = if (isCompact) {
+        max(minHalfH + 1.5f * density, height * 0.5f - 1.0f * density)
+      } else {
+        max(minHalfH + 2f * density, height * 0.5f - 2.5f * density)
+      }
       val half = BANDS / 2
       val clearStart = curThumbW * 0.5f + gapPx * 0.25f
       val clearSpan = max(1f, gapPx * 0.75f)
 
       for (pos in 0 until BANDS) {
         val cx = trackStart + slotW * (pos + 0.5f)
-        val clearance = ((abs(cx - curX) - clearStart) / clearSpan).coerceIn(0f, 1f)
+        val clearance = if (showThumb) ((abs(cx - curX) - clearStart) / clearSpan).coerceIn(0f, 1f) else 1f
         if (clearance <= 0.02f) continue
 
         val distFromCenter = if (pos < half) (half - 1 - pos) else (pos - half)
@@ -775,13 +790,13 @@ class WavyProgressView(context: Context) : View(context) {
         }
       }
 
-      val colPitchPx = DOT_COL_PITCH_DP * density
-      val rowPitchPx = DOT_ROW_PITCH_DP * density
-      val baseDotR = DOT_RADIUS_DP * density
+      val colPitchPx = (if (isCompact) 4.2f else DOT_COL_PITCH_DP) * density
+      val rowPitchPx = (if (isCompact) 2.6f else DOT_ROW_PITCH_DP) * density
+      val baseDotR = (if (isCompact) 1.05f else DOT_RADIUS_DP) * density
       val cols = (trackW / colPitchPx).toInt().coerceIn(12, DOT_MAX_COLS)
       val actualColPitch = trackW / cols.toFloat()
-      val padY = 3.0f * density
-      val maxRows = ((height * 0.5f - padY) / rowPitchPx).toInt().coerceIn(2, 4)
+      val padY = (if (isCompact) 1.0f else 3.0f) * density
+      val maxRows = ((height * 0.5f - padY) / rowPitchPx).toInt().coerceIn(if (isCompact) 1 else 2, if (isCompact) 2 else 4)
       val half = BANDS / 2
       val clearStart = curThumbW * 0.5f + gapPx * 0.25f
       val clearSpan = max(1f, gapPx * 0.75f)
@@ -795,7 +810,7 @@ class WavyProgressView(context: Context) : View(context) {
 
       for (col in 0 until cols) {
         val cx = trackStart + actualColPitch * (col + 0.5f)
-        val clearance = ((abs(cx - curX) - clearStart) / clearSpan).coerceIn(0f, 1f)
+        val clearance = if (showThumb) ((abs(cx - curX) - clearStart) / clearSpan).coerceIn(0f, 1f) else 1f
         if (clearance <= 0.02f) {
           dotPeakLevels[col] = 0f
           continue
@@ -879,12 +894,14 @@ class WavyProgressView(context: Context) : View(context) {
       }
     }
 
-    thumbRect.set(
-      curX - curThumbW * 0.5f,
-      cy - curThumbH * 0.5f,
-      curX + curThumbW * 0.5f,
-      cy + curThumbH * 0.5f,
-    )
-    canvas.drawRoundRect(thumbRect, curThumbW * 0.5f, curThumbW * 0.5f, thumbPaint)
+    if (showThumb) {
+      thumbRect.set(
+        curX - curThumbW * 0.5f,
+        cy - curThumbH * 0.5f,
+        curX + curThumbW * 0.5f,
+        cy + curThumbH * 0.5f,
+      )
+      canvas.drawRoundRect(thumbRect, curThumbW * 0.5f, curThumbW * 0.5f, thumbPaint)
+    }
   }
 }
