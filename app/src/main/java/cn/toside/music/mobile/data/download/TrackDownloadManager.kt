@@ -211,6 +211,10 @@ class TrackDownloadManager(
     }
   }
 
+  fun dismissTask(taskId: String) {
+    _tasks.update { list -> list.filterNot { it.taskId == taskId } }
+  }
+
   fun deleteDownloadedTrack(track: MusicTrack, deleteFile: Boolean = true) {
     if (deleteFile) {
       findLocalFileForTrack(track)?.let { file ->

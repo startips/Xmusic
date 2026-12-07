@@ -768,7 +768,9 @@ class UiTestRunnerV4:
             if s_ok and en_node:
                 t = find_clickable_ancestor(sn, en_node)
                 self.adb.tap(t.cx, t.cy)
-                time.sleep(1.4)
+                time.sleep(0.8)
+                _, after_en_sheet = self.dump_nodes(profile, "_V4-03A_sheet_stay")
+                sheet_stayed_en = find_by_res_id(after_en_sheet, "settings_sheet") is not None and has_any_text(after_en_sheet, ["Settings", "Language"], exact=True)
                 self.close_settings(profile)
                 hit_en, en_home, _ = self.wait_until(
                     profile,
@@ -782,7 +784,7 @@ class UiTestRunnerV4:
                     has_any_text(en_home, ["Charts"], exact=True),
                     has_any_text(en_home, ["Your Library"], exact=True),
                 ]
-                en_ok = hit_en is not None and all(labels)
+                en_ok = sheet_stayed_en and hit_en is not None and all(labels)
             self.capture_and_audit(profile, "V4-03A_locale_en_us", "英文界面切换验证 (en_us)", en_ok, t0)
 
             t0 = time.time()
@@ -792,7 +794,9 @@ class UiTestRunnerV4:
             if s_ok2 and zh_node:
                 t = find_clickable_ancestor(sn2, zh_node)
                 self.adb.tap(t.cx, t.cy)
-                time.sleep(1.4)
+                time.sleep(0.8)
+                _, after_zh_sheet = self.dump_nodes(profile, "_V4-03B_sheet_stay")
+                sheet_stayed_zh = find_by_res_id(after_zh_sheet, "settings_sheet") is not None and has_any_text(after_zh_sheet, ["设置", "语言"], exact=True)
                 self.close_settings(profile)
                 hit_zh, zh_home, _ = self.wait_until(
                     profile,
@@ -806,7 +810,7 @@ class UiTestRunnerV4:
                     has_any_text(zh_home, ["排行榜"], exact=True),
                     has_any_text(zh_home, ["我的列表"], exact=True),
                 ]
-                zh_ok = hit_zh is not None and all(labels_zh)
+                zh_ok = sheet_stayed_zh and hit_zh is not None and all(labels_zh)
             self.capture_and_audit(profile, "V4-03B_locale_zh_cn", "中文界面切换验证 (zh_cn)", zh_ok, t0)
 
         # V4-04: Search hot words
@@ -1641,10 +1645,16 @@ class UiTestRunnerV4:
 
                 badge = find_by_res_id(pd_nodes_2, "play_detail_format_badge")
                 dur2 = find_by_res_id(pd_nodes_2, "play_detail_duration")
-                live_ok = (t1 is not None and t2 is not None and t2 > t1)
+                pbar_node = find_by_res_id(pd_nodes_2, "play_detail_progress_bar")
+                badge_clean = badge is not None and "khz" not in badge.text.lower()
+                landscape_right_ok = True
+                if profile.is_landscape and pbar_node is not None:
+                    landscape_right_ok = pbar_node.bounds[0] >= int(profile.width * 0.38)
+                live_ok = (t1 is not None and t2 is not None and t2 > t1) and badge_clean and landscape_right_ok
                 live_notes.extend([
                     f"progress: {t1}s -> {t2}s (dur={dur2.text if dur2 else '?'})",
-                    f"badge={badge.text!r}" if badge else "badge=none",
+                    f"badge={badge.text!r} (clean={badge_clean})" if badge else "badge=none",
+                    f"pbar_left={pbar_node.bounds[0]}/{profile.width} (landscape_right={landscape_right_ok})" if pbar_node else "pbar=none",
                 ])
 
         self.capture_and_audit(

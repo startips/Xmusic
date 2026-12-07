@@ -299,10 +299,10 @@
   <string name="setting_backup_all_import_confirm" formatted="false">Restoring full backup will overwrite playlists, settings, dislike rules, and listening stats. Continue?</string>
   <string name="setting_backup_import_btn" formatted="false">Import Backup</string>
   <string name="setting_backup_local_title" formatted="false">Local File Backup &amp; Restore</string>
-  <string name="setting_backup_all" formatted="false">All data (\"List\" data and \"Setting\" data)</string>
+  <string name="setting_backup_all" formatted="false">All data</string>
   <string name="setting_backup_all_export" formatted="false">Export</string>
   <string name="setting_backup_all_import" formatted="false">Import</string>
-  <string name="setting_backup_part" formatted="false">List Data (Compatible with the desktop edition of list backup files)</string>
+  <string name="setting_backup_part" formatted="false">List Data</string>
   <string name="setting_backup_part_export_list" formatted="false">Export lists</string>
   <string name="setting_backup_part_export_list_tip_failed" formatted="false">Failed to export playlists</string>
   <string name="setting_backup_part_export_list_tip_success" formatted="false">Successfully exported</string>
@@ -315,12 +315,12 @@
   <string name="setting_backup_part_import_setting" formatted="false">Import settings</string>
   <string name="setting_basic" formatted="false">General</string>
   <string name="setting_audio_enhance" formatted="false">Sound Effects, Transitions &amp; Haptics</string>
-  <string name="setting_common_enable_haptics" formatted="false">Enable linear motor haptic feedback</string>
+  <string name="setting_common_enable_haptics" formatted="false">Haptic feedback</string>
   <string name="setting_play_crossfade" formatted="false">Track crossfade</string>
   <string name="eq_title" formatted="false">DSP Equalizer &amp; FX</string>
   <string name="eq_open_btn" formatted="false">Open Equalizer</string>
   <string name="eq_enable_label" formatted="false">Enable Digital DSP Engine</string>
-  <string name="eq_enable_desc" formatted="false">Built-in float parametric EQ, bass boost &amp; soft-limiter gain</string>
+  <string name="eq_enable_desc" formatted="false">Parametric EQ, bass boost &amp; loudness gain</string>
   <string name="eq_on" formatted="false">On</string>
   <string name="eq_off" formatted="false">Off</string>
   <string name="eq_presets" formatted="false">Presets</string>
@@ -346,7 +346,7 @@
   <string name="eq_picker_custom_section" formatted="false">My Profiles</string>
   <string name="eq_picker_builtin_section" formatted="false">Built-in Presets</string>
   <string name="eq_volume_norm_label" formatted="false">Volume Normalization</string>
-  <string name="eq_volume_norm_desc" formatted="false">Auto-level loudness across tracks via ReplayGain tags and gentle AGC</string>
+  <string name="eq_volume_norm_desc" formatted="false">Auto-level loudness across tracks</string>
   <string name="eq_auto_device_label" formatted="false">Remember EQ per output device</string>
   <string name="eq_auto_device_desc" formatted="false">Auto-switch EQ settings between speaker, wired, and Bluetooth</string>
   <string name="eq_device_speaker" formatted="false">Speaker</string>
@@ -404,11 +404,11 @@
   <string name="setting_list_add_music_location_type" formatted="false">Position When Adding a Song to the List</string>
   <string name="setting_list_add_music_location_type_bottom" formatted="false">Bottom</string>
   <string name="setting_list_add_music_location_type_top" formatted="false">Top</string>
-  <string name="setting_list_click_action" formatted="false">Automatically switch to current list when clicking a song in the list (Only valid for \"Playlists\" and \"Charts\" page)</string>
+  <string name="setting_list_click_action" formatted="false">Auto-switch to current playlist on track tap</string>
   <string name="setting_list_show_interval" formatted="false">Show song length</string>
   <string name="setting_list_show_album_name" formatted="false">Show song album name</string>
   <string name="setting_other" formatted="false">Extras</string>
-  <string name="setting_other_cache" formatted="false">Cache Management (including the cache of songs, lyrics, error logs, etc., it is not recommended to clean up if there is no problem related to song playback)</string>
+  <string name="setting_other_cache" formatted="false">Cache Management</string>
   <string name="setting_other_cache_clear_btn" formatted="false">Clear Cache</string>
   <string name="setting_other_cache_clear_success_tip" formatted="false">Cache cleanup complete</string>
   <string name="setting_other_cache_getting" formatted="false">Cache being counted...</string>
@@ -424,17 +424,17 @@
   <string name="setting_other_log_user_api_log" formatted="false">Logging Music API log</string>
   <string name="setting_play_audio_offload" formatted="false">Enable audio offload</string>
   <string name="setting_play_audio_offload_tip" formatted="false">You can enable this option to save power consumption, but on some devices there may be an issue where all songs prompt \"Error loading music\" or \"Unable to play the whole song in full\", this is due to a bug in the current system. \n\nFor those experiencing this issue you can turn off the option and restart the app completely and try again.</string>
-  <string name="setting_play_cache_size" formatted="false">Maximum Cache Size (MiB)</string>
+  <string name="setting_play_cache_size" formatted="false">Maximum Cache Size</string>
   <string name="setting_play_cache_size_no_cache" formatted="false">Cache Disabled</string>
   <string name="setting_play_cache_size_save_tip" formatted="false">The cache is set and takes effect after restarting the app.</string>
   <string name="setting_play_handle_audio_focus" formatted="false">Automatically pause playback when other apps playing sound</string>
   <string name="setting_play_handle_audio_focus_tip" formatted="false">Take effect after restarting the app</string>
-  <string name="setting_play_play_quality" formatted="false">Prioritize Sound Quality for Playback If Available</string>
+  <string name="setting_play_play_quality" formatted="false">Preferred Quality</string>
   <string name="setting_play_s2t" formatted="false">Convert Chinese lyrics that are playing to traditional</string>
-  <string name="setting_play_show_bluetooth_full_lyric" formatted="false">Display complete Bluetooth lyrics (device support required)</string>
+  <string name="setting_play_show_bluetooth_full_lyric" formatted="false">Display complete Bluetooth lyrics</string>
   <string name="setting_play_show_bluetooth_lyric" formatted="false">Show lyrics from bluetooth</string>
-  <string name="setting_play_show_roma" formatted="false">Show romanized lyrics if available</string>
-  <string name="setting_play_show_translation" formatted="false">Show translated lyrics if available</string>
+  <string name="setting_play_show_roma" formatted="false">Show romanized lyrics</string>
+  <string name="setting_play_show_translation" formatted="false">Show lyric translation</string>
   <string name="setting_player" formatted="false">Playback</string>
   <string name="setting_player_save_play_time" formatted="false">Remember playback progress</string>
   <string name="setting_search" formatted="false">Search</string>
@@ -446,7 +446,7 @@
   <string name="setting_storage_cache_off" formatted="false">Off</string>
   <string name="setting_storage_cache_summary" formatted="false">Cache used: {size}</string>
   <string name="setting_webdav_action_fail" formatted="false">WebDAV error: {msg}</string>
-  <string name="setting_webdav_auto" formatted="false">Auto backup in background (6h)</string>
+  <string name="setting_webdav_auto" formatted="false">Auto backup every 6h</string>
   <string name="setting_webdav_backup_btn" formatted="false">Back Up Now</string>
   <string name="setting_webdav_backup_ok" formatted="false">Uploaded full backup to WebDAV</string>
   <string name="setting_webdav_dir" formatted="false">Remote Folder</string>
@@ -488,7 +488,7 @@
   <string name="setting_version_channel_dev_tip" formatted="false">Receive early preview builds with new features and fixes; may be less stable</string>
   <string name="setting_version_channel_downloading_tip" formatted="false">Download in progress; finish or wait before switching channels</string>
   <string name="setting_version_channel_stable" formatted="false">Stable</string>
-  <string name="setting_version_channel_stable_tip" formatted="false">Receive tested official releases only (default)</string>
+  <string name="setting_version_channel_stable_tip" formatted="false">Receive tested official releases only</string>
   <string name="setting_version_show_ver_modal" formatted="false">Open Update Window 🚀</string>
   <string name="share_card_title_music" formatted="false">Share \"{name}\" to...</string>
   <string name="share_title_music" formatted="false">Song Sharing</string>
@@ -575,7 +575,7 @@
   <string name="user_api_note" formatted="false">TIP: Although we have isolated the API script\'s running environment as much as possible, importing API scripts containing malicious behaviors may still affect your system. Please import them with caution.</string>
   <string name="user_api_readme" formatted="false">"API writing instructions: "</string>
   <string name="user_api_remove_tip" formatted="false">Do you really want to remove \"{name}\"?</string>
-  <string name="user_api_title" formatted="false">Music API Management (EXPERIMENTAL)</string>
+  <string name="user_api_title" formatted="false">Music API Management</string>
   <string name="user_api_update_alert" formatted="false">Music API \"{name}\" found new version</string>
   <string name="user_api_update_alert_open_url" formatted="false">Open update address</string>
   <string name="version_btn_close" formatted="false">Close</string>
@@ -653,7 +653,7 @@
   <string name="quality_current_label" formatted="false">Now Playing</string>
   <string name="quality_local_label" formatted="false">Local Audio</string>
   <string name="quality_local_tip" formatted="false">Local files play directly in their original format.</string>
-  <string name="quality_select_title" formatted="false">Preferred Quality (Global)</string>
+  <string name="quality_select_title" formatted="false">Preferred Quality</string>
   <string name="quality_option_flac24bit_title" formatted="false">Hi-Res 24-bit</string>
   <string name="quality_option_flac24bit_desc" formatted="false">High-Res Lossless · Up to 96 kHz / 24-bit</string>
   <string name="quality_option_flac_title" formatted="false">SQ Lossless</string>
@@ -669,10 +669,10 @@
   <string name="quality_pref_only_toast" formatted="false">Preferred quality set to {quality}; keeping highest available for this track</string>
   <string name="quality_switch_failed_toast" formatted="false">Failed to switch quality; keeping current stream</string>
   <string name="quality_downgrade_tip" formatted="false">Target {target}; playing {actual}</string>
-  <string name="quality_fake_lossless_tip" formatted="false">Source delivered a lossy stream ({detail})</string>
+  <string name="quality_fake_lossless_tip" formatted="false">Source delivered a lossy stream · {detail}</string>
   <string name="quality_toggle_source_tip" formatted="false">Auto-switched source to {source}</string>
-  <string name="quality_unsupported_track" formatted="false">Unavailable on this track (sets global preference)</string>
-  <string name="quality_unsupported_source" formatted="false">Unsupported by source (sets global preference)</string>
+  <string name="quality_unsupported_track" formatted="false">Unavailable for this track</string>
+  <string name="quality_unsupported_source" formatted="false">Unsupported by current source</string>
   <string name="quality_decoding_pending" formatted="false">Reading decoder audio format...</string>
   <string name="play_detail_setting_visualizer" formatted="false">Audio Visualizer</string>
   <string name="play_detail_setting_visualizer_off" formatted="false">Off</string>

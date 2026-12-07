@@ -499,4 +499,94 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertEquals(1.05f, cn.toside.music.mobile.ui.theme.computeAdaptiveFontBoost(440, 1.0f), 0.0001f)
     assertEquals(1.0f, cn.toside.music.mobile.ui.theme.computeAdaptiveFontBoost(411, 1.25f), 0.0001f)
   }
+
+  @Test
+  fun xiaomiSuperIslandCustomActionSlotPlacementAlignsFavoriteRight() {
+    assertTrue(cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.isXiaomiHyperOsDevice("Xiaomi", "Xiaomi"))
+    assertTrue(cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.isXiaomiHyperOsDevice("Xiaomi", "Redmi"))
+    assertTrue(cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.isXiaomiHyperOsDevice("POCO", "POCO"))
+    assertFalse(cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.isXiaomiHyperOsDevice("Google", "google"))
+
+    assertEquals(
+      listOf(
+        cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.ACTION_SLOT_SPACER,
+        cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE,
+      ),
+      cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.resolveCustomActionOrder(true),
+    )
+    assertEquals(
+      listOf(cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE),
+      cn.toside.music.mobile.player.session.XmusicMediaNotificationManager.resolveCustomActionOrder(false),
+    )
+  }
+
+  @Test
+  fun qualityBadgeSimplificationAndDetailedSummaryReflectRealDecoderFormat() {
+    val hrState = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = "flac24bit",
+      audioFormat = cn.toside.music.mobile.player.AudioFormatSnapshot("FLAC", "audio/flac", 44100, 24, 0, 2),
+    )
+    assertEquals("HR", cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge(hrState))
+    assertEquals("FLAC · 44.1 kHz · 24-bit", cn.toside.music.mobile.ui.dialog.resolveDetailedFormatSummary(hrState, null))
+
+    val sqState = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = "flac24bit",
+      audioFormat = cn.toside.music.mobile.player.AudioFormatSnapshot("FLAC", "audio/flac", 44100, 16, 0, 2),
+    )
+    assertEquals("SQ", cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge(sqState))
+    assertEquals("FLAC · 44.1 kHz · 16-bit · 小秋音乐", cn.toside.music.mobile.ui.dialog.resolveDetailedFormatSummary(sqState, "小秋音乐"))
+
+    val hiRes96 = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = "flac",
+      audioFormat = cn.toside.music.mobile.player.AudioFormatSnapshot("FLAC", "audio/flac", 96000, 16, 0, 2),
+    )
+    assertEquals("HR", cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge(hiRes96))
+    assertEquals("FLAC · 96 kHz · 16-bit", cn.toside.music.mobile.ui.dialog.resolveDetailedFormatSummary(hiRes96, null))
+
+    val hqState = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = "320k",
+      audioFormat = cn.toside.music.mobile.player.AudioFormatSnapshot("MP3", "audio/mpeg", 44100, 0, 320000, 2),
+    )
+    assertEquals("HQ", cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge(hqState))
+    assertEquals("MP3 · 44.1 kHz · 320 kbps", cn.toside.music.mobile.ui.dialog.resolveDetailedFormatSummary(hqState, null))
+
+    val sdState = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = "flac",
+      audioFormat = cn.toside.music.mobile.player.AudioFormatSnapshot("MP3", "audio/mpeg", 44100, 0, 128000, 2),
+    )
+    assertEquals("SD", cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge(sdState))
+
+    val fallbackHr = cn.toside.music.mobile.data.player.PlaybackUiState(activeQuality = "flac24bit", audioFormat = null)
+    assertEquals("HR", cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge(fallbackHr))
+  }
+
+  @Test
+  fun completedAndCancelledDownloadTasksAreHiddenFromActiveSection() {
+    val sample = MusicTrack(id = "wy_1", source = "wy", songId = "1", name = "Song", singer = "Artist", albumName = "")
+    val tasks = listOf(
+      cn.toside.music.mobile.data.download.DownloadTaskItem("t1", sample, "flac", cn.toside.music.mobile.data.download.DownloadStatus.COMPLETED, 1f),
+      cn.toside.music.mobile.data.download.DownloadTaskItem("t2", sample, "flac", cn.toside.music.mobile.data.download.DownloadStatus.DOWNLOADING, 0.5f),
+      cn.toside.music.mobile.data.download.DownloadTaskItem("t3", sample, "flac", cn.toside.music.mobile.data.download.DownloadStatus.QUEUED, 0f),
+      cn.toside.music.mobile.data.download.DownloadTaskItem("t4", sample, "flac", cn.toside.music.mobile.data.download.DownloadStatus.FAILED, 0f, errorMessage = "err"),
+      cn.toside.music.mobile.data.download.DownloadTaskItem("t5", sample, "flac", cn.toside.music.mobile.data.download.DownloadStatus.CANCELLED, 0f),
+    )
+    val visible = cn.toside.music.mobile.ui.screen.home.filterVisibleDownloadTasks(tasks)
+    assertEquals(listOf("t2", "t3", "t4"), visible.map { it.taskId })
+    assertTrue(
+      cn.toside.music.mobile.ui.screen.home.filterVisibleDownloadTasks(
+        listOf(cn.toside.music.mobile.data.download.DownloadTaskItem("t1", sample, "flac", cn.toside.music.mobile.data.download.DownloadStatus.COMPLETED, 1f)),
+      ).isEmpty(),
+    )
+  }
+
+  @Test
+  fun nextQueueIndexComputationSupportsAllModesAndPlannedRandomPrefetch() {
+    assertEquals(2, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 1, cn.toside.music.mobile.data.player.PlayMode.LIST_LOOP, fromTrackEnd = true))
+    assertEquals(0, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 4, cn.toside.music.mobile.data.player.PlayMode.LIST_LOOP, fromTrackEnd = true))
+    assertEquals(null, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 4, cn.toside.music.mobile.data.player.PlayMode.LIST, fromTrackEnd = true))
+    assertEquals(0, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 4, cn.toside.music.mobile.data.player.PlayMode.LIST, fromTrackEnd = false))
+    assertEquals(2, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 2, cn.toside.music.mobile.data.player.PlayMode.SINGLE_LOOP, fromTrackEnd = true))
+    assertEquals(3, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 2, cn.toside.music.mobile.data.player.PlayMode.SINGLE_LOOP, fromTrackEnd = false))
+    assertEquals(4, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 1, cn.toside.music.mobile.data.player.PlayMode.RANDOM, fromTrackEnd = true, plannedRandomIndex = 4))
+  }
 }

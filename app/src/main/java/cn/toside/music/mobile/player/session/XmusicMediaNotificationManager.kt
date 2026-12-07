@@ -62,8 +62,23 @@ class XmusicMediaNotificationManager(
     const val NOTIFICATION_ID = 1
     const val CHANNEL_ID = "cn.toside.music.mobile.playback"
     const val ACTION_TOGGLE_FAVORITE = "xmusic_toggle_favorite"
+    const val ACTION_SLOT_SPACER = "xmusic_slot_spacer"
     private const val ACTION_WIDGET_STATE_CHANGED = "com.startips.xmusic.WIDGET_STATE_CHANGED"
     private const val METADATA_KEY_LYRICS = "android.media.metadata.LYRICS"
+
+    internal fun isXiaomiHyperOsDevice(
+      manufacturer: String = Build.MANUFACTURER.orEmpty(),
+      brand: String = Build.BRAND.orEmpty(),
+    ): Boolean {
+      val m = manufacturer.lowercase(Locale.ROOT)
+      val b = brand.lowercase(Locale.ROOT)
+      return "xiaomi" in m || "redmi" in m || "poco" in m ||
+        "xiaomi" in b || "redmi" in b || "poco" in b
+    }
+
+    internal fun resolveCustomActionOrder(useLeadingSpacer: Boolean): List<String> =
+      if (useLeadingSpacer) listOf(ACTION_SLOT_SPACER, ACTION_TOGGLE_FAVORITE)
+      else listOf(ACTION_TOGGLE_FAVORITE)
 
     private const val SUPPORTED_ACTIONS: Long =
       PlaybackStateCompat.ACTION_PLAY or
@@ -98,6 +113,8 @@ class XmusicMediaNotificationManager(
   private var prevArtworkUrl: String? = null
   private var prevArtResource: Bitmap? = null
   private var artworkTarget: CustomTarget<Bitmap>? = null
+
+  private val useLeadingSpacer: Boolean = isXiaomiHyperOsDevice()
 
   private var isFavorite: Boolean = false
   private var lastPlaying: Boolean = false
@@ -429,18 +446,44 @@ class XmusicMediaNotificationManager(
     broadcastWidgetState()
 
     builder.mActions.clear()
-    builder.mActions.add(prevAction) // index 0
-    builder.mActions.add(if (playing) pauseAction else playAction) // index 1
-    builder.mActions.add(nextAction) // index 2
-    builder.mActions.add(createFavoriteAction()) // index 3
+    if (useLeadingSpacer) {
+      builder.mActions.add(createSpacerAction()) // index 0 (HyperOS left spacer)
+      builder.mActions.add(prevAction) // index 1
+      builder.mActions.add(if (playing) pauseAction else playAction) // index 2
+      builder.mActions.add(nextAction) // index 3
+      builder.mActions.add(createFavoriteAction()) // index 4 (HyperOS right favorite)
+    } else {
+      builder.mActions.add(prevAction) // index 0
+      builder.mActions.add(if (playing) pauseAction else playAction) // index 1
+      builder.mActions.add(nextAction) // index 2
+      builder.mActions.add(createFavoriteAction()) // index 3
+    }
 
     if (!Build.MANUFACTURER.lowercase(Locale.ROOT).contains("huawei") || Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       val style = MediaStyle()
-        .setMediaSession(session.sessionToken)
-        .setShowActionsInCompactView(0, 1, 2)
-        .setShowCancelButton(false)
+      style.setMediaSession(session.sessionToken)
+      if (useLeadingSpacer) {
+        style.setShowActionsInCompactView(1, 2, 3)
+      } else {
+        style.setShowActionsInCompactView(0, 1, 2)
+      }
+      style.setShowCancelButton(false)
       builder.setStyle(style)
     }
+  }
+
+  @SuppressLint("UnspecifiedImmutableFlag")
+  private fun createSpacerAction(): NotificationCompat.Action {
+    val spacerIntent = Intent(service, XmusicPlaybackService::class.java).apply {
+      action = ACTION_SLOT_SPACER
+    }
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    } else {
+      PendingIntent.FLAG_UPDATE_CURRENT
+    }
+    val pi = PendingIntent.getService(service, 1003, spacerIntent, flags)
+    return NotificationCompat.Action(R.drawable.ic_notif_spacer, " ", pi)
   }
 
   @SuppressLint("UnspecifiedImmutableFlag")
@@ -466,6 +509,16 @@ class XmusicMediaNotificationManager(
       .setActions(SUPPORTED_ACTIONS)
       .setState(snap.state, snap.positionMs, snap.rate)
       .setBufferedPosition(snap.bufferedMs)
+
+    if (useLeadingSpacer) {
+      pb.addCustomAction(
+        PlaybackStateCompat.CustomAction.Builder(
+          ACTION_SLOT_SPACER,
+          " ",
+          R.drawable.ic_notif_spacer,
+        ).build()
+      )
+    }
 
     val favIcon = if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_media_favorite_off
     val extras = Bundle().apply { putBoolean("isFavorite", isFavorite) }

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import cn.toside.music.mobile.core.AppGraph
+import cn.toside.music.mobile.core.LocaleManager
 import cn.toside.music.mobile.data.storage.AppSettings
 import cn.toside.music.mobile.data.storage.ThemeMode
 import cn.toside.music.mobile.splash.SplashThemeStore
@@ -188,15 +189,28 @@ fun XmusicTheme(
     }
   }
 
-  val config = LocalConfiguration.current
+  val baseConfig = LocalConfiguration.current
   val baseDensity = LocalDensity.current
-  val effectiveDensity = remember(config.smallestScreenWidthDp, config.screenWidthDp, config.screenHeightDp, baseDensity.density, baseDensity.fontScale) {
-    val smallestWidth = config.smallestScreenWidthDp.takeIf { it > 0 } ?: minOf(config.screenWidthDp, config.screenHeightDp)
+  val (localizedContext, localizedConfig) = remember(
+    context,
+    settings.langId,
+    baseConfig.orientation,
+    baseConfig.screenWidthDp,
+    baseConfig.screenHeightDp,
+    baseConfig.uiMode,
+    baseConfig.fontScale,
+  ) {
+    LocaleManager.createLocalizedContext(context, settings.langId)
+  }
+  val effectiveDensity = remember(baseConfig.smallestScreenWidthDp, baseConfig.screenWidthDp, baseConfig.screenHeightDp, baseDensity.density, baseDensity.fontScale) {
+    val smallestWidth = baseConfig.smallestScreenWidthDp.takeIf { it > 0 } ?: minOf(baseConfig.screenWidthDp, baseConfig.screenHeightDp)
     val boost = computeAdaptiveFontBoost(smallestWidth, baseDensity.fontScale)
     Density(baseDensity.density, baseDensity.fontScale * boost)
   }
 
   CompositionLocalProvider(
+    LocalContext provides localizedContext,
+    LocalConfiguration provides localizedConfig,
     LocalDensity provides effectiveDensity,
     LocalShowAlbumName provides settings.showAlbumName,
     LocalXmusicExtraColors provides palette.extra,

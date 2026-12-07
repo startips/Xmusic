@@ -109,6 +109,14 @@ import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import kotlinx.coroutines.launch
 
+internal fun filterVisibleDownloadTasks(tasks: List<DownloadTaskItem>): List<DownloadTaskItem> {
+  return tasks.filter {
+    it.status == DownloadStatus.QUEUED ||
+      it.status == DownloadStatus.DOWNLOADING ||
+      it.status == DownloadStatus.FAILED
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun MyLibraryScreen(
@@ -133,6 +141,7 @@ fun MyLibraryScreen(
   onBatchDownload: (List<MusicTrack>) -> Unit,
   onRetryDownload: (String) -> Unit,
   onCancelDownload: (String) -> Unit,
+  onDismissDownloadTask: (String) -> Unit = {},
   onScanLocal: () -> Unit,
   onScanFolderUri: (android.net.Uri) -> Unit,
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
@@ -591,11 +600,13 @@ fun MyLibraryScreen(
       }
     }
 
-    if (selectedListId == PlaylistRepository.LIST_ID_DOWNLOAD && downloadTasks.isNotEmpty()) {
+    val visibleDownloadTasks = remember(downloadTasks) { filterVisibleDownloadTasks(downloadTasks) }
+    AnimatedVisibility(visible = selectedListId == PlaylistRepository.LIST_ID_DOWNLOAD && visibleDownloadTasks.isNotEmpty()) {
       DownloadTasksSection(
-        tasks = downloadTasks,
+        tasks = visibleDownloadTasks,
         onRetry = onRetryDownload,
         onCancel = onCancelDownload,
+        onDismiss = onDismissDownloadTask,
       )
     }
 
@@ -1252,6 +1263,7 @@ private fun DownloadTasksSection(
   tasks: List<DownloadTaskItem>,
   onRetry: (String) -> Unit,
   onCancel: (String) -> Unit,
+  onDismiss: (String) -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
   Column(
@@ -1319,11 +1331,19 @@ private fun DownloadTasksSection(
             }
           }
           DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
-            IconButton(
-              onClick = { onRetry(task.taskId) },
-              modifier = Modifier.size(30.dp),
-            ) {
-              Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              IconButton(
+                onClick = { onRetry(task.taskId) },
+                modifier = Modifier.size(30.dp),
+              ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+              }
+              IconButton(
+                onClick = { onDismiss(task.taskId) },
+                modifier = Modifier.size(30.dp),
+              ) {
+                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+              }
             }
           }
           else -> Unit

@@ -62,6 +62,9 @@ class XmusicPlaybackService : Service() {
         promotePlaceholderIfStartedForeground()
       }
     }
+    if (action == XmusicMediaNotificationManager.ACTION_SLOT_SPACER) {
+      return START_NOT_STICKY
+    }
     val serviceEvent = when (action) {
       XmusicMediaNotificationManager.ACTION_TOGGLE_FAVORITE, "xmusic_toggle_favorite" -> "remote-toggle-favorite"
       else -> null

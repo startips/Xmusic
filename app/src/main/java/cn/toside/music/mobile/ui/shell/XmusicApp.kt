@@ -659,6 +659,7 @@ private fun HomeTabContent(
         onBatchDownload = { list -> AppGraph.trackDownloadManager.enqueueBatch(list) },
         onRetryDownload = { taskId -> AppGraph.trackDownloadManager.retryDownload(taskId) },
         onCancelDownload = { taskId -> AppGraph.trackDownloadManager.cancelDownload(taskId) },
+        onDismissDownloadTask = { taskId -> AppGraph.trackDownloadManager.dismissTask(taskId) },
         onScanLocal = { scope.launch { AppGraph.localMusicRepository.scanLocalAudio() } },
         onScanFolderUri = { uri -> scope.launch { AppGraph.localMusicRepository.scanTreeUri(uri) } },
         onPlayTrack = playAction,

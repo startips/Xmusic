@@ -50,8 +50,85 @@ import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import cn.toside.music.mobile.utils.HapticType
+import java.util.Locale
+
+private val LOSSLESS_CODECS = setOf("FLAC", "WAV", "APE", "ALAC", "PCM", "DSD")
+
+/**
+ * Concise quality tier label for PlayDetail pill (no sample rate / bitrate suffixes).
+ * Strictly reflects the actual decoded audio stream when available.
+ */
+internal fun resolveSimpleQualityBadge(state: PlaybackUiState): String {
+  val fmt = state.audioFormat
+  if (fmt != null && fmt.codec.isNotBlank()) {
+    val codec = fmt.codec.uppercase(Locale.ROOT)
+    if (codec in LOSSLESS_CODECS) {
+      return if (fmt.bitDepth >= 24 || fmt.sampleRate > 48_000) "HR" else "SQ"
+    }
+    if (fmt.bitrate >= 256_000 || (fmt.bitrate <= 0 && state.activeQuality.equals("320k", ignoreCase = true))) {
+      return "HQ"
+    }
+    if (state.currentTrack?.isLocal == true && fmt.bitrate <= 0) {
+      return codec
+    }
+    return "SD"
+  }
+  return when (state.activeQuality?.lowercase(Locale.ROOT)) {
+    "flac24bit", "flac32bit" -> "HR"
+    "flac", "ape", "wav", "alac" -> "SQ"
+    "320k" -> "HQ"
+    "128k" -> "SD"
+    else -> state.currentTrack?.localExt?.uppercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: "HQ"
+  }
+}
+
+/**
+ * Detailed decoder format summary shown inside QualitySwitchSheet's top info card.
+ */
+internal fun resolveDetailedFormatSummary(
+  state: PlaybackUiState,
+  fallbackSourceLabel: String? = null,
+): String {
+  val parts = ArrayList<String>(4)
+  val fmt = state.audioFormat
+  if (fmt != null && fmt.codec.isNotBlank()) {
+    val codec = fmt.codec.uppercase(Locale.ROOT)
+    parts.add(codec)
+    if (fmt.sampleRate > 0) {
+      val khz = fmt.sampleRate / 1000.0
+      val khzStr = if (khz == khz.toInt().toDouble()) "${khz.toInt()} kHz" else String.format(Locale.US, "%.1f kHz", khz)
+      parts.add(khzStr)
+    }
+    if (codec in LOSSLESS_CODECS && fmt.bitDepth > 0) {
+      parts.add("${fmt.bitDepth}-bit")
+    } else if (codec !in LOSSLESS_CODECS && fmt.bitrate > 0) {
+      parts.add("${fmt.bitrate / 1000} kbps")
+    }
+  } else {
+    parts.add(resolveSimpleQualityBadge(state))
+  }
+  if (!fallbackSourceLabel.isNullOrBlank()) {
+    parts.add(fallbackSourceLabel)
+  }
+  return parts.joinToString(" · ")
+}
+
+private fun qualityIdToTierLabel(qualityId: String): String = when (qualityId.lowercase(Locale.ROOT)) {
+  "flac24bit", "flac32bit" -> "HR"
+  "flac", "ape" -> "SQ"
+  "320k" -> "HQ"
+  else -> "SD"
+}
+
+private fun qualityTierRank(tier: String): Int = when (tier.uppercase(Locale.ROOT)) {
+  "HR" -> 3
+  "SQ" -> 2
+  "HQ" -> 1
+  else -> 0
+}
 
 private data class QualityOptionSpec(
   val id: String,
@@ -144,7 +221,7 @@ fun QualitySwitchSheet(
               text = stringResource(if (isLocal) R.string.quality_local_label else R.string.quality_current_label),
               color = scheme.onSurfaceVariant,
               fontSize = 12.sp,
-              fontWeight = FontWeight.Normal,
+              fontWeight = XmusicSecondaryWeight,
             )
             if (state.isSwitchingQuality) {
               Row(
@@ -178,8 +255,34 @@ fun QualitySwitchSheet(
               text = stringResource(R.string.quality_local_tip),
               color = scheme.onSurfaceVariant,
               fontSize = 12.sp,
+              fontWeight = XmusicSecondaryWeight,
               lineHeight = 16.sp,
             )
+          } else {
+            val actualTier = resolveSimpleQualityBadge(state)
+            val targetTier = qualityIdToTierLabel(preferredQuality)
+            val sourceLacksPreferred = apiQualities != null && apiQualities.isNotEmpty() && preferredQuality !in apiQualities
+            val fmt = state.audioFormat
+            val isLossyStream = fmt != null && fmt.codec.isNotBlank() && fmt.codec.uppercase(Locale.ROOT) !in LOSSLESS_CODECS
+            val downgradeNote = when {
+              sourceLacksPreferred -> stringResource(R.string.quality_unsupported_source)
+              qualityTierRank(targetTier) >= 2 && isLossyStream ->
+                stringResource(R.string.quality_fake_lossless_tip).replace("{detail}", fmt?.codec?.uppercase(Locale.ROOT).orEmpty())
+              qualityTierRank(actualTier) < qualityTierRank(targetTier) ->
+                stringResource(R.string.quality_downgrade_tip)
+                  .replace("{target}", targetTier)
+                  .replace("{actual}", actualTier)
+              else -> null
+            }
+            if (downgradeNote != null) {
+              Text(
+                text = downgradeNote,
+                color = scheme.primary,
+                fontSize = 12.sp,
+                fontWeight = XmusicSecondaryWeight,
+                lineHeight = 16.sp,
+              )
+            }
           }
         }
       }
@@ -238,7 +341,7 @@ fun QualitySwitchSheet(
                       text = sizeLabel,
                       color = scheme.onSurfaceVariant,
                       fontSize = 11.5.sp,
-                      fontWeight = FontWeight.Normal,
+                      fontWeight = XmusicSecondaryWeight,
                       maxLines = 1,
                     )
                   }
@@ -264,7 +367,7 @@ fun QualitySwitchSheet(
                   },
                   color = scheme.onSurfaceVariant,
                   fontSize = 12.sp,
-                  fontWeight = FontWeight.Normal,
+                  fontWeight = XmusicSecondaryWeight,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )

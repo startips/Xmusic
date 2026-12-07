@@ -1,5 +1,6 @@
 package cn.toside.music.mobile
 
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -25,7 +26,7 @@ class MainActivity : AppCompatActivity() {
     super.onCreate(savedInstanceState)
 
     AppGraph.init(applicationContext)
-    LocaleManager.applyLanguage(AppGraph.settingsRepository.settings.value.langId)
+    LocaleManager.applyLanguage(AppGraph.settingsRepository.settings.value.langId, fromStartup = true)
     volumeControlStream = AudioManager.STREAM_MUSIC
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -48,6 +49,10 @@ class MainActivity : AppCompatActivity() {
       }
       XmusicApp()
     }
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
   }
 
   override fun onStop() {

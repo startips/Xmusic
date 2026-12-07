@@ -290,7 +290,7 @@
   <string name="setting__other_music_url_label" formatted="false">歌曲 URL 數量：</string>
   <string name="setting__other_other_source_clear_btn" formatted="false">清理變更來源歌曲快取</string>
   <string name="setting__other_other_source_label" formatted="false">變更來源歌曲資訊數量：</string>
-  <string name="setting__other_resource_cache" formatted="false">資源快取管理（包括歌曲、圖片快取）</string>
+  <string name="setting__other_resource_cache" formatted="false">資源快取管理</string>
   <string name="setting_about" formatted="false">關於 Xmusic</string>
   <string name="setting_backup" formatted="false">備份與復原</string>
   <string name="setting_backup_all_desc" formatted="false">包含歌單、設定與聽歌足跡</string>
@@ -299,10 +299,10 @@
   <string name="setting_backup_all_import_confirm" formatted="false">全量備份將同步覆蓋歌單、設定、不喜歡規則與本機聽歌足跡，是否繼續？</string>
   <string name="setting_backup_import_btn" formatted="false">匯入備份/歌單</string>
   <string name="setting_backup_local_title" formatted="false">本機檔案備份與復原</string>
-  <string name="setting_backup_all" formatted="false">所有資料（清單資料與設定資料）</string>
+  <string name="setting_backup_all" formatted="false">所有資料</string>
   <string name="setting_backup_all_export" formatted="false">匯出</string>
   <string name="setting_backup_all_import" formatted="false">匯入</string>
-  <string name="setting_backup_part" formatted="false">清單資料（與桌面版清單備份檔案通用）</string>
+  <string name="setting_backup_part" formatted="false">清單資料</string>
   <string name="setting_backup_part_export_list" formatted="false">匯出清單</string>
   <string name="setting_backup_part_export_list_tip_failed" formatted="false">歌單匯出失敗</string>
   <string name="setting_backup_part_export_list_tip_success" formatted="false">匯出成功</string>
@@ -315,12 +315,12 @@
   <string name="setting_backup_part_import_setting" formatted="false">匯入設定</string>
   <string name="setting_basic" formatted="false">基本設定</string>
   <string name="setting_audio_enhance" formatted="false">音效、漸變與觸感</string>
-  <string name="setting_common_enable_haptics" formatted="false">啟用線性馬達細膩觸感回饋（紅心心跳、刻度撥動等）</string>
+  <string name="setting_common_enable_haptics" formatted="false">線性馬達觸感回饋</string>
   <string name="setting_play_crossfade" formatted="false">切歌淡入淡出</string>
   <string name="eq_title" formatted="false">DSP 等化器與音效</string>
   <string name="eq_open_btn" formatted="false">開啟等化器面板</string>
   <string name="eq_enable_label" formatted="false">啟用數位音效引擎</string>
-  <string name="eq_enable_desc" formatted="false">內建浮點參量等化、重低音與防破音頻響增益</string>
+  <string name="eq_enable_desc" formatted="false">參量等化、重低音與響度增益</string>
   <string name="eq_on" formatted="false">已開啟</string>
   <string name="eq_off" formatted="false">關閉</string>
   <string name="eq_presets" formatted="false">調音預設</string>
@@ -346,7 +346,7 @@
   <string name="eq_picker_custom_section" formatted="false">我的方案</string>
   <string name="eq_picker_builtin_section" formatted="false">內建方案</string>
   <string name="eq_volume_norm_label" formatted="false">音量均衡</string>
-  <string name="eq_volume_norm_desc" formatted="false">自動讀取 ReplayGain 標籤並平滑拉平不同曲目的音量差</string>
+  <string name="eq_volume_norm_desc" formatted="false">自動平衡不同曲目音量差</string>
   <string name="eq_auto_device_label" formatted="false">按輸出裝置自動記住音效</string>
   <string name="eq_auto_device_desc" formatted="false">切換外放、有線耳機或藍牙時自動切回上次使用的方案</string>
   <string name="eq_device_speaker" formatted="false">揚聲器</string>
@@ -404,11 +404,11 @@
   <string name="setting_list_add_music_location_type" formatted="false">添加歌曲到清單時的位置</string>
   <string name="setting_list_add_music_location_type_bottom" formatted="false">底部</string>
   <string name="setting_list_add_music_location_type_top" formatted="false">頂部</string>
-  <string name="setting_list_click_action" formatted="false">點擊清單裡的歌曲時自動切換到目前清單播放（僅對歌單、排行榜有效）</string>
+  <string name="setting_list_click_action" formatted="false">點擊歌單或排行榜歌曲時切換至目前清單播放</string>
   <string name="setting_list_show_interval" formatted="false">顯示歌曲時長</string>
   <string name="setting_list_show_album_name" formatted="false">顯示歌曲專輯</string>
   <string name="setting_other" formatted="false">其他</string>
-  <string name="setting_other_cache" formatted="false">快取管理（包括歌曲、歌詞、錯誤日誌等快取，若沒有歌曲播放相關的問題則不建議清理）</string>
+  <string name="setting_other_cache" formatted="false">快取管理</string>
   <string name="setting_other_cache_clear_btn" formatted="false">清理快取</string>
   <string name="setting_other_cache_clear_success_tip" formatted="false">快取清理完成</string>
   <string name="setting_other_cache_getting" formatted="false">統計快取中...</string>
@@ -424,17 +424,17 @@
   <string name="setting_other_log_user_api_log" formatted="false">記錄自訂來源 API 日誌</string>
   <string name="setting_play_audio_offload" formatted="false">啟用音訊移除</string>
   <string name="setting_play_audio_offload_tip" formatted="false">啟用音訊移除可以節省耗電量，但在某些裝置上可能會出現所有歌曲都提示「音訊載入出錯」或「無法完整播放整首歌」的問題，這是由於目前系統的 bug 導致的。\n\n對於遇到這個問題的人可以關閉該選項後完全重啟應用再試。</string>
-  <string name="setting_play_cache_size" formatted="false">最大快取大小（MiB）</string>
+  <string name="setting_play_cache_size" formatted="false">最大快取大小</string>
   <string name="setting_play_cache_size_no_cache" formatted="false">停用快取</string>
   <string name="setting_play_cache_size_save_tip" formatted="false">快取設定完畢，重啟應用後生效</string>
   <string name="setting_play_handle_audio_focus" formatted="false">其他應用播放聲音時，自動暫停播放</string>
   <string name="setting_play_handle_audio_focus_tip" formatted="false">重啟應用後生效</string>
-  <string name="setting_play_play_quality" formatted="false">優先播放的音質（如果可用）</string>
+  <string name="setting_play_play_quality" formatted="false">優先播放音質</string>
   <string name="setting_play_s2t" formatted="false">將播放的中文歌詞轉換為繁體</string>
-  <string name="setting_play_show_bluetooth_full_lyric" formatted="false">顯示完整藍牙歌詞（需裝置支援）</string>
+  <string name="setting_play_show_bluetooth_full_lyric" formatted="false">顯示完整藍牙歌詞</string>
   <string name="setting_play_show_bluetooth_lyric" formatted="false">顯示藍牙歌詞</string>
-  <string name="setting_play_show_roma" formatted="false">顯示歌詞羅馬音（如果可用）</string>
-  <string name="setting_play_show_translation" formatted="false">顯示歌詞翻譯（如果可用）</string>
+  <string name="setting_play_show_roma" formatted="false">顯示歌詞羅馬音</string>
+  <string name="setting_play_show_translation" formatted="false">顯示歌詞翻譯</string>
   <string name="setting_player" formatted="false">播放設定</string>
   <string name="setting_player_save_play_time" formatted="false">記住播放進度</string>
   <string name="setting_search" formatted="false">搜尋設定</string>
@@ -446,7 +446,7 @@
   <string name="setting_storage_cache_off" formatted="false">關閉</string>
   <string name="setting_storage_cache_summary" formatted="false">目前快取 {size}</string>
   <string name="setting_webdav_action_fail" formatted="false">WebDAV 操作失敗：{msg}</string>
-  <string name="setting_webdav_auto" formatted="false">背景自動備份（每 6 小時）</string>
+  <string name="setting_webdav_auto" formatted="false">每 6 小時自動備份</string>
   <string name="setting_webdav_backup_btn" formatted="false">立即雲備份</string>
   <string name="setting_webdav_backup_ok" formatted="false">已上傳全量備份至 WebDAV</string>
   <string name="setting_webdav_dir" formatted="false">遠端目錄</string>
@@ -488,7 +488,7 @@
   <string name="setting_version_channel_dev_tip" formatted="false">搶先體驗最新功能與修復預覽包，可能存在不穩定因素</string>
   <string name="setting_version_channel_downloading_tip" formatted="false">安裝包下載中，請等待完成或取消後再切換通道</string>
   <string name="setting_version_channel_stable" formatted="false">穩定版</string>
-  <string name="setting_version_channel_stable_tip" formatted="false">僅接收經過完整測試的正式版本（預設）</string>
+  <string name="setting_version_channel_stable_tip" formatted="false">僅接收經過完整測試的正式版本</string>
   <string name="setting_version_show_ver_modal" formatted="false">開啟更新視窗 🚀</string>
   <string name="share_card_title_music" formatted="false">將「{name}」分享到...</string>
   <string name="share_title_music" formatted="false">歌曲分享</string>
@@ -575,7 +575,7 @@
   <string name="user_api_note" formatted="false">提示：雖然我們已經盡可能地隔離了 API 腳本的執行環境，但匯入包含惡意行為的 API 腳本仍可能會影響你的系統，請謹慎匯入。</string>
   <string name="user_api_readme" formatted="false">API 編寫說明：</string>
   <string name="user_api_remove_tip" formatted="false">你真的要移除「{name}」嗎？</string>
-  <string name="user_api_title" formatted="false">自訂來源 API 管理（實驗性）</string>
+  <string name="user_api_title" formatted="false">自訂來源管理</string>
   <string name="user_api_update_alert" formatted="false">自訂來源 API「{name}」發現新版本</string>
   <string name="user_api_update_alert_open_url" formatted="false">開啟更新位址</string>
   <string name="version_btn_close" formatted="false">關閉</string>
@@ -653,7 +653,7 @@
   <string name="quality_current_label" formatted="false">目前實際播放</string>
   <string name="quality_local_label" formatted="false">本機音訊</string>
   <string name="quality_local_tip" formatted="false">本機檔案依原始編碼直出，無須切換線上音質</string>
-  <string name="quality_select_title" formatted="false">優先播放音質（全域同步）</string>
+  <string name="quality_select_title" formatted="false">優先播放音質</string>
   <string name="quality_option_flac24bit_title" formatted="false">24bit 母帶</string>
   <string name="quality_option_flac24bit_desc" formatted="false">高解析度無損 · 最高 96 kHz / 24-bit</string>
   <string name="quality_option_flac_title" formatted="false">SQ 無損</string>
@@ -669,10 +669,10 @@
   <string name="quality_pref_only_toast" formatted="false">已將優先音質設為 {quality}，本曲維持目前最高可用音質</string>
   <string name="quality_switch_failed_toast" formatted="false">音質切換失敗，已保持目前播放</string>
   <string name="quality_downgrade_tip" formatted="false">目標 {target}，目前最高提供 {actual}</string>
-  <string name="quality_fake_lossless_tip" formatted="false">音源實際下發為有損串流（{detail}）</string>
+  <string name="quality_fake_lossless_tip" formatted="false">音源實際下發有損串流 · {detail}</string>
   <string name="quality_toggle_source_tip" formatted="false">已自動換源至「{source}」播放</string>
-  <string name="quality_unsupported_track" formatted="false">本曲無此音質（僅設為全域優先）</string>
-  <string name="quality_unsupported_source" formatted="false">目前音源不支援（僅設為全域優先）</string>
+  <string name="quality_unsupported_track" formatted="false">本曲暫不支援</string>
+  <string name="quality_unsupported_source" formatted="false">目前音源不支援</string>
   <string name="quality_decoding_pending" formatted="false">正在讀取解碼器音訊參數...</string>
   <string name="play_detail_setting_visualizer" formatted="false">音訊頻譜動效</string>
   <string name="play_detail_setting_visualizer_off" formatted="false">關閉</string>

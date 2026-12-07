@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,6 +32,7 @@ fun WavyProgressBar(
   playing: Boolean,
   onSeekFraction: (Float) -> Unit,
   modifier: Modifier = Modifier,
+  onScrubbingFraction: ((Float?) -> Unit)? = null,
   visualizerMode: String = "off",
   coverPaletteColors: List<Int>? = null,
 ) {
@@ -49,6 +51,8 @@ fun WavyProgressBar(
   var widthPx by remember { mutableIntStateOf(1) }
   var isDragging by remember { mutableStateOf(false) }
   var dragFraction by remember { mutableFloatStateOf(0f) }
+  val latestOnSeek by rememberUpdatedState(onSeekFraction)
+  val latestOnScrubbing by rememberUpdatedState(onScrubbingFraction)
 
   val displayProgress = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
   val safeBuffered = buffered.coerceIn(0f, 1f)
@@ -61,7 +65,7 @@ fun WavyProgressBar(
       .pointerInput(Unit) {
         detectTapGestures { offset ->
           val f = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
-          onSeekFraction(f)
+          latestOnSeek(f)
         }
       }
       .pointerInput(Unit) {
@@ -69,18 +73,22 @@ fun WavyProgressBar(
           onDragStart = { offset ->
             isDragging = true
             dragFraction = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+            latestOnScrubbing?.invoke(dragFraction)
           },
           onHorizontalDrag = { change, _ ->
             change.consume()
             dragFraction = (change.position.x / widthPx.toFloat()).coerceIn(0f, 1f)
+            latestOnScrubbing?.invoke(dragFraction)
           },
           onDragEnd = {
             val finalFraction = dragFraction
             isDragging = false
-            onSeekFraction(finalFraction)
+            latestOnScrubbing?.invoke(null)
+            latestOnSeek(finalFraction)
           },
           onDragCancel = {
             isDragging = false
+            latestOnScrubbing?.invoke(null)
           },
         )
       },

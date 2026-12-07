@@ -1,8 +1,11 @@
 package cn.toside.music.mobile.ui.screen.detail
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +22,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -90,6 +96,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -108,6 +115,8 @@ import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.ui.dialog.QualitySwitchSheet
+import cn.toside.music.mobile.ui.dialog.resolveDetailedFormatSummary
+import cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -249,20 +258,215 @@ fun PlayDetailOverlay(
     }
 
     val timerActive = state.sleepTimerRemainingSec != null
-    val baseFormat = buildFormatLabel(state)
     val fallbackSource = state.resolvedSource?.takeIf {
       track != null && it.isNotBlank() && it != track.source
     }
     val fallbackLabel = fallbackSource?.let { stringResource(sourceDisplayNameRes(it)) }
-    val formatBadge = when {
-      baseFormat != null && fallbackLabel != null -> "$baseFormat · $fallbackLabel"
-      fallbackLabel != null -> fallbackLabel
-      baseFormat != null -> baseFormat
-      else -> "HQ"
+    val formatBadge = resolveSimpleQualityBadge(state)
+    val detailedFormatSummary = resolveDetailedFormatSummary(state, fallbackLabel)
+
+    val duration = state.durationSec.coerceAtLeast(0.0)
+    var scrubbingFraction by remember(track?.id) { mutableStateOf<Float?>(null) }
+    val displayedPositionSec = scrubbingFraction?.let { duration * it } ?: state.positionSec
+    val progressFrac = if (duration > 0.0) (state.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+    val bufferedFrac = if (duration > 0.0) (state.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+
+    val portraitBottomExtra = (screenHeight * 0.095f).coerceIn(52.dp, 88.dp)
+    val bottomPadding = if (isLandscape) navBottom + 10.dp else navBottom + portraitBottomExtra
+    val layoutDirection = LocalLayoutDirection.current
+    val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
+    val landscapeStartPad = safeInsets.calculateStartPadding(layoutDirection).coerceAtLeast(XmusicSpacing.md)
+    val landscapeEndPad = safeInsets.calculateEndPadding(layoutDirection).coerceAtLeast(XmusicSpacing.md)
+
+    val actionIconsRow: @Composable (Modifier) -> Unit = { rowModifier ->
+      Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = rowModifier.fillMaxWidth(),
+      ) {
+        Box(
+          modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(scheme.primaryContainer.copy(alpha = 0.72f))
+            .clickable { showQualitySheet = true }
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        ) {
+          Text(
+            text = formatBadge,
+            color = scheme.onPrimaryContainer,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("play_detail_format_badge"),
+          )
+        }
+
+        ExpressiveIconButton(
+          onClick = {
+            haptics.perform(HapticType.HEART)
+            onToggleFavorite()
+          },
+          active = isFavorite,
+          size = if (isLandscape) 36.dp else 40.dp,
+          backgroundColor = Color.Transparent,
+          contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
+          icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+          iconSize = if (isLandscape) 20.dp else 22.dp,
+          modifier = Modifier.testTag("play_detail_fav"),
+        )
+
+        ExpressiveIconButton(
+          onClick = {
+            haptics.perform(HapticType.TICK)
+            onCyclePlayMode()
+          },
+          size = if (isLandscape) 36.dp else 40.dp,
+          backgroundColor = Color.Transparent,
+          contentColor = scheme.onSurfaceVariant,
+          icon = playModeIcon(state.playMode),
+          iconSize = if (isLandscape) 20.dp else 22.dp,
+          modifier = Modifier.testTag("play_detail_mode"),
+        )
+
+        ExpressiveIconButton(
+          onClick = onOpenComments,
+          size = if (isLandscape) 36.dp else 40.dp,
+          backgroundColor = Color.Transparent,
+          contentColor = scheme.onSurfaceVariant,
+          icon = Icons.AutoMirrored.Rounded.Chat,
+          iconSize = if (isLandscape) 19.dp else 21.dp,
+          modifier = Modifier.testTag("play_detail_comments_btn"),
+        )
+
+        ExpressiveIconButton(
+          onClick = { showQueueSheet = true },
+          size = if (isLandscape) 36.dp else 40.dp,
+          backgroundColor = Color.Transparent,
+          contentColor = scheme.onSurfaceVariant,
+          icon = Icons.AutoMirrored.Rounded.QueueMusic,
+          iconSize = if (isLandscape) 20.dp else 22.dp,
+          modifier = Modifier.testTag("play_detail_queue_btn"),
+        )
+      }
     }
 
-    val portraitBottomExtra = (screenHeight * 0.065f).coerceIn(36.dp, 62.dp)
-    val bottomPadding = if (isLandscape) navBottom + 10.dp else navBottom + portraitBottomExtra
+    val progressAndTransportSection: @Composable (Modifier, Boolean) -> Unit = { secModifier, compact ->
+      Column(modifier = secModifier.fillMaxWidth()) {
+        WavyProgressBar(
+          progress = progressFrac,
+          buffered = bufferedFrac,
+          playing = state.isPlaying,
+          onSeekFraction = { frac ->
+            if (duration > 0.0) onSeekTo(duration * frac)
+          },
+          onScrubbingFraction = { frac ->
+            scrubbingFraction = frac
+          },
+          visualizerMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off",
+          coverPaletteColors = effectivePalette?.map { it.toArgb() },
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Fixed-height timestamp + centered status slot (zero vertical layout shift on track change)
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .padding(horizontal = 2.dp),
+        ) {
+          Text(
+            text = formatPlayTime(displayedPositionSec),
+            color = if (scrubbingFraction != null) scheme.primary else scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            fontWeight = if (scrubbingFraction != null) FontWeight.SemiBold else FontWeight.Medium,
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            modifier = Modifier
+              .align(Alignment.CenterStart)
+              .testTag("play_detail_position"),
+          )
+
+          val statusHintText = when {
+            state.isLoadingUrl -> stringResource(R.string.player__getting_url)
+            state.isSwitchingQuality -> stringResource(R.string.quality_switching)
+            else -> null
+          }
+          androidx.compose.animation.AnimatedVisibility(
+            visible = statusHintText != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier
+                .padding(horizontal = 52.dp)
+                .testTag("play_detail_loading_hint"),
+            ) {
+              CircularProgressIndicator(
+                color = scheme.primary,
+                modifier = Modifier.size(12.dp),
+                strokeWidth = 1.8.dp,
+              )
+              Text(
+                text = statusHintText.orEmpty(),
+                color = scheme.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                fontWeight = XmusicSecondaryWeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+
+          Text(
+            text = formatPlayTime(duration),
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            modifier = Modifier
+              .align(Alignment.CenterEnd)
+              .testTag("play_detail_duration"),
+          )
+        }
+
+        Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(if (compact) 20.dp else 24.dp, Alignment.CenterHorizontally),
+        ) {
+          WingTransportButton(
+            icon = Icons.Rounded.SkipPrevious,
+            leftRadius = XmusicRadius.full,
+            rightRadius = if (compact) 15.dp else 18.dp,
+            onClick = onPrev,
+            compact = compact,
+            modifier = Modifier.testTag("play_detail_prev"),
+          )
+          TogglePlayMorphButton(
+            isPlaying = state.isPlaying,
+            onClick = onTogglePlayPause,
+            compact = compact,
+          )
+          WingTransportButton(
+            icon = Icons.Rounded.SkipNext,
+            leftRadius = if (compact) 15.dp else 18.dp,
+            rightRadius = XmusicRadius.full,
+            onClick = onNext,
+            compact = compact,
+            modifier = Modifier.testTag("play_detail_next"),
+          )
+        }
+      }
+    }
 
     val topBarRow: @Composable (Modifier) -> Unit = { barModifier ->
       Row(
@@ -286,7 +490,7 @@ fun PlayDetailOverlay(
           modifier = Modifier
             .weight(1f)
             .padding(horizontal = XmusicSpacing.xs),
-          horizontalAlignment = if (isLandscape) Alignment.Start else Alignment.CenterHorizontally,
+          horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Text(
             text = track?.name ?: "Xmusic",
@@ -309,73 +513,6 @@ fun PlayDetailOverlay(
           }
         }
 
-        if (isLandscape) {
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Box(
-              modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(scheme.primaryContainer.copy(alpha = 0.72f))
-                .clickable { showQualitySheet = true }
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-              Text(
-                text = formatBadge,
-                color = scheme.onPrimaryContainer,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.testTag("play_detail_format_badge"),
-              )
-            }
-            ExpressiveIconButton(
-              onClick = {
-                haptics.perform(HapticType.HEART)
-                onToggleFavorite()
-              },
-              active = isFavorite,
-              size = 38.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
-              icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-              iconSize = 21.dp,
-              modifier = Modifier.testTag("play_detail_fav"),
-            )
-            ExpressiveIconButton(
-              onClick = onOpenComments,
-              size = 38.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = scheme.onSurfaceVariant,
-              icon = Icons.AutoMirrored.Rounded.Chat,
-              iconSize = 20.dp,
-              modifier = Modifier.testTag("play_detail_comments_btn"),
-            )
-            ExpressiveIconButton(
-              onClick = {
-                haptics.perform(HapticType.TICK)
-                onCyclePlayMode()
-              },
-              size = 38.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = scheme.onSurfaceVariant,
-              icon = playModeIcon(state.playMode),
-              iconSize = 21.dp,
-              modifier = Modifier.testTag("play_detail_mode"),
-            )
-            ExpressiveIconButton(
-              onClick = { showQueueSheet = true },
-              size = 38.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = scheme.onSurfaceVariant,
-              icon = Icons.AutoMirrored.Rounded.QueueMusic,
-              iconSize = 21.dp,
-              modifier = Modifier.testTag("play_detail_queue_btn"),
-            )
-          }
-        }
-
         ExpressiveIconButton(
           onClick = { showPlaySettingsSheet = true },
           active = timerActive || visualizerMode != "off",
@@ -389,55 +526,140 @@ fun PlayDetailOverlay(
       }
     }
 
-    Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(top = if (isLandscape) statusBarTop else 0.dp, bottom = bottomPadding),
-    ) {
-      if (isLandscape) {
-        topBarRow(Modifier)
-      }
-
-      // Main Stage: Cover + Lyrics
-      if (isLandscape) {
-        Row(
+    if (isLandscape) {
+      // Redesigned 2-column immersive landscape layout:
+      // Left (42%): Cover + Track Title + Singer
+      // Right (58%): Edge-faded Lyrics + 5-item Action Row + Right-Column Progress Bar + Compact Transport
+      Row(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(
+            start = landscapeStartPad,
+            end = landscapeEndPad,
+            top = statusBarTop + 6.dp,
+            bottom = bottomPadding,
+          ),
+        horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(
           modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-          horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.lg),
-          verticalAlignment = Alignment.CenterVertically,
+            .weight(0.42f)
+            .fillMaxHeight()
+            .padding(top = 28.dp, bottom = 6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          val coverSize = (screenHeight * 0.50f).coerceIn(156.dp, 224.dp)
+          AlbumArtCard(
+            imgUrl = track?.img,
+            title = track?.name.orEmpty(),
+            modifier = Modifier.size(coverSize),
+          )
+          Spacer(Modifier.height(12.dp))
+          Text(
+            text = track?.name ?: "Xmusic",
+            color = scheme.onSurface,
+            fontSize = 17.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+          )
+          if (!track?.singer.isNullOrBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+              text = track?.singer.orEmpty(),
+              color = scheme.onSurfaceVariant,
+              fontSize = 13.5.sp,
+              fontWeight = FontWeight.Medium,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            )
+          }
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(0.58f)
+            .fillMaxHeight()
+            .padding(end = 4.dp),
         ) {
           Box(
             modifier = Modifier
-              .weight(0.9f)
-              .fillMaxHeight(),
-            contentAlignment = Alignment.Center,
+              .weight(1f)
+              .fillMaxWidth()
+              .padding(end = 36.dp)
+              .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+              .drawWithContent {
+                drawContent()
+                drawRect(
+                  brush = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.14f to Color.Black,
+                    0.86f to Color.Black,
+                    1.00f to Color.Transparent,
+                  ),
+                  blendMode = BlendMode.DstIn,
+                )
+              },
           ) {
-            AlbumArtCard(
-              imgUrl = track?.img,
-              title = track?.name.orEmpty(),
+            SyncedLyricList(
+              lyrics = state.lyrics,
+              romaLyrics = state.romaLyrics,
+              activeIndex = state.activeLyricIndex,
+              showTranslation = showTranslation,
+              showRoma = showRoma,
+              onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
+              onLongPressLine = { onOpenLyricPoster() },
+              verticalContentPadding = 36.dp,
               modifier = Modifier
-                .fillMaxHeight(0.86f)
-                .widthIn(max = 220.dp)
-                .aspectRatio(1f),
+                .fillMaxSize()
+                .testTag("play_detail_lyrics_list"),
             )
           }
-          SyncedLyricList(
-            lyrics = state.lyrics,
-            romaLyrics = state.romaLyrics,
-            activeIndex = state.activeLyricIndex,
-            showTranslation = showTranslation,
-            showRoma = showRoma,
-            onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
-            onLongPressLine = { onOpenLyricPoster() },
-            modifier = Modifier
-              .weight(1.1f)
-              .fillMaxHeight()
-              .testTag("play_detail_lyrics_list"),
-          )
+
+          actionIconsRow(Modifier.padding(vertical = 2.dp))
+          progressAndTransportSection(Modifier, true)
         }
-      } else {
+      }
+
+      // Floating minimal corner buttons in landscape (reclaims 56dp vertical height)
+      ExpressiveIconButton(
+        onClick = onDismiss,
+        size = 38.dp,
+        backgroundColor = Color.Transparent,
+        contentColor = scheme.onSurface,
+        icon = Icons.Rounded.KeyboardArrowDown,
+        iconSize = 24.dp,
+        modifier = Modifier
+          .align(Alignment.TopStart)
+          .padding(start = landscapeStartPad, top = statusBarTop + 4.dp)
+          .testTag("play_detail_close"),
+      )
+      ExpressiveIconButton(
+        onClick = { showPlaySettingsSheet = true },
+        active = timerActive || visualizerMode != "off",
+        size = 38.dp,
+        backgroundColor = Color.Transparent,
+        contentColor = if (timerActive) scheme.primary else scheme.onSurface,
+        icon = Icons.Rounded.Tune,
+        iconSize = 21.dp,
+        modifier = Modifier
+          .align(Alignment.TopEnd)
+          .padding(end = landscapeEndPad, top = statusBarTop + 4.dp)
+          .testTag("play_detail_settings_btn"),
+      )
+    } else {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(bottom = bottomPadding),
+      ) {
         Column(
           modifier = Modifier
             .weight(1f)
@@ -574,7 +796,7 @@ fun PlayDetailOverlay(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(top = 2.dp, bottom = 6.dp),
+              .padding(top = 2.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -603,224 +825,19 @@ fun PlayDetailOverlay(
             }
           }
         }
-      }
 
-      // Bottom Player Controls Column
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 22.dp),
-      ) {
-        // Lightweight 5-Icon Middle Action Row (Portrait only; borderless, zero circle backgrounds)
-        if (!isLandscape) {
-          Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 2.dp, vertical = 4.dp),
-          ) {
-            Box(
-              modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(scheme.primaryContainer.copy(alpha = 0.72f))
-                .clickable { showQualitySheet = true }
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-              Text(
-                text = formatBadge,
-                color = scheme.onPrimaryContainer,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("play_detail_format_badge"),
-              )
-            }
-
-            ExpressiveIconButton(
-              onClick = {
-                haptics.perform(HapticType.HEART)
-                onToggleFavorite()
-              },
-              active = isFavorite,
-              size = 40.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
-              icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-              iconSize = 22.dp,
-              modifier = Modifier.testTag("play_detail_fav"),
-            )
-
-            ExpressiveIconButton(
-              onClick = {
-                haptics.perform(HapticType.TICK)
-                onCyclePlayMode()
-              },
-              size = 40.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = scheme.onSurfaceVariant,
-              icon = playModeIcon(state.playMode),
-              iconSize = 22.dp,
-              modifier = Modifier.testTag("play_detail_mode"),
-            )
-
-            ExpressiveIconButton(
-              onClick = onOpenComments,
-              size = 40.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = scheme.onSurfaceVariant,
-              icon = Icons.AutoMirrored.Rounded.Chat,
-              iconSize = 21.dp,
-              modifier = Modifier.testTag("play_detail_comments_btn"),
-            )
-
-            ExpressiveIconButton(
-              onClick = { showQueueSheet = true },
-              size = 40.dp,
-              backgroundColor = Color.Transparent,
-              contentColor = scheme.onSurfaceVariant,
-              icon = Icons.AutoMirrored.Rounded.QueueMusic,
-              iconSize = 22.dp,
-              modifier = Modifier.testTag("play_detail_queue_btn"),
-            )
-          }
-        }
-
-        // Status or Error Banner
-        if (state.isLoadingUrl) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(bottom = 4.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            CircularProgressIndicator(
-              color = scheme.primary,
-              modifier = Modifier.size(14.dp),
-              strokeWidth = 2.dp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-              text = stringResource(R.string.player__getting_url),
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.5.sp,
-            )
-          }
-        } else if (state.errorMessage != null) {
-          Surface(
-            shape = RoundedCornerShape(XmusicRadius.sm),
-            color = scheme.errorContainer,
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(bottom = XmusicSpacing.xs),
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = state.errorMessage,
-                color = scheme.onErrorContainer,
-                fontSize = 12.5.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              ExpressiveButton(
-                text = stringResource(R.string.setting_basic_source),
-                onClick = {
-                  onDismiss()
-                  onOpenSettings()
-                },
-                variant = ExpressiveButtonVariant.Filled,
-                size = ExpressiveButtonSize.Sm,
-              )
-            }
-          }
-        }
-
-        // Wavy / Fused Spectrum Progress Bar + Timestamps
-        val duration = state.durationSec.coerceAtLeast(0.0)
-        val progressFrac = if (duration > 0.0) (state.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
-        val bufferedFrac = if (duration > 0.0) (state.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
-
-        WavyProgressBar(
-          progress = progressFrac,
-          buffered = bufferedFrac,
-          playing = state.isPlaying,
-          onSeekFraction = { frac ->
-            if (duration > 0.0) onSeekTo(duration * frac)
-          },
-          visualizerMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off",
-          coverPaletteColors = effectivePalette?.map { it.toArgb() },
-          modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
+        // Bottom Player Controls Column
+        Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 2.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 22.dp),
         ) {
-          Text(
-            text = formatPlayTime(state.positionSec),
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            modifier = Modifier.testTag("play_detail_position"),
-          )
-          Text(
-            text = formatPlayTime(duration),
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            modifier = Modifier.testTag("play_detail_duration"),
-          )
-        }
-
-        Spacer(Modifier.height(if (isLandscape) XmusicSpacing.xs else XmusicSpacing.md))
-
-        // Centered 3-Button Spacious Transport Row (elevated for single-handed reach)
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-        ) {
-          WingTransportButton(
-            icon = Icons.Rounded.SkipPrevious,
-            leftRadius = XmusicRadius.full,
-            rightRadius = 18.dp,
-            onClick = onPrev,
-            modifier = Modifier.testTag("play_detail_prev"),
-          )
-          TogglePlayMorphButton(
-            isPlaying = state.isPlaying,
-            onClick = onTogglePlayPause,
-          )
-          WingTransportButton(
-            icon = Icons.Rounded.SkipNext,
-            leftRadius = 18.dp,
-            rightRadius = XmusicRadius.full,
-            onClick = onNext,
-            modifier = Modifier.testTag("play_detail_next"),
-          )
+          actionIconsRow(Modifier.padding(horizontal = 2.dp, vertical = 4.dp))
+          progressAndTransportSection(Modifier, false)
         }
       }
-    }
 
-    // Floating Portrait Top Readability Scrim + TopBar layered cleanly over feathered cover
-    if (!isLandscape) {
+      // Floating Portrait Top Readability Scrim + TopBar layered cleanly over feathered cover
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -842,13 +859,61 @@ fun PlayDetailOverlay(
       )
     }
 
+    // Floating Error Banner (never shifts controls vertically)
+    AnimatedVisibility(
+      visible = !state.isLoadingUrl && state.errorMessage != null,
+      enter = fadeIn(),
+      exit = fadeOut(),
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .padding(
+          top = statusBarTop + if (isLandscape) 10.dp else 60.dp,
+          start = if (isLandscape) landscapeStartPad + 48.dp else 20.dp,
+          end = if (isLandscape) landscapeEndPad + 48.dp else 20.dp,
+        ),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(XmusicRadius.md),
+        color = scheme.errorContainer,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = state.errorMessage.orEmpty(),
+            color = scheme.onErrorContainer,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          ExpressiveButton(
+            text = stringResource(R.string.setting_basic_source),
+            onClick = {
+              onDismiss()
+              onOpenSettings()
+            },
+            variant = ExpressiveButtonVariant.Filled,
+            size = ExpressiveButtonSize.Sm,
+          )
+        }
+      }
+    }
+
     // Audio Quality Switch Sheet
     if (showQualitySheet) {
       QualitySwitchSheet(
         state = state,
         preferredQuality = preferredQuality,
         userApiStatus = userApiStatus,
-        formatSummary = formatBadge,
+        formatSummary = detailedFormatSummary,
         onSelectQuality = onSelectQuality,
         onDismiss = { showQualitySheet = false },
       )
@@ -1246,6 +1311,7 @@ private fun SyncedLyricList(
   showRoma: Boolean,
   onSeekLine: (LyricLine) -> Unit,
   onLongPressLine: (LyricLine) -> Unit = {},
+  verticalContentPadding: Dp = 80.dp,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -1272,7 +1338,7 @@ private fun SyncedLyricList(
   LazyColumn(
     state = listState,
     modifier = modifier,
-    contentPadding = PaddingValues(vertical = 80.dp, horizontal = XmusicSpacing.xs),
+    contentPadding = PaddingValues(vertical = verticalContentPadding, horizontal = XmusicSpacing.xs),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     itemsIndexed(
@@ -1333,6 +1399,7 @@ private fun WingTransportButton(
   leftRadius: Dp,
   rightRadius: Dp,
   onClick: () -> Unit,
+  compact: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -1350,7 +1417,7 @@ private fun WingTransportButton(
 
   Box(
     modifier = modifier
-      .size(width = 64.dp, height = 56.dp)
+      .size(width = if (compact) 56.dp else 64.dp, height = if (compact) 46.dp else 56.dp)
       .graphicsLayer {
         scaleX = animScale
         scaleY = animScale
@@ -1377,7 +1444,7 @@ private fun WingTransportButton(
       imageVector = icon,
       contentDescription = null,
       tint = scheme.onSecondaryContainer,
-      modifier = Modifier.size(28.dp),
+      modifier = Modifier.size(if (compact) 24.dp else 28.dp),
     )
   }
 }
@@ -1386,6 +1453,7 @@ private fun WingTransportButton(
 private fun TogglePlayMorphButton(
   isPlaying: Boolean,
   onClick: () -> Unit,
+  compact: Boolean = false,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
@@ -1393,9 +1461,9 @@ private fun TogglePlayMorphButton(
   val pressed by interactionSource.collectIsPressedAsState()
 
   val targetRadius = when {
-    pressed -> 16.dp
-    isPlaying -> 22.dp
-    else -> 36.dp
+    pressed -> if (compact) 14.dp else 16.dp
+    isPlaying -> if (compact) 18.dp else 22.dp
+    else -> if (compact) 28.dp else 36.dp
   }
   val animRadius by animateDpAsState(targetRadius, XmusicMotion.shapeMorph(), label = "playMorphR")
   val animScale by animateFloatAsState(
@@ -1406,7 +1474,7 @@ private fun TogglePlayMorphButton(
 
   Box(
     modifier = Modifier
-      .size(width = 84.dp, height = 66.dp)
+      .size(width = if (compact) 72.dp else 84.dp, height = if (compact) 52.dp else 66.dp)
       .graphicsLayer {
         scaleX = animScale
         scaleY = animScale
@@ -1427,16 +1495,7 @@ private fun TogglePlayMorphButton(
       imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
       contentDescription = null,
       tint = scheme.onPrimary,
-      modifier = Modifier.size(34.dp),
+      modifier = Modifier.size(if (compact) 28.dp else 34.dp),
     )
   }
-}
-
-private fun buildFormatLabel(state: PlaybackUiState): String? {
-  val fmt = state.audioFormat
-  if (fmt != null && fmt.codec.isNotBlank()) {
-    val sr = if (fmt.sampleRate > 0) " · ${fmt.sampleRate / 1000.0}kHz" else ""
-    return "${fmt.codec.uppercase()}$sr"
-  }
-  return state.activeQuality?.uppercase()
 }

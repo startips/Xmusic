@@ -31,6 +31,7 @@ import cn.toside.music.mobile.player.XmusicPlaybackService
 import cn.toside.music.mobile.player.XmusicPlayerController
 import cn.toside.music.mobile.player.XmusicPlayerEvent
 import cn.toside.music.mobile.player.XmusicPlayerEventBus
+import cn.toside.music.mobile.player.cache.PlayerMediaCache
 import cn.toside.music.mobile.player.session.NowPlayingTrackMetadata
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import cn.toside.music.mobile.ui.theme.XmusicColorEngine
@@ -107,6 +108,41 @@ class PlaybackManager(
   companion object {
     const val KEY_PLAY_SESSION = "@play_info_v4"
     private const val MAX_PERSISTED_QUEUE = 200
+    private const val NEXT_TRACK_PREFETCH_DELAY_MS = 2_500L
+
+    internal fun computeNextQueueIndex(
+      queueSize: Int,
+      currentIndex: Int,
+      playMode: PlayMode,
+      fromTrackEnd: Boolean,
+      plannedRandomIndex: Int? = null,
+    ): Int? {
+      if (queueSize <= 0) return null
+      val safeCur = currentIndex.coerceIn(0, queueSize - 1)
+      return when (playMode) {
+        PlayMode.SINGLE_LOOP -> if (fromTrackEnd) safeCur else (safeCur + 1) % queueSize
+        PlayMode.LIST_LOOP -> (safeCur + 1) % queueSize
+        PlayMode.LIST -> {
+          val candidate = safeCur + 1
+          if (candidate >= queueSize) {
+            if (fromTrackEnd) null else 0
+          } else {
+            candidate
+          }
+        }
+        PlayMode.RANDOM -> {
+          if (queueSize <= 1) {
+            0
+          } else if (plannedRandomIndex != null && plannedRandomIndex in 0 until queueSize && plannedRandomIndex != safeCur) {
+            plannedRandomIndex
+          } else {
+            var r = (0 until queueSize).random()
+            if (r == safeCur) r = (r + 1) % queueSize
+            r
+          }
+        }
+      }
+    }
 
     internal data class SavedPlaySession(
       val queue: List<MusicTrack>,
@@ -199,11 +235,23 @@ class PlaybackManager(
   private var lastPersistedPositionSec: Double = -1.0
   private var lastPersistAtMs: Long = 0L
 
+  private data class PreparedNextTrack(
+    val index: Int,
+    val track: MusicTrack,
+    val effectiveTrack: MusicTrack,
+    val resolved: ResolvedMusicUrl,
+    val isLocal: Boolean,
+  )
+
   private var playJob: Job? = null
+  private var prefetchJob: Job? = null
   private var lyricJob: Job? = null
   private var paletteJob: Job? = null
   private var pollJob: Job? = null
   private var sleepTimerJob: Job? = null
+  private var plannedRandomNextIndex: Int? = null
+  @Volatile
+  private var preparedNextTrack: PreparedNextTrack? = null
 
   private val serviceConnection = object : ServiceConnection {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -368,7 +416,9 @@ class PlaybackManager(
     val curIdx = filtered.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
     val insertIdx = (curIdx + 1).coerceAtMost(filtered.size)
     filtered.add(insertIdx, track)
+    plannedRandomNextIndex = null
     _state.update { it.copy(queue = filtered, currentIndex = curIdx) }
+    scheduleNextTrackPrefetch()
   }
 
   fun switchTrackSource(originalTrack: MusicTrack, targetTrack: MusicTrack) {
@@ -430,6 +480,7 @@ class PlaybackManager(
             )
           }
         }
+        scheduleNextTrackPrefetch()
       } catch (ce: CancellationException) {
         throw ce
       } catch (_: Exception) {
@@ -458,7 +509,8 @@ class PlaybackManager(
       if (!isActive) return@launch
       val st = _state.value
       if (st.sleepTimerWaitTrackEnd && st.isPlaying) {
-        // Hold at 0s until playback-track-ended arrives
+        // Hold at 0s until playback-track-ended arrives; clear gapless next track so ExoPlayer stops at EOF
+        cancelNextTrackPrefetchAndClearQueue()
         return@launch
       }
       _state.update {
@@ -488,6 +540,8 @@ class PlaybackManager(
     val initialPos = startTimeSec.coerceAtLeast(0.0)
     pendingRestoreTrackId = null
     pendingRestorePositionSec = 0.0
+    plannedRandomNextIndex = null
+    cancelNextTrackPrefetchAndClearQueue()
     playJob?.cancel()
     lyricJob?.cancel()
     paletteJob?.cancel()
@@ -592,6 +646,7 @@ class PlaybackManager(
           }
           syncWidgetState(partialOnly = false)
         }
+        scheduleNextTrackPrefetch()
         if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) {
           scope.launch(Dispatchers.IO) {
             loadCoverPaletteForTrack(track.copy(img = artUrl))
@@ -856,24 +911,213 @@ class PlaybackManager(
   fun playNext(fromTrackEnd: Boolean = false) {
     val s = _state.value
     if (s.queue.isEmpty()) return
-    val nextIdx = when (s.playMode) {
-      PlayMode.SINGLE_LOOP -> if (fromTrackEnd) s.currentIndex else (s.currentIndex + 1) % s.queue.size
-      PlayMode.RANDOM -> if (s.queue.size <= 1) 0 else {
-        var r = s.queue.indices.random()
-        if (r == s.currentIndex) r = (r + 1) % s.queue.size
-        r
+    val nextIdx = computeNextQueueIndex(
+      queueSize = s.queue.size,
+      currentIndex = s.currentIndex,
+      playMode = s.playMode,
+      fromTrackEnd = fromTrackEnd,
+      plannedRandomIndex = plannedRandomNextIndex,
+    ) ?: return
+    plannedRandomNextIndex = null
+    playAtIndex(s.queue, nextIdx, forceRefreshUrl = false)
+  }
+
+  private fun cancelNextTrackPrefetchAndClearQueue() {
+    prefetchJob?.cancel()
+    prefetchJob = null
+    preparedNextTrack = null
+    PlayerMediaCache.cancelNextTrackPrefetch()
+    scope.launch(Dispatchers.Main) {
+      binder?.controller?.clearNextTrack()
+    }
+  }
+
+  private fun scheduleNextTrackPrefetch() {
+    prefetchJob?.cancel()
+    prefetchJob = null
+    preparedNextTrack = null
+
+    val st = _state.value
+    val anchorTrack = st.currentTrack
+    if (anchorTrack == null || st.queue.isEmpty() || (st.sleepTimerWaitTrackEnd && st.sleepTimerRemainingSec == 0)) {
+      scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
+      return
+    }
+    if (st.playMode == PlayMode.SINGLE_LOOP) {
+      // Single-loop replays the current track from SimpleCache on playback-track-ended
+      scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
+      return
+    }
+    if (st.playMode == PlayMode.RANDOM) {
+      val currentPlanned = plannedRandomNextIndex
+      if (currentPlanned == null || currentPlanned !in st.queue.indices || currentPlanned == st.currentIndex) {
+        plannedRandomNextIndex = computeNextQueueIndex(
+          queueSize = st.queue.size,
+          currentIndex = st.currentIndex,
+          playMode = PlayMode.RANDOM,
+          fromTrackEnd = true,
+          plannedRandomIndex = null,
+        )
       }
-      PlayMode.LIST_LOOP -> (s.currentIndex + 1) % s.queue.size
-      PlayMode.LIST -> {
-        val candidate = s.currentIndex + 1
-        if (candidate >= s.queue.size) {
-          if (fromTrackEnd) return else 0
+    } else {
+      plannedRandomNextIndex = null
+    }
+
+    val nextIdx = computeNextQueueIndex(
+      queueSize = st.queue.size,
+      currentIndex = st.currentIndex,
+      playMode = st.playMode,
+      fromTrackEnd = true,
+      plannedRandomIndex = plannedRandomNextIndex,
+    )
+    if (nextIdx == null) {
+      scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
+      return
+    }
+    val nextTrack = st.queue.getOrNull(nextIdx) ?: return
+    if (nextTrack.id == anchorTrack.id) {
+      scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
+      return
+    }
+
+    val anchorTrackId = anchorTrack.id
+    prefetchJob = scope.launch(Dispatchers.IO) {
+      try {
+        delay(NEXT_TRACK_PREFETCH_DELAY_MS)
+        if (_state.value.currentTrack?.id != anchorTrackId) return@launch
+        val preferredQuality = settingsRepository.settings.value.playQuality
+        val localPlayable = resolveLocalPlayableUri(nextTrack)
+        val (resolved, effectiveTrack) = if (localPlayable != null) {
+          ResolvedMusicUrl(
+            url = localPlayable,
+            actualQuality = nextTrack.localExt?.uppercase(Locale.ROOT)?.ifBlank { null } ?: "LOCAL",
+          ) to nextTrack.copy(source = if (nextTrack.source == "local") "local" else nextTrack.source)
         } else {
-          candidate
+          resolveWithCrossSourceFallback(
+            track = nextTrack,
+            preferredQuality = preferredQuality,
+            forceRefresh = false,
+          )
         }
+        if (_state.value.currentTrack?.id != anchorTrackId) return@launch
+        val cacheKey = if (localPlayable != null) null else "${effectiveTrack.id}_${resolved.actualQuality}"
+        preparedNextTrack = PreparedNextTrack(
+          index = nextIdx,
+          track = nextTrack,
+          effectiveTrack = effectiveTrack,
+          resolved = resolved,
+          isLocal = localPlayable != null,
+        )
+        if (localPlayable == null) {
+          PlayerMediaCache.prefetchNextTrack(
+            context = appContext,
+            url = resolved.url,
+            userAgent = null,
+            headers = null,
+            cacheKey = cacheKey,
+          )
+        }
+        withContext(Dispatchers.Main) {
+          val live = _state.value
+          if (live.currentTrack?.id != anchorTrackId) return@withContext
+          if (live.sleepTimerWaitTrackEnd && live.sleepTimerRemainingSec == 0) {
+            binder?.controller?.clearNextTrack()
+            return@withContext
+          }
+          awaitController().setNextTrack(
+            trackId = nextTrack.id,
+            url = resolved.url,
+            userAgent = null,
+            headers = null,
+            cacheKey = cacheKey,
+            durationSec = nextTrack.durationSec,
+          )
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        // Best-effort background prefetch; never disturb active playback
       }
     }
-    playAtIndex(s.queue, nextIdx, forceRefreshUrl = false)
+  }
+
+  private fun handleAutoAdvanced(nextTrackId: String) {
+    val st = _state.value
+    val prepared = preparedNextTrack?.takeIf { it.track.id == nextTrackId }
+    val nextIdx = when {
+      prepared != null && prepared.index in st.queue.indices && st.queue[prepared.index].id == nextTrackId -> prepared.index
+      else -> st.queue.indexOfFirst { it.id == nextTrackId }
+    }
+    if (nextIdx !in st.queue.indices) return
+    val track = st.queue[nextIdx]
+
+    lyricJob?.cancel()
+    paletteJob?.cancel()
+    prefetchJob?.cancel()
+    prefetchJob = null
+    preparedNextTrack = null
+    plannedRandomNextIndex = null
+    retriedRefreshForTrackId = null
+    lastWidgetLyric = ""
+
+    playlistRepository.recordPlayedTrack(track)
+    lastStatsRecordedTrackId = track.id
+    listeningStatsRepository.recordTrackPlayStarted(track)
+
+    val effectiveSource = when {
+      prepared == null -> track.source
+      prepared.isLocal && track.isLocal -> "local"
+      else -> prepared.effectiveTrack.source
+    }
+    val artUrl = track.img?.takeIf { it.isNotBlank() }
+      ?: prepared?.effectiveTrack?.img?.takeIf { it.isNotBlank() }
+
+    _state.update {
+      it.copy(
+        currentIndex = nextIdx,
+        currentTrack = if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) track.copy(img = artUrl) else track,
+        isLoadingUrl = false,
+        isSwitchingQuality = false,
+        activeQuality = prepared?.resolved?.actualQuality ?: it.activeQuality,
+        resolvedSource = effectiveSource,
+        statusHint = if (prepared != null && !prepared.isLocal && prepared.effectiveTrack.source != track.source) {
+          "${track.source} -> ${prepared.effectiveTrack.source}"
+        } else null,
+        errorMessage = null,
+        positionSec = 0.0,
+        durationSec = track.durationSec,
+        bufferedSec = 0.0,
+        lyrics = emptyList(),
+        romaLyrics = emptyMap(),
+        activeLyricIndex = -1,
+        coverSeedColor = null,
+        coverPaletteColors = null,
+      )
+    }
+
+    persistPlaybackSnapshot(sync = false, forcePositionSec = 0.0)
+    lyricJob = scope.launch(Dispatchers.IO) { loadLyricsForTrack(track) }
+    paletteJob = scope.launch(Dispatchers.IO) {
+      loadCoverPaletteForTrack(if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) track.copy(img = artUrl) else track)
+    }
+
+    scope.launch(Dispatchers.Main) {
+      val ctrl = binder?.controller ?: return@launch
+      ctrl.updateMetadata(
+        meta = NowPlayingTrackMetadata(
+          title = track.name,
+          artist = track.singer,
+          album = track.albumName.takeIf { it.isNotBlank() },
+          artwork = artUrl,
+          durationMs = (track.durationSec * 1000.0).toLong(),
+          lyric = null,
+        ),
+        isPlayingOverride = true,
+      )
+      ctrl.setFavoriteState(playlistRepository.isFavorite(track.id))
+      syncWidgetState(partialOnly = false)
+    }
+    scheduleNextTrackPrefetch()
   }
 
   fun playPrevious() {
@@ -907,7 +1151,9 @@ class PlaybackManager(
       }
       it.copy(playMode = nextMode)
     }
+    plannedRandomNextIndex = null
     persistPlaybackSnapshot(sync = false)
+    scheduleNextTrackPrefetch()
   }
 
   fun toggleCurrentFavorite() {
@@ -1044,7 +1290,7 @@ class PlaybackManager(
         }
       }
       is XmusicPlayerEvent.RemoteDuck -> Unit
-      is XmusicPlayerEvent.AutoAdvanced -> Unit
+      is XmusicPlayerEvent.AutoAdvanced -> handleAutoAdvanced(event.trackId)
     }
   }
 
