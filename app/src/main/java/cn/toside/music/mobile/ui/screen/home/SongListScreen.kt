@@ -81,6 +81,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveIconButton
 import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
+import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
@@ -123,7 +124,8 @@ fun SongListScreen(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(end = XmusicSpacing.md),
+        .height(HomeHeaderMetrics.PrimaryRowHeight)
+        .padding(end = HomeHeaderMetrics.HorizontalPadding),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -131,8 +133,10 @@ fun SongListScreen(
         sources = AppGraph.musicSdkRegistry.orderedSources,
         selectedSource = selectedSource,
         onSelect = { src -> vm.selectSource(src) },
-        contentPadding = PaddingValues(start = XmusicSpacing.md, end = 4.dp),
-        modifier = Modifier.weight(1f),
+        contentPadding = PaddingValues(start = HomeHeaderMetrics.HorizontalPadding, end = 4.dp),
+        modifier = Modifier
+          .weight(1f)
+          .height(HomeHeaderMetrics.PrimaryRowHeight),
       )
       ExpressiveIconButton(
         onClick = {
@@ -158,11 +162,14 @@ fun SongListScreen(
         modifier = Modifier.testTag("songlist_open_url_btn"),
       )
     }
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
     LazyRow(
-      contentPadding = PaddingValues(horizontal = XmusicSpacing.md),
+      contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(HomeHeaderMetrics.SecondaryRowHeight),
     ) {
       item(key = "tag_all") {
         val active = selectedTagId.isEmpty()
@@ -181,7 +188,7 @@ fun SongListScreen(
       }
     }
 
-    Spacer(Modifier.height(XmusicSpacing.sm))
+    Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
 
     PullToRefreshBox(
       isRefreshing = isRefreshing,
@@ -646,10 +653,11 @@ internal fun TagChip(
   val scheme = MaterialTheme.colorScheme
   Box(
     modifier = Modifier
+      .height(HomeHeaderMetrics.ChipHeight)
       .clip(RoundedCornerShape(XmusicRadius.full))
       .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
       .clickable(onClick = onClick)
-      .padding(horizontal = 12.dp, vertical = 6.dp),
+      .padding(horizontal = 12.dp),
     contentAlignment = Alignment.Center,
   ) {
     Text(

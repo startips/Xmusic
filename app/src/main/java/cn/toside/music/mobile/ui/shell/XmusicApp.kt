@@ -14,12 +14,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -103,6 +107,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -170,6 +175,7 @@ import cn.toside.music.mobile.ui.screen.home.LeaderboardScreen
 import cn.toside.music.mobile.ui.screen.home.MyLibraryScreen
 import cn.toside.music.mobile.ui.screen.home.SearchScreen
 import cn.toside.music.mobile.ui.screen.home.SongListScreen
+import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicMotion
@@ -180,6 +186,7 @@ import cn.toside.music.mobile.ui.theme.XmusicTheme
 import cn.toside.music.mobile.ui.theme.XmusicThemeSeeds
 import cn.toside.music.mobile.utils.BatteryOptimizationUtil
 import cn.toside.music.mobile.utils.HapticType
+import cn.toside.music.mobile.utils.PowerSaveMonitor
 import cn.toside.music.mobile.widget.XmusicCapsuleWidgetProvider
 import cn.toside.music.mobile.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
@@ -248,9 +255,10 @@ fun XmusicApp() {
       val isHorizontal = maxWidth >= 600.dp && (maxWidth / maxHeight) > 1.15f
 
       val homeTabSlot = remember {
-        movableContentOf<Modifier> { contentMod ->
+        movableContentOf<Modifier, Boolean> { contentMod, horizontal ->
           HomeTabContent(
             activeTab = activeTab,
+            isHorizontal = horizontal,
             playbackState = playbackState,
             selectedListId = selectedListId,
             activeLibraryTracks = activeLibraryTracks,
@@ -312,10 +320,11 @@ fun XmusicApp() {
           }
           Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             HomeTopBar(
-              title = stringResource(activeTab.labelRes),
+              activeTab = activeTab,
+              isHorizontal = true,
               onOpenSettings = { showSettingsSheet = true },
             )
-            homeTabSlot(Modifier.weight(1f).fillMaxWidth())
+            homeTabSlot(Modifier.weight(1f).fillMaxWidth(), true)
             FloatingPlayerBar(
               state = playbackState,
               isFavorite = playbackState.currentTrack?.id in favoriteIds,
@@ -333,10 +342,11 @@ fun XmusicApp() {
       } else {
         Column(modifier = Modifier.fillMaxSize()) {
           HomeTopBar(
-            title = stringResource(activeTab.labelRes),
+            activeTab = activeTab,
+            isHorizontal = false,
             onOpenSettings = { showSettingsSheet = true },
           )
-          homeTabSlot(Modifier.weight(1f).fillMaxWidth())
+          homeTabSlot(Modifier.weight(1f).fillMaxWidth(), false)
           FloatingPlayerBar(
             state = playbackState,
             isFavorite = playbackState.currentTrack?.id in favoriteIds,
@@ -560,6 +570,7 @@ fun XmusicApp() {
 @Composable
 private fun HomeTabContent(
   activeTab: HomeTab,
+  isHorizontal: Boolean,
   playbackState: PlaybackUiState,
   selectedListId: String,
   activeLibraryTracks: List<MusicTrack>,
@@ -604,8 +615,84 @@ private fun HomeTabContent(
     }
   }
 
-  Box(modifier = modifier) {
-    when (activeTab) {
+  val context = LocalContext.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+
+  AnimatedContent(
+    targetState = activeTab,
+    modifier = modifier.clipToBounds(),
+    transitionSpec = {
+      if (reducedMotion) {
+        (fadeIn(tween(160)) togetherWith fadeOut(tween(120)))
+          .using(SizeTransform(clip = false))
+      } else {
+        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+        val enter = if (isHorizontal) {
+          slideInVertically(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            initialOffsetY = { (it * HomeHeaderMetrics.TAB_VERTICAL_ENTER_FRACTION * dir).roundToInt() },
+          ) + fadeIn(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_FADE_IN_MS,
+              delayMillis = HomeHeaderMetrics.TAB_FADE_DELAY_MS,
+            ),
+          ) + scaleIn(
+            initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+          )
+        } else {
+          slideInHorizontally(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            initialOffsetX = { (it * HomeHeaderMetrics.TAB_ENTER_OFFSET_FRACTION * dir).roundToInt() },
+          ) + fadeIn(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_FADE_IN_MS,
+              delayMillis = HomeHeaderMetrics.TAB_FADE_DELAY_MS,
+            ),
+          ) + scaleIn(
+            initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+          )
+        }
+        val exit = if (isHorizontal) {
+          slideOutVertically(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_EXIT_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            targetOffsetY = { -(it * HomeHeaderMetrics.TAB_VERTICAL_EXIT_FRACTION * dir).roundToInt() },
+          ) + fadeOut(
+            animationSpec = tween(durationMillis = HomeHeaderMetrics.TAB_FADE_OUT_MS),
+          )
+        } else {
+          slideOutHorizontally(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_EXIT_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            targetOffsetX = { -(it * HomeHeaderMetrics.TAB_EXIT_OFFSET_FRACTION * dir).roundToInt() },
+          ) + fadeOut(
+            animationSpec = tween(durationMillis = HomeHeaderMetrics.TAB_FADE_OUT_MS),
+          )
+        }
+        (enter togetherWith exit).using(SizeTransform(clip = false))
+      }
+    },
+    label = "homeTabContent",
+  ) { tab ->
+    when (tab) {
       HomeTab.SEARCH -> SearchScreen(
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
@@ -671,10 +758,14 @@ private fun HomeTabContent(
 
 @Composable
 private fun HomeTopBar(
-  title: String,
+  activeTab: HomeTab,
+  isHorizontal: Boolean,
   onOpenSettings: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
   Row(
@@ -682,20 +773,44 @@ private fun HomeTopBar(
       .fillMaxWidth()
       .padding(top = statusBarTop)
       .height(52.dp)
-      .padding(horizontal = 14.dp),
+      .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
     AnimatedContent(
-      targetState = title,
+      targetState = activeTab,
       transitionSpec = {
-        (slideInHorizontally { 24 } + fadeIn()) togetherWith (slideOutHorizontally { -24 } + fadeOut())
+        if (reducedMotion) {
+          (fadeIn(tween(150)) togetherWith fadeOut(tween(110)))
+            .using(SizeTransform(clip = false))
+        } else {
+          val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+          if (isHorizontal) {
+            val dy = with(density) { 14.dp.roundToPx() } * dir
+            (
+              slideInVertically(tween(220, easing = FastOutSlowInEasing)) { dy } +
+                fadeIn(tween(180, delayMillis = 30))
+              ) togetherWith (
+              slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { -dy } +
+                fadeOut(tween(110))
+              )
+          } else {
+            val dx = with(density) { 20.dp.roundToPx() } * dir
+            (
+              slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { dx } +
+                fadeIn(tween(180, delayMillis = 30))
+              ) togetherWith (
+              slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -dx } +
+                fadeOut(tween(110))
+              )
+          }.using(SizeTransform(clip = false))
+        }
       },
       label = "headerTitle",
       modifier = Modifier.weight(1f).padding(end = XmusicSpacing.xs),
-    ) { targetTitle ->
+    ) { tab ->
       Text(
-        text = targetTitle,
+        text = stringResource(tab.labelRes),
         color = scheme.onSurface,
         style = MaterialTheme.typography.headlineMedium,
         fontSize = 23.sp,

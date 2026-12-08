@@ -49,6 +49,7 @@ import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import kotlinx.coroutines.launch
 
@@ -79,13 +80,19 @@ fun LeaderboardScreen(
       sources = AppGraph.musicSdkRegistry.orderedSources,
       selectedSource = selectedSource,
       onSelect = { src -> vm.selectSource(src) },
-      modifier = Modifier.fillMaxWidth(),
+      contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(HomeHeaderMetrics.PrimaryRowHeight),
     )
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
     LazyRow(
-      contentPadding = PaddingValues(horizontal = XmusicSpacing.md),
+      contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(HomeHeaderMetrics.SecondaryRowHeight),
     ) {
       itemsIndexed(boards, key = { idx, board -> "${board.id}_$idx" }) { _, board ->
         TagChip(
@@ -96,11 +103,14 @@ fun LeaderboardScreen(
       }
     }
 
+    Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
+
     if (tracks.isNotEmpty()) {
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.xs),
+          .height(HomeHeaderMetrics.SecondaryRowHeight)
+          .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
@@ -122,8 +132,7 @@ fun LeaderboardScreen(
           modifier = Modifier.testTag("leaderboard_play_all"),
         )
       }
-    } else {
-      Spacer(Modifier.height(XmusicSpacing.sm))
+      Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
     }
 
     PullToRefreshBox(

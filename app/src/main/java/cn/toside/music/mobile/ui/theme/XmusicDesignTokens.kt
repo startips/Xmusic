@@ -18,6 +18,26 @@ object XmusicSpacing {
   val xxl: Dp = 32.dp
 }
 
+object HomeHeaderMetrics {
+  val HorizontalPadding: Dp = XmusicSpacing.md // 16.dp
+  val PrimaryRowHeight: Dp = 40.dp
+  val SecondaryRowHeight: Dp = 34.dp
+  val ChipHeight: Dp = 34.dp
+  val RowGap: Dp = XmusicSpacing.xs // 8.dp
+  val HeaderBottomGap: Dp = XmusicSpacing.xs // 8.dp
+
+  const val TAB_ENTER_MS: Int = 260
+  const val TAB_EXIT_MS: Int = 180
+  const val TAB_FADE_IN_MS: Int = 200
+  const val TAB_FADE_DELAY_MS: Int = 40
+  const val TAB_FADE_OUT_MS: Int = 130
+  const val TAB_ENTER_OFFSET_FRACTION: Float = 0.08f
+  const val TAB_EXIT_OFFSET_FRACTION: Float = 0.06f
+  const val TAB_VERTICAL_ENTER_FRACTION: Float = 0.05f
+  const val TAB_VERTICAL_EXIT_FRACTION: Float = 0.04f
+  const val TAB_ENTER_SCALE: Float = 0.985f
+}
+
 object XmusicRadius {
   val normal: Dp = 4.dp
   val xs: Dp = 8.dp

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.toside.music.mobile.R
+import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 
 @StringRes
@@ -43,23 +45,25 @@ fun SourceSelectorRow(
   selectedSource: String,
   onSelect: (String) -> Unit,
   modifier: Modifier = Modifier,
-  contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
+  contentPadding: PaddingValues = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
 ) {
   val scheme = MaterialTheme.colorScheme
   LazyRow(
     modifier = modifier,
     contentPadding = contentPadding,
     horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
   ) {
     items(sources, key = { it }) { src ->
       val selected = src == selectedSource
       Box(
         modifier = Modifier
           .testTag("source_chip_$src")
+          .height(HomeHeaderMetrics.ChipHeight)
           .clip(RoundedCornerShape(XmusicRadius.full))
           .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
           .clickable { onSelect(src) }
-          .padding(horizontal = 12.dp, vertical = 6.dp),
+          .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
       ) {
         Text(

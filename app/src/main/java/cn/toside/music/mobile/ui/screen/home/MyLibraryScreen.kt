@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -106,6 +107,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
 import cn.toside.music.mobile.ui.components.list.TrackListItem
+import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -254,8 +256,9 @@ fun MyLibraryScreen(
     LazyRow(
       modifier = Modifier
         .fillMaxWidth()
+        .height(HomeHeaderMetrics.PrimaryRowHeight)
         .testTag("library_playlist_tabs"),
-      contentPadding = PaddingValues(horizontal = XmusicSpacing.md, vertical = 4.dp),
+      contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -285,6 +288,8 @@ fun MyLibraryScreen(
         Box(
           modifier = Modifier
             .testTag("library_create_playlist_btn")
+            .height(HomeHeaderMetrics.ChipHeight)
+            .widthIn(min = 36.dp)
             .clip(RoundedCornerShape(XmusicRadius.full))
             .background(scheme.primaryContainer)
             .clickable {
@@ -292,80 +297,86 @@ fun MyLibraryScreen(
               renameTarget = null
               showCreateDialog = true
             }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
             imageVector = Icons.Rounded.Add,
             contentDescription = stringResource(R.string.list_create),
             tint = scheme.onPrimaryContainer,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(18.dp),
           )
         }
       }
     }
 
-    // Action Bar
-    Column(
+    Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
+
+    // Row 2: Active playlist title + Play All / Scan Local
+    Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = XmusicSpacing.md, vertical = 4.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+        .height(HomeHeaderMetrics.SecondaryRowHeight)
+        .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = "$activeTitle (${displayTracks.size})",
-          color = scheme.onSurface,
-          fontSize = 16.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier
-            .weight(1f)
-            .padding(end = 8.dp)
-            .testTag("library_header"),
+      Text(
+        text = "$activeTitle (${displayTracks.size})",
+        color = scheme.onSurface,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+          .weight(1f)
+          .padding(end = 8.dp)
+          .testTag("library_header"),
+      )
+      if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) {
+        ExpressiveButton(
+          text = stringResource(
+            if (localScanState.isScanning) R.string.library_scanning else R.string.library_scan_local,
+          ),
+          icon = Icons.Rounded.FolderOpen,
+          variant = ExpressiveButtonVariant.Tonal,
+          size = ExpressiveButtonSize.Sm,
+          enabled = !localScanState.isScanning,
+          onClick = {
+            val granted = ContextCompat.checkSelfPermission(context, audioPermission) ==
+              PackageManager.PERMISSION_GRANTED
+            if (granted) {
+              onScanLocal()
+            } else {
+              permLauncher.launch(audioPermission)
+            }
+          },
+          modifier = Modifier.testTag("library_scan_local_btn"),
         )
-        if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) {
-          ExpressiveButton(
-            text = stringResource(
-              if (localScanState.isScanning) R.string.library_scanning else R.string.library_scan_local,
-            ),
-            icon = Icons.Rounded.FolderOpen,
-            variant = ExpressiveButtonVariant.Tonal,
-            size = ExpressiveButtonSize.Sm,
-            enabled = !localScanState.isScanning,
-            onClick = {
-              val granted = ContextCompat.checkSelfPermission(context, audioPermission) ==
-                PackageManager.PERMISSION_GRANTED
-              if (granted) {
-                onScanLocal()
-              } else {
-                permLauncher.launch(audioPermission)
-              }
-            },
-            modifier = Modifier.testTag("library_scan_local_btn"),
-          )
-        } else if (displayTracks.isNotEmpty() && !selectionMode) {
-          ExpressiveButton(
-            text = stringResource(R.string.play_all),
-            icon = Icons.Rounded.PlayArrow,
-            variant = ExpressiveButtonVariant.Tonal,
-            size = ExpressiveButtonSize.Sm,
-            onClick = { onPlayTrack(displayTracks.first(), displayTracks) },
-            modifier = Modifier.testTag("library_play_all"),
-          )
-        }
+      } else if (displayTracks.isNotEmpty() && !selectionMode) {
+        ExpressiveButton(
+          text = stringResource(R.string.play_all),
+          icon = Icons.Rounded.PlayArrow,
+          variant = ExpressiveButtonVariant.Tonal,
+          size = ExpressiveButtonSize.Sm,
+          onClick = { onPlayTrack(displayTracks.first(), displayTracks) },
+          modifier = Modifier.testTag("library_play_all"),
+        )
       }
+    }
 
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-      ) {
+    Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
+
+    // Row 3: Edge-to-edge scrollable action icon strip
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(HomeHeaderMetrics.SecondaryRowHeight)
+        .horizontalScroll(rememberScrollState())
+        .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
+    ) {
         Surface(
           shape = RoundedCornerShape(XmusicRadius.full),
           color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
@@ -503,7 +514,8 @@ fun MyLibraryScreen(
           }
         }
       }
-    }
+
+    Spacer(Modifier.height(XmusicSpacing.xxs))
 
     if (!importFeedback.isNullOrBlank()) {
       Row(
@@ -1182,10 +1194,11 @@ private fun PlaylistTabChip(
   Box(
     modifier = Modifier
       .testTag("library_tab_$id")
+      .height(HomeHeaderMetrics.ChipHeight)
       .clip(RoundedCornerShape(XmusicRadius.full))
       .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
       .clickable(onClick = onClick)
-      .padding(horizontal = 11.dp, vertical = 6.dp),
+      .padding(horizontal = 12.dp),
     contentAlignment = Alignment.Center,
   ) {
     Text(

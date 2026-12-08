@@ -80,6 +80,7 @@ import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -131,19 +132,21 @@ fun SearchScreen(
 
   Column(
     modifier = modifier
-      .fillMaxSize()
-      .padding(horizontal = XmusicSpacing.md),
+      .fillMaxSize(),
   ) {
     // Pill Search Input + Compact Inline Song/Playlist Toggle
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = HomeHeaderMetrics.HorizontalPadding)
+        .height(HomeHeaderMetrics.PrimaryRowHeight),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Row(
         modifier = Modifier
           .weight(1f)
-          .height(46.dp)
+          .height(HomeHeaderMetrics.PrimaryRowHeight)
           .clip(CircleShape)
           .background(scheme.surfaceContainerHigh)
           .padding(start = 14.dp, end = 6.dp),
@@ -216,7 +219,7 @@ fun SearchScreen(
           IconButton(
             onClick = { vm.clearSearch() },
             modifier = Modifier
-              .size(36.dp)
+              .size(32.dp)
               .testTag("search_clear_btn"),
           ) {
             Icon(
@@ -231,7 +234,7 @@ fun SearchScreen(
 
       Box(
         modifier = Modifier
-          .height(46.dp)
+          .height(HomeHeaderMetrics.PrimaryRowHeight)
           .clip(CircleShape)
           .background(if (searchMode == SearchMode.SONGLIST) scheme.secondaryContainer else scheme.surfaceContainer)
           .clickable {
@@ -255,7 +258,7 @@ fun SearchScreen(
       }
     }
 
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
     SourceSelectorRow(
       sources = sourceChoices,
       selectedSource = selectedSource,
@@ -265,10 +268,12 @@ fun SearchScreen(
           submit(query, 1)
         }
       },
-      modifier = Modifier.fillMaxWidth(),
-      contentPadding = PaddingValues(horizontal = 0.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(HomeHeaderMetrics.SecondaryRowHeight),
+      contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
     )
-    Spacer(Modifier.height(XmusicSpacing.xs))
+    Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
 
     val activeListEmpty = if (searchMode == SearchMode.MUSIC) results.isEmpty() else playlistResults.isEmpty()
     when {
@@ -277,7 +282,11 @@ fun SearchScreen(
           modifier = Modifier
             .fillMaxSize()
             .testTag("search_results_list"),
-          contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+          contentPadding = PaddingValues(
+            start = HomeHeaderMetrics.HorizontalPadding,
+            end = HomeHeaderMetrics.HorizontalPadding,
+            bottom = XmusicSpacing.md,
+          ),
         ) {
           if (searchHistory.isNotEmpty()) {
             item(key = "history_title") {
@@ -394,7 +403,10 @@ fun SearchScreen(
 
       errorMsg != null && activeListEmpty -> {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Column(
+            modifier = Modifier.padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
             Text(
               text = errorMsg.orEmpty(),
               color = scheme.error,
@@ -411,7 +423,12 @@ fun SearchScreen(
       }
 
       activeListEmpty -> {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
+          contentAlignment = Alignment.Center,
+        ) {
           Text(
             text = stringResource(R.string.no_item),
             color = scheme.onSurfaceVariant,
@@ -423,7 +440,11 @@ fun SearchScreen(
       searchMode == SearchMode.SONGLIST -> {
         LazyVerticalGrid(
           columns = GridCells.Adaptive(minSize = 148.dp),
-          contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+          contentPadding = PaddingValues(
+            start = HomeHeaderMetrics.HorizontalPadding,
+            end = HomeHeaderMetrics.HorizontalPadding,
+            bottom = XmusicSpacing.md,
+          ),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp),
           modifier = Modifier
@@ -514,7 +535,11 @@ fun SearchScreen(
           modifier = Modifier
             .fillMaxSize()
             .testTag("search_results_list"),
-          contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+          contentPadding = PaddingValues(
+            start = HomeHeaderMetrics.HorizontalPadding,
+            end = HomeHeaderMetrics.HorizontalPadding,
+            bottom = XmusicSpacing.md,
+          ),
         ) {
           itemsIndexed(
             items = results,
