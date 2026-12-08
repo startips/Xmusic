@@ -74,6 +74,7 @@ import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
@@ -103,8 +104,9 @@ fun SearchScreen(
   val scheme = MaterialTheme.colorScheme
   val keyboard = LocalSoftwareKeyboardController.current
   val uiState by vm.uiState.collectAsStateWithLifecycle()
+  val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
 
-  val sourceChoices = remember { listOf("all") + AppGraph.musicSdkRegistry.orderedSources }
+  val sourceChoices = settings.sourceOrder
   var lastSubmitAtMs by remember { mutableLongStateOf(0L) }
 
   val selectedSource = uiState.selectedSource
@@ -266,6 +268,11 @@ fun SearchScreen(
         vm.selectSource(src)
         if (submittedQuery.isBlank() && query.isNotBlank()) {
           submit(query, 1)
+        }
+      },
+      onReorderSources = { next ->
+        AppGraph.settingsRepository.update {
+          it.copy(sourceOrder = SettingsRepository.normalizeSourceOrder(next))
         }
       },
       modifier = Modifier

@@ -165,6 +165,26 @@ class PlaylistRepository(
       }
       return reordered
     }
+
+    internal fun computeReorderedTracks(
+      current: List<MusicTrack>,
+      orderedIds: List<String>,
+    ): List<MusicTrack> {
+      if (current.size <= 1) return current
+      val byId = current.associateBy { it.id }
+      val seen = HashSet<String>(current.size)
+      val reordered = ArrayList<MusicTrack>(current.size)
+      for (id in orderedIds) {
+        if (!seen.add(id)) continue
+        byId[id]?.let(reordered::add)
+      }
+      for (track in current) {
+        if (seen.add(track.id)) {
+          reordered.add(track)
+        }
+      }
+      return reordered
+    }
   }
 
   private val stateLock = Any()
@@ -721,6 +741,23 @@ class PlaylistRepository(
       if (!initialHydrationDone) locallyMutatedLists.add(listId)
       publishFlowsLocked()
       current.map { it.id }
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      synchronized(dbWriteLock) {
+        storageEngine.reorderPlaylistTracks(listId, orderedIds)
+      }
+    }
+  }
+
+  fun reorderPlaylistTracks(listId: String, orderedTrackIds: List<String>) {
+    val orderedIds = synchronized(stateLock) {
+      val current = tracksCache[listId] ?: return
+      val reordered = computeReorderedTracks(current, orderedTrackIds)
+      if (reordered.map { it.id } == current.map { it.id }) return
+      tracksCache[listId] = reordered
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
+      publishFlowsLocked()
+      reordered.map { it.id }
     }
     scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {

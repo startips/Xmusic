@@ -2,8 +2,12 @@ package cn.toside.music.mobile.ui.screen.home
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -26,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -45,19 +51,25 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -66,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.backup.BackupRepository
@@ -74,6 +87,7 @@ import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
 import cn.toside.music.mobile.data.musicsdk.common.SongListTag
 import cn.toside.music.mobile.data.storage.BrowseCacheRepository
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -83,10 +97,12 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveIconButton
 import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
+import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import cn.toside.music.mobile.utils.HapticType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
@@ -106,7 +122,10 @@ fun SongListScreen(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
+  val haptics = LocalXmusicHaptics.current
+  val density = LocalDensity.current
   val uiState by vm.uiState.collectAsStateWithLifecycle()
+  val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
 
   val selectedSource = uiState.selectedSource
   val hotTags = uiState.hotTags
@@ -116,6 +135,88 @@ fun SongListScreen(
   val isLoading = uiState.isLoading
   val isRefreshing = uiState.isRefreshing
   val errorMsg = uiState.errorMsg
+
+  val platformSources = remember(settings.sourceOrder) {
+    settings.sourceOrder.filterNot { it == "all" }
+  }
+  val orderedHotTags = remember(hotTags, settings.songListTagOrderBySource, selectedSource) {
+    SettingsRepository.applyTagOrder(hotTags, settings.songListTagOrderBySource[selectedSource].orEmpty())
+  }
+  val tagRowState = rememberLazyListState()
+  var draggingTagId by remember(selectedSource) { mutableStateOf<String?>(null) }
+  var tagDragDeltaX by remember(selectedSource) { mutableFloatStateOf(0f) }
+  var tagAutoScrollSpeed by remember(selectedSource) { mutableFloatStateOf(0f) }
+  var workingTags by remember(selectedSource) { mutableStateOf(orderedHotTags) }
+  LaunchedEffect(orderedHotTags, draggingTagId) {
+    if (draggingTagId == null) {
+      workingTags = orderedHotTags
+    }
+  }
+  val tagEdgeZonePx = with(density) { 44.dp.toPx() }
+  val tagMaxEdgeStepPx = with(density) { 8.dp.toPx() }
+  val latestWorkingTags by rememberUpdatedState(workingTags)
+  val latestOrderedTags by rememberUpdatedState(orderedHotTags)
+  val latestSelectedSource by rememberUpdatedState(selectedSource)
+
+  fun checkTagHorizontalSwap(state: LazyListState) {
+    val currentId = draggingTagId ?: return
+    val list = workingTags
+    val fromIdx = list.indexOfFirst { it.id == currentId }
+    if (fromIdx < 0) return
+    val visible = state.layoutInfo.visibleItemsInfo
+    val draggedInfo = visible.firstOrNull { it.key == currentId } ?: return
+    val draggedCenterX = draggedInfo.offset + tagDragDeltaX + draggedInfo.size / 2f
+    val toIdx = when {
+      tagDragDeltaX > 0f && fromIdx < list.lastIndex -> {
+        val nextInfo = visible.firstOrNull { it.key == list[fromIdx + 1].id }
+        if (nextInfo != null && draggedCenterX > nextInfo.offset + nextInfo.size / 2f) fromIdx + 1 else -1
+      }
+      tagDragDeltaX < 0f && fromIdx > 0 -> {
+        val prevInfo = visible.firstOrNull { it.key == list[fromIdx - 1].id }
+        if (prevInfo != null && draggedCenterX < prevInfo.offset + prevInfo.size / 2f) fromIdx - 1 else -1
+      }
+      else -> -1
+    }
+    if (toIdx in list.indices && toIdx != fromIdx) {
+      val targetInfo = visible.firstOrNull { it.key == list[toIdx].id } ?: return
+      val mutable = list.toMutableList()
+      val moved = mutable.removeAt(fromIdx)
+      mutable.add(toIdx, moved)
+      workingTags = mutable
+      tagDragDeltaX -= (targetInfo.offset - draggedInfo.offset)
+      haptics.perform(HapticType.TICK)
+    }
+  }
+
+  LaunchedEffect(draggingTagId, tagRowState) {
+    while (draggingTagId != null) {
+      withFrameNanos {}
+      val speed = tagAutoScrollSpeed
+      if (speed != 0f) {
+        val canScroll = if (speed < 0f) tagRowState.canScrollBackward else tagRowState.canScrollForward
+        if (canScroll) {
+          val scrolled = tagRowState.scrollBy(speed)
+          if (scrolled != 0f) {
+            checkTagHorizontalSwap(tagRowState)
+          }
+        }
+      }
+    }
+  }
+
+  fun finishTagDrag() {
+    tagAutoScrollSpeed = 0f
+    val finalIds = latestWorkingTags.map { it.id }
+    val origIds = latestOrderedTags.map { it.id }
+    val src = latestSelectedSource
+    draggingTagId = null
+    tagDragDeltaX = 0f
+    if (finalIds != origIds) {
+      AppGraph.settingsRepository.update {
+        it.copy(songListTagOrderBySource = it.songListTagOrderBySource + (src to finalIds))
+      }
+    }
+  }
 
   var showOpenUrlDialog by remember { mutableStateOf(false) }
   var openUrlInput by remember { mutableStateOf("") }
@@ -131,9 +232,14 @@ fun SongListScreen(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       SourceSelectorRow(
-        sources = AppGraph.musicSdkRegistry.orderedSources,
+        sources = platformSources,
         selectedSource = selectedSource,
         onSelect = { src -> vm.selectSource(src) },
+        onReorderSources = { next ->
+          AppGraph.settingsRepository.update {
+            it.copy(sourceOrder = SettingsRepository.mergePlatformSourceOrder(it.sourceOrder, next))
+          }
+        },
         contentPadding = PaddingValues(start = HomeHeaderMetrics.HorizontalPadding, end = 4.dp),
         modifier = Modifier
           .weight(1f)
@@ -165,27 +271,95 @@ fun SongListScreen(
     }
     Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
     LazyRow(
+      state = tagRowState,
+      userScrollEnabled = draggingTagId == null,
       contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier
         .fillMaxWidth()
-        .height(HomeHeaderMetrics.SecondaryRowHeight),
+        .height(HomeHeaderMetrics.SecondaryRowHeight)
+        .pointerInput(tagRowState) {
+          detectDragGesturesAfterLongPress(
+            onDragStart = { offset ->
+              val list = latestWorkingTags
+              if (list.size < 2) return@detectDragGesturesAfterLongPress
+              val idSet = list.mapTo(HashSet()) { it.id }
+              val x = offset.x.toInt()
+              val hit = tagRowState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                info.key in idSet && x in info.offset..(info.offset + info.size)
+              } ?: return@detectDragGesturesAfterLongPress
+              draggingTagId = hit.key as String
+              tagDragDeltaX = 0f
+              tagAutoScrollSpeed = 0f
+              haptics.perform(HapticType.CONFIRM)
+            },
+            onDrag = { change, dragAmount ->
+              val currentId = draggingTagId ?: return@detectDragGesturesAfterLongPress
+              change.consume()
+              tagDragDeltaX += dragAmount.x
+              val list = latestWorkingTags
+              val fromIdx = list.indexOfFirst { it.id == currentId }
+              if (fromIdx == 0 && tagDragDeltaX < -24f) {
+                tagDragDeltaX = -24f
+              } else if (fromIdx == list.lastIndex && tagDragDeltaX > 24f) {
+                tagDragDeltaX = 24f
+              }
+              checkTagHorizontalSwap(tagRowState)
+              val layoutInfo = tagRowState.layoutInfo
+              val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == currentId }
+              if (draggedInfo != null) {
+                val draggedLeft = draggedInfo.offset + tagDragDeltaX
+                val draggedRight = draggedLeft + draggedInfo.size
+                val vpStart = layoutInfo.viewportStartOffset.toFloat()
+                val vpEnd = layoutInfo.viewportEndOffset.toFloat()
+                tagAutoScrollSpeed = when {
+                  draggedRight > vpEnd - tagEdgeZonePx && tagDragDeltaX > 0f -> {
+                    val frac = ((draggedRight - (vpEnd - tagEdgeZonePx)) / tagEdgeZonePx).coerceIn(0.2f, 1f)
+                    tagMaxEdgeStepPx * frac
+                  }
+                  draggedLeft < vpStart + tagEdgeZonePx && tagDragDeltaX < 0f -> {
+                    val frac = (((vpStart + tagEdgeZonePx) - draggedLeft) / tagEdgeZonePx).coerceIn(0.2f, 1f)
+                    -tagMaxEdgeStepPx * frac
+                  }
+                  else -> 0f
+                }
+              }
+            },
+            onDragEnd = { finishTagDrag() },
+            onDragCancel = { finishTagDrag() },
+          )
+        },
     ) {
       item(key = "tag_all") {
         val active = selectedTagId.isEmpty()
         TagChip(
           label = stringResource(R.string.stats_filter_all),
           selected = active,
-          onClick = { vm.selectTag("") },
+          onClick = { if (draggingTagId == null) vm.selectTag("") },
         )
       }
-      itemsIndexed(hotTags, key = { idx, tag -> "${tag.id}_$idx" }) { _, tag ->
-        TagChip(
-          label = tag.name,
-          selected = selectedTagId == tag.id,
-          onClick = { vm.selectTag(tag.id) },
-        )
+      itemsIndexed(workingTags, key = { _, tag -> tag.id }) { _, tag ->
+        val isDragged = draggingTagId == tag.id
+        val dragScale by animateFloatAsState(if (isDragged) 1.06f else 1f, label = "tagDragScale")
+        val dragElev by animateDpAsState(if (isDragged) 6.dp else 0.dp, label = "tagDragElev")
+        Box(
+          modifier = Modifier
+            .then(if (!isDragged) Modifier.animateItem() else Modifier)
+            .zIndex(if (isDragged) 1f else 0f)
+            .graphicsLayer {
+              translationX = if (isDragged) tagDragDeltaX else 0f
+              scaleX = dragScale
+              scaleY = dragScale
+              shadowElevation = dragElev.toPx()
+            },
+        ) {
+          TagChip(
+            label = tag.name,
+            selected = selectedTagId == tag.id || isDragged,
+            onClick = { if (draggingTagId == null) vm.selectTag(tag.id) },
+          )
+        }
       }
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -62,6 +65,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -69,6 +73,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,9 +88,12 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
 import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
+import cn.toside.music.mobile.ui.components.m3e.xmusicMarquee
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
+import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -134,8 +142,9 @@ fun ListeningStatsSheet(
 
   val filteredTopTracks = remember(snapshot.topTracks, selectedArtist) {
     val artist = selectedArtist
-    if (artist.isNullOrBlank()) snapshot.topTracks
+    val list = if (artist.isNullOrBlank()) snapshot.topTracks
     else snapshot.topTracks.filter { it.singer.contains(artist, ignoreCase = true) }
+    list.take(20)
   }
 
   XmusicBottomSheet(
@@ -152,11 +161,13 @@ fun ListeningStatsSheet(
         end = XmusicSpacing.md,
         bottom = XmusicSpacing.xl,
       ),
-      verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
+      verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
       item(key = "header") {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -255,7 +266,9 @@ fun ListeningStatsSheet(
           ),
           selectedId = selectedTab,
           onSelect = { selectedTab = it },
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp),
         )
       }
 
@@ -263,7 +276,9 @@ fun ListeningStatsSheet(
         // KPI Summary Cards
         item {
           Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             StatsKpiCard(
@@ -289,7 +304,9 @@ fun ListeningStatsSheet(
           Surface(
             shape = RoundedCornerShape(XmusicRadius.md),
             color = scheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = 12.dp),
           ) {
             Column(modifier = Modifier.padding(XmusicSpacing.md)) {
               Row(
@@ -366,7 +383,9 @@ fun ListeningStatsSheet(
           Surface(
             shape = RoundedCornerShape(XmusicRadius.md),
             color = scheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = 12.dp),
           ) {
             Column(
               modifier = Modifier.padding(XmusicSpacing.md),
@@ -408,7 +427,11 @@ fun ListeningStatsSheet(
         // Top Artists Filter + Action Buttons
         if (snapshot.topArtists.isNotEmpty()) {
           item {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            ) {
               Text(
                 text = stringResource(R.string.stats_top_artists),
                 color = scheme.onSurfaceVariant,
@@ -459,7 +482,9 @@ fun ListeningStatsSheet(
               .replace("{count}", filteredTopTracks.size.toString())
           }
           Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(
@@ -543,15 +568,15 @@ fun ListeningStatsSheet(
             Row(
               modifier = Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = 54.dp)
                 .clip(RoundedCornerShape(XmusicRadius.sm))
-                .background(scheme.surfaceContainer)
                 .clickable {
                   val tracks = filteredTopTracks.mapNotNull { it.toMusicTrack() }
                   val clicked = item.toMusicTrack() ?: return@clickable
                   onPlayTracks(clicked, tracks.ifEmpty { listOf(clicked) })
                   sheetScope.dismiss()
                 }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 4.dp, vertical = 5.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -559,22 +584,50 @@ fun ListeningStatsSheet(
                 text = "${idx + 1}",
                 color = if (idx < 3) scheme.primary else scheme.onSurfaceVariant,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.width(22.dp),
+                fontWeight = if (idx < 3) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                modifier = Modifier.width(24.dp),
               )
+              Box(
+                modifier = Modifier
+                  .size(40.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(scheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.MusicNote,
+                  contentDescription = null,
+                  tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                  modifier = Modifier.size(18.dp),
+                )
+                if (!item.img.isNullOrBlank()) {
+                  AsyncImage(
+                    model = item.img,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                  )
+                }
+              }
               Column(modifier = Modifier.weight(1f)) {
                 Text(
                   text = item.name,
                   color = scheme.onSurface,
-                  fontSize = 14.sp,
-                  fontWeight = FontWeight.SemiBold,
+                  fontSize = 15.sp,
+                  fontWeight = FontWeight.Medium,
                   maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
+                  softWrap = false,
+                  modifier = Modifier.xmusicMarquee(),
                 )
+                Spacer(Modifier.height(1.dp))
                 Text(
                   text = item.singer,
                   color = scheme.onSurfaceVariant,
-                  fontSize = 12.sp,
+                  fontSize = 12.5.sp,
+                  fontWeight = XmusicSecondaryWeight,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -583,13 +636,15 @@ fun ListeningStatsSheet(
                 text = "${item.playCount}×",
                 color = scheme.primary,
                 fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
               )
             }
           }
         }
       } else {
-        // Recent Plays Timeline
+        // Recent Plays Timeline (compact playlist style, tappable to play)
         if (snapshot.recentHistory.isEmpty()) {
           item {
             Text(
@@ -604,24 +659,55 @@ fun ListeningStatsSheet(
             Row(
               modifier = Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = 54.dp)
                 .clip(RoundedCornerShape(XmusicRadius.sm))
-                .background(scheme.surfaceContainer)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .clickable {
+                  val track = AppGraph.listeningStatsRepository.resolveRecentTrack(item) ?: return@clickable
+                  onPlayTracks(track, listOf(track))
+                  sheetScope.dismiss()
+                }
+                .padding(horizontal = 4.dp, vertical = 5.dp),
               verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+              Box(
+                modifier = Modifier
+                  .size(40.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(scheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.MusicNote,
+                  contentDescription = null,
+                  tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                  modifier = Modifier.size(18.dp),
+                )
+                if (!item.img.isNullOrBlank()) {
+                  AsyncImage(
+                    model = item.img,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                  )
+                }
+              }
               Column(modifier = Modifier.weight(1f)) {
                 Text(
                   text = item.name,
                   color = scheme.onSurface,
-                  fontSize = 14.sp,
-                  fontWeight = FontWeight.SemiBold,
+                  fontSize = 15.sp,
+                  fontWeight = FontWeight.Medium,
                   maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
+                  softWrap = false,
+                  modifier = Modifier.xmusicMarquee(),
                 )
+                Spacer(Modifier.height(1.dp))
                 Text(
                   text = item.singer,
                   color = scheme.onSurfaceVariant,
-                  fontSize = 12.sp,
+                  fontSize = 12.5.sp,
+                  fontWeight = XmusicSecondaryWeight,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -630,6 +716,8 @@ fun ListeningStatsSheet(
                 text = if (item.playedAt > 0L) fmt.format(Date(item.playedAt)) else "",
                 color = scheme.onSurfaceVariant,
                 fontSize = 11.5.sp,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
               )
             }
           }

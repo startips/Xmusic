@@ -58,7 +58,20 @@ data class RecentPlayEntry(
   val source: String,
   val img: String?,
   val playedAt: Long,
-)
+) {
+  fun toMusicTrack(): MusicTrack? {
+    if (id.isBlank() || source.isBlank()) return null
+    return MusicTrack(
+      id = id,
+      source = source,
+      songId = id.removePrefix("${source}_"),
+      name = name,
+      singer = singer,
+      albumName = "",
+      img = img,
+    )
+  }
+}
 
 @Immutable
 data class ArtistStat(
@@ -268,7 +281,7 @@ class ListeningStatsRepository(
         .take(16)
       val topTracks = data.tracks.values
         .sortedWith(compareByDescending<StatTrackEntry> { it.playCount }.thenByDescending { it.totalSeconds })
-        .take(50)
+        .take(20)
 
       return ListeningStatsSnapshot(
         totalSeconds = data.totalSeconds,
@@ -430,19 +443,31 @@ class ListeningStatsRepository(
     }
   }
 
+  fun resolveRecentTrack(entry: RecentPlayEntry): MusicTrack? {
+    val cached = synchronized(lock) { rawData.tracks[entry.id] }
+    return cached?.toMusicTrack() ?: entry.toMusicTrack()
+  }
+
   fun syncTopPlaylist(playlistName: String, artistFilter: String? = null): Int {
     val entries = _snapshot.value.topTracks.let { all ->
       if (artistFilter.isNullOrBlank()) all
       else all.filter { it.singer.contains(artistFilter, ignoreCase = true) }
-    }
+    }.take(20)
     val tracks = entries.mapNotNull { it.toMusicTrack() }
     if (tracks.isEmpty()) return 0
-    val sourceKey = if (artistFilter.isNullOrBlank()) "stats_top_50" else "stats_artist_${artistFilter}"
+    val isGlobal = artistFilter.isNullOrBlank()
+    val sourceKey = if (isGlobal) "stats_top_20" else "stats_artist_$artistFilter"
     val existing = playlistRepository.userPlaylists.value.firstOrNull {
-      it.source == "xmusic_stats" && it.sourceListId == sourceKey
+      it.source == "xmusic_stats" && (
+        it.sourceListId == sourceKey ||
+          (isGlobal && it.sourceListId == "stats_top_50")
+        )
     }
     if (existing != null) {
       playlistRepository.replacePlaylistTracks(existing.id, tracks)
+      if (existing.name != playlistName) {
+        playlistRepository.renameUserPlaylist(existing.id, playlistName)
+      }
     } else {
       playlistRepository.createUserPlaylist(
         name = playlistName,

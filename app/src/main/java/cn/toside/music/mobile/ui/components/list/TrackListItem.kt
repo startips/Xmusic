@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.QualityBadge
+import cn.toside.music.mobile.ui.components.m3e.xmusicMarquee
 import cn.toside.music.mobile.ui.theme.LocalShowAlbumName
 import cn.toside.music.mobile.ui.theme.LocalXmusicExtraColors
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
@@ -95,6 +96,7 @@ fun TrackListItem(
   selectionMode: Boolean = false,
   isSelected: Boolean = false,
   isDownloaded: Boolean = false,
+  enableMarquee: Boolean = true,
   onLongClick: (() -> Unit)? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -184,7 +186,9 @@ fun TrackListItem(
         fontWeight = if (isPlayingTrack) FontWeight.SemiBold else FontWeight.Medium,
         letterSpacing = 0.sp,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+        softWrap = !enableMarquee,
+        overflow = if (enableMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+        modifier = Modifier.xmusicMarquee(enabled = enableMarquee),
       )
       Spacer(Modifier.height(2.dp))
       Row(

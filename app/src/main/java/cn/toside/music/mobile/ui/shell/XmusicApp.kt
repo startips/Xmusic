@@ -148,6 +148,7 @@ import cn.toside.music.mobile.data.storage.CacheManagerRepository
 import cn.toside.music.mobile.data.storage.CacheStats
 import cn.toside.music.mobile.data.storage.ThemeMode
 import cn.toside.music.mobile.data.storage.PlaylistRepository
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.data.storage.UserPlaylistInfo
 import cn.toside.music.mobile.data.userapi.UserApiInfo
 import cn.toside.music.mobile.data.userapi.UserApiStatus
@@ -277,6 +278,7 @@ fun XmusicApp() {
             downloadTasks = downloadTasks,
             localScanState = localScanState,
             searchHistory = searchHistory,
+            builtinTileOrder = settings.builtinTileOrder,
             onOpenTrackActions = { track -> actionTrack = track },
             onBatchAddToPlaylist = { list ->
               pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = null)
@@ -636,6 +638,7 @@ private fun HomeTabContent(
   downloadTasks: List<DownloadTaskItem>,
   localScanState: LocalScanState,
   searchHistory: List<String>,
+  builtinTileOrder: List<String>,
   onOpenTrackActions: (MusicTrack) -> Unit,
   onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
   onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
@@ -781,6 +784,7 @@ private fun HomeTabContent(
         playlistCounts = playlistCounts,
         playlistCovers = playlistCovers,
         isHorizontal = isHorizontal,
+        builtinTileOrder = builtinTileOrder,
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
         downloadedIds = downloadedIds,
@@ -794,6 +798,12 @@ private fun HomeTabContent(
         onRenamePlaylist = { id, newName -> AppGraph.playlistRepository.renameUserPlaylist(id, newName) },
         onDeletePlaylist = { id -> AppGraph.playlistRepository.deleteUserPlaylist(id) },
         onReorderPlaylists = { ids -> AppGraph.playlistRepository.reorderUserPlaylists(ids) },
+        onReorderBuiltinTiles = { ids ->
+          AppGraph.settingsRepository.update {
+            it.copy(builtinTileOrder = SettingsRepository.normalizeBuiltinTileOrder(ids))
+          }
+        },
+        onReorderTracks = { listId, ids -> AppGraph.playlistRepository.reorderPlaylistTracks(listId, ids) },
         onSortPlaylist = { id, field, order -> AppGraph.playlistRepository.sortPlaylist(id, field, order) },
         onRemoveTracks = { id, ids -> AppGraph.playlistRepository.removeTracksFromPlaylist(id, ids) },
         onBatchAddToPlaylist = onBatchAddToPlaylist,

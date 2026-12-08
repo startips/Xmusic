@@ -840,5 +840,85 @@ class M5UpgradePerfAndCompletenessUnitTest {
     )
     assertEquals(2, singleCalls)
     assertEquals(listOf("wy_10", "wy_11"), single.map { it.id })
+
+    // PlaylistRepository.computeReorderedTracks
+    val t1 = mkTrack(1)
+    val t2 = mkTrack(2)
+    val t3 = mkTrack(3)
+    assertEquals(
+      listOf("wy_3", "wy_1", "wy_2"),
+      PlaylistRepository.computeReorderedTracks(listOf(t1, t2, t3), listOf("wy_3", "wy_1", "wy_2")).map { it.id },
+    )
+    assertEquals(
+      listOf("wy_2", "wy_1", "wy_3"),
+      PlaylistRepository.computeReorderedTracks(listOf(t1, t2, t3), listOf("wy_2", "unknown", "wy_2")).map { it.id },
+    )
+  }
+
+  @Test
+  fun browseSelectionsCustomOrdersAndStatsTop20CapWorkCorrectly() {
+    val custom = SettingsRepository.parseSettingsJson(null).copy(
+      searchSource = "tx",
+      searchMode = "songlist",
+      songListSource = "kw",
+      songListTagBySource = mapOf("kw" to "tag_pop", "wy" to "tag_cn"),
+      leaderboardSource = "kg",
+      leaderboardIdBySource = mapOf("kg" to "kg__8888"),
+      sourceOrder = listOf("tx", "all", "kw", "wy", "mg", "kg"),
+      songListTagOrderBySource = mapOf("kw" to listOf("t2", "t1")),
+      builtinTileOrder = listOf("download", "love", "local", "default"),
+    )
+    val json = SettingsRepository.mergeSettingsJson(null, custom)
+    val parsed = SettingsRepository.parseSettingsJson(json)
+    assertEquals("tx", parsed.searchSource)
+    assertEquals("songlist", parsed.searchMode)
+    assertEquals("kw", parsed.songListSource)
+    assertEquals(mapOf("kw" to "tag_pop", "wy" to "tag_cn"), parsed.songListTagBySource)
+    assertEquals("kg", parsed.leaderboardSource)
+    assertEquals(mapOf("kg" to "kg__8888"), parsed.leaderboardIdBySource)
+    assertEquals(listOf("tx", "all", "kw", "wy", "mg", "kg"), parsed.sourceOrder)
+    assertEquals(mapOf("kw" to listOf("t2", "t1")), parsed.songListTagOrderBySource)
+    assertEquals(listOf("download", "love", "local", "default"), parsed.builtinTileOrder)
+
+    // Normalization & mergePlatformSourceOrder preserve "all" slot
+    assertEquals(
+      listOf("wy", "all", "tx", "kw", "kg", "mg"),
+      SettingsRepository.mergePlatformSourceOrder(
+        listOf("tx", "all", "wy", "kw", "kg", "mg"),
+        listOf("wy", "tx", "kw", "kg", "mg"),
+      ),
+    )
+    assertEquals(
+      SettingsRepository.DEFAULT_BUILTIN_TILE_ORDER,
+      SettingsRepository.normalizeBuiltinTileOrder(listOf("bogus")),
+    )
+    val tags = listOf(
+      cn.toside.music.mobile.data.musicsdk.common.SongListTag("t1", "A", "", "", "wy"),
+      cn.toside.music.mobile.data.musicsdk.common.SongListTag("t2", "B", "", "", "wy"),
+      cn.toside.music.mobile.data.musicsdk.common.SongListTag("t3", "C", "", "", "wy"),
+    )
+    assertEquals(
+      listOf("t3", "t1", "t2"),
+      SettingsRepository.applyTagOrder(tags, listOf("t3", "t1", "missing")).map { it.id },
+    )
+
+    // ListeningStatsRepository.buildSnapshot caps topTracks at 20
+    val raw = ListeningStatsRepository.Companion.RawStatsData(totalPlays = 100, totalSeconds = 10_000L)
+    for (i in 1..30) {
+      raw.tracks["wy_$i"] = cn.toside.music.mobile.data.stats.StatTrackEntry(
+        id = "wy_$i",
+        name = "Song $i",
+        singer = "Artist",
+        source = "wy",
+        img = null,
+        playCount = i,
+        totalSeconds = i * 100L,
+        lastPlayedAt = i.toLong(),
+      )
+    }
+    val snap = ListeningStatsRepository.buildSnapshot(raw)
+    assertEquals(20, snap.topTracks.size)
+    assertEquals("wy_30", snap.topTracks.first().id)
+    assertEquals("wy_11", snap.topTracks.last().id)
   }
 }

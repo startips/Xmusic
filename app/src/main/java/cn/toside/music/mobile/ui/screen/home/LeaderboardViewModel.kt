@@ -7,6 +7,7 @@ import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.musicsdk.common.LeaderboardItem
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.storage.BrowseCacheRepository
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,11 +30,13 @@ data class LeaderboardUiState(
 class LeaderboardViewModel internal constructor(
   private val browseCacheProvider: () -> BrowseCacheRepository?,
   autoLoad: Boolean,
+  private val settingsRepositoryProvider: () -> SettingsRepository? = { null },
 ) : ViewModel() {
 
   constructor() : this(
     browseCacheProvider = { AppGraph.browseCacheRepository },
     autoLoad = true,
+    settingsRepositoryProvider = { AppGraph.settingsRepository },
   )
 
   private val _uiState: MutableStateFlow<LeaderboardUiState>
@@ -44,9 +47,14 @@ class LeaderboardViewModel internal constructor(
 
   init {
     val cache = runCatching { browseCacheProvider() }.getOrNull()
-    val initSource = cache?.lastLeaderboardSource ?: "wy"
+    val saved = runCatching { settingsRepositoryProvider()?.settings?.value }.getOrNull()
+    val initSource = saved?.leaderboardSource?.takeIf { it in SettingsRepository.PLATFORM_SOURCE_IDS }
+      ?: cache?.lastLeaderboardSource
+      ?: "wy"
     val initBoards = cache?.peekLeaderboards(initSource)?.value.orEmpty()
-    val savedId = cache?.getLastLeaderboardId(initSource)
+    val savedId = saved?.leaderboardIdBySource?.get(initSource) ?: cache?.getLastLeaderboardId(initSource)
+    cache?.lastLeaderboardSource = initSource
+    if (!savedId.isNullOrBlank()) cache?.setLastLeaderboardId(initSource, savedId)
     val initBoard = initBoards.firstOrNull { it.id == savedId } ?: initBoards.firstOrNull()
     val initTracks = initBoard?.let { cache?.peekLeaderboardDetail(initSource, it.bangId)?.value?.list }.orEmpty()
     _uiState = MutableStateFlow(
@@ -65,12 +73,19 @@ class LeaderboardViewModel internal constructor(
 
   fun selectSource(src: String) {
     if (src == _uiState.value.selectedSource) return
+    runCatching { settingsRepositoryProvider()?.update { it.copy(leaderboardSource = src) } }
     _uiState.update { it.copy(selectedSource = src) }
     loadBoards(src, forceRefresh = false)
   }
 
   fun selectBoard(board: LeaderboardItem) {
-    loadBoard(board, _uiState.value.selectedSource, forceRefresh = false)
+    val curSource = _uiState.value.selectedSource
+    runCatching {
+      settingsRepositoryProvider()?.update {
+        it.copy(leaderboardIdBySource = it.leaderboardIdBySource + (curSource to board.id))
+      }
+    }
+    loadBoard(board, curSource, forceRefresh = false)
   }
 
   fun refresh() {

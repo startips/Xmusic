@@ -1,6 +1,7 @@
 package cn.toside.music.mobile.data.storage
 
 import android.content.Context
+import cn.toside.music.mobile.data.musicsdk.common.SongListTag
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +59,15 @@ data class AppSettings(
   val desktopLyricLocked: Boolean = false,
   val desktopLyricFontSize: Int = 18,
   val updateChannel: String = "stable",
+  val searchSource: String = "all",
+  val searchMode: String = "music",
+  val songListSource: String = "wy",
+  val songListTagBySource: Map<String, String> = emptyMap(),
+  val leaderboardSource: String = "wy",
+  val leaderboardIdBySource: Map<String, String> = emptyMap(),
+  val sourceOrder: List<String> = SettingsRepository.ALL_SOURCE_IDS,
+  val songListTagOrderBySource: Map<String, List<String>> = emptyMap(),
+  val builtinTileOrder: List<String> = SettingsRepository.DEFAULT_BUILTIN_TILE_ORDER,
 )
 
 /**
@@ -72,6 +82,114 @@ class SettingsRepository(
     const val KEY_SETTING = "@setting_v1"
     private const val PREFS_FAST_CACHE = "xmusic_settings_fast_cache"
     private const val KEY_FAST_RAW = "raw_setting_v1"
+
+    val PLATFORM_SOURCE_IDS: List<String> = listOf("wy", "kw", "tx", "kg", "mg")
+    val ALL_SOURCE_IDS: List<String> = listOf("all") + PLATFORM_SOURCE_IDS
+    val DEFAULT_BUILTIN_TILE_ORDER: List<String> = listOf(
+      PlaylistRepository.LIST_ID_LOVE,
+      PlaylistRepository.LIST_ID_DEFAULT,
+      PlaylistRepository.LIST_ID_LOCAL,
+      PlaylistRepository.LIST_ID_DOWNLOAD,
+    )
+
+    internal fun normalizeSourceOrder(raw: List<String>): List<String> {
+      val valid = ALL_SOURCE_IDS.toSet()
+      val seen = LinkedHashSet<String>(ALL_SOURCE_IDS.size)
+      for (id in raw) {
+        if (id in valid) seen.add(id)
+      }
+      for (id in ALL_SOURCE_IDS) {
+        seen.add(id)
+      }
+      return seen.toList()
+    }
+
+    internal fun mergePlatformSourceOrder(
+      currentFullOrder: List<String>,
+      reorderedPlatformSources: List<String>,
+    ): List<String> {
+      val normalizedCurrent = normalizeSourceOrder(currentFullOrder)
+      val allIdx = normalizedCurrent.indexOf("all").coerceIn(0, PLATFORM_SOURCE_IDS.size)
+      val validPlatforms = PLATFORM_SOURCE_IDS.toSet()
+      val seen = LinkedHashSet<String>(PLATFORM_SOURCE_IDS.size)
+      for (id in reorderedPlatformSources) {
+        if (id in validPlatforms) seen.add(id)
+      }
+      for (id in normalizedCurrent) {
+        if (id in validPlatforms) seen.add(id)
+      }
+      val out = seen.toMutableList()
+      out.add(allIdx.coerceIn(0, out.size), "all")
+      return out
+    }
+
+    internal fun normalizeBuiltinTileOrder(raw: List<String>): List<String> {
+      val valid = DEFAULT_BUILTIN_TILE_ORDER.toSet()
+      val seen = LinkedHashSet<String>(DEFAULT_BUILTIN_TILE_ORDER.size)
+      for (id in raw) {
+        if (id in valid) seen.add(id)
+      }
+      for (id in DEFAULT_BUILTIN_TILE_ORDER) {
+        seen.add(id)
+      }
+      return seen.toList()
+    }
+
+    internal fun applyTagOrder(
+      tags: List<SongListTag>,
+      savedOrder: List<String>,
+    ): List<SongListTag> {
+      val unique = tags.distinctBy { it.id }
+      if (unique.size <= 1 || savedOrder.isEmpty()) return unique
+      val byId = unique.associateBy { it.id }
+      val seen = HashSet<String>(unique.size)
+      val out = ArrayList<SongListTag>(unique.size)
+      for (id in savedOrder) {
+        if (seen.add(id)) {
+          byId[id]?.let(out::add)
+        }
+      }
+      for (tag in unique) {
+        if (seen.add(tag.id)) {
+          out.add(tag)
+        }
+      }
+      return out
+    }
+
+    private fun parseStringMap(obj: JSONObject?): Map<String, String> {
+      if (obj == null) return emptyMap()
+      val out = LinkedHashMap<String, String>()
+      val keys = obj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val v = obj.opt(k)?.takeIf { it !== JSONObject.NULL }?.toString()
+        if (v != null) out[k] = v
+      }
+      return out
+    }
+
+    private fun parseStringList(arr: JSONArray?): List<String> {
+      if (arr == null) return emptyList()
+      val out = ArrayList<String>(arr.length())
+      for (i in 0 until arr.length()) {
+        val v = arr.optString(i, "").trim()
+        if (v.isNotEmpty()) out.add(v)
+      }
+      return out
+    }
+
+    private fun parseStringListMap(obj: JSONObject?): Map<String, List<String>> {
+      if (obj == null) return emptyMap()
+      val out = LinkedHashMap<String, List<String>>()
+      val keys = obj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val list = parseStringList(obj.optJSONArray(k))
+        if (list.isNotEmpty()) out[k] = list
+      }
+      return out
+    }
 
     internal fun parseSettingsJson(rawJson: String?): AppSettings {
       if (rawJson.isNullOrBlank()) return AppSettings()
@@ -130,6 +248,23 @@ class SettingsRepository(
         updateChannel = obj.optString("common.updateChannel", "stable").let { ch ->
           if (ch == "dev") "dev" else "stable"
         },
+        searchSource = obj.optString("browse.searchSource", "all").let { s ->
+          if (s in ALL_SOURCE_IDS) s else "all"
+        },
+        searchMode = obj.optString("browse.searchMode", "music").let { m ->
+          if (m == "songlist") "songlist" else "music"
+        },
+        songListSource = obj.optString("browse.songListSource", "wy").let { s ->
+          if (s in PLATFORM_SOURCE_IDS) s else "wy"
+        },
+        songListTagBySource = parseStringMap(obj.optJSONObject("browse.songListTagBySource")),
+        leaderboardSource = obj.optString("browse.leaderboardSource", "wy").let { s ->
+          if (s in PLATFORM_SOURCE_IDS) s else "wy"
+        },
+        leaderboardIdBySource = parseStringMap(obj.optJSONObject("browse.leaderboardIdBySource")),
+        sourceOrder = normalizeSourceOrder(parseStringList(obj.optJSONArray("browse.sourceOrder"))),
+        songListTagOrderBySource = parseStringListMap(obj.optJSONObject("browse.songListTagOrderBySource")),
+        builtinTileOrder = normalizeBuiltinTileOrder(parseStringList(obj.optJSONArray("library.builtinTileOrder"))),
       )
     }
 
@@ -181,6 +316,27 @@ class SettingsRepository(
       obj.put("desktopLyric.isLock", settings.desktopLyricLocked)
       obj.put("desktopLyric.textSize", settings.desktopLyricFontSize.coerceIn(12, 32))
       obj.put("common.updateChannel", if (settings.updateChannel == "dev") "dev" else "stable")
+      obj.put("browse.searchSource", if (settings.searchSource in ALL_SOURCE_IDS) settings.searchSource else "all")
+      obj.put("browse.searchMode", if (settings.searchMode == "songlist") "songlist" else "music")
+      obj.put("browse.songListSource", if (settings.songListSource in PLATFORM_SOURCE_IDS) settings.songListSource else "wy")
+      obj.put("browse.songListTagBySource", JSONObject().apply {
+        settings.songListTagBySource.forEach { (k, v) -> put(k, v) }
+      })
+      obj.put("browse.leaderboardSource", if (settings.leaderboardSource in PLATFORM_SOURCE_IDS) settings.leaderboardSource else "wy")
+      obj.put("browse.leaderboardIdBySource", JSONObject().apply {
+        settings.leaderboardIdBySource.forEach { (k, v) -> put(k, v) }
+      })
+      obj.put("browse.sourceOrder", JSONArray().apply {
+        normalizeSourceOrder(settings.sourceOrder).forEach { put(it) }
+      })
+      obj.put("browse.songListTagOrderBySource", JSONObject().apply {
+        settings.songListTagOrderBySource.forEach { (k, list) ->
+          put(k, JSONArray().apply { list.forEach { put(it) } })
+        }
+      })
+      obj.put("library.builtinTileOrder", JSONArray().apply {
+        normalizeBuiltinTileOrder(settings.builtinTileOrder).forEach { put(it) }
+      })
       return obj.toString()
     }
   }

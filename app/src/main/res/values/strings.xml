@@ -97,10 +97,9 @@
   <string name="library_track_count">%1$d tracks</string>
   <string name="library_action_new">New</string>
   <string name="library_action_import">Import</string>
-  <string name="library_action_stats">Stats</string>
+  <string name="library_action_stats">Footprint</string>
   <string name="library_playlists_empty_tip">Create or import playlists to organize your music</string>
   <string name="library_playlist_refresh">Refresh Playlist</string>
   <string name="library_playlist_refresh_success">Updated \"%1$s\" (%2$d tracks)</string>
-  <string name="library_playlist_drag_hint">Hold to reorder</string>
   <string name="load_more">Load more</string>
 </resources>

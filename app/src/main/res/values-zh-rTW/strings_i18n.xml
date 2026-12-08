@@ -612,7 +612,7 @@
   <string name="lyric_poster_failed" formatted="false">產生海報失敗，請稍後重試</string>
   <string name="lyric_poster_brand_subtitle" formatted="false">Xmusic · 歌詞金句卡</string>
   <string name="stats_entry_btn" formatted="false">足跡</string>
-  <string name="stats_modal_title" formatted="false">本機隱私聽歌足跡</string>
+  <string name="stats_modal_title" formatted="false">音樂足跡</string>
   <string name="stats_total_duration" formatted="false">累計專注聆聽</string>
   <string name="stats_week_prefix" formatted="false">近 7 天</string>
   <string name="stats_today_focus" formatted="false">今日聽歌時長</string>
@@ -622,14 +622,14 @@
   <string name="stats_top_artists" formatted="false">偏愛歌手</string>
   <string name="stats_top_tracks_title" formatted="false">常聽單曲排行（{count}）</string>
   <string name="stats_empty_tip" formatted="false">所有統計僅儲存在本機。去聽幾首喜歡的歌，Xmusic 將自動為你匯聚專屬足跡與智慧常聽歌單！</string>
-  <string name="stats_smart_playlist_name" formatted="false">常聽 Top 50</string>
-  <string name="stats_sync_playlist_btn" formatted="false">同步「常聽 Top 50」</string>
+  <string name="stats_smart_playlist_name" formatted="false">常聽 Top 20</string>
+  <string name="stats_sync_playlist_btn" formatted="false">同步「常聽 Top 20」</string>
   <string name="stats_play_top_btn" formatted="false">播放榜單</string>
-  <string name="stats_synced_toast" formatted="false">已同步 {count} 首歌曲至「常聽 Top 50」</string>
+  <string name="stats_synced_toast" formatted="false">已同步 {count} 首歌曲至「常聽 Top 20」</string>
   <string name="stats_filter_all" formatted="false">全部</string>
   <string name="stats_artist_tracks_title" formatted="false">{singer} · 單曲排行（{count}）</string>
-  <string name="stats_artist_playlist_name" formatted="false">{singer} Top 50</string>
-  <string name="stats_sync_artist_playlist_btn" formatted="false">產生 {singer} Top 50</string>
+  <string name="stats_artist_playlist_name" formatted="false">{singer} Top 20</string>
+  <string name="stats_sync_artist_playlist_btn" formatted="false">產生 {singer} Top 20</string>
   <string name="stats_artist_synced_toast" formatted="false">已同步 {count} 首歌曲至「{name}」</string>
   <string name="stats_tab_overview" formatted="false">概覽</string>
   <string name="stats_tab_recent" formatted="false">最近播放</string>

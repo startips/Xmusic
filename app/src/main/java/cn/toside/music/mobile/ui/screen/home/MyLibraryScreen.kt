@@ -53,7 +53,6 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -97,11 +96,13 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -111,6 +112,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -125,6 +127,7 @@ import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.PlaylistSortField
 import cn.toside.music.mobile.data.storage.PlaylistSortOrder
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.data.storage.UserPlaylistInfo
 import cn.toside.music.mobile.data.storage.fetchOnlinePlaylistTracks
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
@@ -139,8 +142,10 @@ import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
 import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
+import cn.toside.music.mobile.ui.components.m3e.xmusicMarquee
 import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
+import cn.toside.music.mobile.ui.theme.XmusicIcons
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -187,6 +192,7 @@ fun MyLibraryScreen(
   playlistCounts: Map<String, Int>,
   playlistCovers: Map<String, String?> = emptyMap(),
   isHorizontal: Boolean = false,
+  builtinTileOrder: List<String> = SettingsRepository.DEFAULT_BUILTIN_TILE_ORDER,
   currentTrackId: String?,
   favoriteIds: Set<String>,
   downloadedIds: Set<String>,
@@ -197,6 +203,8 @@ fun MyLibraryScreen(
   onRenamePlaylist: (String, String) -> Unit,
   onDeletePlaylist: (String) -> Unit,
   onReorderPlaylists: (List<String>) -> Unit,
+  onReorderBuiltinTiles: (List<String>) -> Unit = {},
+  onReorderTracks: (String, List<String>) -> Unit = { _, _ -> },
   onSortPlaylist: (String, PlaylistSortField, PlaylistSortOrder) -> Unit,
   onRemoveTracks: (String, List<String>) -> Unit,
   onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
@@ -250,18 +258,60 @@ fun MyLibraryScreen(
     }
   }
 
+  var draggingBuiltinId by remember { mutableStateOf<String?>(null) }
+  var builtinDragOffset by remember { mutableStateOf(Offset.Zero) }
+  var builtinGridSize by remember { mutableStateOf(IntSize.Zero) }
+  var workingBuiltinOrder by remember { mutableStateOf(SettingsRepository.normalizeBuiltinTileOrder(builtinTileOrder)) }
+  LaunchedEffect(builtinTileOrder, draggingBuiltinId, dragState.draggingId) {
+    if (draggingBuiltinId == null && dragState.draggingId == null) {
+      workingBuiltinOrder = SettingsRepository.normalizeBuiltinTileOrder(builtinTileOrder)
+    }
+  }
+  val builtinGapPx = with(density) { 10.dp.toPx() }
+  val latestWorkingBuiltinOrder by rememberUpdatedState(workingBuiltinOrder)
+  val latestBuiltinOrder by rememberUpdatedState(SettingsRepository.normalizeBuiltinTileOrder(builtinTileOrder))
+  val latestOnReorderBuiltinTiles by rememberUpdatedState(onReorderBuiltinTiles)
+
   val hubListState = rememberLazyListState()
   val edgeScrollZonePx = with(density) { 56.dp.toPx() }
   val maxEdgeScrollStepPx = with(density) { 10.dp.toPx() }
 
   fun checkNeighborSwap(listState: LazyListState) {
     val currentId = dragState.draggingId ?: return
-    val currentList = workingPlaylists
-    val fromIdx = currentList.indexOfFirst { it.id == currentId }
-    if (fromIdx < 0) return
     val visible = listState.layoutInfo.visibleItemsInfo
     val draggedInfo = visible.firstOrNull { it.key == currentId } ?: return
     val draggedCenterY = draggedInfo.offset + dragState.dragDeltaY + draggedInfo.size / 2f
+
+    // Built-in section reorder (landscape left sidebar)
+    val builtinIds = workingBuiltinOrder
+    val bFromIdx = builtinIds.indexOf(currentId)
+    if (bFromIdx >= 0) {
+      val bToIdx = when {
+        dragState.dragDeltaY > 0f && bFromIdx < builtinIds.lastIndex -> {
+          val nextInfo = visible.firstOrNull { it.key == builtinIds[bFromIdx + 1] }
+          if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) bFromIdx + 1 else -1
+        }
+        dragState.dragDeltaY < 0f && bFromIdx > 0 -> {
+          val prevInfo = visible.firstOrNull { it.key == builtinIds[bFromIdx - 1] }
+          if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) bFromIdx - 1 else -1
+        }
+        else -> -1
+      }
+      if (bToIdx in builtinIds.indices && bToIdx != bFromIdx) {
+        val targetInfo = visible.firstOrNull { it.key == builtinIds[bToIdx] } ?: return
+        val mutable = builtinIds.toMutableList()
+        val moved = mutable.removeAt(bFromIdx)
+        mutable.add(bToIdx, moved)
+        workingBuiltinOrder = mutable
+        dragState.dragDeltaY -= (targetInfo.offset - draggedInfo.offset)
+        haptics.perform(HapticType.TICK)
+      }
+      return
+    }
+
+    val currentList = workingPlaylists
+    val fromIdx = currentList.indexOfFirst { it.id == currentId }
+    if (fromIdx < 0) return
     val toIdx = when {
       dragState.dragDeltaY > 0f && fromIdx < currentList.lastIndex -> {
         val nextId = currentList[fromIdx + 1].id
@@ -317,22 +367,28 @@ fun MyLibraryScreen(
     dragState.autoScrollSpeed = 0f
     val finalIds = latestWorkingPlaylists.map { it.id }
     val originalIds = latestUserPlaylists.map { it.id }
+    val finalBuiltins = latestWorkingBuiltinOrder
+    val origBuiltins = latestBuiltinOrder
     dragState.draggingId = null
     dragState.dragDeltaY = 0f
     if (finalIds != originalIds) {
       latestOnReorderPlaylists(finalIds)
     }
+    if (finalBuiltins != origBuiltins) {
+      latestOnReorderBuiltinTiles(finalBuiltins)
+    }
   }
 
-  val hubDragModifier = Modifier.pointerInput(hubListState) {
+  val hubDragModifier = Modifier.pointerInput(hubListState, isHorizontal) {
     detectDragGesturesAfterLongPress(
       onDragStart = { offset ->
         val list = latestWorkingPlaylists
-        if (list.size < 2) return@detectDragGesturesAfterLongPress
-        val userIds = list.mapTo(HashSet()) { it.id }
+        val userIds = if (list.size >= 2) list.mapTo(HashSet()) { it.id } else emptySet()
+        val builtinIds = if (isHorizontal) latestWorkingBuiltinOrder.toHashSet() else emptySet()
+        if (userIds.isEmpty() && builtinIds.isEmpty()) return@detectDragGesturesAfterLongPress
         val y = offset.y.toInt()
         val hit = hubListState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-          info.key in userIds && y in info.offset..(info.offset + info.size)
+          (info.key in userIds || info.key in builtinIds) && y in info.offset..(info.offset + info.size)
         } ?: return@detectDragGesturesAfterLongPress
         dragState.draggingId = hit.key as String
         dragState.dragDeltaY = 0f
@@ -343,6 +399,17 @@ fun MyLibraryScreen(
         val currentId = dragState.draggingId ?: return@detectDragGesturesAfterLongPress
         change.consume()
         dragState.dragDeltaY += dragAmount.y
+        val bList = latestWorkingBuiltinOrder
+        val bIdx = bList.indexOf(currentId)
+        if (bIdx >= 0) {
+          if (bIdx == 0 && dragState.dragDeltaY < -24f) {
+            dragState.dragDeltaY = -24f
+          } else if (bIdx == bList.lastIndex && dragState.dragDeltaY > 24f) {
+            dragState.dragDeltaY = 24f
+          }
+          checkNeighborSwap(hubListState)
+          return@detectDragGesturesAfterLongPress
+        }
         val list = latestWorkingPlaylists
         val fromIdx = list.indexOfFirst { it.id == currentId }
         if (fromIdx == 0 && dragState.dragDeltaY < -24f) {
@@ -514,8 +581,8 @@ fun MyLibraryScreen(
     else -> activeUserPlaylist?.name ?: stringResource(R.string.list_name_love)
   }
 
-  val builtinSpecs = listOf(
-    BuiltinPlaylistTileSpec(
+  val builtinSpecsById = mapOf(
+    PlaylistRepository.LIST_ID_LOVE to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_LOVE,
       title = stringResource(R.string.list_name_love),
       icon = Icons.Rounded.Favorite,
@@ -523,7 +590,7 @@ fun MyLibraryScreen(
       iconTint = scheme.onPrimaryContainer,
       count = playlistCounts[PlaylistRepository.LIST_ID_LOVE] ?: 0,
     ),
-    BuiltinPlaylistTileSpec(
+    PlaylistRepository.LIST_ID_DEFAULT to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_DEFAULT,
       title = stringResource(R.string.list_name_default),
       icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
@@ -531,7 +598,7 @@ fun MyLibraryScreen(
       iconTint = scheme.onSecondaryContainer,
       count = playlistCounts[PlaylistRepository.LIST_ID_DEFAULT] ?: 0,
     ),
-    BuiltinPlaylistTileSpec(
+    PlaylistRepository.LIST_ID_LOCAL to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_LOCAL,
       title = stringResource(R.string.list_name_local),
       icon = Icons.Rounded.FolderOpen,
@@ -539,7 +606,7 @@ fun MyLibraryScreen(
       iconTint = scheme.onTertiaryContainer,
       count = playlistCounts[PlaylistRepository.LIST_ID_LOCAL] ?: 0,
     ),
-    BuiltinPlaylistTileSpec(
+    PlaylistRepository.LIST_ID_DOWNLOAD to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_DOWNLOAD,
       title = stringResource(R.string.list_name_download),
       icon = Icons.Rounded.Download,
@@ -549,6 +616,7 @@ fun MyLibraryScreen(
       activeTaskBadge = visibleDownloadTasks.size,
     ),
   )
+  val builtinSpecs = workingBuiltinOrder.mapNotNull { builtinSpecsById[it] }
 
   val openCreateAction = {
     playlistNameInput = ""
@@ -634,6 +702,7 @@ fun MyLibraryScreen(
         selectionMode = false
         selectedIds = emptySet()
       },
+      onReorderTracks = { ids -> onReorderTracks(selectedListId, ids) },
       onRetryDownload = onRetryDownload,
       onCancelDownload = onCancelDownload,
       onDismissDownloadTask = onDismissDownloadTask,
@@ -675,7 +744,7 @@ fun MyLibraryScreen(
             onClick = { showImportSheet = true },
           )
           LibraryCompactIconPill(
-            icon = Icons.Rounded.BarChart,
+            icon = XmusicIcons.Footprint,
             contentDescription = stringResource(R.string.stats_entry_btn),
             containerColor = scheme.surfaceContainerHigh,
             contentColor = scheme.onSurfaceVariant,
@@ -703,13 +772,30 @@ fun MyLibraryScreen(
         ) {
           itemsIndexed(builtinSpecs, key = { _, spec -> spec.id }) { _, spec ->
             val selected = selectedListId == spec.id
+            val isDragged = dragState.draggingId == spec.id
+            val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "bDragScaleLand")
+            val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bDragElevLand")
             Row(
               modifier = Modifier
                 .fillMaxWidth()
+                .then(if (!isDragged) Modifier.animateItem() else Modifier)
+                .zIndex(if (isDragged) 1f else 0f)
+                .graphicsLayer {
+                  translationY = if (isDragged) dragState.dragDeltaY else 0f
+                  scaleX = dragScale
+                  scaleY = dragScale
+                  shadowElevation = dragElevation.toPx()
+                }
                 .testTag("library_tab_${spec.id}")
                 .clip(RoundedCornerShape(XmusicRadius.sm))
-                .background(if (selected) scheme.secondaryContainer else Color.Transparent)
-                .clickable { openPlaylistAction(spec.id) }
+                .background(
+                  when {
+                    isDragged -> scheme.surfaceContainerHighest
+                    selected -> scheme.secondaryContainer
+                    else -> Color.Transparent
+                  },
+                )
+                .clickable(enabled = !dragState.isDragging) { openPlaylistAction(spec.id) }
                 .padding(horizontal = 10.dp, vertical = 9.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -822,7 +908,8 @@ fun MyLibraryScreen(
                     fontSize = 13.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    modifier = Modifier.xmusicMarquee(),
                   )
                   Text(
                     text = stringResource(R.string.library_track_count, count),
@@ -926,7 +1013,7 @@ fun MyLibraryScreen(
               onClick = { showImportSheet = true },
             )
             LibraryActionPill(
-              icon = Icons.Rounded.BarChart,
+              icon = XmusicIcons.Footprint,
               label = stringResource(R.string.library_action_stats),
               containerColor = scheme.surfaceContainerHigh,
               contentColor = scheme.onSurface,
@@ -946,7 +1033,7 @@ fun MyLibraryScreen(
 
           LazyColumn(
             state = hubListState,
-            userScrollEnabled = !dragState.isDragging,
+            userScrollEnabled = !dragState.isDragging && draggingBuiltinId == null,
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth()
@@ -958,11 +1045,77 @@ fun MyLibraryScreen(
               bottom = XmusicSpacing.md,
             ),
           ) {
-            // Section 1: 2x2 Built-in Bento Grid
+            // Section 1: 2x2 Built-in Bento Grid (long-press drag-to-reorder)
             item(key = "builtin_grid") {
               Column(
                 modifier = Modifier
                   .fillMaxWidth()
+                  .onSizeChanged { builtinGridSize = it }
+                  .pointerInput(Unit) {
+                    detectDragGesturesAfterLongPress(
+                      onDragStart = { offset ->
+                        val w = builtinGridSize.width.toFloat()
+                        val h = builtinGridSize.height.toFloat()
+                        if (w <= 0f || h <= 0f) return@detectDragGesturesAfterLongPress
+                        val col = if (offset.x < w / 2f) 0 else 1
+                        val row = if (offset.y < h / 2f) 0 else 1
+                        val idx = (row * 2 + col).coerceIn(0, latestWorkingBuiltinOrder.lastIndex)
+                        draggingBuiltinId = latestWorkingBuiltinOrder[idx]
+                        builtinDragOffset = Offset.Zero
+                        haptics.perform(HapticType.CONFIRM)
+                      },
+                      onDrag = { change, dragAmount ->
+                        val activeId = draggingBuiltinId ?: return@detectDragGesturesAfterLongPress
+                        change.consume()
+                        builtinDragOffset += dragAmount
+                        val w = builtinGridSize.width.toFloat()
+                        val h = builtinGridSize.height.toFloat()
+                        if (w <= 0f || h <= 0f) return@detectDragGesturesAfterLongPress
+                        val cellW = (w - builtinGapPx) / 2f
+                        val cellH = (h - builtinGapPx) / 2f
+                        val order = latestWorkingBuiltinOrder
+                        val fromIdx = order.indexOf(activeId)
+                        if (fromIdx !in 0..3) return@detectDragGesturesAfterLongPress
+                        val fromCol = fromIdx % 2
+                        val fromRow = fromIdx / 2
+                        val centerX = fromCol * (cellW + builtinGapPx) + cellW / 2f + builtinDragOffset.x
+                        val centerY = fromRow * (cellH + builtinGapPx) + cellH / 2f + builtinDragOffset.y
+                        val targetCol = if (centerX < w / 2f) 0 else 1
+                        val targetRow = if (centerY < h / 2f) 0 else 1
+                        val toIdx = targetRow * 2 + targetCol
+                        if (toIdx != fromIdx && toIdx in order.indices) {
+                          val mutable = order.toMutableList()
+                          val tmp = mutable[fromIdx]
+                          mutable[fromIdx] = mutable[toIdx]
+                          mutable[toIdx] = tmp
+                          workingBuiltinOrder = mutable
+                          builtinDragOffset -= Offset(
+                            (targetCol - fromCol) * (cellW + builtinGapPx),
+                            (targetRow - fromRow) * (cellH + builtinGapPx),
+                          )
+                          haptics.perform(HapticType.TICK)
+                        }
+                      },
+                      onDragEnd = {
+                        val finalOrder = latestWorkingBuiltinOrder
+                        val origOrder = latestBuiltinOrder
+                        draggingBuiltinId = null
+                        builtinDragOffset = Offset.Zero
+                        if (finalOrder != origOrder) {
+                          latestOnReorderBuiltinTiles(finalOrder)
+                        }
+                      },
+                      onDragCancel = {
+                        val finalOrder = latestWorkingBuiltinOrder
+                        val origOrder = latestBuiltinOrder
+                        draggingBuiltinId = null
+                        builtinDragOffset = Offset.Zero
+                        if (finalOrder != origOrder) {
+                          latestOnReorderBuiltinTiles(finalOrder)
+                        }
+                      },
+                    )
+                  }
                   .testTag("library_builtin_grid"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
@@ -970,31 +1123,35 @@ fun MyLibraryScreen(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                  BuiltinPlaylistTile(
-                    spec = builtinSpecs[0],
-                    onClick = { openPlaylistAction(builtinSpecs[0].id) },
-                    modifier = Modifier.weight(1f),
-                  )
-                  BuiltinPlaylistTile(
-                    spec = builtinSpecs[1],
-                    onClick = { openPlaylistAction(builtinSpecs[1].id) },
-                    modifier = Modifier.weight(1f),
-                  )
+                  for (slot in 0..1) {
+                    val spec = builtinSpecs[slot]
+                    val isDragged = draggingBuiltinId == spec.id
+                    BuiltinPlaylistTile(
+                      spec = spec,
+                      isDragged = isDragged,
+                      dragOffset = if (isDragged) builtinDragOffset else Offset.Zero,
+                      enabled = draggingBuiltinId == null && !dragState.isDragging,
+                      onClick = { openPlaylistAction(spec.id) },
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
                 }
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                  BuiltinPlaylistTile(
-                    spec = builtinSpecs[2],
-                    onClick = { openPlaylistAction(builtinSpecs[2].id) },
-                    modifier = Modifier.weight(1f),
-                  )
-                  BuiltinPlaylistTile(
-                    spec = builtinSpecs[3],
-                    onClick = { openPlaylistAction(builtinSpecs[3].id) },
-                    modifier = Modifier.weight(1f),
-                  )
+                  for (slot in 2..3) {
+                    val spec = builtinSpecs[slot]
+                    val isDragged = draggingBuiltinId == spec.id
+                    BuiltinPlaylistTile(
+                      spec = spec,
+                      isDragged = isDragged,
+                      dragOffset = if (isDragged) builtinDragOffset else Offset.Zero,
+                      enabled = draggingBuiltinId == null && !dragState.isDragging,
+                      onClick = { openPlaylistAction(spec.id) },
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
                 }
               }
             }
@@ -1017,16 +1174,6 @@ fun MyLibraryScreen(
                   overflow = TextOverflow.Ellipsis,
                   modifier = Modifier.testTag("library_playlists_section_header"),
                 )
-                if (workingPlaylists.size >= 2) {
-                  Text(
-                    text = stringResource(R.string.library_playlist_drag_hint),
-                    color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    fontSize = 11.5.sp,
-                    fontWeight = XmusicSecondaryWeight,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("library_playlist_drag_hint"),
-                  )
-                }
               }
             }
 
@@ -1118,7 +1265,8 @@ fun MyLibraryScreen(
                           fontSize = 15.sp,
                           fontWeight = FontWeight.SemiBold,
                           maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
+                          softWrap = false,
+                          modifier = Modifier.xmusicMarquee(),
                         )
                         Text(
                           text = subtitle,
@@ -1622,14 +1770,90 @@ private fun LibraryDetailPane(
   onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
   onBatchDownload: (List<MusicTrack>) -> Unit,
   onRemoveTracks: (List<String>) -> Unit,
+  onReorderTracks: (List<String>) -> Unit = {},
   onRetryDownload: (String) -> Unit,
   onCancelDownload: (String) -> Unit,
   onDismissDownloadTask: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
+  val density = LocalDensity.current
   val selectedTracks = remember(displayTracks, selectedIds) {
     displayTracks.filter { it.id in selectedIds }
+  }
+
+  val trackListState = rememberLazyListState()
+  val trackDragState = remember { PlaylistDragReorderState() }
+  var workingTracks by remember(selectedListId) { mutableStateOf(displayTracks) }
+  LaunchedEffect(displayTracks, trackDragState.draggingId) {
+    if (trackDragState.draggingId == null) {
+      workingTracks = displayTracks
+    }
+  }
+  val canDragTracks = !selectionMode && filterQuery.isBlank() && workingTracks.size >= 2
+  val trackEdgeZonePx = with(density) { 56.dp.toPx() }
+  val trackMaxEdgeStepPx = with(density) { 10.dp.toPx() }
+  val latestWorkingTracks by rememberUpdatedState(workingTracks)
+  val latestDisplayTracks by rememberUpdatedState(displayTracks)
+  val latestCanDragTracks by rememberUpdatedState(canDragTracks)
+  val latestOnReorderTracks by rememberUpdatedState(onReorderTracks)
+
+  fun checkTrackNeighborSwap(state: LazyListState) {
+    val currentId = trackDragState.draggingId ?: return
+    val list = workingTracks
+    val fromIdx = list.indexOfFirst { it.id == currentId }
+    if (fromIdx < 0) return
+    val visible = state.layoutInfo.visibleItemsInfo
+    val draggedInfo = visible.firstOrNull { it.key == currentId } ?: return
+    val draggedCenterY = draggedInfo.offset + trackDragState.dragDeltaY + draggedInfo.size / 2f
+    val toIdx = when {
+      trackDragState.dragDeltaY > 0f && fromIdx < list.lastIndex -> {
+        val nextInfo = visible.firstOrNull { it.key == list[fromIdx + 1].id }
+        if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) fromIdx + 1 else -1
+      }
+      trackDragState.dragDeltaY < 0f && fromIdx > 0 -> {
+        val prevInfo = visible.firstOrNull { it.key == list[fromIdx - 1].id }
+        if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) fromIdx - 1 else -1
+      }
+      else -> -1
+    }
+    if (toIdx in list.indices && toIdx != fromIdx) {
+      val targetInfo = visible.firstOrNull { it.key == list[toIdx].id } ?: return
+      val mutable = list.toMutableList()
+      val moved = mutable.removeAt(fromIdx)
+      mutable.add(toIdx, moved)
+      workingTracks = mutable
+      trackDragState.dragDeltaY -= (targetInfo.offset - draggedInfo.offset)
+      haptics.perform(HapticType.TICK)
+    }
+  }
+
+  LaunchedEffect(trackDragState.draggingId, trackListState) {
+    while (trackDragState.draggingId != null) {
+      withFrameNanos {}
+      val speed = trackDragState.autoScrollSpeed
+      if (speed != 0f) {
+        val canScroll = if (speed < 0f) trackListState.canScrollBackward else trackListState.canScrollForward
+        if (canScroll) {
+          val scrolled = trackListState.scrollBy(speed)
+          if (scrolled != 0f) {
+            checkTrackNeighborSwap(trackListState)
+          }
+        }
+      }
+    }
+  }
+
+  fun finishTrackDrag() {
+    trackDragState.autoScrollSpeed = 0f
+    val finalIds = latestWorkingTracks.map { it.id }
+    val origIds = latestDisplayTracks.map { it.id }
+    trackDragState.draggingId = null
+    trackDragState.dragDeltaY = 0f
+    if (finalIds != origIds) {
+      latestOnReorderTracks(finalIds)
+    }
   }
 
   Column(modifier = modifier.fillMaxSize()) {
@@ -1949,18 +2173,74 @@ private fun LibraryDetailPane(
         }
       } else {
         LazyColumn(
+          state = trackListState,
+          userScrollEnabled = !trackDragState.isDragging,
           modifier = Modifier
             .fillMaxSize()
+            .pointerInput(trackListState) {
+              detectDragGesturesAfterLongPress(
+                onDragStart = { offset ->
+                  if (!latestCanDragTracks) return@detectDragGesturesAfterLongPress
+                  val list = latestWorkingTracks
+                  val idSet = list.mapTo(HashSet()) { it.id }
+                  val y = offset.y.toInt()
+                  val hit = trackListState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                    info.key in idSet && y in info.offset..(info.offset + info.size)
+                  } ?: return@detectDragGesturesAfterLongPress
+                  trackDragState.draggingId = hit.key as String
+                  trackDragState.dragDeltaY = 0f
+                  trackDragState.autoScrollSpeed = 0f
+                  haptics.perform(HapticType.CONFIRM)
+                },
+                onDrag = { change, dragAmount ->
+                  val currentId = trackDragState.draggingId ?: return@detectDragGesturesAfterLongPress
+                  change.consume()
+                  trackDragState.dragDeltaY += dragAmount.y
+                  val list = latestWorkingTracks
+                  val fromIdx = list.indexOfFirst { it.id == currentId }
+                  if (fromIdx == 0 && trackDragState.dragDeltaY < -24f) {
+                    trackDragState.dragDeltaY = -24f
+                  } else if (fromIdx == list.lastIndex && trackDragState.dragDeltaY > 24f) {
+                    trackDragState.dragDeltaY = 24f
+                  }
+                  checkTrackNeighborSwap(trackListState)
+                  val layoutInfo = trackListState.layoutInfo
+                  val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == currentId }
+                  if (draggedInfo != null) {
+                    val draggedTop = draggedInfo.offset + trackDragState.dragDeltaY
+                    val draggedBottom = draggedTop + draggedInfo.size
+                    val vpTop = layoutInfo.viewportStartOffset.toFloat()
+                    val vpBottom = layoutInfo.viewportEndOffset.toFloat()
+                    trackDragState.autoScrollSpeed = when {
+                      draggedBottom > vpBottom - trackEdgeZonePx && trackDragState.dragDeltaY > 0f -> {
+                        val frac = ((draggedBottom - (vpBottom - trackEdgeZonePx)) / trackEdgeZonePx).coerceIn(0.2f, 1f)
+                        trackMaxEdgeStepPx * frac
+                      }
+                      draggedTop < vpTop + trackEdgeZonePx && trackDragState.dragDeltaY < 0f -> {
+                        val frac = (((vpTop + trackEdgeZonePx) - draggedTop) / trackEdgeZonePx).coerceIn(0.2f, 1f)
+                        -trackMaxEdgeStepPx * frac
+                      }
+                      else -> 0f
+                    }
+                  }
+                },
+                onDragEnd = { finishTrackDrag() },
+                onDragCancel = { finishTrackDrag() },
+              )
+            }
             .testTag("library_list")
             .padding(horizontal = XmusicSpacing.xs),
           contentPadding = PaddingValues(bottom = XmusicSpacing.md),
         ) {
           itemsIndexed(
-            items = displayTracks,
+            items = workingTracks,
             key = { _, t -> t.id },
             contentType = { _, _ -> "track" },
           ) { index, track ->
             val checked = track.id in selectedIds
+            val isDragged = trackDragState.draggingId == track.id
+            val dragScale by animateFloatAsState(if (isDragged) 1.02f else 1f, label = "trDragScale")
+            val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "trDragElev")
             TrackListItem(
               track = track,
               index = index,
@@ -1970,21 +2250,35 @@ private fun LibraryDetailPane(
               isSelected = checked,
               isDownloaded = track.id in downloadedIds,
               onClick = {
+                if (trackDragState.isDragging) return@TrackListItem
                 if (selectionMode) {
                   onSelectedIdsChange(if (checked) selectedIds - track.id else selectedIds + track.id)
                 } else {
-                  onPlayTrack(track, displayTracks)
+                  onPlayTrack(track, workingTracks)
                 }
               },
-              onLongClick = {
-                if (!selectionMode) {
-                  onToggleSelectionMode()
-                  onSelectedIdsChange(setOf(track.id))
-                }
-              },
+              onLongClick = null,
               onToggleFavorite = { onToggleFavorite(track) },
               showSourceBadge = true,
               onMoreClick = { onOpenTrackActions(track) },
+              modifier = Modifier
+                .then(if (!isDragged) Modifier.animateItem() else Modifier)
+                .zIndex(if (isDragged) 1f else 0f)
+                .graphicsLayer {
+                  translationY = if (isDragged) trackDragState.dragDeltaY else 0f
+                  scaleX = dragScale
+                  scaleY = dragScale
+                  shadowElevation = dragElevation.toPx()
+                }
+                .then(
+                  if (isDragged) {
+                    Modifier
+                      .clip(RoundedCornerShape(XmusicRadius.sm))
+                      .background(scheme.surfaceContainerHighest)
+                  } else {
+                    Modifier
+                  },
+                ),
             )
           }
         }
@@ -2110,15 +2404,28 @@ private fun BuiltinPlaylistTile(
   spec: BuiltinPlaylistTileSpec,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  isDragged: Boolean = false,
+  dragOffset: Offset = Offset.Zero,
+  enabled: Boolean = true,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val dragScale by animateFloatAsState(if (isDragged) 1.04f else 1f, label = "bTileScale")
+  val dragElev by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bTileElev")
   Surface(
     shape = RoundedCornerShape(XmusicRadius.md),
-    color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+    color = if (isDragged) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
     modifier = modifier
+      .zIndex(if (isDragged) 1f else 0f)
+      .graphicsLayer {
+        translationX = dragOffset.x
+        translationY = dragOffset.y
+        scaleX = dragScale
+        scaleY = dragScale
+        shadowElevation = dragElev.toPx()
+      }
       .testTag("library_tab_${spec.id}")
       .clip(RoundedCornerShape(XmusicRadius.md))
-      .clickable(onClick = onClick),
+      .clickable(enabled = enabled, onClick = onClick),
   ) {
     Row(
       modifier = Modifier

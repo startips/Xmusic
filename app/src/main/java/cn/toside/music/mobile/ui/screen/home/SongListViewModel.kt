@@ -8,6 +8,7 @@ import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
 import cn.toside.music.mobile.data.musicsdk.common.SongListTag
 import cn.toside.music.mobile.data.storage.BrowseCacheRepository
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,11 +37,13 @@ data class SongListUiState(
 class SongListViewModel internal constructor(
   private val browseCacheProvider: () -> BrowseCacheRepository?,
   autoLoad: Boolean,
+  private val settingsRepositoryProvider: () -> SettingsRepository? = { null },
 ) : ViewModel() {
 
   constructor() : this(
     browseCacheProvider = { AppGraph.browseCacheRepository },
     autoLoad = true,
+    settingsRepositoryProvider = { AppGraph.settingsRepository },
   )
 
   private val _uiState: MutableStateFlow<SongListUiState>
@@ -52,8 +55,14 @@ class SongListViewModel internal constructor(
 
   init {
     val cache = runCatching { browseCacheProvider() }.getOrNull()
-    val initSource = cache?.lastSongListSource ?: "wy"
-    val initTag = cache?.getLastSongListTag(initSource).orEmpty()
+    val saved = runCatching { settingsRepositoryProvider()?.settings?.value }.getOrNull()
+    val initSource = saved?.songListSource?.takeIf { it in SettingsRepository.PLATFORM_SOURCE_IDS }
+      ?: cache?.lastSongListSource
+      ?: "wy"
+    val initTag = saved?.songListTagBySource?.get(initSource)
+      ?: cache?.getLastSongListTag(initSource).orEmpty()
+    cache?.lastSongListSource = initSource
+    cache?.setLastSongListTag(initSource, initTag)
     val initTags = cache?.peekTags(initSource)?.value.orEmpty()
     val initPage = cache?.peekSongList(initSource, initTag)?.value
     _uiState = MutableStateFlow(
@@ -74,12 +83,19 @@ class SongListViewModel internal constructor(
 
   fun selectSource(src: String) {
     if (src == _uiState.value.selectedSource) return
+    runCatching { settingsRepositoryProvider()?.update { it.copy(songListSource = src) } }
     _uiState.update { it.copy(selectedSource = src) }
     loadForSource(src)
   }
 
   fun selectTag(tagId: String) {
-    loadPlaylists(tagId = tagId, targetPage = 1, targetSource = _uiState.value.selectedSource, forceRefresh = false)
+    val curSource = _uiState.value.selectedSource
+    runCatching {
+      settingsRepositoryProvider()?.update {
+        it.copy(songListTagBySource = it.songListTagBySource + (curSource to tagId))
+      }
+    }
+    loadPlaylists(tagId = tagId, targetPage = 1, targetSource = curSource, forceRefresh = false)
   }
 
   fun refresh() {
@@ -96,7 +112,9 @@ class SongListViewModel internal constructor(
   private fun loadForSource(src: String) {
     val cache = runCatching { browseCacheProvider() }.getOrNull() ?: return
     cache.lastSongListSource = src
-    val savedTag = cache.getLastSongListTag(src)
+    val savedTag = runCatching { settingsRepositoryProvider()?.settings?.value?.songListTagBySource?.get(src) }.getOrNull()
+      ?: cache.getLastSongListTag(src)
+    cache.setLastSongListTag(src, savedTag)
     _uiState.update { it.copy(selectedTagId = savedTag) }
 
     tagsJob?.cancel()

@@ -10,6 +10,7 @@ import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
 import cn.toside.music.mobile.data.storage.BrowseCacheRepository
 import cn.toside.music.mobile.data.storage.SearchHistoryRepository
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -47,6 +48,7 @@ class SearchViewModel internal constructor(
   private val sdkRegistryProvider: () -> MusicSdkRegistry?,
   private val searchHistoryProvider: () -> SearchHistoryRepository?,
   autoLoadHotWords: Boolean,
+  private val settingsRepositoryProvider: () -> SettingsRepository? = { null },
 ) : ViewModel() {
 
   constructor() : this(
@@ -54,16 +56,11 @@ class SearchViewModel internal constructor(
     sdkRegistryProvider = { AppGraph.musicSdkRegistry },
     searchHistoryProvider = { AppGraph.searchHistoryRepository },
     autoLoadHotWords = true,
+    settingsRepositoryProvider = { AppGraph.settingsRepository },
   )
 
-  private val _uiState = MutableStateFlow(
-    SearchUiState(
-      hotWords = runCatching {
-        browseCacheProvider()?.peekHotSearch("wy")?.value.orEmpty()
-      }.getOrDefault(emptyList()),
-    ),
-  )
-  val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
+  private val _uiState: MutableStateFlow<SearchUiState>
+  val uiState: StateFlow<SearchUiState>
 
   private var searchJob: Job? = null
   private var hotWordJob: Job? = null
@@ -71,8 +68,22 @@ class SearchViewModel internal constructor(
   private var searchRequestSeq: Long = 0L
 
   init {
+    val saved = runCatching { settingsRepositoryProvider()?.settings?.value }.getOrNull()
+    val initSource = saved?.searchSource?.takeIf { it in SettingsRepository.ALL_SOURCE_IDS } ?: "all"
+    val initMode = if (saved?.searchMode == "songlist") SearchMode.SONGLIST else SearchMode.MUSIC
+    val hotTarget = if (initSource == "all") "wy" else initSource
+    _uiState = MutableStateFlow(
+      SearchUiState(
+        selectedSource = initSource,
+        searchMode = initMode,
+        hotWords = runCatching {
+          browseCacheProvider()?.peekHotSearch(hotTarget)?.value.orEmpty()
+        }.getOrDefault(emptyList()),
+      ),
+    )
+    uiState = _uiState.asStateFlow()
     if (autoLoadHotWords) {
-      loadHotWords("all")
+      loadHotWords(initSource)
     }
   }
 
@@ -100,6 +111,7 @@ class SearchViewModel internal constructor(
   fun selectSource(src: String) {
     val cur = _uiState.value
     if (src == cur.selectedSource) return
+    runCatching { settingsRepositoryProvider()?.update { it.copy(searchSource = src) } }
     val targetHot = if (src == "all") "wy" else src
     val peeked = runCatching { browseCacheProvider()?.peekHotSearch(targetHot)?.value }.getOrNull()
     _uiState.update {
@@ -117,6 +129,11 @@ class SearchViewModel internal constructor(
   fun selectMode(mode: SearchMode) {
     val cur = _uiState.value
     if (mode == cur.searchMode) return
+    runCatching {
+      settingsRepositoryProvider()?.update {
+        it.copy(searchMode = if (mode == SearchMode.SONGLIST) "songlist" else "music")
+      }
+    }
     _uiState.update { it.copy(searchMode = mode) }
     if (cur.submittedQuery.isNotBlank()) {
       performSearch(cur.submittedQuery, targetPage = 1, targetSource = cur.selectedSource, targetMode = mode)

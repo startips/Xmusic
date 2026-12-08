@@ -97,10 +97,9 @@
   <string name="library_track_count">%1$d 首</string>
   <string name="library_action_new">新建歌单</string>
   <string name="library_action_import">导入</string>
-  <string name="library_action_stats">统计</string>
+  <string name="library_action_stats">足迹</string>
   <string name="library_playlists_empty_tip">新建或导入歌单，按心情与场景整理音乐</string>
   <string name="library_playlist_refresh">刷新歌单</string>
   <string name="library_playlist_refresh_success">「%1$s」已更新（共 %2$d 首）</string>
-  <string name="library_playlist_drag_hint">长按拖动排序</string>
   <string name="load_more">加载更多</string>
 </resources>

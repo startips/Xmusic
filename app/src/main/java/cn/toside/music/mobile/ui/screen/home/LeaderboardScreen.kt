@@ -44,6 +44,7 @@ import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.musicsdk.common.LeaderboardItem
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.storage.BrowseCacheRepository
+import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -66,6 +67,7 @@ fun LeaderboardScreen(
 ) {
   val scheme = MaterialTheme.colorScheme
   val uiState by vm.uiState.collectAsStateWithLifecycle()
+  val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
 
   val selectedSource = uiState.selectedSource
   val boards = uiState.boards
@@ -74,12 +76,20 @@ fun LeaderboardScreen(
   val isLoading = uiState.isLoading
   val isRefreshing = uiState.isRefreshing
   val errorMsg = uiState.errorMsg
+  val platformSources = remember(settings.sourceOrder) {
+    settings.sourceOrder.filterNot { it == "all" }
+  }
 
   Column(modifier = modifier.fillMaxSize()) {
     SourceSelectorRow(
-      sources = AppGraph.musicSdkRegistry.orderedSources,
+      sources = platformSources,
       selectedSource = selectedSource,
       onSelect = { src -> vm.selectSource(src) },
+      onReorderSources = { next ->
+        AppGraph.settingsRepository.update {
+          it.copy(sourceOrder = SettingsRepository.mergePlatformSourceOrder(it.sourceOrder, next))
+        }
+      },
       contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
       modifier = Modifier
         .fillMaxWidth()

@@ -611,8 +611,8 @@
   <string name="lyric_poster_saved" formatted="false">Saved to Pictures/Xmusic</string>
   <string name="lyric_poster_failed" formatted="false">Failed to generate poster</string>
   <string name="lyric_poster_brand_subtitle" formatted="false">Xmusic · Lyric Card</string>
-  <string name="stats_entry_btn" formatted="false">Stats</string>
-  <string name="stats_modal_title" formatted="false">Local Listening Footprint</string>
+  <string name="stats_entry_btn" formatted="false">Footprint</string>
+  <string name="stats_modal_title" formatted="false">Music Footprint</string>
   <string name="stats_total_duration" formatted="false">Total Listening</string>
   <string name="stats_week_prefix" formatted="false">Last 7d</string>
   <string name="stats_today_focus" formatted="false">Today</string>
@@ -621,15 +621,15 @@
   <string name="stats_unit_min" formatted="false">min</string>
   <string name="stats_top_artists" formatted="false">Top Artists</string>
   <string name="stats_top_tracks_title" formatted="false">Most Played Tracks ({count})</string>
-  <string name="stats_empty_tip" formatted="false">100% private on-device stats. Play your favorite songs and Xmusic will automatically build your Top 50 smart playlist!</string>
-  <string name="stats_smart_playlist_name" formatted="false">Most Played Top 50</string>
-  <string name="stats_sync_playlist_btn" formatted="false">Sync \'Top 50\' Playlist</string>
-  <string name="stats_play_top_btn" formatted="false">Play Top 50</string>
-  <string name="stats_synced_toast" formatted="false">Synced {count} tracks to \'Most Played Top 50\'</string>
+  <string name="stats_empty_tip" formatted="false">100% private on-device stats. Play your favorite songs and Xmusic will automatically build your Top 20 smart playlist!</string>
+  <string name="stats_smart_playlist_name" formatted="false">Most Played Top 20</string>
+  <string name="stats_sync_playlist_btn" formatted="false">Sync \'Top 20\' Playlist</string>
+  <string name="stats_play_top_btn" formatted="false">Play Top 20</string>
+  <string name="stats_synced_toast" formatted="false">Synced {count} tracks to \'Most Played Top 20\'</string>
   <string name="stats_filter_all" formatted="false">All</string>
   <string name="stats_artist_tracks_title" formatted="false">{singer} · Top Tracks ({count})</string>
-  <string name="stats_artist_playlist_name" formatted="false">{singer} Top 50</string>
-  <string name="stats_sync_artist_playlist_btn" formatted="false">Sync {singer} Top 50</string>
+  <string name="stats_artist_playlist_name" formatted="false">{singer} Top 20</string>
+  <string name="stats_sync_artist_playlist_btn" formatted="false">Sync {singer} Top 20</string>
   <string name="stats_artist_synced_toast" formatted="false">Synced {count} tracks to \'{name}\'</string>
   <string name="stats_tab_overview" formatted="false">Overview</string>
   <string name="stats_tab_recent" formatted="false">Recent</string>
