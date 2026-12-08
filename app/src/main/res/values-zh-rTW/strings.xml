@@ -91,7 +91,6 @@
   <string name="stats_share_poster_saved">聽歌報告海報已儲存到相簿</string>
   <string name="play_detail_eq">音效</string>
   <string name="play_detail_poster">海報</string>
-  <string name="play_detail_more_actions">更多操作...</string>
   <string name="library_added_to_playlist_toast">已加入到「%1$s」</string>
   <string name="library_moved_to_playlist_toast">已移動到「%1$s」</string>
   <string name="library_my_playlists">我的歌單</string>
@@ -100,5 +99,8 @@
   <string name="library_action_import">匯入</string>
   <string name="library_action_stats">統計</string>
   <string name="library_playlists_empty_tip">新增或匯入歌單，按心情與場景整理音樂</string>
+  <string name="library_playlist_refresh">重新整理歌單</string>
+  <string name="library_playlist_refresh_success">「%1$s」已更新（共 %2$d 首）</string>
+  <string name="library_playlist_drag_hint">長按拖動排序</string>
   <string name="load_more">載入更多</string>
 </resources>

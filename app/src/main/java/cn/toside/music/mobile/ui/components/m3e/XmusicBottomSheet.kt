@@ -3,9 +3,12 @@ package cn.toside.music.mobile.ui.components.m3e
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.overscroll
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,8 +52,39 @@ class XmusicBottomSheetScope internal constructor(
  * flings to its top (or bottom) boundary, leftover velocity leaks into the sheet's
  * AnchoredDraggable onPostFling and triggers underdamped spring bounce/scale jitter.
  */
-internal class BottomSheetFlingGuardNestedScrollConnection : NestedScrollConnection {
+internal class BottomSheetFlingGuardNestedScrollConnection(
+  private val overscrollEffect: OverscrollEffect? = null,
+) : NestedScrollConnection {
   private var sheetDraggedDownByUser = false
+
+  override fun onPreScroll(
+    available: Offset,
+    source: NestedScrollSource,
+  ): Offset {
+    val effect = overscrollEffect ?: return Offset.Zero
+    if (!effect.isInProgress || available.y == 0f) return Offset.Zero
+    // Pass a performScroll that claims all remaining delta after destretch so
+    // leftForOverscroll is zero and no opposite-edge pull occurs during pre-scroll.
+    var passedToChildY = 0f
+    effect.applyToScroll(Offset(0f, available.y), source) { remaining ->
+      passedToChildY = remaining.y
+      remaining
+    }
+    val destretchConsumedY = available.y - passedToChildY
+    return if (destretchConsumedY != 0f) Offset(0f, destretchConsumedY) else Offset.Zero
+  }
+
+  override suspend fun onPreFling(available: Velocity): Velocity {
+    val effect = overscrollEffect ?: return Velocity.Zero
+    if (!effect.isInProgress || available.y == 0f) return Velocity.Zero
+    var passedToChildY = 0f
+    effect.applyToFling(Velocity(0f, available.y)) { remaining ->
+      passedToChildY = remaining.y
+      remaining
+    }
+    val relaxConsumedY = available.y - passedToChildY
+    return if (relaxConsumedY != 0f) Velocity(0f, relaxConsumedY) else Velocity.Zero
+  }
 
   override fun onPostScroll(
     consumed: Offset,
@@ -65,7 +99,11 @@ internal class BottomSheetFlingGuardNestedScrollConnection : NestedScrollConnect
       if (consumed.y < 0f) {
         sheetDraggedDownByUser = false
       }
-      return if (available.y < 0f) Offset(0f, available.y) else Offset.Zero
+      if (available.y < 0f) {
+        overscrollEffect?.applyToScroll(Offset(0f, available.y), source) { Offset.Zero }
+        return Offset(0f, available.y)
+      }
+      return Offset.Zero
     }
     return Offset.Zero
   }
@@ -76,11 +114,14 @@ internal class BottomSheetFlingGuardNestedScrollConnection : NestedScrollConnect
   ): Velocity {
     val allowSheetSettle = sheetDraggedDownByUser
     sheetDraggedDownByUser = false
-    return if (allowSheetSettle && available.y >= 0f) {
-      Velocity.Zero
-    } else {
-      Velocity(0f, available.y)
+    if (allowSheetSettle && available.y >= 0f) {
+      return Velocity.Zero
     }
+    val effect = overscrollEffect
+    if (effect != null && (available.y != 0f || effect.isInProgress)) {
+      effect.applyToFling(Velocity(0f, available.y)) { Velocity.Zero }
+    }
+    return Velocity(0f, available.y)
   }
 }
 
@@ -128,7 +169,11 @@ fun XmusicBottomSheet(
     }
   }
   val enterOffsetPx = with(density) { 14.dp.toPx() }
-  val flingGuard = remember(sheetState) { BottomSheetFlingGuardNestedScrollConnection() }
+  val platformOverscroll = rememberOverscrollEffect()
+  val activeOverscroll = if (reducedMotion) null else platformOverscroll
+  val flingGuard = remember(sheetState, activeOverscroll) {
+    BottomSheetFlingGuardNestedScrollConnection(activeOverscroll)
+  }
 
   ModalBottomSheet(
     onDismissRequest = {
@@ -148,6 +193,7 @@ fun XmusicBottomSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
+        .then(if (activeOverscroll != null) Modifier.overscroll(activeOverscroll) else Modifier)
         .nestedScroll(flingGuard)
         .graphicsLayer {
           val p = enterProgress.value

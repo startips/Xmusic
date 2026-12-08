@@ -421,6 +421,7 @@ fun XmusicApp() {
           preferredQuality = settings.playQuality,
           userApiStatus = userApiStatus,
           isFavorite = playbackState.currentTrack?.id in favoriteIds,
+          isDownloaded = playbackState.currentTrack?.id in downloadedIds,
           favoriteIds = favoriteIds,
           onToggleTrackFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
           onDismiss = { showPlayDetail = false },
@@ -455,7 +456,9 @@ fun XmusicApp() {
           onToggleShowRoma = { enabled ->
             AppGraph.settingsRepository.update { it.copy(showLyricRoma = enabled) }
           },
-          onOpenTrackActions = { actionTrack = playbackState.currentTrack },
+          onDownloadTrack = { t -> AppGraph.trackDownloadManager.enqueueDownload(t) },
+          onSwitchTrackSource = { orig, alt -> AppGraph.playbackManager.switchTrackSource(orig, alt) },
+          onEditTrackTags = { t -> tagEditorTrack = t },
           onOpenSettings = { showSettingsSheet = true },
         )
       }
@@ -790,7 +793,7 @@ private fun HomeTabContent(
         },
         onRenamePlaylist = { id, newName -> AppGraph.playlistRepository.renameUserPlaylist(id, newName) },
         onDeletePlaylist = { id -> AppGraph.playlistRepository.deleteUserPlaylist(id) },
-        onMovePlaylist = { id, up -> AppGraph.playlistRepository.moveUserPlaylist(id, up) },
+        onReorderPlaylists = { ids -> AppGraph.playlistRepository.reorderUserPlaylists(ids) },
         onSortPlaylist = { id, field, order -> AppGraph.playlistRepository.sortPlaylist(id, field, order) },
         onRemoveTracks = { id, ids -> AppGraph.playlistRepository.removeTracksFromPlaylist(id, ids) },
         onBatchAddToPlaylist = onBatchAddToPlaylist,

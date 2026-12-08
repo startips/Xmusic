@@ -624,9 +624,46 @@ class M5UpgradePerfAndCompletenessUnitTest {
 
   @Test
   fun bottomSheetFlingGuardBlocksInertialBoundaryLeakWhilePreservingDragDismiss() = kotlinx.coroutines.runBlocking {
-    val guard = cn.toside.music.mobile.ui.components.m3e.BottomSheetFlingGuardNestedScrollConnection()
+    val pulledScrolls = mutableListOf<Float>()
+    val absorbedFlings = mutableListOf<Float>()
+    var stretched = false
+    val fakeOverscroll = object : androidx.compose.foundation.OverscrollEffect {
+      override val isInProgress: Boolean get() = stretched
+      override fun applyToScroll(
+        delta: androidx.compose.ui.geometry.Offset,
+        source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+        performScroll: (androidx.compose.ui.geometry.Offset) -> androidx.compose.ui.geometry.Offset,
+      ): androidx.compose.ui.geometry.Offset {
+        val destretch = if (stretched && delta.y > 0f) {
+          val consumed = delta.y.coerceAtMost(30f)
+          if (consumed >= 30f) stretched = false
+          androidx.compose.ui.geometry.Offset(0f, consumed)
+        } else {
+          androidx.compose.ui.geometry.Offset.Zero
+        }
+        val remaining = delta - destretch
+        val consumedByChild = performScroll(remaining)
+        val left = remaining - consumedByChild
+        if (left.y != 0f) {
+          pulledScrolls.add(left.y)
+          stretched = true
+        }
+        return destretch + consumedByChild
+      }
 
-    // 1. Inertial fling back to top: UserInput consumed by inner LazyColumn, then SideEffect hits top
+      override suspend fun applyToFling(
+        velocity: androidx.compose.ui.unit.Velocity,
+        performFling: suspend (androidx.compose.ui.unit.Velocity) -> androidx.compose.ui.unit.Velocity,
+      ) {
+        val consumedByChild = performFling(velocity)
+        val left = velocity - consumedByChild
+        absorbedFlings.add(left.y)
+        stretched = false
+      }
+    }
+    val guard = cn.toside.music.mobile.ui.components.m3e.BottomSheetFlingGuardNestedScrollConnection(fakeOverscroll)
+
+    // 1. Inertial fling back to top: forwarded to overscrollEffect.applyToFling AND blocked from ModalBottomSheet
     assertEquals(
       androidx.compose.ui.geometry.Offset.Zero,
       guard.onPostScroll(
@@ -650,8 +687,9 @@ class M5UpgradePerfAndCompletenessUnitTest {
         available = androidx.compose.ui.unit.Velocity(0f, 2500f),
       ),
     )
+    assertEquals(listOf(2500f), absorbedFlings)
 
-    // 2. Bottom upward overscroll & upward fling are swallowed
+    // 2. Bottom upward drag overscroll pulls overscrollEffect, reverse drag destretches in onPreScroll without opposite pull
     assertEquals(
       androidx.compose.ui.geometry.Offset(0f, -100f),
       guard.onPostScroll(
@@ -660,15 +698,38 @@ class M5UpgradePerfAndCompletenessUnitTest {
         source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
       ),
     )
+    assertEquals(listOf(-100f), pulledScrolls)
+    assertTrue(stretched)
     assertEquals(
-      androidx.compose.ui.unit.Velocity(0f, -1800f),
-      guard.onPostFling(
-        consumed = androidx.compose.ui.unit.Velocity(0f, -800f),
-        available = androidx.compose.ui.unit.Velocity(0f, -1800f),
+      androidx.compose.ui.geometry.Offset(0f, 30f),
+      guard.onPreScroll(
+        available = androidx.compose.ui.geometry.Offset(0f, 40f),
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
       ),
     )
+    // No extra pull should occur during destretch
+    assertEquals(listOf(-100f), pulledScrolls)
 
-    // 3. Intentional downward drag at top passes through to ModalBottomSheet, then resets
+    // 3. Held bottom stretch released with zero velocity still triggers applyToFling release
+    guard.onPostScroll(
+      consumed = androidx.compose.ui.geometry.Offset.Zero,
+      available = androidx.compose.ui.geometry.Offset(0f, -50f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+    )
+    assertTrue(stretched)
+    assertEquals(
+      androidx.compose.ui.unit.Velocity.Zero,
+      guard.onPostFling(
+        consumed = androidx.compose.ui.unit.Velocity.Zero,
+        available = androidx.compose.ui.unit.Velocity.Zero,
+      ),
+    )
+    assertFalse(stretched)
+    assertEquals(listOf(2500f, 0f), absorbedFlings)
+
+    // 4. Intentional downward drag at top bypasses overscrollEffect and passes through to ModalBottomSheet
+    val flingsBefore = absorbedFlings.size
+    val pullsBefore = pulledScrolls.size
     assertEquals(
       androidx.compose.ui.geometry.Offset.Zero,
       guard.onPostScroll(
@@ -684,15 +745,10 @@ class M5UpgradePerfAndCompletenessUnitTest {
         available = androidx.compose.ui.unit.Velocity(0f, 1200f),
       ),
     )
-    assertEquals(
-      androidx.compose.ui.unit.Velocity(0f, 900f),
-      guard.onPostFling(
-        consumed = androidx.compose.ui.unit.Velocity(0f, 500f),
-        available = androidx.compose.ui.unit.Velocity(0f, 900f),
-      ),
-    )
+    assertEquals(pullsBefore, pulledScrolls.size)
+    assertEquals(flingsBefore, absorbedFlings.size)
 
-    // 4. Dragged down slightly then scrolled list back down resets drag state
+    // 5. Dragged down slightly then scrolled list back down resets drag state
     assertEquals(
       androidx.compose.ui.geometry.Offset.Zero,
       guard.onPostScroll(
@@ -716,5 +772,73 @@ class M5UpgradePerfAndCompletenessUnitTest {
         available = androidx.compose.ui.unit.Velocity(0f, 600f),
       ),
     )
+    assertEquals(listOf(2500f, 0f, 600f), absorbedFlings)
+  }
+
+  @Test
+  fun computeReorderedUserPlaylistsAndFetchOnlinePlaylistTracksWorkCorrectly() = kotlinx.coroutines.runBlocking {
+    val a = cn.toside.music.mobile.data.storage.UserPlaylistInfo("u1", "A")
+    val b = cn.toside.music.mobile.data.storage.UserPlaylistInfo("u2", "B")
+    val c = cn.toside.music.mobile.data.storage.UserPlaylistInfo("u3", "C")
+    val current = listOf(a, b, c)
+
+    // Normal reorder
+    assertEquals(
+      listOf("u3", "u1", "u2"),
+      PlaylistRepository.computeReorderedUserPlaylists(current, listOf("u3", "u1", "u2")).map { it.id },
+    )
+    // Unknown/builtin IDs ignored & missing items preserved at end
+    assertEquals(
+      listOf("u2", "u1", "u3"),
+      PlaylistRepository.computeReorderedUserPlaylists(current, listOf("love", "u2", "unknown", "u2")).map { it.id },
+    )
+
+    fun mkTrack(i: Int) = MusicTrack("wy_$i", "wy", "$i", "Song $i", "Singer", albumName = "")
+
+    // Multi-page pagination with dedup and total stop
+    var calls = 0
+    val multi = cn.toside.music.mobile.data.storage.fetchOnlinePlaylistTracks(
+      fetchPage = { page ->
+        calls++
+        when (page) {
+          1 -> cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult(
+            list = listOf(mkTrack(1), mkTrack(2)),
+            page = 1,
+            limit = 2,
+            total = 3,
+            source = "wy",
+            info = cn.toside.music.mobile.data.musicsdk.common.SongListDetailInfo("P", null, null, "", null),
+          )
+          else -> cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult(
+            list = listOf(mkTrack(2), mkTrack(3)),
+            page = 2,
+            limit = 2,
+            total = 3,
+            source = "wy",
+            info = cn.toside.music.mobile.data.musicsdk.common.SongListDetailInfo("P", null, null, "", null),
+          )
+        }
+      },
+    )
+    assertEquals(2, calls)
+    assertEquals(listOf("wy_1", "wy_2", "wy_3"), multi.map { it.id })
+
+    // Non-paginated SDK (returns page == 1 with identical items) terminates cleanly
+    var singleCalls = 0
+    val single = cn.toside.music.mobile.data.storage.fetchOnlinePlaylistTracks(
+      fetchPage = {
+        singleCalls++
+        cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult(
+          list = listOf(mkTrack(10), mkTrack(11)),
+          page = 1,
+          limit = 2,
+          total = 100,
+          source = "tx",
+          info = cn.toside.music.mobile.data.musicsdk.common.SongListDetailInfo("TX", null, null, "", null),
+        )
+      },
+    )
+    assertEquals(2, singleCalls)
+    assertEquals(listOf("wy_10", "wy_11"), single.map { it.id })
   }
 }

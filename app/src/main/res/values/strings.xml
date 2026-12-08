@@ -91,7 +91,6 @@
   <string name="stats_share_poster_saved">Stats poster saved to Pictures/Xmusic</string>
   <string name="play_detail_eq">EQ</string>
   <string name="play_detail_poster">Poster</string>
-  <string name="play_detail_more_actions">More actions...</string>
   <string name="library_added_to_playlist_toast">Added to \"%1$s\"</string>
   <string name="library_moved_to_playlist_toast">Moved to \"%1$s\"</string>
   <string name="library_my_playlists">My Playlists</string>
@@ -100,5 +99,8 @@
   <string name="library_action_import">Import</string>
   <string name="library_action_stats">Stats</string>
   <string name="library_playlists_empty_tip">Create or import playlists to organize your music</string>
+  <string name="library_playlist_refresh">Refresh Playlist</string>
+  <string name="library_playlist_refresh_success">Updated \"%1$s\" (%2$d tracks)</string>
+  <string name="library_playlist_drag_hint">Hold to reorder</string>
   <string name="load_more">Load more</string>
 </resources>

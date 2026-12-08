@@ -2,6 +2,7 @@ package cn.toside.music.mobile.data.storage
 
 import androidx.compose.runtime.Immutable
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
+import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -143,6 +144,26 @@ class PlaylistRepository(
         arr.put(info.toJson())
       }
       return arr.toString()
+    }
+
+    internal fun computeReorderedUserPlaylists(
+      current: List<UserPlaylistInfo>,
+      orderedIds: List<String>,
+    ): List<UserPlaylistInfo> {
+      if (current.size <= 1) return current
+      val byId = current.associateBy { it.id }
+      val seen = HashSet<String>(current.size)
+      val reordered = ArrayList<UserPlaylistInfo>(current.size)
+      for (id in orderedIds) {
+        if (id in BUILTIN_IDS || !seen.add(id)) continue
+        byId[id]?.let(reordered::add)
+      }
+      for (info in current) {
+        if (seen.add(info.id)) {
+          reordered.add(info)
+        }
+      }
+      return reordered
     }
   }
 
@@ -477,6 +498,50 @@ class PlaylistRepository(
     }
   }
 
+  fun reorderUserPlaylists(orderedIds: List<String>) {
+    val updatedLists = synchronized(stateLock) {
+      val current = _userPlaylists.value
+      val reordered = computeReorderedUserPlaylists(current, orderedIds)
+      if (reordered.map { it.id } == current.map { it.id }) return
+      _userPlaylists.value = reordered
+      if (!initialHydrationDone) userListsMutated = true
+      reordered
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      synchronized(dbWriteLock) {
+        storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
+      }
+    }
+  }
+
+  fun updateOnlinePlaylistTracks(
+    listId: String,
+    tracks: List<MusicTrack>,
+    updatedTimeMs: Long = System.currentTimeMillis(),
+  ) {
+    if (listId in BUILTIN_IDS) return
+    val deduped = tracks.distinctBy { it.id }
+    val userListsSnapshot = synchronized(stateLock) {
+      tracksCache[listId] = deduped
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
+      val nextLists = _userPlaylists.value.map {
+        if (it.id == listId) it.copy(locationUpdateTime = updatedTimeMs) else it
+      }
+      _userPlaylists.value = nextLists
+      if (!initialHydrationDone) userListsMutated = true
+      publishFlowsLocked()
+      nextLists
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      synchronized(dbWriteLock) {
+        storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(userListsSnapshot))
+        val arr = JSONArray()
+        deduped.forEach { arr.put(it.toStorageJson()) }
+        storageEngine.overwritePlaylistTracks(listId, arr.toString())
+      }
+    }
+  }
+
   fun addTracksToPlaylist(
     listId: String,
     tracks: List<MusicTrack>,
@@ -721,4 +786,34 @@ class PlaylistRepository(
       emptyList()
     }
   }
+}
+
+internal suspend fun fetchOnlinePlaylistTracks(
+  fetchPage: suspend (page: Int) -> SongListDetailResult,
+  maxPages: Int = 10,
+  maxTracks: Int = 2000,
+): List<MusicTrack> {
+  val seen = LinkedHashSet<String>()
+  val all = ArrayList<MusicTrack>()
+  var page = 1
+  while (page <= maxPages && all.size < maxTracks) {
+    val res = fetchPage(page)
+    val before = all.size
+    for (track in res.list) {
+      if (seen.add(track.id)) {
+        all.add(track)
+        if (all.size >= maxTracks) break
+      }
+    }
+    val addedThisPage = all.size - before
+    val pageLimit = res.limit.coerceAtLeast(1)
+    val reachedEnd = res.list.isEmpty() ||
+      addedThisPage == 0 ||
+      (res.total > 0 && all.size >= res.total) ||
+      res.list.size < pageLimit ||
+      (page > 1 && res.page == 1)
+    if (reachedEnd) break
+    page += 1
+  }
+  return all
 }

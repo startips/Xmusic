@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +13,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +23,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,7 +40,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,8 +53,6 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
@@ -77,21 +82,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -101,6 +113,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
@@ -113,6 +126,7 @@ import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.PlaylistSortField
 import cn.toside.music.mobile.data.storage.PlaylistSortOrder
 import cn.toside.music.mobile.data.storage.UserPlaylistInfo
+import cn.toside.music.mobile.data.storage.fetchOnlinePlaylistTracks
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
@@ -126,9 +140,11 @@ import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
 import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
+import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import cn.toside.music.mobile.utils.HapticType
 import cn.toside.music.mobile.utils.PowerSaveMonitor
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -140,6 +156,16 @@ internal fun filterVisibleDownloadTasks(tasks: List<DownloadTaskItem>): List<Dow
       it.status == DownloadStatus.DOWNLOADING ||
       it.status == DownloadStatus.FAILED
   }
+}
+
+private fun UserPlaylistInfo.isOnlineSynced(): Boolean =
+  !source.isNullOrBlank() && !sourceListId.isNullOrBlank()
+
+private class PlaylistDragReorderState {
+  var draggingId by mutableStateOf<String?>(null)
+  var dragDeltaY by mutableFloatStateOf(0f)
+  var autoScrollSpeed by mutableFloatStateOf(0f)
+  val isDragging: Boolean get() = draggingId != null
 }
 
 private data class BuiltinPlaylistTileSpec(
@@ -170,7 +196,7 @@ fun MyLibraryScreen(
   onCreatePlaylist: (String) -> Unit,
   onRenamePlaylist: (String, String) -> Unit,
   onDeletePlaylist: (String) -> Unit,
-  onMovePlaylist: (String, Boolean) -> Unit,
+  onReorderPlaylists: (List<String>) -> Unit,
   onSortPlaylist: (String, PlaylistSortField, PlaylistSortOrder) -> Unit,
   onRemoveTracks: (String, List<String>) -> Unit,
   onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
@@ -190,6 +216,8 @@ fun MyLibraryScreen(
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
   val resources = LocalResources.current
+  val haptics = LocalXmusicHaptics.current
+  val density = LocalDensity.current
   val scope = rememberCoroutineScope()
 
   var isInDetail by rememberSaveable { mutableStateOf(false) }
@@ -211,6 +239,191 @@ fun MyLibraryScreen(
   var urlImporting by remember { mutableStateOf(false) }
   var importFeedback by remember { mutableStateOf<String?>(null) }
   var pendingExportTarget by remember { mutableStateOf<UserPlaylistInfo?>(null) }
+  var refreshingPlaylistId by remember { mutableStateOf<String?>(null) }
+  var pendingRefreshConfirm by remember { mutableStateOf<Pair<UserPlaylistInfo, List<MusicTrack>>?>(null) }
+
+  val dragState = remember { PlaylistDragReorderState() }
+  var workingPlaylists by remember { mutableStateOf(userPlaylists) }
+  LaunchedEffect(userPlaylists, dragState.draggingId) {
+    if (dragState.draggingId == null) {
+      workingPlaylists = userPlaylists
+    }
+  }
+
+  val hubListState = rememberLazyListState()
+  val edgeScrollZonePx = with(density) { 56.dp.toPx() }
+  val maxEdgeScrollStepPx = with(density) { 10.dp.toPx() }
+
+  fun checkNeighborSwap(listState: LazyListState) {
+    val currentId = dragState.draggingId ?: return
+    val currentList = workingPlaylists
+    val fromIdx = currentList.indexOfFirst { it.id == currentId }
+    if (fromIdx < 0) return
+    val visible = listState.layoutInfo.visibleItemsInfo
+    val draggedInfo = visible.firstOrNull { it.key == currentId } ?: return
+    val draggedCenterY = draggedInfo.offset + dragState.dragDeltaY + draggedInfo.size / 2f
+    val toIdx = when {
+      dragState.dragDeltaY > 0f && fromIdx < currentList.lastIndex -> {
+        val nextId = currentList[fromIdx + 1].id
+        val nextInfo = visible.firstOrNull { it.key == nextId }
+        if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) fromIdx + 1 else -1
+      }
+      dragState.dragDeltaY < 0f && fromIdx > 0 -> {
+        val prevId = currentList[fromIdx - 1].id
+        val prevInfo = visible.firstOrNull { it.key == prevId }
+        if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) fromIdx - 1 else -1
+      }
+      else -> -1
+    }
+    if (toIdx in currentList.indices && toIdx != fromIdx) {
+      val targetInfo = visible.firstOrNull { it.key == currentList[toIdx].id } ?: return
+      val mutable = currentList.toMutableList()
+      val moved = mutable.removeAt(fromIdx)
+      mutable.add(toIdx, moved)
+      workingPlaylists = mutable
+      dragState.dragDeltaY -= (targetInfo.offset - draggedInfo.offset)
+      haptics.perform(HapticType.TICK)
+    }
+  }
+
+  LaunchedEffect(dragState.draggingId, hubListState) {
+    while (dragState.draggingId != null) {
+      withFrameNanos {}
+      val speed = dragState.autoScrollSpeed
+      if (speed != 0f) {
+        val firstUserId = workingPlaylists.firstOrNull()?.id
+        val layoutInfo = hubListState.layoutInfo
+        val allowScroll = if (speed < 0f) {
+          val firstInfo = firstUserId?.let { id -> layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } }
+          firstInfo == null || firstInfo.offset < layoutInfo.viewportStartOffset
+        } else {
+          hubListState.canScrollForward
+        }
+        if (allowScroll) {
+          val scrolled = hubListState.scrollBy(speed)
+          if (scrolled != 0f) {
+            checkNeighborSwap(hubListState)
+          }
+        }
+      }
+    }
+  }
+
+  val latestWorkingPlaylists by rememberUpdatedState(workingPlaylists)
+  val latestUserPlaylists by rememberUpdatedState(userPlaylists)
+  val latestOnReorderPlaylists by rememberUpdatedState(onReorderPlaylists)
+
+  fun finishPlaylistDrag() {
+    dragState.autoScrollSpeed = 0f
+    val finalIds = latestWorkingPlaylists.map { it.id }
+    val originalIds = latestUserPlaylists.map { it.id }
+    dragState.draggingId = null
+    dragState.dragDeltaY = 0f
+    if (finalIds != originalIds) {
+      latestOnReorderPlaylists(finalIds)
+    }
+  }
+
+  val hubDragModifier = Modifier.pointerInput(hubListState) {
+    detectDragGesturesAfterLongPress(
+      onDragStart = { offset ->
+        val list = latestWorkingPlaylists
+        if (list.size < 2) return@detectDragGesturesAfterLongPress
+        val userIds = list.mapTo(HashSet()) { it.id }
+        val y = offset.y.toInt()
+        val hit = hubListState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+          info.key in userIds && y in info.offset..(info.offset + info.size)
+        } ?: return@detectDragGesturesAfterLongPress
+        dragState.draggingId = hit.key as String
+        dragState.dragDeltaY = 0f
+        dragState.autoScrollSpeed = 0f
+        haptics.perform(HapticType.CONFIRM)
+      },
+      onDrag = { change, dragAmount ->
+        val currentId = dragState.draggingId ?: return@detectDragGesturesAfterLongPress
+        change.consume()
+        dragState.dragDeltaY += dragAmount.y
+        val list = latestWorkingPlaylists
+        val fromIdx = list.indexOfFirst { it.id == currentId }
+        if (fromIdx == 0 && dragState.dragDeltaY < -24f) {
+          dragState.dragDeltaY = -24f
+        } else if (fromIdx == list.lastIndex && dragState.dragDeltaY > 24f) {
+          dragState.dragDeltaY = 24f
+        }
+        checkNeighborSwap(hubListState)
+        val layoutInfo = hubListState.layoutInfo
+        val draggedInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == currentId }
+        if (draggedInfo != null) {
+          val draggedTop = draggedInfo.offset + dragState.dragDeltaY
+          val draggedBottom = draggedTop + draggedInfo.size
+          val vpTop = layoutInfo.viewportStartOffset.toFloat()
+          val vpBottom = layoutInfo.viewportEndOffset.toFloat()
+          dragState.autoScrollSpeed = when {
+            draggedBottom > vpBottom - edgeScrollZonePx && dragState.dragDeltaY > 0f -> {
+              val frac = ((draggedBottom - (vpBottom - edgeScrollZonePx)) / edgeScrollZonePx).coerceIn(0.2f, 1f)
+              maxEdgeScrollStepPx * frac
+            }
+            draggedTop < vpTop + edgeScrollZonePx && dragState.dragDeltaY < 0f -> {
+              val frac = (((vpTop + edgeScrollZonePx) - draggedTop) / edgeScrollZonePx).coerceIn(0.2f, 1f)
+              -maxEdgeScrollStepPx * frac
+            }
+            else -> 0f
+          }
+        }
+      },
+      onDragEnd = { finishPlaylistDrag() },
+      onDragCancel = { finishPlaylistDrag() },
+    )
+  }
+
+  fun applyRefreshedOnlinePlaylist(pl: UserPlaylistInfo, freshTracks: List<MusicTrack>) {
+    AppGraph.playlistRepository.updateOnlinePlaylistTracks(pl.id, freshTracks)
+    Toast.makeText(
+      context,
+      resources.getString(R.string.library_playlist_refresh_success, pl.name, freshTracks.size),
+      Toast.LENGTH_SHORT,
+    ).show()
+  }
+
+  fun refreshOnlinePlaylist(pl: UserPlaylistInfo) {
+    val src = pl.source
+    val srcListId = pl.sourceListId
+    if (src.isNullOrBlank() || srcListId.isNullOrBlank() || refreshingPlaylistId != null) return
+    refreshingPlaylistId = pl.id
+    scope.launch {
+      try {
+        val sdk = AppGraph.musicSdkRegistry.get(src)
+          ?: throw IllegalStateException("Unsupported source: $src")
+        val freshTracks = fetchOnlinePlaylistTracks(
+          fetchPage = { page -> sdk.getSongListDetail(srcListId, page) },
+        )
+        if (freshTracks.isEmpty()) {
+          Toast.makeText(
+            context,
+            resources.getString(R.string.list_update_error).replace("{name}", pl.name),
+            Toast.LENGTH_SHORT,
+          ).show()
+          return@launch
+        }
+        val existing = AppGraph.playlistRepository.getTracksSnapshot(pl.id)
+        val freshIds = freshTracks.mapTo(HashSet()) { it.id }
+        val hasLocalExtras = existing.any { it.id !in freshIds }
+        if (hasLocalExtras) {
+          pendingRefreshConfirm = pl to freshTracks
+        } else {
+          applyRefreshedOnlinePlaylist(pl, freshTracks)
+        }
+      } catch (_: Exception) {
+        Toast.makeText(
+          context,
+          resources.getString(R.string.list_update_error).replace("{name}", pl.name),
+          Toast.LENGTH_SHORT,
+        ).show()
+      } finally {
+        refreshingPlaylistId = null
+      }
+    }
+  }
 
   BackHandler(enabled = !isHorizontal && isInDetail) {
     when {
@@ -362,6 +575,7 @@ fun MyLibraryScreen(
       visibleDownloadTasks = visibleDownloadTasks,
       localScanState = localScanState,
       showBackButton = showBackButton,
+      isRefreshingPlaylist = activeUserPlaylist != null && refreshingPlaylistId == activeUserPlaylist.id,
       showFilterBar = showFilterBar,
       filterQuery = filterQuery,
       selectionMode = selectionMode,
@@ -473,9 +687,12 @@ fun MyLibraryScreen(
         Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
 
         LazyColumn(
+          state = hubListState,
+          userScrollEnabled = !dragState.isDragging,
           modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
+            .then(hubDragModifier)
             .testTag("library_hub_list"),
           contentPadding = PaddingValues(
             start = HomeHeaderMetrics.HorizontalPadding,
@@ -551,7 +768,7 @@ fun MyLibraryScreen(
             )
           }
 
-          if (userPlaylists.isEmpty()) {
+          if (workingPlaylists.isEmpty()) {
             item(key = "landscape_empty") {
               Text(
                 text = stringResource(R.string.library_playlists_empty_tip),
@@ -562,16 +779,34 @@ fun MyLibraryScreen(
               )
             }
           } else {
-            itemsIndexed(userPlaylists, key = { _, pl -> pl.id }) { _, pl ->
+            itemsIndexed(workingPlaylists, key = { _, pl -> pl.id }) { _, pl ->
               val selected = selectedListId == pl.id
               val count = playlistCounts[pl.id] ?: 0
+              val isDragged = dragState.draggingId == pl.id
+              val isRefreshing = refreshingPlaylistId == pl.id
+              val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScaleLand")
+              val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElevLand")
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
+                  .then(if (!isDragged) Modifier.animateItem() else Modifier)
+                  .zIndex(if (isDragged) 1f else 0f)
+                  .graphicsLayer {
+                    translationY = if (isDragged) dragState.dragDeltaY else 0f
+                    scaleX = dragScale
+                    scaleY = dragScale
+                    shadowElevation = dragElevation.toPx()
+                  }
                   .testTag("library_tab_${pl.id}")
                   .clip(RoundedCornerShape(XmusicRadius.sm))
-                  .background(if (selected) scheme.secondaryContainer else Color.Transparent)
-                  .clickable { openPlaylistAction(pl.id) }
+                  .background(
+                    when {
+                      isDragged -> scheme.surfaceContainerHighest
+                      selected -> scheme.secondaryContainer
+                      else -> Color.Transparent
+                    },
+                  )
+                  .clickable(enabled = !dragState.isDragging) { openPlaylistAction(pl.id) }
                   .padding(start = 8.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -598,16 +833,25 @@ fun MyLibraryScreen(
                 }
                 IconButton(
                   onClick = { manageTarget = pl },
+                  enabled = !isRefreshing && !dragState.isDragging,
                   modifier = Modifier
                     .size(32.dp)
                     .testTag("library_playlist_more_${pl.id}"),
                 ) {
-                  Icon(
-                    imageVector = Icons.Rounded.MoreHoriz,
-                    contentDescription = stringResource(R.string.library_playlist_manage),
-                    tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp),
-                  )
+                  if (isRefreshing) {
+                    CircularProgressIndicator(
+                      color = scheme.primary,
+                      strokeWidth = 2.dp,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  } else {
+                    Icon(
+                      imageVector = Icons.Rounded.MoreHoriz,
+                      contentDescription = stringResource(R.string.library_playlist_manage),
+                      tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                      modifier = Modifier.size(17.dp),
+                    )
+                  }
                 }
               }
             }
@@ -701,9 +945,12 @@ fun MyLibraryScreen(
           }
 
           LazyColumn(
+            state = hubListState,
+            userScrollEnabled = !dragState.isDragging,
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth()
+              .then(hubDragModifier)
               .testTag("library_hub_list"),
             contentPadding = PaddingValues(
               start = HomeHeaderMetrics.HorizontalPadding,
@@ -762,7 +1009,7 @@ fun MyLibraryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
                 Text(
-                  text = "${stringResource(R.string.library_my_playlists)} (${userPlaylists.size})",
+                  text = "${stringResource(R.string.library_my_playlists)} (${workingPlaylists.size})",
                   color = scheme.onSurface,
                   fontSize = 15.5.sp,
                   fontWeight = FontWeight.SemiBold,
@@ -770,10 +1017,20 @@ fun MyLibraryScreen(
                   overflow = TextOverflow.Ellipsis,
                   modifier = Modifier.testTag("library_playlists_section_header"),
                 )
+                if (workingPlaylists.size >= 2) {
+                  Text(
+                    text = stringResource(R.string.library_playlist_drag_hint),
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    fontSize = 11.5.sp,
+                    fontWeight = XmusicSecondaryWeight,
+                    maxLines = 1,
+                    modifier = Modifier.testTag("library_playlist_drag_hint"),
+                  )
+                }
               }
             }
 
-            if (userPlaylists.isEmpty()) {
+            if (workingPlaylists.isEmpty()) {
               item(key = "empty_playlists") {
                 Surface(
                   shape = RoundedCornerShape(XmusicRadius.md),
@@ -804,7 +1061,7 @@ fun MyLibraryScreen(
               }
             } else {
               itemsIndexed(
-                items = userPlaylists,
+                items = workingPlaylists,
                 key = { _, pl -> pl.id },
               ) { idx, pl ->
                 val count = playlistCounts[pl.id] ?: 0
@@ -816,17 +1073,33 @@ fun MyLibraryScreen(
                 } else {
                   stringResource(R.string.library_track_count, count)
                 }
-                Column(modifier = Modifier.fillMaxWidth()) {
+                val isDragged = dragState.draggingId == pl.id
+                val isRefreshing = refreshingPlaylistId == pl.id
+                val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScale")
+                val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElev")
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (!isDragged) Modifier.animateItem() else Modifier)
+                    .zIndex(if (isDragged) 1f else 0f)
+                    .graphicsLayer {
+                      translationY = if (isDragged) dragState.dragDeltaY else 0f
+                      scaleX = dragScale
+                      scaleY = dragScale
+                      shadowElevation = dragElevation.toPx()
+                    },
+                ) {
                   SegmentedCardItem(
-                    index = idx,
-                    count = userPlaylists.size,
+                    index = if (isDragged) 0 else idx,
+                    count = if (isDragged) 1 else workingPlaylists.size,
+                    backgroundColor = if (isDragged) scheme.surfaceContainerHighest else scheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth(),
                   ) {
                     Row(
                       modifier = Modifier
                         .fillMaxWidth()
                         .testTag("library_tab_${pl.id}")
-                        .clickable { openPlaylistAction(pl.id) }
+                        .clickable(enabled = !dragState.isDragging) { openPlaylistAction(pl.id) }
                         .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -858,20 +1131,29 @@ fun MyLibraryScreen(
                       }
                       IconButton(
                         onClick = { manageTarget = pl },
+                        enabled = !isRefreshing && !dragState.isDragging,
                         modifier = Modifier
                           .size(36.dp)
                           .testTag("library_playlist_more_${pl.id}"),
                       ) {
-                        Icon(
-                          imageVector = Icons.Rounded.MoreHoriz,
-                          contentDescription = stringResource(R.string.library_playlist_manage),
-                          tint = scheme.onSurfaceVariant,
-                          modifier = Modifier.size(20.dp),
-                        )
+                        if (isRefreshing) {
+                          CircularProgressIndicator(
+                            color = scheme.primary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                          )
+                        } else {
+                          Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = stringResource(R.string.library_playlist_manage),
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                          )
+                        }
                       }
                     }
                   }
-                  if (idx < userPlaylists.lastIndex) {
+                  if (idx < workingPlaylists.lastIndex) {
                     Spacer(Modifier.height(2.dp))
                   }
                 }
@@ -957,8 +1239,23 @@ fun MyLibraryScreen(
           overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(XmusicSpacing.sm))
+        val canRefreshOnline = targetForManage.isOnlineSynced()
+        val manageCount = if (canRefreshOnline) 4 else 3
         SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-          SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
+          var itemIdx = 0
+          if (canRefreshOnline) {
+            SegmentedCardItem(index = itemIdx++, count = manageCount, modifier = Modifier.fillMaxWidth()) {
+              ManageRow(
+                icon = Icons.Rounded.Refresh,
+                label = stringResource(R.string.library_playlist_refresh),
+                testTag = "playlist_manage_refresh",
+                onClick = {
+                  sheetScope.dismissThen { refreshOnlinePlaylist(targetForManage) }
+                },
+              )
+            }
+          }
+          SegmentedCardItem(index = itemIdx++, count = manageCount, modifier = Modifier.fillMaxWidth()) {
             ManageRow(
               icon = Icons.Rounded.Edit,
               label = stringResource(R.string.list_rename),
@@ -970,7 +1267,7 @@ fun MyLibraryScreen(
               },
             )
           }
-          SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = itemIdx++, count = manageCount, modifier = Modifier.fillMaxWidth()) {
             ManageRow(
               icon = Icons.Rounded.IosShare,
               label = stringResource(R.string.list_export),
@@ -984,29 +1281,7 @@ fun MyLibraryScreen(
               },
             )
           }
-          SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
-            ManageRow(
-              icon = Icons.Rounded.ArrowUpward,
-              label = stringResource(R.string.library_playlist_move_up),
-              testTag = "playlist_manage_move_up",
-              onClick = {
-                onMovePlaylist(targetForManage.id, true)
-                sheetScope.dismiss()
-              },
-            )
-          }
-          SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
-            ManageRow(
-              icon = Icons.Rounded.ArrowDownward,
-              label = stringResource(R.string.library_playlist_move_down),
-              testTag = "playlist_manage_move_down",
-              onClick = {
-                onMovePlaylist(targetForManage.id, false)
-                sheetScope.dismiss()
-              },
-            )
-          }
-          SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = itemIdx++, count = manageCount, modifier = Modifier.fillMaxWidth()) {
             ManageRow(
               icon = Icons.Rounded.DeleteOutline,
               label = stringResource(R.string.common_delete),
@@ -1020,6 +1295,38 @@ fun MyLibraryScreen(
         }
       }
     }
+  }
+
+  val refreshConfirm = pendingRefreshConfirm
+  if (refreshConfirm != null) {
+    val (targetPl, freshTracks) = refreshConfirm
+    AlertDialog(
+      onDismissRequest = { pendingRefreshConfirm = null },
+      title = { Text(stringResource(R.string.library_playlist_refresh)) },
+      text = {
+        Text(
+          text = stringResource(R.string.list_sync_confirm_tip).replace("{name}", targetPl.name),
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            applyRefreshedOnlinePlaylist(targetPl, freshTracks)
+            pendingRefreshConfirm = null
+          },
+          modifier = Modifier
+            .semantics { testTagsAsResourceId = true }
+            .testTag("playlist_refresh_confirm"),
+        ) {
+          Text(stringResource(R.string.common_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { pendingRefreshConfirm = null }) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
   }
 
   val pendingDelete = deleteConfirmTarget
@@ -1292,6 +1599,7 @@ private fun LibraryDetailPane(
   visibleDownloadTasks: List<DownloadTaskItem>,
   localScanState: LocalScanState,
   showBackButton: Boolean,
+  isRefreshingPlaylist: Boolean = false,
   showFilterBar: Boolean,
   filterQuery: String,
   selectionMode: Boolean,
@@ -1464,16 +1772,25 @@ private fun LibraryDetailPane(
         ) {
           IconButton(
             onClick = { onOpenManage(activeUserPlaylist) },
+            enabled = !isRefreshingPlaylist,
             modifier = Modifier
               .size(34.dp)
               .testTag("library_manage_playlist_btn"),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.MoreHoriz,
-              contentDescription = stringResource(R.string.library_playlist_manage),
-              tint = scheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
-            )
+            if (isRefreshingPlaylist) {
+              CircularProgressIndicator(
+                color = scheme.primary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+              )
+            } else {
+              Icon(
+                imageVector = Icons.Rounded.MoreHoriz,
+                contentDescription = stringResource(R.string.library_playlist_manage),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
           }
         }
       }

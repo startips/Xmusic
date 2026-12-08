@@ -1,5 +1,9 @@
 package cn.toside.music.mobile.ui.screen.detail
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -51,11 +55,15 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -65,6 +73,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,7 +106,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -123,6 +134,8 @@ import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.ui.dialog.QualitySwitchSheet
 import cn.toside.music.mobile.ui.dialog.resolveDetailedFormatSummary
 import cn.toside.music.mobile.ui.dialog.resolveEffectivePlaybackQuality
+import cn.toside.music.mobile.ui.components.list.QualityTagBadge
+import cn.toside.music.mobile.ui.components.list.SourceTagBadge
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -161,6 +174,7 @@ fun PlayDetailOverlay(
   preferredQuality: String = "320k",
   userApiStatus: UserApiStatus = UserApiStatus.Idle,
   isFavorite: Boolean,
+  isDownloaded: Boolean = false,
   favoriteIds: Set<String> = emptySet(),
   onToggleTrackFavorite: (MusicTrack) -> Unit = {},
   onDismiss: () -> Unit,
@@ -181,10 +195,14 @@ fun PlayDetailOverlay(
   onSelectVisualizerMode: (String) -> Unit = { onCycleVisualizerMode() },
   onToggleShowTranslation: (Boolean) -> Unit = {},
   onToggleShowRoma: (Boolean) -> Unit = {},
-  onOpenTrackActions: () -> Unit = {},
+  onDownloadTrack: (MusicTrack) -> Unit = {},
+  onSwitchTrackSource: (original: MusicTrack, target: MusicTrack) -> Unit = { _, _ -> },
+  onEditTrackTags: (MusicTrack) -> Unit = {},
   onOpenSettings: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val resources = LocalResources.current
   val haptics = LocalXmusicHaptics.current
   val scope = rememberCoroutineScope()
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -427,6 +445,17 @@ fun PlayDetailOverlay(
       }
     }
 
+    val copyTrackName: () -> Unit = {
+      val current = track
+      if (current != null) {
+        haptics.perform(HapticType.CONFIRM)
+        val text = if (current.singer.isNotBlank()) "${current.name} - ${current.singer}" else current.name
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("track", text))
+        Toast.makeText(context, resources.getString(R.string.copy_name_tip), Toast.LENGTH_SHORT).show()
+      }
+    }
+
     val topBarRow: @Composable (Modifier) -> Unit = { barModifier ->
       Row(
         modifier = barModifier
@@ -448,7 +477,14 @@ fun PlayDetailOverlay(
         Column(
           modifier = Modifier
             .weight(1f)
-            .padding(horizontal = XmusicSpacing.xs),
+            .padding(horizontal = XmusicSpacing.xs)
+            .combinedClickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              enabled = track != null,
+              onClick = {},
+              onLongClick = copyTrackName,
+            ),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Text(
@@ -516,29 +552,42 @@ fun PlayDetailOverlay(
             modifier = Modifier.size(coverSize),
           )
           Spacer(Modifier.height(12.dp))
-          Text(
-            text = track?.name ?: "Xmusic",
-            color = scheme.onSurface,
-            fontSize = 17.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-          )
-          if (!track?.singer.isNullOrBlank()) {
-            Spacer(Modifier.height(3.dp))
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+              .fillMaxWidth()
+              .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = track != null,
+                onClick = {},
+                onLongClick = copyTrackName,
+              ),
+          ) {
             Text(
-              text = track?.singer.orEmpty(),
-              color = scheme.onSurfaceVariant,
-              fontSize = 13.5.sp,
-              fontWeight = FontWeight.Medium,
+              text = track?.name ?: "Xmusic",
+              color = scheme.onSurface,
+              fontSize = 17.5.sp,
+              fontWeight = FontWeight.Bold,
+              letterSpacing = 0.sp,
               textAlign = TextAlign.Center,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             )
+            if (!track?.singer.isNullOrBlank()) {
+              Spacer(Modifier.height(3.dp))
+              Text(
+                text = track?.singer.orEmpty(),
+                color = scheme.onSurfaceVariant,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+              )
+            }
           }
         }
 
@@ -688,7 +737,7 @@ fun PlayDetailOverlay(
                 ) {
                   Text(
                     text = primaryText,
-                    color = scheme.onSurface.copy(alpha = 0.92f),
+                    color = scheme.onSurface.copy(alpha = 0.76f),
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
@@ -699,7 +748,7 @@ fun PlayDetailOverlay(
                     Spacer(Modifier.height(3.dp))
                     Text(
                       text = secondaryText,
-                      color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                      color = scheme.onSurfaceVariant.copy(alpha = 0.52f),
                       fontSize = 13.5.sp,
                       fontWeight = XmusicSecondaryWeight,
                       textAlign = TextAlign.Center,
@@ -878,8 +927,12 @@ fun PlayDetailOverlay(
       )
     }
 
-    // Play Settings Sheet (EQ, Sleep Timer, Visualizer, Lyrics Options, Poster, Track Actions)
+    // Play Settings Sheet (EQ, Sleep Timer, Visualizer, Lyrics Options, Poster, Direct Track Actions)
     if (showPlaySettingsSheet) {
+      var showSourcePanel by remember(track?.id) { mutableStateOf(false) }
+      var loadingSources by remember(track?.id) { mutableStateOf(false) }
+      var otherSources by remember(track?.id) { mutableStateOf<List<MusicTrack>?>(null) }
+
       XmusicBottomSheet(
         onDismissRequest = { showPlaySettingsSheet = false },
       ) { sheetScope ->
@@ -965,9 +1018,17 @@ fun PlayDetailOverlay(
             }
           }
 
+          val showDownloadRow = track != null && !track.isLocal
+          val showSwitchSourceRow = track != null && !track.isLocal
+          val showEditTagsRow = track != null && (track.isLocal || isDownloaded)
+          val group2Count = 3 +
+            (if (showDownloadRow) 1 else 0) +
+            (if (showSwitchSourceRow) 1 else 0) +
+            (if (showEditTagsRow) 1 else 0)
+
           SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-            val lyricCount = if (track != null) 4 else 3
-            SegmentedCardItem(index = 0, count = lyricCount, modifier = Modifier.fillMaxWidth()) {
+            var rowIdx = 0
+            SegmentedCardItem(index = rowIdx++, count = group2Count, modifier = Modifier.fillMaxWidth()) {
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
@@ -988,7 +1049,7 @@ fun PlayDetailOverlay(
                 )
               }
             }
-            SegmentedCardItem(index = 1, count = lyricCount, modifier = Modifier.fillMaxWidth()) {
+            SegmentedCardItem(index = rowIdx++, count = group2Count, modifier = Modifier.fillMaxWidth()) {
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
@@ -1009,7 +1070,7 @@ fun PlayDetailOverlay(
                 )
               }
             }
-            SegmentedCardItem(index = 2, count = lyricCount, modifier = Modifier.fillMaxWidth()) {
+            SegmentedCardItem(index = rowIdx++, count = group2Count, modifier = Modifier.fillMaxWidth()) {
               PlaySettingActionRow(
                 icon = Icons.Rounded.Share,
                 title = stringResource(R.string.play_detail_poster),
@@ -1020,17 +1081,141 @@ fun PlayDetailOverlay(
                 modifier = Modifier.testTag("play_detail_settings_poster_btn"),
               )
             }
-            if (track != null) {
-              SegmentedCardItem(index = 3, count = lyricCount, modifier = Modifier.fillMaxWidth()) {
+            if (showDownloadRow) {
+              SegmentedCardItem(index = rowIdx++, count = group2Count, modifier = Modifier.fillMaxWidth()) {
                 PlaySettingActionRow(
-                  icon = Icons.Rounded.MoreHoriz,
-                  title = stringResource(R.string.play_detail_more_actions),
+                  icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                  title = stringResource(if (isDownloaded) R.string.library_downloaded_badge else R.string.library_download_track),
+                  badge = null,
+                  tintPrimary = isDownloaded,
+                  trailingIcon = if (isDownloaded) null else Icons.Rounded.ChevronRight,
+                  onClick = {
+                    onDownloadTrack(track)
+                    sheetScope.dismiss()
+                  },
+                  modifier = Modifier.testTag("play_detail_download_btn"),
+                )
+              }
+            }
+            if (showSwitchSourceRow) {
+              SegmentedCardItem(index = rowIdx++, count = group2Count, modifier = Modifier.fillMaxWidth()) {
+                PlaySettingActionRow(
+                  icon = Icons.Rounded.SwapHoriz,
+                  title = stringResource(R.string.toggle_source),
+                  badge = null,
+                  trailingIcon = if (showSourcePanel) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                  onClick = {
+                    showSourcePanel = !showSourcePanel
+                    if (showSourcePanel && otherSources == null && !loadingSources) {
+                      loadingSources = true
+                      scope.launch {
+                        otherSources = try {
+                          AppGraph.musicSdkRegistry.findOtherSources(track)
+                        } catch (_: Exception) {
+                          emptyList()
+                        } finally {
+                          loadingSources = false
+                        }
+                      }
+                    }
+                  },
+                  modifier = Modifier.testTag("play_detail_switch_source_btn"),
+                )
+              }
+            }
+            if (showEditTagsRow) {
+              SegmentedCardItem(index = rowIdx++, count = group2Count, modifier = Modifier.fillMaxWidth()) {
+                PlaySettingActionRow(
+                  icon = Icons.Rounded.Edit,
+                  title = stringResource(R.string.library_edit_tags),
                   badge = null,
                   onClick = {
-                    sheetScope.dismissThen { onOpenTrackActions() }
+                    sheetScope.dismissThen { onEditTrackTags(track) }
                   },
-                  modifier = Modifier.testTag("play_detail_track_actions_btn"),
+                  modifier = Modifier.testTag("play_detail_edit_tags_btn"),
                 )
+              }
+            }
+          }
+
+          AnimatedVisibility(visible = showSourcePanel && track != null && !track.isLocal) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(XmusicRadius.md))
+                .background(scheme.surfaceContainer)
+                .padding(XmusicSpacing.sm)
+                .testTag("play_detail_source_panel"),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              when {
+                loadingSources -> {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    CircularProgressIndicator(
+                      color = scheme.primary,
+                      modifier = Modifier.size(16.dp),
+                      strokeWidth = 2.dp,
+                    )
+                    Text(
+                      text = stringResource(R.string.toggle_source_try),
+                      color = scheme.onSurfaceVariant,
+                      fontSize = 12.5.sp,
+                    )
+                  }
+                }
+
+                otherSources.isNullOrEmpty() -> {
+                  Text(
+                    text = stringResource(R.string.toggle_source_failed),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                  )
+                }
+
+                else -> {
+                  val currentTrack = track
+                  otherSources.orEmpty().forEach { alt ->
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(XmusicRadius.sm))
+                        .background(scheme.surfaceContainerHigh)
+                        .clickable {
+                          if (currentTrack != null) {
+                            onSwitchTrackSource(currentTrack, alt)
+                          }
+                          sheetScope.dismiss()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      SourceTagBadge(alt.source)
+                      Text(
+                        text = "${alt.name} · ${alt.singer}",
+                        color = scheme.onSurface,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                      )
+                      alt.bestQualityBadge()?.let { QualityTagBadge(it) }
+                      if (alt.interval.isNotBlank()) {
+                        Text(
+                          text = alt.interval,
+                          color = scheme.onSurfaceVariant,
+                          fontSize = 11.sp,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -1101,6 +1286,8 @@ private fun PlaySettingActionRow(
   badge: String?,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  tintPrimary: Boolean = false,
+  trailingIcon: ImageVector? = Icons.Rounded.ChevronRight,
 ) {
   val scheme = MaterialTheme.colorScheme
   Row(
@@ -1114,12 +1301,12 @@ private fun PlaySettingActionRow(
     Icon(
       imageVector = icon,
       contentDescription = null,
-      tint = scheme.onSurfaceVariant,
+      tint = if (tintPrimary) scheme.primary else scheme.onSurfaceVariant,
       modifier = Modifier.size(20.dp),
     )
     Text(
       text = title,
-      color = scheme.onSurface,
+      color = if (tintPrimary) scheme.primary else scheme.onSurface,
       fontSize = 15.sp,
       fontWeight = FontWeight.Medium,
       maxLines = 1,
@@ -1134,12 +1321,14 @@ private fun PlaySettingActionRow(
         fontWeight = FontWeight.SemiBold,
       )
     }
-    Icon(
-      imageVector = Icons.Rounded.ChevronRight,
-      contentDescription = null,
-      tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
-      modifier = Modifier.size(20.dp),
-    )
+    if (trailingIcon != null) {
+      Icon(
+        imageVector = trailingIcon,
+        contentDescription = null,
+        tint = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier.size(20.dp),
+      )
+    }
   }
 }
 
