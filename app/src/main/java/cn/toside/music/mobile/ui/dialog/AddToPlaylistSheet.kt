@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.UserPlaylistInfo
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -66,18 +67,12 @@ fun AddToPlaylistSheet(
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showCreateDialog by remember { mutableStateOf(false) }
   var newName by remember { mutableStateOf("") }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -143,7 +138,7 @@ fun AddToPlaylistSheet(
             name = stringResource(R.string.list_name_love),
             count = playlistCounts[PlaylistRepository.LIST_ID_LOVE] ?: 0,
             icon = Icons.Rounded.Favorite,
-            onClick = { onSelectPlaylist(PlaylistRepository.LIST_ID_LOVE) },
+            onClick = { sheetScope.dismissThen { onSelectPlaylist(PlaylistRepository.LIST_ID_LOVE) } },
           )
         }
         if (excludePlaylistId != PlaylistRepository.LIST_ID_DEFAULT) {
@@ -152,7 +147,7 @@ fun AddToPlaylistSheet(
             name = stringResource(R.string.list_name_default),
             count = playlistCounts[PlaylistRepository.LIST_ID_DEFAULT] ?: 0,
             icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-            onClick = { onSelectPlaylist(PlaylistRepository.LIST_ID_DEFAULT) },
+            onClick = { sheetScope.dismissThen { onSelectPlaylist(PlaylistRepository.LIST_ID_DEFAULT) } },
           )
         }
         userPlaylists.forEach { pl ->
@@ -162,7 +157,7 @@ fun AddToPlaylistSheet(
               name = pl.name,
               count = playlistCounts[pl.id] ?: 0,
               icon = Icons.AutoMirrored.Rounded.QueueMusic,
-              onClick = { onSelectPlaylist(pl.id) },
+              onClick = { sheetScope.dismissThen { onSelectPlaylist(pl.id) } },
             )
           }
         }

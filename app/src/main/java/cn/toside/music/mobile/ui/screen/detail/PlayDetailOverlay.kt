@@ -136,6 +136,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.components.player.WavyProgressBar
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
@@ -853,15 +854,9 @@ fun PlayDetailOverlay(
 
     // Play Settings Sheet (EQ, Sleep Timer, Visualizer, Lyrics Options, Poster, Track Actions)
     if (showPlaySettingsSheet) {
-      val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-      ModalBottomSheet(
+      XmusicBottomSheet(
         onDismissRequest = { showPlaySettingsSheet = false },
-        sheetState = sheetState,
-        containerColor = scheme.surfaceContainerLow,
-        scrimColor = scheme.scrim,
-        shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-      ) {
-        SyncDialogSystemBars()
+      ) { sheetScope ->
         Column(
           modifier = Modifier
             .fillMaxWidth()
@@ -887,8 +882,7 @@ fun PlayDetailOverlay(
                 title = stringResource(R.string.eq_title),
                 badge = null,
                 onClick = {
-                  showPlaySettingsSheet = false
-                  onOpenEqualizer()
+                  sheetScope.dismissThen { onOpenEqualizer() }
                 },
                 modifier = Modifier.testTag("play_detail_eq_btn"),
               )
@@ -900,8 +894,7 @@ fun PlayDetailOverlay(
                 title = stringResource(R.string.play_detail_setting_timeout_exit),
                 badge = remSec?.let { formatPlayTime(it.toDouble()) },
                 onClick = {
-                  showPlaySettingsSheet = false
-                  onOpenSleepTimer()
+                  sheetScope.dismissThen { onOpenSleepTimer() }
                 },
                 modifier = Modifier.testTag("play_detail_sleep_btn"),
               )
@@ -996,8 +989,7 @@ fun PlayDetailOverlay(
                 title = stringResource(R.string.play_detail_poster),
                 badge = null,
                 onClick = {
-                  showPlaySettingsSheet = false
-                  onOpenLyricPoster()
+                  sheetScope.dismissThen { onOpenLyricPoster() }
                 },
                 modifier = Modifier.testTag("play_detail_settings_poster_btn"),
               )
@@ -1009,8 +1001,7 @@ fun PlayDetailOverlay(
                   title = stringResource(R.string.add_to),
                   badge = null,
                   onClick = {
-                    showPlaySettingsSheet = false
-                    onOpenTrackActions()
+                    sheetScope.dismissThen { onOpenTrackActions() }
                   },
                   modifier = Modifier.testTag("play_detail_track_actions_btn"),
                 )
@@ -1023,15 +1014,9 @@ fun PlayDetailOverlay(
 
     // Queue Sheet
     if (showQueueSheet) {
-      val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-      ModalBottomSheet(
+      XmusicBottomSheet(
         onDismissRequest = { showQueueSheet = false },
-        sheetState = sheetState,
-        containerColor = scheme.surfaceContainerLow,
-        scrimColor = scheme.scrim,
-        shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-      ) {
-        SyncDialogSystemBars()
+      ) { sheetScope ->
         Column(
           modifier = Modifier
             .fillMaxWidth()
@@ -1063,7 +1048,7 @@ fun PlayDetailOverlay(
                 isFavorite = qTrack.id in favoriteIds,
                 onClick = {
                   onPlayQueueIndex(idx)
-                  showQueueSheet = false
+                  sheetScope.dismiss()
                 },
                 onToggleFavorite = { onToggleTrackFavorite(qTrack) },
                 showCover = true,

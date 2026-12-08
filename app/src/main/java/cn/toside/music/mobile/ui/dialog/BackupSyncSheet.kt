@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +61,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -77,7 +81,6 @@ fun BackupSyncSheet(
   val scheme = MaterialTheme.colorScheme
   val resources = LocalResources.current
   val scope = rememberCoroutineScope()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   val davConfig by AppGraph.webDavRepository.config.collectAsState()
   val davSnapshots by AppGraph.webDavRepository.snapshots.collectAsState()
@@ -95,6 +98,12 @@ fun BackupSyncSheet(
   var busy by remember { mutableStateOf(false) }
   var showSnapshotDialog by remember { mutableStateOf(false) }
   var pendingRestoreSnapshot by remember { mutableStateOf<WebDavSnapshot?>(null) }
+  var contentReady by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    withFrameNanos {}
+    contentReady = true
+  }
 
   val importLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
@@ -143,17 +152,13 @@ fun BackupSyncSheet(
     }
   }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     LazyColumn(
       modifier = Modifier
         .fillMaxWidth()
+        .fillMaxHeight(0.86f)
         .semantics { testTagsAsResourceId = true }
         .testTag("backup_sync_sheet"),
       contentPadding = PaddingValues(
@@ -163,7 +168,7 @@ fun BackupSyncSheet(
       ),
       verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
     ) {
-      item {
+      item(key = "header") {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -178,12 +183,13 @@ fun BackupSyncSheet(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          IconButton(onClick = onDismiss) {
+          IconButton(onClick = { sheetScope.dismiss() }) {
             Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
           }
         }
       }
 
+      if (contentReady) {
       if (statusMsg != null) {
         item {
           Surface(
@@ -533,6 +539,7 @@ fun BackupSyncSheet(
             }
           }
         }
+      }
       }
     }
   }

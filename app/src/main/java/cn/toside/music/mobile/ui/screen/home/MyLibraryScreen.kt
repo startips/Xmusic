@@ -106,6 +106,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
@@ -828,15 +829,9 @@ fun MyLibraryScreen(
 
   val targetForManage = activeUserPlaylist
   if (showManageSheet && targetForManage != null) {
-    val manageSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    XmusicBottomSheet(
       onDismissRequest = { showManageSheet = false },
-      sheetState = manageSheetState,
-      containerColor = scheme.surfaceContainerLow,
-      scrimColor = scheme.scrim,
-      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-    ) {
-      SyncDialogSystemBars()
+    ) { sheetScope ->
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -873,10 +868,11 @@ fun MyLibraryScreen(
               label = stringResource(R.string.list_export),
               testTag = "playlist_manage_export",
               onClick = {
-                showManageSheet = false
-                pendingExportTarget = targetForManage
-                val safeName = targetForManage.name.replace(Regex("[^a-zA-Z0-9_\\-\\u4e00-\\u9fa5]"), "_").ifBlank { "playlist" }
-                exportPlaylistFileLauncher.launch("xmusic_$safeName.json")
+                sheetScope.dismissThen {
+                  pendingExportTarget = targetForManage
+                  val safeName = targetForManage.name.replace(Regex("[^a-zA-Z0-9_\\-\\u4e00-\\u9fa5]"), "_").ifBlank { "playlist" }
+                  exportPlaylistFileLauncher.launch("xmusic_$safeName.json")
+                }
               },
             )
           }
@@ -887,7 +883,7 @@ fun MyLibraryScreen(
               testTag = "playlist_manage_move_up",
               onClick = {
                 onMovePlaylist(targetForManage.id, true)
-                showManageSheet = false
+                sheetScope.dismiss()
               },
             )
           }
@@ -898,7 +894,7 @@ fun MyLibraryScreen(
               testTag = "playlist_manage_move_down",
               onClick = {
                 onMovePlaylist(targetForManage.id, false)
-                showManageSheet = false
+                sheetScope.dismiss()
               },
             )
           }
@@ -951,17 +947,11 @@ fun MyLibraryScreen(
   }
 
   if (showSortSheet) {
-    val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var chosenField by remember { mutableStateOf(PlaylistSortField.NAME) }
     var chosenOrder by remember { mutableStateOf(PlaylistSortOrder.ASC) }
-    ModalBottomSheet(
+    XmusicBottomSheet(
       onDismissRequest = { showSortSheet = false },
-      sheetState = sortSheetState,
-      containerColor = scheme.surfaceContainerLow,
-      scrimColor = scheme.scrim,
-      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-    ) {
-      SyncDialogSystemBars()
+    ) { sheetScope ->
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -1021,7 +1011,7 @@ fun MyLibraryScreen(
           size = ExpressiveButtonSize.Md,
           onClick = {
             onSortPlaylist(selectedListId, chosenField, chosenOrder)
-            showSortSheet = false
+            sheetScope.dismiss()
           },
           modifier = Modifier
             .fillMaxWidth()
@@ -1032,15 +1022,9 @@ fun MyLibraryScreen(
   }
 
   if (showImportSheet) {
-    val importSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    XmusicBottomSheet(
       onDismissRequest = { showImportSheet = false },
-      sheetState = importSheetState,
-      containerColor = scheme.surfaceContainerLow,
-      scrimColor = scheme.scrim,
-      shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-    ) {
-      SyncDialogSystemBars()
+    ) { sheetScope ->
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -1083,8 +1067,9 @@ fun MyLibraryScreen(
               label = stringResource(R.string.list_import_part_desc),
               testTag = "library_import_file_option",
               onClick = {
-                showImportSheet = false
-                importPlaylistFileLauncher.launch(arrayOf("*/*"))
+                sheetScope.dismissThen {
+                  importPlaylistFileLauncher.launch(arrayOf("*/*"))
+                }
               },
             )
           }

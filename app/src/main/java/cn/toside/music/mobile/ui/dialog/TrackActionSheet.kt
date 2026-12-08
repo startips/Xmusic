@@ -71,6 +71,7 @@ import cn.toside.music.mobile.ui.components.list.QualityTagBadge
 import cn.toside.music.mobile.ui.components.list.SourceTagBadge
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -98,21 +99,14 @@ fun TrackActionSheet(
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
   var showSourcePanel by remember(track.id) { mutableStateOf(false) }
   var loadingSources by remember(track.id) { mutableStateOf(false) }
   var otherSources by remember(track.id) { mutableStateOf<List<MusicTrack>?>(null) }
   var copied by remember(track.id) { mutableStateOf(false) }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -211,7 +205,7 @@ fun TrackActionSheet(
           testTag = "action_play_next",
           onClick = {
             onPlayNext(track)
-            onDismiss()
+            sheetScope.dismiss()
           },
         ),
       )
@@ -223,7 +217,7 @@ fun TrackActionSheet(
           tintPrimary = isFavorite,
           onClick = {
             onToggleFavorite(track)
-            onDismiss()
+            sheetScope.dismiss()
           },
         ),
       )
@@ -233,7 +227,7 @@ fun TrackActionSheet(
             icon = Icons.Rounded.LibraryAdd,
             label = stringResource(R.string.library_add_to_playlist),
             testTag = "action_add_to_playlist",
-            onClick = { onAddToPlaylist(track) },
+            onClick = { sheetScope.dismissThen { onAddToPlaylist(track) } },
           ),
         )
       }
@@ -246,7 +240,7 @@ fun TrackActionSheet(
             tintPrimary = isDownloaded,
             onClick = {
               onDownload(track)
-              onDismiss()
+              sheetScope.dismiss()
             },
           ),
         )
@@ -257,7 +251,7 @@ fun TrackActionSheet(
             icon = Icons.Rounded.Edit,
             label = stringResource(R.string.library_edit_tags),
             testTag = "action_edit_tags",
-            onClick = { onEditTags(track) },
+            onClick = { sheetScope.dismissThen { onEditTags(track) } },
           ),
         )
       }
@@ -267,7 +261,7 @@ fun TrackActionSheet(
             icon = Icons.AutoMirrored.Rounded.Chat,
             label = stringResource(R.string.comment_title).replace("{name}", track.name),
             testTag = "action_comments",
-            onClick = { onOpenComments(track) },
+            onClick = { sheetScope.dismissThen { onOpenComments(track) } },
           ),
         )
         entries.add(
@@ -331,7 +325,7 @@ fun TrackActionSheet(
               testTag = "action_move_top",
               onClick = {
                 onMoveTrackOrder(track, Int.MIN_VALUE)
-                onDismiss()
+                sheetScope.dismiss()
               },
             ),
           )
@@ -342,7 +336,7 @@ fun TrackActionSheet(
               testTag = "action_move_up",
               onClick = {
                 onMoveTrackOrder(track, -1)
-                onDismiss()
+                sheetScope.dismiss()
               },
             ),
           )
@@ -353,7 +347,7 @@ fun TrackActionSheet(
               testTag = "action_move_down",
               onClick = {
                 onMoveTrackOrder(track, 1)
-                onDismiss()
+                sheetScope.dismiss()
               },
             ),
           )
@@ -366,7 +360,7 @@ fun TrackActionSheet(
               testTag = "action_remove_from_list",
               onClick = {
                 onRemoveFromPlaylist(track)
-                onDismiss()
+                sheetScope.dismiss()
               },
             ),
           )
@@ -433,7 +427,7 @@ fun TrackActionSheet(
                     .background(scheme.surfaceContainerHigh)
                     .clickable {
                       onSwitchSource(track, alt)
-                      onDismiss()
+                      sheetScope.dismiss()
                     }
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                   verticalAlignment = Alignment.CenterVertically,

@@ -46,6 +46,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -64,17 +65,11 @@ fun SleepTimerSheet(
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var waitFinishToggle by remember(waitTrackEnd) { mutableStateOf(waitTrackEnd) }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -97,7 +92,7 @@ fun SleepTimerSheet(
           overflow = TextOverflow.Ellipsis,
         )
         IconButton(
-          onClick = onDismiss,
+          onClick = { sheetScope.dismiss() },
           modifier = Modifier.testTag("sleep_timer_close"),
         ) {
           Icon(

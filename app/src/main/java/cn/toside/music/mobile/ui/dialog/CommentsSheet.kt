@@ -61,6 +61,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonGroup
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -79,7 +80,6 @@ fun CommentsSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val scope = rememberCoroutineScope()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   var activeTab by remember(track.id) { mutableStateOf(CommentTab.HOT) }
   var comments by remember(track.id) { mutableStateOf<List<CommentItem>>(emptyList()) }
@@ -136,14 +136,9 @@ fun CommentsSheet(
     loadPage(activeTab, 1)
   }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -182,7 +177,7 @@ fun CommentsSheet(
           }
         }
         IconButton(
-          onClick = onDismiss,
+          onClick = { sheetScope.dismiss() },
           modifier = Modifier.testTag("comments_close"),
         ) {
           Icon(

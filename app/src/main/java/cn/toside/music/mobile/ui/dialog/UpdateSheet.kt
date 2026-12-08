@@ -45,6 +45,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonGroup
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -59,20 +60,14 @@ fun UpdateSheet(
   val scope = rememberCoroutineScope()
   val settings by AppGraph.settingsRepository.settings.collectAsState()
   val updateState by AppGraph.appUpdateRepository.state.collectAsState()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   LaunchedEffect(Unit) {
     AppGraph.appUpdateRepository.startCheckForUpdates(settings.updateChannel)
   }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -102,7 +97,7 @@ fun UpdateSheet(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onDismiss) {
+        IconButton(onClick = { sheetScope.dismiss() }) {
           Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
         }
       }

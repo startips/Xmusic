@@ -60,6 +60,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -75,7 +76,6 @@ fun EqualizerSheet(
   val scheme = MaterialTheme.colorScheme
   val repo = AppGraph.audioEffectsRepository
   val eqState by repo.state.collectAsState()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val presetListState = rememberLazyListState()
 
   var showSaveDialog by remember { mutableStateOf(false) }
@@ -87,14 +87,9 @@ fun EqualizerSheet(
     }
   }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     LazyColumn(
       modifier = Modifier
         .fillMaxWidth()
@@ -134,7 +129,7 @@ fun EqualizerSheet(
             modifier = Modifier.testTag("eq_save_profile_btn"),
           )
           Spacer(Modifier.width(4.dp))
-          IconButton(onClick = onDismiss) {
+          IconButton(onClick = { sheetScope.dismiss() }) {
             Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
           }
         }

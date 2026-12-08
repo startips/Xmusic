@@ -47,6 +47,7 @@ import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.LocalXmusicHaptics
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
@@ -155,7 +156,6 @@ fun QualitySwitchSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val track = state.currentTrack
   val isLocal = track?.isLocal == true || state.resolvedSource == "local"
   val trackQualityMap = track?.qualities?.associateBy { it.type }.orEmpty()
@@ -165,14 +165,9 @@ fun QualitySwitchSheet(
     ?.qualities
     ?.toSet()
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -197,7 +192,7 @@ fun QualitySwitchSheet(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onDismiss) {
+        IconButton(onClick = { sheetScope.dismiss() }) {
           Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
         }
       }
@@ -314,7 +309,7 @@ fun QualitySwitchSheet(
                 .clickable {
                   haptics.perform(HapticType.TICK)
                   onSelectQuality(opt.id)
-                  onDismiss()
+                  sheetScope.dismiss()
                 }
                 .padding(horizontal = XmusicSpacing.md, vertical = 12.dp)
                 .alpha(if (supported) 1f else 0.62f),

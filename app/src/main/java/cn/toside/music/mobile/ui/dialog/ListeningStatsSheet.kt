@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,7 +45,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +82,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonGroup
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -101,13 +105,18 @@ fun ListeningStatsSheet(
   val resources = LocalResources.current
   val scope = rememberCoroutineScope()
   val snapshot by AppGraph.listeningStatsRepository.snapshot.collectAsState()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   var selectedTab by remember { mutableStateOf("overview") }
   var exportingPoster by remember { mutableStateOf(false) }
   var trendDays by remember { mutableIntStateOf(7) }
   var selectedArtist by remember { mutableStateOf<String?>(null) }
   var toastMsg by remember { mutableStateOf<String?>(null) }
+  var contentReady by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    withFrameNanos {}
+    contentReady = true
+  }
 
   val unitHr = stringResource(R.string.stats_unit_hour)
   val unitMin = stringResource(R.string.stats_unit_min)
@@ -129,17 +138,13 @@ fun ListeningStatsSheet(
     else snapshot.topTracks.filter { it.singer.contains(artist, ignoreCase = true) }
   }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     LazyColumn(
       modifier = Modifier
         .fillMaxWidth()
+        .fillMaxHeight(0.86f)
         .semantics { testTagsAsResourceId = true }
         .testTag("listening_stats_sheet"),
       contentPadding = PaddingValues(
@@ -149,7 +154,7 @@ fun ListeningStatsSheet(
       ),
       verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
     ) {
-      item {
+      item(key = "header") {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -234,14 +239,15 @@ fun ListeningStatsSheet(
             },
             modifier = Modifier.testTag("stats_share_poster_btn"),
           )
-          IconButton(onClick = onDismiss) {
+          IconButton(onClick = { sheetScope.dismiss() }) {
             Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
           }
         }
       }
 
       // Tab Switcher: Overview / Recent
-      item {
+      if (contentReady) {
+      item(key = "tab_switcher") {
         ExpressiveButtonGroup(
           options = listOf(
             ExpressiveGroupOption("overview", stringResource(R.string.stats_tab_overview), testTag = "stats_tab_overview"),
@@ -478,7 +484,7 @@ fun ListeningStatsSheet(
                     val tracks = filteredTopTracks.mapNotNull { it.toMusicTrack() }
                     if (tracks.isNotEmpty()) {
                       onPlayTracks(tracks.first(), tracks)
-                      onDismiss()
+                      sheetScope.dismiss()
                     }
                   },
                   modifier = Modifier.weight(1f).testTag("stats_play_top_btn"),
@@ -543,7 +549,7 @@ fun ListeningStatsSheet(
                   val tracks = filteredTopTracks.mapNotNull { it.toMusicTrack() }
                   val clicked = item.toMusicTrack() ?: return@clickable
                   onPlayTracks(clicked, tracks.ifEmpty { listOf(clicked) })
-                  onDismiss()
+                  sheetScope.dismiss()
                 }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
               verticalAlignment = Alignment.CenterVertically,
@@ -628,6 +634,7 @@ fun ListeningStatsSheet(
             }
           }
         }
+      }
       }
     }
   }

@@ -66,6 +66,7 @@ import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -86,7 +87,6 @@ fun LyricPosterSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val resources = LocalResources.current
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var busy by remember { mutableStateOf(false) }
 
   val nonBlankLines = remember(lyrics) {
@@ -106,14 +106,9 @@ fun LyricPosterSheet(
   }
   var feedbackText by remember { mutableStateOf<String?>(null) }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -145,7 +140,7 @@ fun LyricPosterSheet(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        IconButton(onClick = onDismiss) {
+        IconButton(onClick = { sheetScope.dismiss() }) {
           Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
         }
       }

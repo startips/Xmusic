@@ -158,6 +158,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.components.m3e.FluidBackdrop
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.components.player.MiniWavyProgressBar
 import cn.toside.music.mobile.ui.dialog.AddToPlaylistSheet
 import cn.toside.music.mobile.ui.dialog.BackupSyncSheet
@@ -366,10 +367,32 @@ fun XmusicApp() {
         }
       }
 
+      val overlayReducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
       AnimatedVisibility(
         visible = showPlayDetail,
-        enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut(),
+        enter = if (overlayReducedMotion) {
+          fadeIn(tween(150))
+        } else {
+          slideInVertically(
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            initialOffsetY = { (it * 0.45f).roundToInt() },
+          ) + fadeIn(
+            animationSpec = tween(durationMillis = 220, delayMillis = 30),
+          ) + scaleIn(
+            initialScale = 0.97f,
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+          )
+        },
+        exit = if (overlayReducedMotion) {
+          fadeOut(tween(120))
+        } else {
+          slideOutVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetY = { (it * 0.35f).roundToInt() },
+          ) + fadeOut(
+            animationSpec = tween(durationMillis = 170),
+          )
+        },
       ) {
         PlayDetailOverlay(
           state = playbackState,
@@ -416,14 +439,9 @@ fun XmusicApp() {
       }
 
       if (showSettingsSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        XmusicBottomSheet(
           onDismissRequest = { showSettingsSheet = false },
-          sheetState = sheetState,
-          containerColor = scheme.surfaceContainerLow,
-          scrimColor = scheme.scrim,
-          shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-        ) {
+        ) { sheetScope ->
           SettingsSheetContent(
             settings = settings,
             apis = userApis,
@@ -438,7 +456,7 @@ fun XmusicApp() {
             onOpenUpdate = {
               showUpdateSheet = true
             },
-            onClose = { showSettingsSheet = false },
+            onClose = { sheetScope.dismiss() },
           )
         }
       }

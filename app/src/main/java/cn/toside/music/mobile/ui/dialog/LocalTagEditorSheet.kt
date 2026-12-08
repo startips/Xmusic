@@ -52,6 +52,7 @@ import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
@@ -71,7 +72,6 @@ fun LocalTagEditorSheet(
   val context = LocalContext.current
   val resources = LocalResources.current
   val scope = rememberCoroutineScope()
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   var name by remember(track.id) { mutableStateOf(track.name) }
   var singer by remember(track.id) { mutableStateOf(track.singer) }
@@ -113,14 +113,9 @@ fun LocalTagEditorSheet(
     }
   }
 
-  ModalBottomSheet(
+  XmusicBottomSheet(
     onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = scheme.surfaceContainerLow,
-    scrimColor = scheme.scrim,
-    shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  ) {
-    SyncDialogSystemBars()
+  ) { sheetScope ->
     Column(
       modifier = Modifier
         .fillMaxWidth()
@@ -297,7 +292,7 @@ fun LocalTagEditorSheet(
           text = stringResource(R.string.common_cancel),
           variant = ExpressiveButtonVariant.Tonal,
           size = ExpressiveButtonSize.Md,
-          onClick = onDismiss,
+          onClick = { sheetScope.dismiss() },
           modifier = Modifier.weight(1f),
         )
         ExpressiveButton(

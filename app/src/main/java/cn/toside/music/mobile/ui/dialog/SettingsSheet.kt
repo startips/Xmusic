@@ -92,6 +92,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
@@ -182,7 +183,9 @@ import cn.toside.music.mobile.utils.HapticType
 import cn.toside.music.mobile.widget.XmusicCapsuleWidgetProvider
 import cn.toside.music.mobile.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalResources
 
@@ -214,19 +217,23 @@ internal fun SettingsSheetContent(
   var widgetPinMessage by remember { mutableStateOf<String?>(null) }
   var desktopLyricPermTip by remember { mutableStateOf<String?>(null) }
   var notificationsGranted by remember { mutableStateOf(true) }
-  var batteryUnrestricted by remember {
-    mutableStateOf(BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName))
-  }
-  var overlayGranted by remember {
-    mutableStateOf(AppGraph.desktopLyricOverlay.hasOverlayPermission())
-  }
+  var batteryUnrestricted by remember { mutableStateOf(false) }
+  var overlayGranted by remember { mutableStateOf(false) }
+  var contentReady by remember { mutableStateOf(false) }
   val lifecycleOwner = LocalLifecycleOwner.current
 
   fun refreshPermissions() {
-    batteryUnrestricted = BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName)
-    overlayGranted = AppGraph.desktopLyricOverlay.hasOverlayPermission()
     scope.launch {
-      notificationsGranted = AppGraph.permissionHelper.isNotificationsEnabled()
+      val (battery, overlay, notif) = withContext(Dispatchers.Default) {
+        Triple(
+          BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName),
+          AppGraph.desktopLyricOverlay.hasOverlayPermission(),
+          AppGraph.permissionHelper.isNotificationsEnabled(),
+        )
+      }
+      batteryUnrestricted = battery
+      overlayGranted = overlay
+      notificationsGranted = notif
     }
   }
 
@@ -243,6 +250,8 @@ internal fun SettingsSheetContent(
   }
 
   LaunchedEffect(Unit) {
+    withFrameNanos {}
+    contentReady = true
     AppGraph.cacheManagerRepository.refreshStats()
     refreshPermissions()
   }
@@ -256,8 +265,6 @@ internal fun SettingsSheetContent(
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
-
-  SyncDialogSystemBars()
 
   fun importSource(url: String) {
     if (importing) return
@@ -325,9 +332,12 @@ internal fun SettingsSheetContent(
     AppGraph.settingsRepository.update { it.copy(cacheMaxSizeMb = gb * 1024) }
   }
 
+  val sectionGap = XmusicSpacing.md - 2.dp
+
   LazyColumn(
     modifier = Modifier
       .fillMaxWidth()
+      .fillMaxHeight(0.88f)
       .semantics { testTagsAsResourceId = true }
       .testTag("settings_sheet"),
     contentPadding = PaddingValues(
@@ -335,11 +345,13 @@ internal fun SettingsSheetContent(
       end = XmusicSpacing.md,
       bottom = XmusicSpacing.xl,
     ),
-    verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
   ) {
-    item {
+    item(key = "header") {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = sectionGap),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
@@ -363,9 +375,9 @@ internal fun SettingsSheetContent(
     }
 
     // Custom Music Source (UserApi)
-    item {
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
+    if (contentReady) {
+    item(key = "source_import") {
+      SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -526,9 +538,11 @@ internal fun SettingsSheetContent(
               }
             }
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
+    item(key = "source_quality") {
+      SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_play_play_quality),
@@ -549,9 +563,11 @@ internal fun SettingsSheetContent(
               modifier = Modifier.fillMaxWidth(),
             )
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+    item(key = "source_lyric_trans") {
+      SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -575,9 +591,17 @@ internal fun SettingsSheetContent(
               },
             )
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+    item(key = "source_lyric_roma") {
+      SegmentedCardItem(
+        index = 3,
+        count = 4,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = sectionGap),
+      ) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -602,13 +626,11 @@ internal fun SettingsSheetContent(
             )
           }
         }
-      }
     }
 
     // Theme & Appearance
-    item {
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 7, modifier = Modifier.fillMaxWidth()) {
+    item(key = "theme_mode") {
+      SegmentedCardItem(index = 0, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_mode),
@@ -632,9 +654,11 @@ internal fun SettingsSheetContent(
               modifier = Modifier.fillMaxWidth(),
             )
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
+    item(key = "theme_seed") {
+      SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_seed),
@@ -688,9 +712,11 @@ internal fun SettingsSheetContent(
               }
             }
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 2, count = 7, modifier = Modifier.fillMaxWidth()) {
+    item(key = "theme_dynamic_cover") {
+      SegmentedCardItem(index = 2, count = 7, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -715,9 +741,11 @@ internal fun SettingsSheetContent(
               modifier = Modifier.testTag("settings_dynamic_cover_color_switch"),
             )
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 3, count = 7, modifier = Modifier.fillMaxWidth()) {
+    item(key = "theme_dynamic_bg") {
+      SegmentedCardItem(index = 3, count = 7, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -741,9 +769,11 @@ internal fun SettingsSheetContent(
               },
             )
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 4, count = 7, modifier = Modifier.fillMaxWidth()) {
+    item(key = "theme_show_album") {
+      SegmentedCardItem(index = 4, count = 7, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -768,9 +798,11 @@ internal fun SettingsSheetContent(
               modifier = Modifier.testTag("settings_show_album_name_switch"),
             )
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 5, count = 7, modifier = Modifier.fillMaxWidth()) {
+    item(key = "theme_haptics") {
+      SegmentedCardItem(index = 5, count = 7, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -794,9 +826,17 @@ internal fun SettingsSheetContent(
               },
             )
           }
-        }
+      }
+    }
 
-        SegmentedCardItem(index = 6, count = 7, modifier = Modifier.fillMaxWidth()) {
+    item(key = "theme_visualizer") {
+      SegmentedCardItem(
+        index = 6,
+        count = 7,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = sectionGap),
+      ) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.play_detail_setting_visualizer),
@@ -822,12 +862,15 @@ internal fun SettingsSheetContent(
             )
           }
         }
-      }
     }
 
     // Language
-    item {
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
+    item(key = "section_lang") {
+      SegmentedCardGroup(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = sectionGap),
+      ) {
         SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
@@ -860,10 +903,11 @@ internal fun SettingsSheetContent(
     }
 
     // Storage & Cache Management (M3)
-    item {
+    item(key = "section_storage") {
       SegmentedCardGroup(
         modifier = Modifier
           .fillMaxWidth()
+          .padding(bottom = sectionGap)
           .testTag("settings_storage_cache_section"),
       ) {
         SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
@@ -986,10 +1030,11 @@ internal fun SettingsSheetContent(
     }
 
     // Desktop Widgets Pinning (M3)
-    item {
+    item(key = "section_widgets") {
       SegmentedCardGroup(
         modifier = Modifier
           .fillMaxWidth()
+          .padding(bottom = sectionGap)
           .testTag("settings_widgets_section"),
       ) {
         SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
@@ -1056,10 +1101,11 @@ internal fun SettingsSheetContent(
     }
 
     // M4 Audio Effects, Transitions & Lyrics
-    item {
+    item(key = "section_audio") {
       SegmentedCardGroup(
         modifier = Modifier
           .fillMaxWidth()
+          .padding(bottom = sectionGap)
           .testTag("settings_m4_audio_section"),
       ) {
         SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
@@ -1270,10 +1316,11 @@ internal fun SettingsSheetContent(
     }
 
     // M4 Backup, WebDAV & LX Sync
-    item {
+    item(key = "section_backup") {
       SegmentedCardGroup(
         modifier = Modifier
           .fillMaxWidth()
+          .padding(bottom = sectionGap)
           .testTag("settings_m4_backup_sync_section"),
       ) {
         SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
@@ -1316,7 +1363,7 @@ internal fun SettingsSheetContent(
     }
 
     // M4 Permissions & In-App Updates
-    item {
+    item(key = "section_permissions_update") {
       SegmentedCardGroup(
         modifier = Modifier
           .fillMaxWidth()
@@ -1487,6 +1534,7 @@ internal fun SettingsSheetContent(
           }
         }
       }
+    }
     }
   }
 }
