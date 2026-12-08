@@ -20,11 +20,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
@@ -36,6 +41,47 @@ class XmusicBottomSheetScope internal constructor(
 ) {
   fun dismiss() = requestDismiss(null)
   fun dismissThen(afterDismiss: () -> Unit) = requestDismiss(afterDismiss)
+}
+
+/**
+ * Guards against the Material 3 (1.4+/1.5.0, b/384959324 & b/486562294) ModalBottomSheet
+ * nested-scroll fling oscillation bug: when an inner LazyColumn / verticalScroll inertially
+ * flings to its top (or bottom) boundary, leftover velocity leaks into the sheet's
+ * AnchoredDraggable onPostFling and triggers underdamped spring bounce/scale jitter.
+ */
+internal class BottomSheetFlingGuardNestedScrollConnection : NestedScrollConnection {
+  private var sheetDraggedDownByUser = false
+
+  override fun onPostScroll(
+    consumed: Offset,
+    available: Offset,
+    source: NestedScrollSource,
+  ): Offset {
+    if (source == NestedScrollSource.UserInput) {
+      if (available.y > 0f) {
+        sheetDraggedDownByUser = true
+        return Offset.Zero
+      }
+      if (consumed.y < 0f) {
+        sheetDraggedDownByUser = false
+      }
+      return if (available.y < 0f) Offset(0f, available.y) else Offset.Zero
+    }
+    return Offset.Zero
+  }
+
+  override suspend fun onPostFling(
+    consumed: Velocity,
+    available: Velocity,
+  ): Velocity {
+    val allowSheetSettle = sheetDraggedDownByUser
+    sheetDraggedDownByUser = false
+    return if (allowSheetSettle && available.y >= 0f) {
+      Velocity.Zero
+    } else {
+      Velocity(0f, available.y)
+    }
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +128,7 @@ fun XmusicBottomSheet(
     }
   }
   val enterOffsetPx = with(density) { 14.dp.toPx() }
+  val flingGuard = remember(sheetState) { BottomSheetFlingGuardNestedScrollConnection() }
 
   ModalBottomSheet(
     onDismissRequest = {
@@ -101,6 +148,7 @@ fun XmusicBottomSheet(
     Column(
       modifier = Modifier
         .fillMaxWidth()
+        .nestedScroll(flingGuard)
         .graphicsLayer {
           val p = enterProgress.value
           alpha = 0.72f + 0.28f * p

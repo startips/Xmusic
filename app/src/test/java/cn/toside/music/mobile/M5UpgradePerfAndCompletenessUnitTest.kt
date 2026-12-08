@@ -621,4 +621,100 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertEquals(3, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 2, cn.toside.music.mobile.data.player.PlayMode.SINGLE_LOOP, fromTrackEnd = false))
     assertEquals(4, cn.toside.music.mobile.data.player.PlaybackManager.computeNextQueueIndex(5, 1, cn.toside.music.mobile.data.player.PlayMode.RANDOM, fromTrackEnd = true, plannedRandomIndex = 4))
   }
+
+  @Test
+  fun bottomSheetFlingGuardBlocksInertialBoundaryLeakWhilePreservingDragDismiss() = kotlinx.coroutines.runBlocking {
+    val guard = cn.toside.music.mobile.ui.components.m3e.BottomSheetFlingGuardNestedScrollConnection()
+
+    // 1. Inertial fling back to top: UserInput consumed by inner LazyColumn, then SideEffect hits top
+    assertEquals(
+      androidx.compose.ui.geometry.Offset.Zero,
+      guard.onPostScroll(
+        consumed = androidx.compose.ui.geometry.Offset(0f, 120f),
+        available = androidx.compose.ui.geometry.Offset.Zero,
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.geometry.Offset.Zero,
+      guard.onPostScroll(
+        consumed = androidx.compose.ui.geometry.Offset(0f, 40f),
+        available = androidx.compose.ui.geometry.Offset(0f, 80f),
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.SideEffect,
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.unit.Velocity(0f, 2500f),
+      guard.onPostFling(
+        consumed = androidx.compose.ui.unit.Velocity(0f, 1500f),
+        available = androidx.compose.ui.unit.Velocity(0f, 2500f),
+      ),
+    )
+
+    // 2. Bottom upward overscroll & upward fling are swallowed
+    assertEquals(
+      androidx.compose.ui.geometry.Offset(0f, -100f),
+      guard.onPostScroll(
+        consumed = androidx.compose.ui.geometry.Offset.Zero,
+        available = androidx.compose.ui.geometry.Offset(0f, -100f),
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.unit.Velocity(0f, -1800f),
+      guard.onPostFling(
+        consumed = androidx.compose.ui.unit.Velocity(0f, -800f),
+        available = androidx.compose.ui.unit.Velocity(0f, -1800f),
+      ),
+    )
+
+    // 3. Intentional downward drag at top passes through to ModalBottomSheet, then resets
+    assertEquals(
+      androidx.compose.ui.geometry.Offset.Zero,
+      guard.onPostScroll(
+        consumed = androidx.compose.ui.geometry.Offset.Zero,
+        available = androidx.compose.ui.geometry.Offset(0f, 60f),
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.unit.Velocity.Zero,
+      guard.onPostFling(
+        consumed = androidx.compose.ui.unit.Velocity.Zero,
+        available = androidx.compose.ui.unit.Velocity(0f, 1200f),
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.unit.Velocity(0f, 900f),
+      guard.onPostFling(
+        consumed = androidx.compose.ui.unit.Velocity(0f, 500f),
+        available = androidx.compose.ui.unit.Velocity(0f, 900f),
+      ),
+    )
+
+    // 4. Dragged down slightly then scrolled list back down resets drag state
+    assertEquals(
+      androidx.compose.ui.geometry.Offset.Zero,
+      guard.onPostScroll(
+        consumed = androidx.compose.ui.geometry.Offset.Zero,
+        available = androidx.compose.ui.geometry.Offset(0f, 30f),
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.geometry.Offset.Zero,
+      guard.onPostScroll(
+        consumed = androidx.compose.ui.geometry.Offset(0f, -50f),
+        available = androidx.compose.ui.geometry.Offset.Zero,
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.unit.Velocity(0f, 600f),
+      guard.onPostFling(
+        consumed = androidx.compose.ui.unit.Velocity(0f, -500f),
+        available = androidx.compose.ui.unit.Velocity(0f, 600f),
+      ),
+    )
+  }
 }
