@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,17 +17,23 @@ import android.os.Looper
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media.session.MediaButtonReceiver
+import androidx.media3.common.util.UnstableApi
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.artwork.CoverArtworkRepository
 import cn.toside.music.mobile.player.XmusicPlaybackService
 import cn.toside.music.mobile.player.XmusicPlayerEventBus
 import cn.toside.music.mobile.widget.XmusicWidgetUpdater
-import com.bumptech.glide.Glide
-import com.bumptech.glide.request.target.CustomTarget
-import com.bumptech.glide.request.transition.Transition
+import coil3.SingletonImageLoader
+import coil3.request.Disposable
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
+import coil3.size.Scale
+import coil3.toBitmap
 import kotlinx.coroutines.runBlocking
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -54,6 +59,7 @@ data class PlaybackSnapshotForSession(
  * Manages [MediaSessionCompat], M3/HyperOS Super Island artwork & favorite action,
  * Bluetooth full lyrics metadata, and foreground media notification.
  */
+@OptIn(UnstableApi::class)
 class XmusicMediaNotificationManager(
   private val service: Service,
   private val snapshotProvider: () -> PlaybackSnapshotForSession,
@@ -112,12 +118,14 @@ class XmusicMediaNotificationManager(
   private var prevMetadata: MediaMetadataCompat.Builder? = null
   private var prevArtworkUrl: String? = null
   private var prevArtResource: Bitmap? = null
-  private var artworkTarget: CustomTarget<Bitmap>? = null
+  private var artworkDisposable: Disposable? = null
 
   private val useLeadingSpacer: Boolean = isXiaomiHyperOsDevice()
 
   private var isFavorite: Boolean = false
   private var lastPlaying: Boolean = false
+  private var isInForeground: Boolean = false
+  private var lastBroadcastWidgetKey: String? = null
   private var lastReportedDurationMs: Long = 0L
   private var lastWidgetTitle: String = ""
   private var lastWidgetArtist: String = ""
@@ -240,6 +248,10 @@ class XmusicMediaNotificationManager(
       .build()
   }
 
+  fun markPromotedToForeground() {
+    isInForeground = true
+  }
+
   fun setActive(active: Boolean) {
     if (session.isActive == active) return
     session.isActive = active
@@ -249,6 +261,7 @@ class XmusicMediaNotificationManager(
   fun setFavoriteState(favorite: Boolean) {
     if (isFavorite == favorite) return
     isFavorite = favorite
+    if (!session.isActive) return
     val snap = snapshotProvider()
     updatePlaybackActions(snap.isPlaying)
     updatePlaybackState(snap)
@@ -296,12 +309,11 @@ class XmusicMediaNotificationManager(
     }
     prevMetadata = mdBuilder
 
-    val rm = Glide.with(service.applicationContext)
     val cachedBmp = prevArtResource
-    val keepInFlight = artUrl != null && artUrl == prevArtworkUrl && artworkTarget != null && cachedBmp == null
+    val keepInFlight = artUrl != null && artUrl == prevArtworkUrl && artworkDisposable != null && cachedBmp == null
     if (!keepInFlight) {
-      artworkTarget?.let { rm.clear(it) }
-      artworkTarget = null
+      artworkDisposable?.dispose()
+      artworkDisposable = null
     }
 
     if (artUrl == null) {
@@ -315,48 +327,48 @@ class XmusicMediaNotificationManager(
       prevArtworkUrl = artUrl
       prevArtResource = null
 
-      val target = object : CustomTarget<Bitmap>() {
-        override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) {
-          if (prevArtworkUrl != artUrl || resource.isRecycled) return
-          artworkTarget = null
-          applyLoadedArtwork(artUrl, resource)
-        }
-
-        override fun onLoadFailed(errorDrawable: Drawable?) {
-          if (prevArtworkUrl != artUrl) return
-          artworkTarget = null
-          if (!widgetCoverExecutor.isShutdown) {
-            widgetCoverExecutor.execute {
-              val (bmp, shouldRecycle) = runCatching {
-                runBlocking { CoverArtworkRepository.loadBitmapForWidget(service.applicationContext, artUrl, 512) }
-              }.getOrDefault(null to false)
-              if (bmp != null && !bmp.isRecycled) {
-                val ownedCopy = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                if (shouldRecycle && !bmp.isRecycled) bmp.recycle()
-                if (ownedCopy != null && !ownedCopy.isRecycled) {
-                  mainHandler.post {
-                    if (prevArtworkUrl == artUrl) {
-                      applyLoadedArtwork(artUrl, ownedCopy)
-                    } else if (!ownedCopy.isRecycled) {
-                      ownedCopy.recycle()
+      val req = ImageRequest.Builder(service.applicationContext)
+        .data(artUrl)
+        .size(512, 512)
+        .scale(Scale.FILL)
+        .allowHardware(false)
+        .bitmapConfig(Bitmap.Config.ARGB_8888)
+        .target(
+          onSuccess = { image ->
+            if (prevArtworkUrl != artUrl) return@target
+            artworkDisposable = null
+            val bmp = runCatching { image.toBitmap() }.getOrNull()
+            if (bmp != null && !bmp.isRecycled) {
+              applyLoadedArtwork(artUrl, bmp)
+            }
+          },
+          onError = {
+            if (prevArtworkUrl != artUrl) return@target
+            artworkDisposable = null
+            if (!widgetCoverExecutor.isShutdown) {
+              widgetCoverExecutor.execute {
+                val (bmp, shouldRecycle) = runCatching {
+                  runBlocking { CoverArtworkRepository.loadBitmapForWidget(service.applicationContext, artUrl, 512) }
+                }.getOrDefault(null to false)
+                if (bmp != null && !bmp.isRecycled) {
+                  val ownedCopy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                  if (shouldRecycle && !bmp.isRecycled) bmp.recycle()
+                  if (ownedCopy != null && !ownedCopy.isRecycled) {
+                    mainHandler.post {
+                      if (prevArtworkUrl == artUrl) {
+                        applyLoadedArtwork(artUrl, ownedCopy)
+                      } else if (!ownedCopy.isRecycled) {
+                        ownedCopy.recycle()
+                      }
                     }
                   }
                 }
               }
             }
-          }
-        }
-
-        override fun onLoadCleared(placeholder: Drawable?) {
-          // Keep cached owned copy; Glide pool bitmap was never stored directly.
-        }
-      }
-      artworkTarget = target
-      rm.asBitmap()
-        .load(artUrl)
-        .override(512, 512)
-        .centerCrop()
-        .into(target)
+          },
+        )
+        .build()
+      artworkDisposable = SingletonImageLoader.get(service.applicationContext).enqueue(req)
     }
 
     lastWidgetTitle = meta.title
@@ -416,12 +428,8 @@ class XmusicMediaNotificationManager(
 
   fun destroy() {
     mainHandler.removeCallbacksAndMessages(null)
-    artworkTarget?.let {
-      try {
-        Glide.with(service.applicationContext).clear(it)
-      } catch (_: Exception) {}
-    }
-    artworkTarget = null
+    artworkDisposable?.dispose()
+    artworkDisposable = null
     prevMetadata = null
     prevArtResource = null
     lastReportedDurationMs = 0L
@@ -431,13 +439,31 @@ class XmusicMediaNotificationManager(
     session.release()
   }
 
+  private fun detachServiceForeground() {
+    isInForeground = false
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        service.stopForeground(Service.STOP_FOREGROUND_DETACH)
+      } else {
+        @Suppress("DEPRECATION")
+        service.stopForeground(false)
+      }
+    } catch (_: Exception) {}
+  }
+
   private fun stopServiceForeground() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-      service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
-    } else {
-      @Suppress("DEPRECATION")
-      service.stopForeground(true)
-    }
+    isInForeground = false
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
+      } else {
+        @Suppress("DEPRECATION")
+        service.stopForeground(true)
+      }
+    } catch (_: Exception) {}
+    try {
+      (service.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIFICATION_ID)
+    } catch (_: Exception) {}
   }
 
   @SuppressLint("RestrictedApi")
@@ -538,31 +564,51 @@ class XmusicMediaNotificationManager(
   private fun updateNotification() {
     if (session.isActive) {
       val notification = builder.build()
-      try {
-        val svcIntent = Intent(service, XmusicPlaybackService::class.java)
-        try {
-          service.startService(svcIntent)
-        } catch (_: Exception) {}
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          service.startForeground(
-            NOTIFICATION_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-          )
+      val nm = service.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      if (lastPlaying) {
+        if (!isInForeground) {
+          try {
+            service.startService(Intent(service, XmusicPlaybackService::class.java))
+          } catch (_: Exception) {}
+          try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+              service.startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+              )
+            } else {
+              service.startForeground(NOTIFICATION_ID, notification)
+            }
+            isInForeground = true
+          } catch (_: Exception) {
+            try {
+              nm?.notify(NOTIFICATION_ID, notification)
+            } catch (_: Exception) {}
+          }
         } else {
-          service.startForeground(NOTIFICATION_ID, notification)
+          try {
+            nm?.notify(NOTIFICATION_ID, notification)
+          } catch (_: Exception) {}
         }
-        (service.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.notify(
-          NOTIFICATION_ID,
-          notification,
-        )
-      } catch (_: Exception) {}
+      } else {
+        if (isInForeground) {
+          detachServiceForeground()
+        }
+        try {
+          nm?.notify(NOTIFICATION_ID, notification)
+        } catch (_: Exception) {}
+      }
     } else {
       stopServiceForeground()
     }
   }
 
-  private fun broadcastWidgetState() {
+  private fun broadcastWidgetState(force: Boolean = false) {
+    if (prevMetadata == null || lastWidgetTitle.isBlank()) return
+    val key = "$lastWidgetTitle|$lastWidgetArtist|$lastPlaying|$isFavorite"
+    if (!force && key == lastBroadcastWidgetKey) return
+    lastBroadcastWidgetKey = key
     try {
       val intent = Intent(ACTION_WIDGET_STATE_CHANGED).apply {
         setPackage(service.packageName)
@@ -583,7 +629,7 @@ class XmusicMediaNotificationManager(
       widgetCoverExecutor.execute {
         try {
           if (XmusicWidgetUpdater.persistCoverBitmap(service.applicationContext, scaled)) {
-            broadcastWidgetState()
+            broadcastWidgetState(force = true)
           }
         } catch (_: Exception) {
         } finally {

@@ -40,6 +40,8 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     private const val AGC_SILENCE_GATE_SQ = 0.004 * 0.004
 
     val instance: XmusicDspAudioProcessor = XmusicDspAudioProcessor()
+
+    internal fun createForTest(): XmusicDspAudioProcessor = XmusicDspAudioProcessor()
   }
 
   // Audio-thread-only primitive arrays to guarantee zero GC allocations per buffer
@@ -54,6 +56,8 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
   private val localReplaySnapshot = FloatArray(2)
   private val frameBuf = DoubleArray(MAX_CHANNELS)
   private var loudnessLinear = 1.0
+  private var replayGainLinear = 1.0
+  private var anyStageActive = false
 
   private var limiterEnv = 0.0
   private var limiterGain = 1.0
@@ -105,6 +109,15 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     localNormEnabled = localExtraSnapshot[3] != 0
     localReplayGainDb = localReplaySnapshot[0]
     localReplayPeak = localReplaySnapshot[1]
+    replayGainLinear = if (localReplayGainDb.isFinite()) {
+      var g = 10.0.pow(localReplayGainDb.coerceIn(-12f, 6f) / 20.0)
+      if (localReplayPeak.isFinite() && localReplayPeak > 0.01f) {
+        g = min(g, 0.98 / localReplayPeak.toDouble())
+      }
+      g.coerceIn(0.25, 2.5)
+    } else {
+      1.0
+    }
 
     if (!localEnabled && en && wetMix <= 0.001f) {
       zeroDelayLines()
@@ -120,6 +133,7 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
         for (s in 0 until NUM_STAGES) {
           setIdentityStage(s)
         }
+        anyStageActive = false
         loudnessLinear = 1.0
       }
       return
@@ -164,6 +178,7 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
       stageActive[5] = true
     }
 
+    anyStageActive = stageActive.any { it }
     loudnessLinear = if (loud > 0) 10.0.pow(loud / 2000.0) else 1.0
   }
 
@@ -195,6 +210,8 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     localEnabled = initEnabled
     localNormEnabled = XmusicDspConfig.isVolumeNormEnabled()
     wetMix = if (initEnabled) 1.0f else 0.0f
+    anyStageActive = false
+    replayGainLinear = 1.0
     limiterEnv = 0.0
     limiterGain = 1.0
     agcRmsSq = AGC_TARGET_RMS * AGC_TARGET_RMS
@@ -213,6 +230,8 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
     localEnabled = false
     localNormEnabled = false
     wetMix = 0.0f
+    anyStageActive = false
+    replayGainLinear = 1.0
     limiterEnv = 0.0
     limiterGain = 1.0
     agcRmsSq = AGC_TARGET_RMS * AGC_TARGET_RMS
@@ -315,22 +334,24 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
         val sample: Double
         if (runDsp) {
           var wet = x
-          for (s in 0 until NUM_STAGES) {
-            if (!stageActive[s]) continue
-            val row1 = z1[s]
-            val row2 = z2[s]
-            var v = b0[s] * wet + row1[c]
-            val nz1 = b1[s] * wet - a1[s] * v + row2[c]
-            val nz2 = b2[s] * wet - a2[s] * v
-            if (v.isNaN() || v.isInfinite()) {
-              row1[c] = 0.0
-              row2[c] = 0.0
-              v = wet
-            } else {
-              row1[c] = nz1
-              row2[c] = nz2
+          if (anyStageActive) {
+            for (s in 0 until NUM_STAGES) {
+              if (!stageActive[s]) continue
+              val row1 = z1[s]
+              val row2 = z2[s]
+              var v = b0[s] * wet + row1[c]
+              val nz1 = b1[s] * wet - a1[s] * v + row2[c]
+              val nz2 = b2[s] * wet - a2[s] * v
+              if (v.isNaN() || v.isInfinite()) {
+                row1[c] = 0.0
+                row2[c] = 0.0
+                v = wet
+              } else {
+                row1[c] = nz1
+                row2[c] = nz2
+              }
+              wet = v
             }
-            wet = v
           }
           wet *= loudnessLinear
           sample = x + (wet - x) * wetMix
@@ -347,11 +368,7 @@ class XmusicDspAudioProcessor private constructor() : BaseAudioProcessor() {
         val targetNorm = if (!localNormEnabled) {
           1.0
         } else if (hasReplayGain) {
-          var g = 10.0.pow(localReplayGainDb.coerceIn(-12f, 6f) / 20.0)
-          if (localReplayPeak.isFinite() && localReplayPeak > 0.01f) {
-            g = min(g, 0.98 / localReplayPeak.toDouble())
-          }
-          g.coerceIn(0.25, 2.5)
+          replayGainLinear
         } else {
           val frameSq = frameSqSum * invCh
           if (frameSq > AGC_SILENCE_GATE_SQ) {

@@ -138,8 +138,11 @@ class DesktopLyricOverlay(
             true
           }
           MotionEvent.ACTION_MOVE -> {
-            lp.x = startX + (event.rawX - downRawX).roundToInt()
-            lp.y = startY + (event.rawY - downRawY).roundToInt()
+            val dm = appContext.resources.displayMetrics
+            val maxX = (dm.widthPixels / 2).coerceAtLeast(0)
+            val maxY = (dm.heightPixels - container.height).coerceAtLeast(0)
+            lp.x = (startX + (event.rawX - downRawX).roundToInt()).coerceIn(-maxX, maxX)
+            lp.y = (startY + (event.rawY - downRawY).roundToInt()).coerceIn(0, maxY)
             runCatching { wm.updateViewLayout(container, lp) }
             true
           }
@@ -147,14 +150,13 @@ class DesktopLyricOverlay(
         }
       }
 
+      val added = runCatching { wm.addView(container, lp) }.isSuccess
+      if (!added) return
       rootView = container
       primaryLineView = primaryTv
       secondaryLineView = secondaryTv
       layoutParams = lp
-      runCatching {
-        wm.addView(container, lp)
-        isShowing = true
-      }
+      isShowing = true
     }
 
     val container = rootView ?: return

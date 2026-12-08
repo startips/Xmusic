@@ -56,8 +56,10 @@ private val SLEEP_PRESETS_MIN = listOf(15, 30, 45, 60, 90)
 @Composable
 fun SleepTimerSheet(
   remainingSec: Int?,
+  selectedPresetMinutes: Int? = null,
   waitTrackEnd: Boolean,
   onStartTimer: (minutes: Int, waitTrackEnd: Boolean) -> Unit,
+  onToggleWaitTrackEnd: (Boolean) -> Unit = {},
   onCancelTimer: () -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -143,7 +145,7 @@ fun SleepTimerSheet(
         modifier = Modifier.fillMaxWidth(),
       ) {
         SLEEP_PRESETS_MIN.forEach { minutes ->
-          val approxActive = remainingSec != null && remainingSec > (minutes - 1) * 60 && remainingSec <= minutes * 60
+          val approxActive = remainingSec != null && selectedPresetMinutes == minutes
           Box(
             modifier = Modifier
               .testTag("sleep_preset_$minutes")
@@ -186,7 +188,10 @@ fun SleepTimerSheet(
             )
             ExpressiveSwitch(
               checked = waitFinishToggle,
-              onCheckedChange = { waitFinishToggle = it },
+              onCheckedChange = {
+                waitFinishToggle = it
+                onToggleWaitTrackEnd(it)
+              },
             )
           }
         }

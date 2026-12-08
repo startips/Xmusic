@@ -402,7 +402,7 @@ fun EqualizerSheet(
               Slider(
                 value = eqState.loudnessGain.toFloat(),
                 onValueChange = { repo.updateLoudnessGain(it.toInt()) },
-                valueRange = 0f..1500f,
+                valueRange = 0f..1200f,
                 modifier = Modifier
                   .weight(1f)
                   .testTag("eq_loudness_slider"),

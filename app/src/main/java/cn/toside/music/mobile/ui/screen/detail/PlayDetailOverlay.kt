@@ -10,6 +10,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -109,9 +110,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import cn.toside.music.mobile.R
+import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.player.PlayMode
+import cn.toside.music.mobile.data.player.PlaybackProgressState
 import cn.toside.music.mobile.data.player.PlaybackUiState
+import kotlinx.coroutines.flow.StateFlow
 import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.ui.dialog.QualitySwitchSheet
@@ -154,6 +160,8 @@ fun PlayDetailOverlay(
   preferredQuality: String = "320k",
   userApiStatus: UserApiStatus = UserApiStatus.Idle,
   isFavorite: Boolean,
+  favoriteIds: Set<String> = emptySet(),
+  onToggleTrackFavorite: (MusicTrack) -> Unit = {},
   onDismiss: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onPrev: () -> Unit,
@@ -265,12 +273,6 @@ fun PlayDetailOverlay(
     val formatBadge = resolveSimpleQualityBadge(state)
     val detailedFormatSummary = resolveDetailedFormatSummary(state, fallbackLabel)
 
-    val duration = state.durationSec.coerceAtLeast(0.0)
-    var scrubbingFraction by remember(track?.id) { mutableStateOf<Float?>(null) }
-    val displayedPositionSec = scrubbingFraction?.let { duration * it } ?: state.positionSec
-    val progressFrac = if (duration > 0.0) (state.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
-    val bufferedFrac = if (duration > 0.0) (state.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
-
     val portraitBottomExtra = (screenHeight * 0.095f).coerceIn(52.dp, 88.dp)
     val bottomPadding = if (isLandscape) navBottom + 10.dp else navBottom + portraitBottomExtra
     val layoutDirection = LocalLayoutDirection.current
@@ -355,86 +357,16 @@ fun PlayDetailOverlay(
 
     val progressAndTransportSection: @Composable (Modifier, Boolean) -> Unit = { secModifier, compact ->
       Column(modifier = secModifier.fillMaxWidth()) {
-        WavyProgressBar(
-          progress = progressFrac,
-          buffered = bufferedFrac,
-          playing = state.isPlaying,
-          onSeekFraction = { frac ->
-            if (duration > 0.0) onSeekTo(duration * frac)
-          },
-          onScrubbingFraction = { frac ->
-            scrubbingFraction = frac
-          },
-          visualizerMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off",
-          coverPaletteColors = effectivePalette?.map { it.toArgb() },
-          modifier = Modifier.fillMaxWidth(),
+        PlayDetailProgressBlock(
+          trackId = track?.id,
+          progressFlow = AppGraph.playbackManager.progress,
+          isPlaying = state.isPlaying,
+          isLoadingUrl = state.isLoadingUrl,
+          isSwitchingQuality = state.isSwitchingQuality,
+          visualizerMode = visualizerMode,
+          coverPaletteColors = effectivePalette,
+          onSeekTo = onSeekTo,
         )
-
-        // Fixed-height timestamp + centered status slot (zero vertical layout shift on track change)
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(20.dp)
-            .padding(horizontal = 2.dp),
-        ) {
-          Text(
-            text = formatPlayTime(displayedPositionSec),
-            color = if (scrubbingFraction != null) scheme.primary else scheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            fontWeight = if (scrubbingFraction != null) FontWeight.SemiBold else FontWeight.Medium,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            modifier = Modifier
-              .align(Alignment.CenterStart)
-              .testTag("play_detail_position"),
-          )
-
-          val statusHintText = when {
-            state.isLoadingUrl -> stringResource(R.string.player__getting_url)
-            state.isSwitchingQuality -> stringResource(R.string.quality_switching)
-            else -> null
-          }
-          androidx.compose.animation.AnimatedVisibility(
-            visible = statusHintText != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              modifier = Modifier
-                .padding(horizontal = 52.dp)
-                .testTag("play_detail_loading_hint"),
-            ) {
-              CircularProgressIndicator(
-                color = scheme.primary,
-                modifier = Modifier.size(12.dp),
-                strokeWidth = 1.8.dp,
-              )
-              Text(
-                text = statusHintText.orEmpty(),
-                color = scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-
-          Text(
-            text = formatPlayTime(duration),
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            modifier = Modifier
-              .align(Alignment.CenterEnd)
-              .testTag("play_detail_duration"),
-          )
-        }
 
         Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
 
@@ -1128,12 +1060,12 @@ fun PlayDetailOverlay(
                 track = qTrack,
                 index = idx,
                 isPlayingTrack = idx == state.currentIndex,
-                isFavorite = false,
+                isFavorite = qTrack.id in favoriteIds,
                 onClick = {
                   onPlayQueueIndex(idx)
                   showQueueSheet = false
                 },
-                onToggleFavorite = {},
+                onToggleFavorite = { onToggleTrackFavorite(qTrack) },
                 showCover = true,
               )
             }
@@ -1316,10 +1248,27 @@ private fun SyncedLyricList(
 ) {
   val scheme = MaterialTheme.colorScheme
   val listState = rememberLazyListState()
+  var isUserDragging by remember { mutableStateOf(false) }
+  var lastUserScrollEndMs by remember { mutableStateOf(0L) }
+
+  LaunchedEffect(listState) {
+    listState.interactionSource.interactions.collect { interaction ->
+      when (interaction) {
+        is DragInteraction.Start -> isUserDragging = true
+        is DragInteraction.Stop, is DragInteraction.Cancel -> {
+          isUserDragging = false
+          lastUserScrollEndMs = System.currentTimeMillis()
+        }
+      }
+    }
+  }
 
   LaunchedEffect(activeIndex, lyrics.size) {
     if (activeIndex in lyrics.indices) {
-      listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+      val recentlyScrolled = isUserDragging || (System.currentTimeMillis() - lastUserScrollEndMs < 3_500L)
+      if (!recentlyScrolled) {
+        listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+      }
     }
   }
 
@@ -1407,27 +1356,35 @@ private fun WingTransportButton(
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
 
-  val animLeft by animateDpAsState(if (pressed) 14.dp else leftRadius, XmusicMotion.shapeMorph(), label = "wingL")
-  val animRight by animateDpAsState(if (pressed) 14.dp else rightRadius, XmusicMotion.shapeMorph(), label = "wingR")
+  val btnHeight = if (compact) 46.dp else 56.dp
+  val maxRestRadius = btnHeight / 2f
+  val clampedLeft = minOf(leftRadius, maxRestRadius).coerceAtLeast(0.dp)
+  val clampedRight = minOf(rightRadius, maxRestRadius).coerceAtLeast(0.dp)
+
+  val animLeft by animateDpAsState(if (pressed) 14.dp else clampedLeft, XmusicMotion.shapeMorph(), label = "wingL")
+  val animRight by animateDpAsState(if (pressed) 14.dp else clampedRight, XmusicMotion.shapeMorph(), label = "wingR")
   val animScale by animateFloatAsState(
     targetValue = if (pressed) 0.91f else 1f,
     animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "wingScale",
   )
 
+  val safeLeft = animLeft.coerceAtLeast(0.dp)
+  val safeRight = animRight.coerceAtLeast(0.dp)
+
   Box(
     modifier = modifier
-      .size(width = if (compact) 56.dp else 64.dp, height = if (compact) 46.dp else 56.dp)
+      .size(width = if (compact) 56.dp else 64.dp, height = btnHeight)
       .graphicsLayer {
         scaleX = animScale
         scaleY = animScale
       }
       .clip(
         RoundedCornerShape(
-          topStart = animLeft,
-          bottomStart = animLeft,
-          topEnd = animRight,
-          bottomEnd = animRight,
+          topStart = safeLeft,
+          bottomStart = safeLeft,
+          topEnd = safeRight,
+          bottomEnd = safeRight,
         ),
       )
       .background(scheme.secondaryContainer.copy(alpha = 0.9f))
@@ -1479,7 +1436,7 @@ private fun TogglePlayMorphButton(
         scaleX = animScale
         scaleY = animScale
       }
-      .clip(RoundedCornerShape(animRadius))
+      .clip(RoundedCornerShape(animRadius.coerceAtLeast(0.dp)))
       .background(scheme.primary)
       .clickable(
         interactionSource = interactionSource,
@@ -1496,6 +1453,108 @@ private fun TogglePlayMorphButton(
       contentDescription = null,
       tint = scheme.onPrimary,
       modifier = Modifier.size(if (compact) 28.dp else 34.dp),
+    )
+  }
+}
+
+@Composable
+private fun PlayDetailProgressBlock(
+  trackId: String?,
+  progressFlow: StateFlow<PlaybackProgressState>,
+  isPlaying: Boolean,
+  isLoadingUrl: Boolean,
+  isSwitchingQuality: Boolean,
+  visualizerMode: String,
+  coverPaletteColors: List<Color>?,
+  onSeekTo: (Double) -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val progress by progressFlow.collectAsStateWithLifecycle()
+  val duration = progress.durationSec.coerceAtLeast(0.0)
+  var scrubbingFraction by remember(trackId) { mutableStateOf<Float?>(null) }
+  val displayedPositionSec = scrubbingFraction?.let { duration * it } ?: progress.positionSec
+  val progressFrac = if (duration > 0.0) (progress.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  val bufferedFrac = if (duration > 0.0) (progress.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  val paletteInts = remember(coverPaletteColors) { coverPaletteColors?.map { it.toArgb() } }
+
+  WavyProgressBar(
+    progress = progressFrac,
+    buffered = bufferedFrac,
+    playing = isPlaying,
+    onSeekFraction = { frac ->
+      if (duration > 0.0) onSeekTo(duration * frac)
+    },
+    onScrubbingFraction = { frac ->
+      scrubbingFraction = frac
+    },
+    visualizerMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off",
+    coverPaletteColors = paletteInts,
+    modifier = Modifier.fillMaxWidth(),
+  )
+
+  // Fixed-height timestamp + centered status slot (zero vertical layout shift on track change)
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(20.dp)
+      .padding(horizontal = 2.dp),
+  ) {
+    Text(
+      text = formatPlayTime(displayedPositionSec),
+      color = if (scrubbingFraction != null) scheme.primary else scheme.onSurfaceVariant,
+      fontSize = 12.5.sp,
+      fontWeight = if (scrubbingFraction != null) FontWeight.SemiBold else FontWeight.Medium,
+      style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+      maxLines = 1,
+      modifier = Modifier
+        .align(Alignment.CenterStart)
+        .testTag("play_detail_position"),
+    )
+
+    val statusHintText = when {
+      isLoadingUrl -> stringResource(R.string.player__getting_url)
+      isSwitchingQuality -> stringResource(R.string.quality_switching)
+      else -> null
+    }
+    androidx.compose.animation.AnimatedVisibility(
+      visible = statusHintText != null,
+      enter = fadeIn(),
+      exit = fadeOut(),
+      modifier = Modifier.align(Alignment.Center),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+          .padding(horizontal = 52.dp)
+          .testTag("play_detail_loading_hint"),
+      ) {
+        CircularProgressIndicator(
+          color = scheme.primary,
+          modifier = Modifier.size(12.dp),
+          strokeWidth = 1.8.dp,
+        )
+        Text(
+          text = statusHintText.orEmpty(),
+          color = scheme.onSurfaceVariant,
+          fontSize = 11.5.sp,
+          fontWeight = XmusicSecondaryWeight,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    Text(
+      text = formatPlayTime(duration),
+      color = scheme.onSurfaceVariant,
+      fontSize = 12.5.sp,
+      fontWeight = FontWeight.Medium,
+      style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+      maxLines = 1,
+      modifier = Modifier
+        .align(Alignment.CenterEnd)
+        .testTag("play_detail_duration"),
     )
   }
 }

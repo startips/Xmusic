@@ -31,13 +31,14 @@ data class BackupRestoreSummary(
  * Full-data JSON backup/restore (`xmusic_all_v1`) + Desktop `playList` schema compatibility.
  */
 class BackupRepository(
-  private val context: Context,
+  context: Context,
   private val storageEngine: XmusicStorageEngine,
   private val settingsRepository: SettingsRepository,
   private val playlistRepository: PlaylistRepository,
   private val audioEffectsRepository: AudioEffectsRepository,
   private val listeningStatsRepository: ListeningStatsRepository,
 ) {
+  private val appContext = context.applicationContext
   companion object {
     const val TYPE_ALL = "xmusic_all_v1"
     const val KEY_DISLIKE = "@dislike_list"
@@ -187,31 +188,31 @@ class BackupRepository(
       "Xmusic/Backups",
     )
     if (!rootDir.exists() && !rootDir.mkdirs()) {
-      val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
+      val fallbackDir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
       return@withContext writeBackupFile(fallbackDir)
     }
     runCatching { writeBackupFile(rootDir) }.getOrElse {
-      val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
+      val fallbackDir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
       writeBackupFile(fallbackDir)
     }
   }
 
   suspend fun exportAllToUri(uri: Uri) = withContext(Dispatchers.IO) {
     val json = exportAllBackupJson()
-    context.contentResolver.openOutputStream(uri)?.use { out ->
+    appContext.contentResolver.openOutputStream(uri)?.use { out ->
       out.write(json.toByteArray(Charsets.UTF_8))
       out.flush()
     } ?: error("Cannot open output stream for backup URI")
   }
 
   suspend fun importBackupFromUri(uri: Uri): BackupRestoreSummary = withContext(Dispatchers.IO) {
-    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+    val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
       ?: error("Cannot read backup file")
     restoreAllBackupJson(raw)
   }
 
   suspend fun importSinglePlaylistFromUri(uri: Uri): Pair<UserPlaylistInfo, Int> = withContext(Dispatchers.IO) {
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
       ?: error("Cannot read playlist file")
     val (name, tracks) = parseSinglePlaylistBytes(bytes)
     val created = playlistRepository.createUserPlaylist(name = name, initialTracks = tracks)
@@ -231,7 +232,7 @@ class BackupRepository(
         },
       )
     }.toString(2)
-    context.contentResolver.openOutputStream(uri)?.use { out ->
+    appContext.contentResolver.openOutputStream(uri)?.use { out ->
       out.write(payload.toByteArray(Charsets.UTF_8))
       out.flush()
     } ?: error("Cannot open output stream for playlist export")
@@ -245,34 +246,28 @@ class BackupRepository(
       error("Unsupported backup format: $type")
     }
     val (defaultList, loveList, userLists) = parsePlaylistPayload(root)
+    val playObj = root.optJSONObject("playList")
+      ?: if (root.has("defaultList") || root.has("loveList") || root.has("userList")) root else null
+    val hasDefault = defaultList.isNotEmpty() || playObj?.has("defaultList") == true
+    val hasLove = loveList.isNotEmpty() || playObj?.has("loveList") == true
+    val hasUserList = userLists.isNotEmpty() || playObj?.has("userList") == true
+
     var trackCount = 0
-    if (defaultList.isNotEmpty() || root.optJSONObject("playList")?.has("defaultList") == true) {
-      playlistRepository.replacePlaylistTracks(PlaylistRepository.LIST_ID_DEFAULT, defaultList)
-      trackCount += defaultList.size
-    }
-    if (loveList.isNotEmpty() || root.optJSONObject("playList")?.has("loveList") == true) {
-      playlistRepository.replacePlaylistTracks(PlaylistRepository.LIST_ID_LOVE, loveList)
-      trackCount += loveList.size
-    }
-    if (userLists.isNotEmpty()) {
-      val infos = userLists.map { it.first }
-      storageEngine.setItem(
-        PlaylistRepository.KEY_USER_LIST,
-        JSONArray().apply { infos.forEach { put(it.toJson()) } }.toString(),
+    if (hasDefault) trackCount += defaultList.size
+    if (hasLove) trackCount += loveList.size
+    if (hasUserList) trackCount += userLists.sumOf { it.second.size }
+
+    if (hasDefault || hasLove || hasUserList) {
+      playlistRepository.applyRestoredPlaylists(
+        defaultTracks = if (hasDefault) defaultList else null,
+        loveTracks = if (hasLove) loveList else null,
+        userLists = if (hasUserList) userLists else null,
       )
-      for ((info, tracks) in userLists) {
-        val arr = JSONArray().apply { tracks.forEach { put(it.toStorageJson()) } }
-        storageEngine.overwritePlaylistTracks(info.id, arr.toString())
-        trackCount += tracks.size
-      }
-      playlistRepository.refreshAll()
     }
 
     var restoredSettings = false
     root.optJSONObject("setting")?.let { sObj ->
-      storageEngine.setItem(SettingsRepository.KEY_SETTING, sObj.toString())
-      val parsed = SettingsRepository.parseSettingsJson(sObj.toString())
-      settingsRepository.update { parsed }
+      settingsRepository.applyRestoredSettingsSync(sObj.toString())
       restoredSettings = true
     }
     if (root.has("dislikeRules")) {
@@ -287,8 +282,12 @@ class BackupRepository(
       audioEffectsRepository.reloadFromStorage()
     }
 
+    val restoredPlaylistCount = (if (hasDefault) 1 else 0) +
+      (if (hasLove) 1 else 0) +
+      (if (hasUserList) userLists.size else 0)
+
     return BackupRestoreSummary(
-      restoredPlaylistCount = userLists.size + 2,
+      restoredPlaylistCount = restoredPlaylistCount,
       restoredTrackCount = trackCount,
       restoredSettings = restoredSettings,
     )

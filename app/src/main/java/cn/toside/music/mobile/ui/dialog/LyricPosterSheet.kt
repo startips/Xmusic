@@ -50,7 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -69,7 +69,10 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val MAX_POSTER_LINES = 5
 
@@ -82,9 +85,9 @@ fun LyricPosterSheet(
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val context = LocalContext.current
-  val scope = rememberCoroutineScope()
+  val resources = LocalResources.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var busy by remember { mutableStateOf(false) }
 
   val nonBlankLines = remember(lyrics) {
     lyrics.mapNotNull { line ->
@@ -227,7 +230,7 @@ fun LyricPosterSheet(
                 } else if (selectedLines.size < MAX_POSTER_LINES) {
                   selectedLines.add(line)
                 } else {
-                  feedbackText = context.getString(R.string.lyric_poster_max_lines)
+                  feedbackText = resources.getString(R.string.lyric_poster_max_lines)
                     .replace("{num}", MAX_POSTER_LINES.toString())
                 }
               }
@@ -270,25 +273,47 @@ fun LyricPosterSheet(
           icon = Icons.Rounded.Bookmark,
           variant = ExpressiveButtonVariant.Tonal,
           size = ExpressiveButtonSize.Md,
+          enabled = !busy,
           onClick = {
-            scope.launch {
-              runCatching {
-                val bmp = renderQuotePosterBitmap(
-                  quoteLines = if (selectedLines.isEmpty()) listOf(track?.name ?: "Xmusic") else selectedLines.toList(),
-                  songName = track?.name.orEmpty(),
-                  singer = track?.singer.orEmpty(),
-                  brandSubtitle = context.getString(R.string.lyric_poster_brand_subtitle),
-                  bgStart = scheme.primaryContainer.toArgb(),
-                  bgEnd = scheme.secondaryContainer.toArgb(),
-                  textColor = scheme.onPrimaryContainer.toArgb(),
-                  accentColor = scheme.primary.toArgb(),
-                )
-                val cached = AppGraph.posterShareHelper.saveBitmapToCachePng(bmp)
+            if (busy) return@ExpressiveButton
+            busy = true
+            val quoteLines = if (selectedLines.isEmpty()) listOf(track?.name ?: "Xmusic") else selectedLines.toList()
+            val songName = track?.name.orEmpty()
+            val singer = track?.singer.orEmpty()
+            val brandSubtitle = resources.getString(R.string.lyric_poster_brand_subtitle)
+            val savedMsg = resources.getString(R.string.lyric_poster_saved)
+            val failedMsg = resources.getString(R.string.lyric_poster_failed)
+            val bgStart = scheme.primaryContainer.toArgb()
+            val bgEnd = scheme.secondaryContainer.toArgb()
+            val textColor = scheme.onPrimaryContainer.toArgb()
+            val accentColor = scheme.primary.toArgb()
+            AppGraph.appScope.launch {
+              try {
+                val cached = withContext(Dispatchers.Default) {
+                  val bmp = renderQuotePosterBitmap(
+                    quoteLines = quoteLines,
+                    songName = songName,
+                    singer = singer,
+                    brandSubtitle = brandSubtitle,
+                    bgStart = bgStart,
+                    bgEnd = bgEnd,
+                    textColor = textColor,
+                    accentColor = accentColor,
+                  )
+                  try {
+                    AppGraph.posterShareHelper.saveBitmapToCachePng(bmp)
+                  } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                  }
+                }
                 AppGraph.posterShareHelper.saveImageToGallery(cached.absolutePath, "xmusic_lyric")
-              }.onSuccess {
-                feedbackText = context.getString(R.string.lyric_poster_saved)
-              }.onFailure {
-                feedbackText = context.getString(R.string.lyric_poster_failed)
+                feedbackText = savedMsg
+              } catch (ce: CancellationException) {
+                throw ce
+              } catch (_: Exception) {
+                feedbackText = failedMsg
+              } finally {
+                busy = false
               }
             }
           },
@@ -301,23 +326,46 @@ fun LyricPosterSheet(
           icon = Icons.Rounded.Share,
           variant = ExpressiveButtonVariant.Filled,
           size = ExpressiveButtonSize.Md,
+          enabled = !busy,
           onClick = {
-            scope.launch {
-              runCatching {
-                val bmp = renderQuotePosterBitmap(
-                  quoteLines = if (selectedLines.isEmpty()) listOf(track?.name ?: "Xmusic") else selectedLines.toList(),
-                  songName = track?.name.orEmpty(),
-                  singer = track?.singer.orEmpty(),
-                  brandSubtitle = context.getString(R.string.lyric_poster_brand_subtitle),
-                  bgStart = scheme.primaryContainer.toArgb(),
-                  bgEnd = scheme.secondaryContainer.toArgb(),
-                  textColor = scheme.onPrimaryContainer.toArgb(),
-                  accentColor = scheme.primary.toArgb(),
-                )
-                val cached = AppGraph.posterShareHelper.saveBitmapToCachePng(bmp)
-                AppGraph.posterShareHelper.shareImage(cached.absolutePath, track?.name ?: "Xmusic")
-              }.onFailure {
-                feedbackText = context.getString(R.string.lyric_poster_failed)
+            if (busy) return@ExpressiveButton
+            busy = true
+            val quoteLines = if (selectedLines.isEmpty()) listOf(track?.name ?: "Xmusic") else selectedLines.toList()
+            val songName = track?.name.orEmpty()
+            val singer = track?.singer.orEmpty()
+            val brandSubtitle = resources.getString(R.string.lyric_poster_brand_subtitle)
+            val failedMsg = resources.getString(R.string.lyric_poster_failed)
+            val shareTitle = track?.name ?: "Xmusic"
+            val bgStart = scheme.primaryContainer.toArgb()
+            val bgEnd = scheme.secondaryContainer.toArgb()
+            val textColor = scheme.onPrimaryContainer.toArgb()
+            val accentColor = scheme.primary.toArgb()
+            AppGraph.appScope.launch {
+              try {
+                val cached = withContext(Dispatchers.Default) {
+                  val bmp = renderQuotePosterBitmap(
+                    quoteLines = quoteLines,
+                    songName = songName,
+                    singer = singer,
+                    brandSubtitle = brandSubtitle,
+                    bgStart = bgStart,
+                    bgEnd = bgEnd,
+                    textColor = textColor,
+                    accentColor = accentColor,
+                  )
+                  try {
+                    AppGraph.posterShareHelper.saveBitmapToCachePng(bmp)
+                  } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                  }
+                }
+                AppGraph.posterShareHelper.shareImage(cached.absolutePath, shareTitle)
+              } catch (ce: CancellationException) {
+                throw ce
+              } catch (_: Exception) {
+                feedbackText = failedMsg
+              } finally {
+                busy = false
               }
             }
           },

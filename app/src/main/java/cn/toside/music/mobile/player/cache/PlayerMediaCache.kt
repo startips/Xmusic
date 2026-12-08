@@ -16,11 +16,13 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheEvictor
+import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -29,9 +31,13 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import cn.toside.music.mobile.net.XmusicHttpClients
+import okhttp3.Call
+import okhttp3.Request
 import java.io.File
 import java.io.InterruptedIOException
+import java.util.TreeSet
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
@@ -66,13 +72,83 @@ object PlayerMediaCache {
 
   private val loadErrorHandlingPolicy = XmusicLoadErrorHandlingPolicy()
 
+  private class DynamicLruCacheEvictor(initialMaxBytes: Long) : CacheEvictor {
+    @Volatile
+    var maxBytes: Long = initialMaxBytes.coerceAtLeast(0L)
+    private val leastRecentlyUsed = TreeSet<CacheSpan> { lhs, rhs ->
+      val d = lhs.lastTouchTimestamp - rhs.lastTouchTimestamp
+      if (d == 0L) lhs.compareTo(rhs) else if (d < 0L) -1 else 1
+    }
+    private var currentSize: Long = 0L
+
+    override fun requiresCacheSpanTouches(): Boolean = true
+
+    override fun onCacheInitialized() {}
+
+    override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+      if (length != C.LENGTH_UNSET.toLong()) {
+        evictCache(cache, length)
+      }
+    }
+
+    override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+      synchronized(this) {
+        if (leastRecentlyUsed.add(span)) {
+          currentSize += span.length
+        }
+      }
+      evictCache(cache, 0L)
+    }
+
+    override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
+      synchronized(this) {
+        if (leastRecentlyUsed.remove(span)) {
+          currentSize = (currentSize - span.length).coerceAtLeast(0L)
+        }
+      }
+    }
+
+    override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
+      onSpanRemoved(cache, oldSpan)
+      onSpanAdded(cache, newSpan)
+    }
+
+    fun updateMaxBytes(cache: Cache, nextMaxBytes: Long) {
+      maxBytes = nextMaxBytes.coerceAtLeast(0L)
+      evictCache(cache, 0L)
+    }
+
+    private fun evictCache(cache: Cache, requiredSpace: Long) {
+      while (true) {
+        val candidate = synchronized(this) {
+          if (currentSize + requiredSpace <= maxBytes || leastRecentlyUsed.isEmpty()) null
+          else leastRecentlyUsed.first()
+        } ?: break
+        try {
+          cache.removeSpan(candidate)
+        } catch (_: Exception) {
+          break
+        }
+        val stillFirst = synchronized(this) {
+          leastRecentlyUsed.isNotEmpty() && leastRecentlyUsed.first() === candidate
+        }
+        if (stillFirst) break
+      }
+    }
+  }
+
   private class PrefetchHandle {
     val cancelled = AtomicBoolean(false)
     @Volatile
     var writer: CacheWriter? = null
+    @Volatile
+    var activeCall: Call? = null
 
     fun cancel() {
       if (cancelled.compareAndSet(false, true)) {
+        try {
+          activeCall?.cancel()
+        } catch (_: Exception) {}
         try {
           writer?.cancel()
         } catch (_: Exception) {}
@@ -82,7 +158,10 @@ object PlayerMediaCache {
 
   private val lock = Any()
   private var cache: SimpleCache? = null
+  private var evictor: DynamicLruCacheEvictor? = null
   private var maxCacheBytes: Long = 0L
+
+  fun getCacheDir(context: Context): File = File(context.applicationContext.filesDir, CACHE_DIR_NAME)
 
   private val prefetchExecutor = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "XmusicCachePrefetch").apply {
@@ -96,33 +175,59 @@ object PlayerMediaCache {
 
   fun init(context: Context, maxBytes: Long) {
     synchronized(lock) {
+      if (cache != null) {
+        updateMaxCacheSizeLocked(context, maxBytes)
+        return
+      }
       if (maxBytes <= 0L) {
         maxCacheBytes = 0L
-        cancelAllPrefetch()
-        releaseLocked()
         return
       }
-      if (cache != null && maxCacheBytes == maxBytes) {
-        return
-      }
-      cancelAllPrefetch()
-      releaseLocked()
       maxCacheBytes = maxBytes
-      val cacheDir = File(context.filesDir, CACHE_DIR_NAME)
-      cache = createSimpleCacheSafely(context.applicationContext, cacheDir, maxBytes)
+      val cacheDir = getCacheDir(context)
+      val nextEvictor = DynamicLruCacheEvictor(maxBytes)
+      val created = createSimpleCacheSafely(context.applicationContext, cacheDir, nextEvictor)
+      cache = created
+      evictor = if (created != null) nextEvictor else null
+    }
+  }
+
+  fun updateMaxCacheSize(context: Context, maxBytes: Long) {
+    synchronized(lock) {
+      updateMaxCacheSizeLocked(context, maxBytes)
+    }
+  }
+
+  private fun updateMaxCacheSizeLocked(context: Context, maxBytes: Long) {
+    val safeBytes = maxBytes.coerceAtLeast(0L)
+    maxCacheBytes = safeBytes
+    if (safeBytes <= 0L) {
+      cancelAllPrefetch()
+      clearCacheEntriesLocked()
+      return
+    }
+    val existing = cache
+    if (existing != null) {
+      evictor?.updateMaxBytes(existing, safeBytes)
+    } else {
+      val cacheDir = getCacheDir(context)
+      val nextEvictor = DynamicLruCacheEvictor(safeBytes)
+      val created = createSimpleCacheSafely(context.applicationContext, cacheDir, nextEvictor)
+      cache = created
+      evictor = if (created != null) nextEvictor else null
     }
   }
 
   private fun createSimpleCacheSafely(
     appContext: Context,
     cacheDir: File,
-    maxBytes: Long,
+    cacheEvictor: DynamicLruCacheEvictor,
   ): SimpleCache? {
     return try {
       if (!cacheDir.exists()) cacheDir.mkdirs()
       SimpleCache(
         cacheDir,
-        LeastRecentlyUsedCacheEvictor(maxBytes),
+        cacheEvictor,
         StandaloneDatabaseProvider(appContext),
       )
     } catch (e: Exception) {
@@ -132,7 +237,7 @@ object PlayerMediaCache {
         cacheDir.mkdirs()
         SimpleCache(
           cacheDir,
-          LeastRecentlyUsedCacheEvictor(maxBytes),
+          cacheEvictor,
           StandaloneDatabaseProvider(appContext),
         )
       } catch (retryEx: Exception) {
@@ -181,29 +286,55 @@ object PlayerMediaCache {
     }
   }
 
-  fun clearCache() {
+  fun removeResource(key: String?) {
+    if (key.isNullOrBlank()) return
+    synchronized(lock) {
+      runCatching { cache?.removeResource(key) }
+    }
+  }
+
+  fun clearCache(context: Context? = null) {
     cancelAllPrefetch()
     synchronized(lock) {
-      val c = cache ?: return
-      val keys = try {
-        c.keys.toList()
-      } catch (_: Exception) {
-        emptyList()
-      }
-      for (key in keys) {
-        try {
-          c.removeResource(key)
-        } catch (e: Exception) {
-          Log.w(TAG, "Failed to remove cached key: $key", e)
+      if (cache != null) {
+        clearCacheEntriesLocked()
+      } else if (context != null) {
+        val dir = getCacheDir(context)
+        if (dir.isDirectory) {
+          dir.listFiles()?.forEach { child ->
+            runCatching {
+              if (child.isDirectory) child.deleteRecursively() else child.delete()
+            }
+          }
         }
+      }
+    }
+  }
+
+  private fun clearCacheEntriesLocked() {
+    val c = cache ?: return
+    val keys = try {
+      c.keys.toList()
+    } catch (_: Exception) {
+      emptyList()
+    }
+    for (key in keys) {
+      try {
+        c.removeResource(key)
+      } catch (e: Exception) {
+        Log.w(TAG, "Failed to remove cached key: $key", e)
       }
     }
   }
 
   fun release() {
     cancelAllPrefetch()
+    runCatching {
+      prefetchExecutor.submit {}.get(1_500L, TimeUnit.MILLISECONDS)
+    }
     synchronized(lock) {
       releaseLocked()
+      evictor = null
     }
   }
 
@@ -236,9 +367,10 @@ object PlayerMediaCache {
     context: Context,
     userAgent: String?,
     headers: Map<String, String>?,
+    callFactory: Call.Factory = XmusicHttpClients.mediaClient,
   ): OkHttpDataSource.Factory {
     val ua = if (!userAgent.isNullOrEmpty()) userAgent else Util.getUserAgent(context, "Xmusic")
-    val httpFactory = OkHttpDataSource.Factory(XmusicHttpClients.mediaClient)
+    val httpFactory = OkHttpDataSource.Factory(callFactory)
       .setUserAgent(ua)
     if (!headers.isNullOrEmpty()) {
       httpFactory.setDefaultRequestProperties(headers)
@@ -251,22 +383,17 @@ object PlayerMediaCache {
     context: Context,
     userAgent: String?,
     headers: Map<String, String>?,
-    blockOnCache: Boolean,
+    callFactory: Call.Factory = XmusicHttpClients.mediaClient,
   ): CacheDataSource.Factory {
-    val httpFactory = buildHttpDataSourceFactory(context, userAgent, headers)
+    val httpFactory = buildHttpDataSourceFactory(context, userAgent, headers, callFactory)
     val sinkFactory = CacheDataSink.Factory()
       .setCache(activeCache)
       .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE)
-    val flags = if (blockOnCache) {
-      CacheDataSource.FLAG_BLOCK_ON_CACHE or CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR
-    } else {
-      CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR
-    }
     return CacheDataSource.Factory()
       .setCache(activeCache)
       .setUpstreamDataSourceFactory(httpFactory)
       .setCacheWriteDataSinkFactory(sinkFactory)
-      .setFlags(flags)
+      .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
   }
 
   /**
@@ -321,7 +448,7 @@ object PlayerMediaCache {
     } else {
       val activeCache = synchronized(lock) { if (maxCacheBytes > 0L) cache else null }
       if (activeCache != null) {
-        buildCacheDataSourceFactory(activeCache, context, userAgent, headers, blockOnCache = true)
+        buildCacheDataSourceFactory(activeCache, context, userAgent, headers)
       } else {
         buildHttpDataSourceFactory(context, userAgent, headers)
       }
@@ -435,7 +562,15 @@ object PlayerMediaCache {
         C.LENGTH_UNSET.toLong()
       }
 
-      val ds = buildCacheDataSourceFactory(activeCache, appContext, userAgent, headers, blockOnCache = false)
+      val cancellableCallFactory = Call.Factory { req: Request ->
+        val call = XmusicHttpClients.mediaClient.newCall(req)
+        handle.activeCall = call
+        if (handle.cancelled.get() || !isStillActive()) {
+          call.cancel()
+        }
+        call
+      }
+      val ds = buildCacheDataSourceFactory(activeCache, appContext, userAgent, headers, cancellableCallFactory)
         .createDataSourceForDownloading()
       val dataSpec = DataSpec.Builder()
         .setUri(uri)
@@ -463,6 +598,7 @@ object PlayerMediaCache {
         Log.d(TAG, "Background prefetch skipped/incomplete for $key: ${e.message}")
       }
     } finally {
+      handle.activeCall = null
       handle.writer = null
     }
   }

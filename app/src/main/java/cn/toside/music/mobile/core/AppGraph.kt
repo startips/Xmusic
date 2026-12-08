@@ -144,7 +144,7 @@ object AppGraph {
       webDavRepository = WebDavRepository(storageEngine, backupRepository, appScope)
       lxSyncClient = LxSyncClient(storageEngine, playlistRepository, permissionHelper, appScope)
       desktopLyricOverlay = DesktopLyricOverlay(ctx)
-      appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper)
+      appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper, appScope)
       playbackManager = PlaybackManager(
         context = ctx,
         scope = appScope,

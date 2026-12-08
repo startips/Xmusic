@@ -7,11 +7,15 @@ import cn.toside.music.mobile.net.XmusicHttpClients
 import cn.toside.music.mobile.utils.DevicePermissionHelper
 import cn.toside.music.mobile.utils.DownloadRequest
 import cn.toside.music.mobile.utils.NativeDownloadHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
@@ -37,10 +41,12 @@ data class UpdateCheckResult(
  * In-app version checker and APK downloader against `startips/Xmusic` (Stable + Dev prerelease channels).
  */
 class AppUpdateRepository(
-  private val context: Context,
+  context: Context,
   private val downloadHelper: NativeDownloadHelper,
   private val permissionHelper: DevicePermissionHelper,
+  private val scope: CoroutineScope,
 ) {
+  private val appContext = context.applicationContext
   companion object {
     private const val RAW_GITHUB_VERSION_JSON =
       "https://raw.githubusercontent.com/startips/Xmusic/master/publish/version.json"
@@ -109,23 +115,50 @@ class AppUpdateRepository(
 
     internal fun selectApkDownloadUrl(assets: JSONArray?, supportedAbis: List<String>): String? {
       if (assets == null) return null
-      val preferred = supportedAbis.firstOrNull { it == "arm64-v8a" || it == "armeabi-v7a" || it == "x86_64" }
-        ?: "arm64-v8a"
-      var fallbackApk: String? = null
-      for (i in 0 until assets.length()) {
-        val asset = assets.optJSONObject(i) ?: continue
-        val name = asset.optString("name", "")
-        val url = asset.optString("browser_download_url", "")
-        if (!name.endsWith(".apk", ignoreCase = true) || url.isBlank()) continue
-        if (name.contains(preferred, ignoreCase = true)) return url
-        if (fallbackApk == null) fallbackApk = url
+      val apkAssets = buildList {
+        for (i in 0 until assets.length()) {
+          val asset = assets.optJSONObject(i) ?: continue
+          val name = asset.optString("name", "")
+          val url = asset.optString("browser_download_url", "")
+          if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+            add(name to url)
+          }
+        }
       }
-      return fallbackApk
+      if (apkAssets.isEmpty()) return null
+      val abisToTry = supportedAbis.ifEmpty { listOf("arm64-v8a") }
+      for (abi in abisToTry) {
+        val exact = apkAssets.firstOrNull { (name, _) -> name.contains(abi, ignoreCase = true) }
+        if (exact != null) return exact.second
+      }
+      val knownAbiTokens = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+      val universal = apkAssets.firstOrNull { (name, _) ->
+        name.contains("universal", ignoreCase = true) ||
+          knownAbiTokens.none { token -> name.contains(token, ignoreCase = true) }
+      }
+      return universal?.second
     }
   }
 
   private val _state = MutableStateFlow(UpdateCheckResult())
   val state: StateFlow<UpdateCheckResult> = _state.asStateFlow()
+
+  private var checkJob: Job? = null
+  private var downloadJob: Job? = null
+
+  fun startCheckForUpdates(channel: String) {
+    checkJob?.cancel()
+    checkJob = scope.launch {
+      checkForUpdates(channel)
+    }
+  }
+
+  fun startDownloadAndInstall() {
+    if (_state.value.isDownloading || downloadJob?.isActive == true) return
+    downloadJob = scope.launch {
+      downloadAndInstallUpdate()
+    }
+  }
 
   suspend fun checkForUpdates(channel: String) {
     _state.update {
@@ -140,6 +173,8 @@ class AppUpdateRepository(
         if (channel == "dev") fetchDevRelease() else fetchStableRelease()
       }
       _state.value = result
+    } catch (ce: CancellationException) {
+      throw ce
     } catch (e: Exception) {
       _state.update {
         it.copy(
@@ -154,7 +189,7 @@ class AppUpdateRepository(
     val cur = _state.value
     val url = cur.downloadUrl ?: return
     if (cur.isDownloading) return
-    val outFile = File(context.cacheDir, "updates/Xmusic-update.apk").apply {
+    val outFile = File(appContext.cacheDir, "updates/Xmusic-update.apk").apply {
       parentFile?.mkdirs()
     }
     _state.update { it.copy(isDownloading = true, downloadProgress = 0f, errorMessage = null) }
@@ -180,6 +215,9 @@ class AppUpdateRepository(
         )
       }
       permissionHelper.installApk(outFile.absolutePath)
+    } catch (ce: CancellationException) {
+      _state.update { it.copy(isDownloading = false) }
+      throw ce
     } catch (e: Exception) {
       _state.update {
         it.copy(

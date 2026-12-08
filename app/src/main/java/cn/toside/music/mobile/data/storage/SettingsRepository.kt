@@ -1,8 +1,8 @@
 package cn.toside.music.mobile.data.storage
 
+import android.content.Context
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,6 +70,8 @@ class SettingsRepository(
 ) {
   companion object {
     const val KEY_SETTING = "@setting_v1"
+    private const val PREFS_FAST_CACHE = "xmusic_settings_fast_cache"
+    private const val KEY_FAST_RAW = "raw_setting_v1"
 
     internal fun parseSettingsJson(rawJson: String?): AppSettings {
       if (rawJson.isNullOrBlank()) return AppSettings()
@@ -183,24 +185,74 @@ class SettingsRepository(
     }
   }
 
+  private val stateLock = Any()
   private val writeLock = Any()
-  private val _settings = MutableStateFlow(loadInitial())
+  private var localMutated = false
+  private val _settings = MutableStateFlow(loadFastBootCache())
   val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-  private fun loadInitial(): AppSettings {
-    return parseSettingsJson(storageEngine.getItem(KEY_SETTING))
+  init {
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val raw = runCatching { storageEngine.getItem(KEY_SETTING) }.getOrNull()
+      if (!raw.isNullOrBlank()) {
+        saveFastBootCache(raw)
+        val parsed = parseSettingsJson(raw)
+        synchronized(stateLock) {
+          if (!localMutated) {
+            _settings.value = parsed
+          }
+        }
+      }
+    }
+  }
+
+  private fun loadFastBootCache(): AppSettings {
+    val raw = runCatching {
+      storageEngine.context
+        .getSharedPreferences(PREFS_FAST_CACHE, Context.MODE_PRIVATE)
+        .getString(KEY_FAST_RAW, null)
+    }.getOrNull()
+    return parseSettingsJson(raw)
+  }
+
+  private fun saveFastBootCache(rawJson: String) {
+    runCatching {
+      storageEngine.context
+        .getSharedPreferences(PREFS_FAST_CACHE, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_FAST_RAW, rawJson)
+        .apply()
+    }
   }
 
   fun update(transform: (AppSettings) -> AppSettings) {
-    val next = transform(_settings.value)
-    if (next == _settings.value) return
-    _settings.value = next
-    scope.launch(Dispatchers.IO) {
+    val next = synchronized(stateLock) {
+      val current = _settings.value
+      val updated = transform(current)
+      if (updated == current) return
+      _settings.value = updated
+      localMutated = true
+      updated
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(writeLock) {
         val currentRaw = storageEngine.getItem(KEY_SETTING)
         val merged = mergeSettingsJson(currentRaw, next)
         storageEngine.setItem(KEY_SETTING, merged)
+        saveFastBootCache(merged)
       }
+    }
+  }
+
+  fun applyRestoredSettingsSync(rawJson: String) {
+    val parsed = parseSettingsJson(rawJson)
+    synchronized(writeLock) {
+      storageEngine.setItem(KEY_SETTING, rawJson)
+      saveFastBootCache(rawJson)
+    }
+    synchronized(stateLock) {
+      localMutated = true
+      _settings.value = parsed
     }
   }
 }

@@ -12,7 +12,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface XmusicPlayerEvent {
   data class StateChanged(val state: Int) : XmusicPlayerEvent
-  data class Error(val code: String, val message: String) : XmusicPlayerEvent
+  data class Error(
+    val code: String,
+    val message: String,
+    val trackId: String = "",
+    val cacheKey: String? = null,
+  ) : XmusicPlayerEvent
   data class RemoteSeek(val positionSec: Double) : XmusicPlayerEvent
   data class AudioFormatChanged(val format: AudioFormatSnapshot) : XmusicPlayerEvent
   data class AutoAdvanced(val trackId: String) : XmusicPlayerEvent
@@ -68,8 +73,8 @@ object XmusicPlayerEventBus {
     _events.tryEmit(XmusicPlayerEvent.StateChanged(state))
   }
 
-  fun emitError(code: String, message: String?) {
-    _events.tryEmit(XmusicPlayerEvent.Error(code, message ?: "Unknown playback error"))
+  fun emitError(code: String, message: String?, trackId: String = "", cacheKey: String? = null) {
+    _events.tryEmit(XmusicPlayerEvent.Error(code, message ?: "Unknown playback error", trackId, cacheKey))
   }
 
   fun emitSeek(positionSec: Double) {

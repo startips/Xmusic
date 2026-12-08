@@ -62,7 +62,7 @@ fun UpdateSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   LaunchedEffect(Unit) {
-    AppGraph.appUpdateRepository.checkForUpdates(settings.updateChannel)
+    AppGraph.appUpdateRepository.startCheckForUpdates(settings.updateChannel)
   }
 
   ModalBottomSheet(
@@ -116,7 +116,7 @@ fun UpdateSheet(
         selectedId = settings.updateChannel,
         onSelect = { ch ->
           AppGraph.settingsRepository.update { it.copy(updateChannel = ch) }
-          scope.launch { AppGraph.appUpdateRepository.checkForUpdates(ch) }
+          AppGraph.appUpdateRepository.startCheckForUpdates(ch)
         },
         modifier = Modifier.fillMaxWidth(),
       )
@@ -183,7 +183,7 @@ fun UpdateSheet(
           variant = ExpressiveButtonVariant.Tonal,
           size = ExpressiveButtonSize.Md,
           enabled = !updateState.isChecking && !updateState.isDownloading,
-          onClick = { scope.launch { AppGraph.appUpdateRepository.checkForUpdates(settings.updateChannel) } },
+          onClick = { AppGraph.appUpdateRepository.startCheckForUpdates(settings.updateChannel) },
           modifier = Modifier
             .weight(1f)
             .testTag("update_recheck_btn"),
@@ -195,7 +195,7 @@ fun UpdateSheet(
             variant = ExpressiveButtonVariant.Filled,
             size = ExpressiveButtonSize.Md,
             enabled = !updateState.isDownloading,
-            onClick = { scope.launch { AppGraph.appUpdateRepository.downloadAndInstallUpdate() } },
+            onClick = { AppGraph.appUpdateRepository.startDownloadAndInstall() },
             modifier = Modifier
               .weight(1f)
               .testTag("update_install_btn"),

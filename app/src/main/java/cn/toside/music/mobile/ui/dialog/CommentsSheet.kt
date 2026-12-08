@@ -65,6 +65,8 @@ import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private enum class CommentTab { HOT, LATEST }
@@ -86,11 +88,18 @@ fun CommentsSheet(
   var maxPage by remember(track.id) { mutableIntStateOf(1) }
   var isLoading by remember(track.id) { mutableStateOf(true) }
   var errorMsg by remember(track.id) { mutableStateOf<String?>(null) }
+  var loadJob by remember(track.id) { mutableStateOf<Job?>(null) }
+  var requestSeq by remember(track.id) { mutableIntStateOf(0) }
 
   fun loadPage(tab: CommentTab, targetPage: Int) {
+    if (targetPage > 1 && isLoading) return
+    if (targetPage == 1) {
+      loadJob?.cancel()
+    }
+    val seq = ++requestSeq
     isLoading = true
     errorMsg = null
-    scope.launch {
+    loadJob = scope.launch {
       try {
         val sdk = AppGraph.musicSdkRegistry.get(track.source)
           ?: throw IllegalStateException("Unsupported source")
@@ -99,18 +108,20 @@ fun CommentsSheet(
         } else {
           sdk.getComments(track, page = targetPage, limit = 20)
         }
-        if (tab == activeTab) {
+        if (seq == requestSeq && tab == activeTab) {
           comments = if (targetPage == 1) res.comments else comments + res.comments
           total = res.total
           page = targetPage
           maxPage = res.maxPage
         }
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
-        if (tab == activeTab) {
+        if (seq == requestSeq && tab == activeTab) {
           errorMsg = e.message ?: "Failed to load comments"
         }
       } finally {
-        if (tab == activeTab) {
+        if (seq == requestSeq && tab == activeTab) {
           isLoading = false
         }
       }
@@ -230,8 +241,13 @@ fun CommentsSheet(
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(XmusicSpacing.xs),
             ) {
+              val isUnsupported = track.isLocal || AppGraph.musicSdkRegistry.get(track.source) == null
               Text(
-                text = stringResource(R.string.comment_not_support),
+                text = if (isUnsupported) {
+                  stringResource(R.string.comment_not_support)
+                } else {
+                  errorMsg.orEmpty().ifBlank { stringResource(R.string.comment_not_support) }
+                },
                 color = scheme.onSurfaceVariant,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
@@ -292,7 +308,7 @@ fun CommentsSheet(
                     )
                   } else {
                     ExpressiveButton(
-                      text = stringResource(R.string.loading),
+                      text = stringResource(R.string.load_more),
                       onClick = { loadPage(activeTab, page + 1) },
                       variant = ExpressiveButtonVariant.Tonal,
                       size = ExpressiveButtonSize.Sm,

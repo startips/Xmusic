@@ -99,11 +99,15 @@ object PlaybackRecoveryStore {
     }
   }
 
-  fun savePosition(context: Context, positionMs: Long) {
+  @android.annotation.SuppressLint("ApplySharedPref")
+  fun savePosition(context: Context, positionMs: Long, sync: Boolean = false) {
     if (positionMs < 0L) return
-    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
-      putLong("positionMs", positionMs)
-      apply()
+    val editor = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+      .putLong("positionMs", positionMs)
+    if (sync) {
+      editor.commit()
+    } else {
+      editor.apply()
     }
   }
 

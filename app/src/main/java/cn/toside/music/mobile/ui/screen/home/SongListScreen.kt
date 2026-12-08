@@ -85,8 +85,9 @@ import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -99,219 +100,24 @@ fun SongListScreen(
   collectedSourceListKeys: Set<String> = emptySet(),
   onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   modifier: Modifier = Modifier,
+  vm: SongListViewModel = viewModel(),
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-  val cache = AppGraph.browseCacheRepository
+  val uiState by vm.uiState.collectAsStateWithLifecycle()
 
-  var selectedSource by rememberSaveable { mutableStateOf(cache.lastSongListSource) }
+  val selectedSource = uiState.selectedSource
+  val hotTags = uiState.hotTags
+  val selectedTagId = uiState.selectedTagId
+  val playlists = uiState.playlists
+  val hasMore = uiState.hasMore
+  val isLoading = uiState.isLoading
+  val isRefreshing = uiState.isRefreshing
+  val errorMsg = uiState.errorMsg
+
   var showOpenUrlDialog by remember { mutableStateOf(false) }
   var openUrlInput by remember { mutableStateOf("") }
   var openUrlSource by remember { mutableStateOf(selectedSource) }
-
-  val initialTag = remember(selectedSource) { cache.getLastSongListTag(selectedSource) }
-  val initialTags = remember(selectedSource) { cache.peekTags(selectedSource)?.value.orEmpty() }
-  val initialPage = remember(selectedSource, initialTag) { cache.peekSongList(selectedSource, initialTag)?.value }
-
-  var hotTags by remember { mutableStateOf(initialTags) }
-  var selectedTagId by remember { mutableStateOf(initialTag) }
-  var playlists by remember { mutableStateOf(initialPage?.list.orEmpty()) }
-  var page by remember { mutableIntStateOf(initialPage?.loadedPage ?: 1) }
-  var hasMore by remember { mutableStateOf(initialPage?.hasMore ?: false) }
-  var isLoading by remember { mutableStateOf(false) }
-  var isRefreshing by remember { mutableStateOf(false) }
-  var errorMsg by remember { mutableStateOf<String?>(null) }
-
-  var openedPlaylist by remember { mutableStateOf<SongListItem?>(null) }
-  var detailResult by remember { mutableStateOf<SongListDetailResult?>(null) }
-  var detailLoading by remember { mutableStateOf(false) }
-  var detailError by remember { mutableStateOf<String?>(null) }
-
-  fun loadPlaylists(
-    tagId: String,
-    targetPage: Int,
-    targetSource: String = selectedSource,
-    forceRefresh: Boolean = false,
-  ) {
-    selectedTagId = tagId
-    cache.setLastSongListTag(targetSource, tagId)
-    errorMsg = null
-
-    if (targetPage == 1 && !forceRefresh) {
-      val memHit = cache.peekSongList(targetSource, tagId)
-      if (memHit != null) {
-        playlists = memHit.value.list
-        page = memHit.value.loadedPage
-        hasMore = memHit.value.hasMore
-        isLoading = false
-        isRefreshing = false
-        if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) {
-          return
-        }
-        // Stale-While-Revalidate: keep cached list visible and refresh silently
-        scope.launch {
-          runCatching {
-            cache.fetchSongListPage(targetSource, tagId, page = 1, forceRefresh = true)
-          }.onSuccess { fresh ->
-            if (targetSource == selectedSource && tagId == selectedTagId && fresh.list.isNotEmpty()) {
-              playlists = fresh.list
-              page = fresh.loadedPage
-              hasMore = fresh.hasMore
-            }
-          }
-        }
-        return
-      }
-    }
-
-    if (forceRefresh) {
-      isRefreshing = true
-    } else if (targetPage > 1) {
-      isLoading = true
-    }
-
-    scope.launch {
-      try {
-        if (targetPage == 1 && !forceRefresh) {
-          val diskHit = cache.readCachedSongList(targetSource, tagId)
-          if (diskHit != null) {
-            if (targetSource == selectedSource && tagId == selectedTagId) {
-              playlists = diskHit.data.list
-              page = diskHit.data.loadedPage
-              hasMore = diskHit.data.hasMore
-              isLoading = false
-            }
-            if (!diskHit.isStale) return@launch
-            // Stale disk cache: refresh silently without blanking UI
-            runCatching {
-              cache.fetchSongListPage(targetSource, tagId, page = 1, forceRefresh = true)
-            }.onSuccess { fresh ->
-              if (targetSource == selectedSource && tagId == selectedTagId && fresh.list.isNotEmpty()) {
-                playlists = fresh.list
-                page = fresh.loadedPage
-                hasMore = fresh.hasMore
-              }
-            }
-            return@launch
-          }
-          if (targetSource == selectedSource && tagId == selectedTagId) {
-            playlists = emptyList()
-            isLoading = true
-          }
-        }
-
-        val res = cache.fetchSongListPage(
-          source = targetSource,
-          tagId = tagId,
-          page = targetPage,
-          forceRefresh = forceRefresh,
-        )
-        if (targetSource == selectedSource && tagId == selectedTagId) {
-          if (res.list.isNotEmpty() || playlists.isEmpty()) {
-            playlists = res.list
-            page = res.loadedPage
-            hasMore = res.hasMore
-          }
-        }
-      } catch (e: Exception) {
-        if (targetSource == selectedSource && tagId == selectedTagId && playlists.isEmpty()) {
-          errorMsg = e.message ?: "Failed to load playlists"
-        }
-      } finally {
-        if (targetSource == selectedSource && tagId == selectedTagId) {
-          isLoading = false
-          isRefreshing = false
-        }
-      }
-    }
-  }
-
-  fun openPlaylistDetail(item: SongListItem) {
-    openedPlaylist = item
-    detailError = null
-    val memHit = cache.peekSongListDetail(item.source, item.id)
-    if (memHit != null) {
-      detailResult = memHit.value
-      detailLoading = false
-      if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) return
-      scope.launch {
-        runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
-          .onSuccess { fresh ->
-            if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
-              detailResult = fresh
-            }
-          }
-      }
-      return
-    }
-    detailResult = null
-    detailLoading = true
-    scope.launch {
-      try {
-        val diskHit = cache.readCachedSongListDetail(item.source, item.id)
-        if (diskHit != null) {
-          if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
-            detailResult = diskHit.data
-            detailLoading = false
-          }
-          if (!diskHit.isStale) return@launch
-          runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
-            .onSuccess { fresh ->
-              if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
-                detailResult = fresh
-              }
-            }
-          return@launch
-        }
-        val fetched = cache.fetchSongListDetail(item.source, item.id, forceRefresh = false)
-        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
-          detailResult = fetched
-        }
-      } catch (e: Exception) {
-        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && detailResult == null) {
-          detailError = e.message ?: "Failed to load playlist detail"
-        }
-      } finally {
-        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
-          detailLoading = false
-        }
-      }
-    }
-  }
-
-  LaunchedEffect(selectedSource) {
-    val src = selectedSource
-    cache.lastSongListSource = src
-    val savedTag = cache.getLastSongListTag(src)
-    selectedTagId = savedTag
-    val memTags = cache.peekTags(src)
-    if (memTags != null) {
-      hotTags = memTags.value
-      if (!memTags.isFresh(BrowseCacheRepository.TTL_META_MS)) {
-        launch {
-          runCatching { cache.fetchTags(src, forceRefresh = true) }
-            .onSuccess { if (src == selectedSource && it.isNotEmpty()) hotTags = it }
-        }
-      }
-    } else {
-      hotTags = emptyList()
-      launch {
-        val diskTags = cache.readCachedTags(src)
-        if (diskTags != null) {
-          if (src == selectedSource) hotTags = diskTags.data
-          if (diskTags.isStale) {
-            runCatching { cache.fetchTags(src, forceRefresh = true) }
-              .onSuccess { if (src == selectedSource && it.isNotEmpty()) hotTags = it }
-          }
-        } else {
-          runCatching { cache.fetchTags(src, forceRefresh = false) }
-            .onSuccess { if (src == selectedSource) hotTags = it }
-        }
-      }
-    }
-    loadPlaylists(savedTag, 1, src, forceRefresh = false)
-  }
 
   Column(modifier = modifier.fillMaxSize()) {
     Row(
@@ -324,11 +130,7 @@ fun SongListScreen(
       SourceSelectorRow(
         sources = AppGraph.musicSdkRegistry.orderedSources,
         selectedSource = selectedSource,
-        onSelect = { src ->
-          if (src != selectedSource) {
-            selectedSource = src
-          }
-        },
+        onSelect = { src -> vm.selectSource(src) },
         contentPadding = PaddingValues(start = XmusicSpacing.md, end = 4.dp),
         modifier = Modifier.weight(1f),
       )
@@ -367,14 +169,14 @@ fun SongListScreen(
         TagChip(
           label = stringResource(R.string.stats_filter_all),
           selected = active,
-          onClick = { loadPlaylists("", 1) },
+          onClick = { vm.selectTag("") },
         )
       }
       itemsIndexed(hotTags, key = { idx, tag -> "${tag.id}_$idx" }) { _, tag ->
         TagChip(
           label = tag.name,
           selected = selectedTagId == tag.id,
-          onClick = { loadPlaylists(tag.id, 1) },
+          onClick = { vm.selectTag(tag.id) },
         )
       }
     }
@@ -383,7 +185,7 @@ fun SongListScreen(
 
     PullToRefreshBox(
       isRefreshing = isRefreshing,
-      onRefresh = { loadPlaylists(selectedTagId, 1, selectedSource, forceRefresh = true) },
+      onRefresh = { vm.refresh() },
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth(),
@@ -402,7 +204,7 @@ fun SongListScreen(
               Spacer(Modifier.height(XmusicSpacing.xs))
               ExpressiveButton(
                 text = stringResource(R.string.lyric__retry),
-                onClick = { loadPlaylists(selectedTagId, 1, selectedSource, forceRefresh = true) },
+                onClick = { vm.refresh() },
                 size = ExpressiveButtonSize.Sm,
               )
             }
@@ -433,7 +235,7 @@ fun SongListScreen(
                   .fillMaxWidth()
                   .testTag("songlist_card_$index")
                   .clip(RoundedCornerShape(8.dp))
-                  .clickable { openPlaylistDetail(item) }
+                  .clickable { vm.openPlaylistDetail(item) }
                   .padding(bottom = 4.dp),
               ) {
                 Box(
@@ -510,8 +312,8 @@ fun SongListScreen(
                     )
                   } else {
                     ExpressiveButton(
-                      text = stringResource(R.string.loading),
-                      onClick = { loadPlaylists(selectedTagId, page + 1) },
+                      text = stringResource(R.string.load_more),
+                      onClick = { vm.loadMore() },
                       variant = ExpressiveButtonVariant.Surface,
                       size = ExpressiveButtonSize.Sm,
                     )
@@ -574,7 +376,7 @@ fun SongListScreen(
             if (clean.isNotEmpty()) {
               val src = BackupRepository.detectSourceFromPlaylistInput(clean, openUrlSource)
               showOpenUrlDialog = false
-              openPlaylistDetail(
+              vm.openPlaylistDetail(
                 SongListItem(
                   id = clean,
                   source = src,
@@ -600,13 +402,13 @@ fun SongListScreen(
     )
   }
 
-  val activeSheetPlaylist = openedPlaylist
+  val activeSheetPlaylist = uiState.openedPlaylist
   if (activeSheetPlaylist != null) {
     SongListDetailSheet(
       playlist = activeSheetPlaylist,
-      detailResult = detailResult,
-      detailLoading = detailLoading,
-      detailError = detailError,
+      detailResult = uiState.detailResult,
+      detailLoading = uiState.detailLoading,
+      detailError = uiState.detailError,
       currentTrackId = currentTrackId,
       favoriteIds = favoriteIds,
       onPlayTrack = onPlayTrack,
@@ -614,7 +416,7 @@ fun SongListScreen(
       onOpenTrackActions = onOpenTrackActions,
       isAlreadyCollected = "${activeSheetPlaylist.source}|${activeSheetPlaylist.id}" in collectedSourceListKeys,
       onCollectPlaylist = onCollectPlaylist,
-      onDismiss = { openedPlaylist = null },
+      onDismiss = { vm.dismissPlaylistDetail() },
     )
   }
 }
@@ -654,7 +456,24 @@ internal fun SongListDetailSheet(
     ) {
       val wideHeader = maxWidth >= 520.dp
       val tracks = detailResult?.list.orEmpty()
-      var playlistCollected by remember(playlist.id, isAlreadyCollected) { mutableStateOf(isAlreadyCollected) }
+      val info = detailResult?.info
+      val effectivePlaylist = remember(playlist, info) {
+        val resolvedId = when (playlist.source) {
+          "mg" -> cn.toside.music.mobile.data.musicsdk.mg.MgMusicSdk.extractMiguPlaylistId(playlist.id) ?: playlist.id
+          else -> Regex("""(?:id|disstid|playlistId)=(\d+)""").find(playlist.id)?.groupValues?.getOrNull(1)
+            ?: Regex("""/playlist/(\d+)""").find(playlist.id)?.groupValues?.getOrNull(1)
+            ?: playlist.id
+        }
+        playlist.copy(
+          id = resolvedId,
+          name = info?.name?.takeIf { it.isNotBlank() } ?: playlist.name,
+          img = info?.img?.takeIf { it.isNotBlank() } ?: playlist.img,
+          author = info?.author?.takeIf { it.isNotBlank() } ?: playlist.author,
+          desc = info?.desc?.takeIf { it.isNotBlank() } ?: playlist.desc,
+          playCount = info?.playCount?.takeIf { it.isNotBlank() } ?: playlist.playCount,
+        )
+      }
+      var playlistCollected by remember(effectivePlaylist.id, isAlreadyCollected) { mutableStateOf(isAlreadyCollected) }
 
       Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -668,10 +487,10 @@ internal fun SongListDetailSheet(
               .clip(RoundedCornerShape(XmusicRadius.sm))
               .background(scheme.surfaceContainerHigh),
           ) {
-            if (!playlist.img.isNullOrBlank()) {
+            if (!effectivePlaylist.img.isNullOrBlank()) {
               AsyncImage(
-                model = playlist.img,
-                contentDescription = playlist.name,
+                model = effectivePlaylist.img,
+                contentDescription = effectivePlaylist.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
               )
@@ -679,7 +498,7 @@ internal fun SongListDetailSheet(
           }
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = playlist.name,
+              text = effectivePlaylist.name,
               color = scheme.onSurface,
               fontSize = 17.sp,
               fontWeight = FontWeight.SemiBold,
@@ -687,9 +506,9 @@ internal fun SongListDetailSheet(
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
-            if (playlist.author.isNotBlank()) {
+            if (effectivePlaylist.author.isNotBlank()) {
               Text(
-                text = playlist.author,
+                text = effectivePlaylist.author,
                 color = scheme.onSurfaceVariant,
                 fontSize = 13.sp,
                 fontWeight = XmusicSecondaryWeight,
@@ -708,7 +527,7 @@ internal fun SongListDetailSheet(
                   size = ExpressiveButtonSize.Sm,
                   enabled = !playlistCollected,
                   onClick = {
-                    onCollectPlaylist(playlist, tracks)
+                    onCollectPlaylist(effectivePlaylist, tracks)
                     playlistCollected = true
                   },
                   modifier = Modifier.testTag("songlist_detail_collect"),
@@ -740,7 +559,7 @@ internal fun SongListDetailSheet(
                 size = ExpressiveButtonSize.Sm,
                 enabled = !playlistCollected,
                 onClick = {
-                  onCollectPlaylist(playlist, tracks)
+                  onCollectPlaylist(effectivePlaylist, tracks)
                   playlistCollected = true
                 },
                 modifier = Modifier

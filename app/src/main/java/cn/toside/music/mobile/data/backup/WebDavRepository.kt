@@ -5,6 +5,7 @@ import cn.toside.music.mobile.net.XmusicHttpClients
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +54,8 @@ class WebDavRepository(
 ) {
   companion object {
     const val KEY_WEBDAV = "@xmusic_webdav_config_v1"
+    private const val AUTO_BACKUP_INTERVAL_MS = 12L * 3600_000L
+    private val MANAGED_BACKUP_FILE_RXP = Regex("""^xmusic-backup-\d{8}-\d{6}\.json$""", RegexOption.IGNORE_CASE)
 
     internal fun normalizeRemoteDir(dir: String?): String {
       val trimmed = dir?.trim().orEmpty().ifEmpty { "/Xmusic/" }
@@ -72,6 +75,13 @@ class WebDavRepository(
       return try {
         val factory = DocumentBuilderFactory.newInstance().apply {
           isNamespaceAware = true
+          isExpandEntityReferences = false
+          isXIncludeAware = false
+          runCatching { setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+          runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+          runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+          runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+          runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         }
         val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
         val responses = doc.getElementsByTagNameNS("*", "response")
@@ -137,16 +147,55 @@ class WebDavRepository(
     }.toString()
   }
 
-  private val _config = MutableStateFlow(parseConfigJson(storageEngine.getItem(KEY_WEBDAV)))
+  private val configLock = Any()
+  private var localMutated = false
+  private val _config = MutableStateFlow(WebDavConfig())
   val config: StateFlow<WebDavConfig> = _config.asStateFlow()
 
   private val _snapshots = MutableStateFlow<List<WebDavSnapshot>>(emptyList())
   val snapshots: StateFlow<List<WebDavSnapshot>> = _snapshots.asStateFlow()
 
-  fun updateConfig(transform: (WebDavConfig) -> WebDavConfig) {
-    val next = transform(_config.value)
-    _config.value = next
+  private var autoBackupAttempted = false
+
+  init {
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val loaded = parseConfigJson(runCatching { storageEngine.getItem(KEY_WEBDAV) }.getOrNull())
+      synchronized(configLock) {
+        if (!localMutated) {
+          _config.value = loaded
+        }
+      }
+      if (_config.value.autoBackup && _config.value.url.isNotBlank()) {
+        scope.launch(Dispatchers.IO) {
+          delay(10_000L)
+          maybeTriggerAutoBackup()
+        }
+      }
+    }
+  }
+
+  fun maybeTriggerAutoBackup() {
+    val cfg = _config.value
+    if (!cfg.autoBackup || cfg.url.isBlank()) return
+    val now = System.currentTimeMillis()
+    if (now - cfg.lastBackupAt < AUTO_BACKUP_INTERVAL_MS) return
+    synchronized(configLock) {
+      if (autoBackupAttempted) return
+      autoBackupAttempted = true
+    }
     scope.launch(Dispatchers.IO) {
+      uploadBackup(cfg)
+    }
+  }
+
+  fun updateConfig(transform: (WebDavConfig) -> WebDavConfig) {
+    val next = synchronized(configLock) {
+      val updated = transform(_config.value)
+      _config.value = updated
+      localMutated = true
+      updated
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
       storageEngine.setItem(KEY_WEBDAV, serializeConfigJson(next))
     }
   }
@@ -263,8 +312,9 @@ class WebDavRepository(
   private suspend fun pruneOldSnapshots(cfg: WebDavConfig) {
     val maxKeep = cfg.maxSnapshots.coerceIn(1, 30)
     val list = listSnapshots(cfg).getOrNull() ?: return
-    if (list.size <= maxKeep) return
-    for (stale in list.drop(maxKeep)) {
+    val managed = list.filter { MANAGED_BACKUP_FILE_RXP.matches(it.name) }
+    if (managed.size <= maxKeep) return
+    for (stale in managed.drop(maxKeep)) {
       val delUrl = buildTargetUrl(cfg.url, cfg.remoteDir, stale.name)
       val req = Request.Builder()
         .url(delUrl)

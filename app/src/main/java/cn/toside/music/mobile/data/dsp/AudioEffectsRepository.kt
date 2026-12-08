@@ -5,10 +5,12 @@ import cn.toside.music.mobile.data.storage.SettingsRepository
 import cn.toside.music.mobile.player.dsp.XmusicDspConfig
 import cn.toside.music.mobile.storage.XmusicStorageEngine
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,7 +88,7 @@ class AudioEffectsRepository(
                 name = name,
                 bands = bands,
                 bassBoost = obj.optInt("bassBoost", 0).coerceIn(0, 1000),
-                loudnessGain = obj.optInt("loudnessGain", 0).coerceIn(0, 1500),
+                loudnessGain = obj.optInt("loudnessGain", 0).coerceIn(0, 1200),
                 updatedAt = obj.optLong("updatedAt", 0L),
               ),
             )
@@ -111,7 +113,7 @@ class AudioEffectsRepository(
           put("name", p.name)
           put("bands", bandsArr)
           put("bassBoost", p.bassBoost.coerceIn(0, 1000))
-          put("loudnessGain", p.loudnessGain.coerceIn(0, 1500))
+          put("loudnessGain", p.loudnessGain.coerceIn(0, 1200))
           put("updatedAt", p.updatedAt)
         })
       }
@@ -122,40 +124,52 @@ class AudioEffectsRepository(
   }
 
   private val writeLock = Any()
-  private val _state = MutableStateFlow(buildInitialState())
+  private var profilesMutated = false
+  private var sliderPersistJob: Job? = null
+  private val _state = MutableStateFlow(buildInitialStateFromSettings())
   val state: StateFlow<AudioEffectsState> = _state.asStateFlow()
 
   init {
     pushToNativeDsp(_state.value)
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val profiles = parseProfilesJson(runCatching { storageEngine.getItem(KEY_PROFILES) }.getOrNull())
+      synchronized(writeLock) {
+        if (!profilesMutated) {
+          _state.update { it.copy(customProfiles = profiles) }
+        }
+      }
+    }
     scope.launch {
       settingsRepository.settings.collect { s ->
-        val next = _state.value.copy(
-          enabled = s.eqEnabled,
-          presetId = s.eqPreset,
-          bands = clampBands(s.eqBands),
-          bassBoost = s.bassBoost.coerceIn(0, 1000),
-          loudnessGain = s.loudnessGain.coerceIn(0, 1500),
-          volumeNorm = s.volumeNorm,
-        )
-        if (next != _state.value) {
-          _state.value = next
-          pushToNativeDsp(next)
+        if (sliderPersistJob?.isActive == true) return@collect
+        var changed: AudioEffectsState? = null
+        _state.update { cur ->
+          val next = cur.copy(
+            enabled = s.eqEnabled,
+            presetId = s.eqPreset,
+            bands = clampBands(s.eqBands),
+            bassBoost = s.bassBoost.coerceIn(0, 1000),
+            loudnessGain = s.loudnessGain.coerceIn(0, 1200),
+            volumeNorm = s.volumeNorm,
+          )
+          if (next != cur) changed = next
+          next
         }
+        changed?.let { pushToNativeDsp(it) }
       }
     }
   }
 
-  private fun buildInitialState(): AudioEffectsState {
+  private fun buildInitialStateFromSettings(): AudioEffectsState {
     val s = settingsRepository.settings.value
-    val profiles = parseProfilesJson(storageEngine.getItem(KEY_PROFILES))
     return AudioEffectsState(
       enabled = s.eqEnabled,
       presetId = s.eqPreset,
       bands = clampBands(s.eqBands),
       bassBoost = s.bassBoost.coerceIn(0, 1000),
-      loudnessGain = s.loudnessGain.coerceIn(0, 1500),
+      loudnessGain = s.loudnessGain.coerceIn(0, 1200),
       volumeNorm = s.volumeNorm,
-      customProfiles = profiles,
+      customProfiles = emptyList(),
     )
   }
 
@@ -164,20 +178,40 @@ class AudioEffectsRepository(
       isEnabled = st.enabled,
       nextBandsMb = clampBands(st.bands).toIntArray(),
       nextBassStrength = st.bassBoost.coerceIn(0, 1000),
-      nextLoudnessGainMb = st.loudnessGain.coerceIn(0, 1500),
+      nextLoudnessGainMb = st.loudnessGain.coerceIn(0, 1200),
     )
     XmusicDspConfig.updateVolumeNorm(st.volumeNorm)
   }
 
+  private fun scheduleSliderPersist() {
+    sliderPersistJob?.cancel()
+    sliderPersistJob = scope.launch {
+      delay(250L)
+      val snap = _state.value
+      settingsRepository.update {
+        it.copy(
+          eqEnabled = snap.enabled,
+          eqPreset = snap.presetId,
+          eqBands = clampBands(snap.bands),
+          bassBoost = snap.bassBoost.coerceIn(0, 1000),
+          loudnessGain = snap.loudnessGain.coerceIn(0, 1200),
+        )
+      }
+    }
+  }
+
   fun setEnabled(enabled: Boolean) {
+    sliderPersistJob?.cancel()
     settingsRepository.update { it.copy(eqEnabled = enabled) }
   }
 
   fun setVolumeNorm(enabled: Boolean) {
+    sliderPersistJob?.cancel()
     settingsRepository.update { it.copy(volumeNorm = enabled) }
   }
 
   fun selectPreset(presetId: String) {
+    sliderPersistJob?.cancel()
     val builtin = BUILTIN_PRESETS[presetId]
     if (builtin != null) {
       settingsRepository.update {
@@ -186,7 +220,7 @@ class AudioEffectsRepository(
           eqPreset = presetId,
           eqBands = builtin,
           bassBoost = if (presetId == "flat") 0 else it.bassBoost,
-          loudnessGain = if (presetId == "flat") 0 else it.loudnessGain,
+          loudnessGain = if (presetId == "flat") 0 else it.loudnessGain.coerceIn(0, 1200),
         )
       }
       return
@@ -198,7 +232,7 @@ class AudioEffectsRepository(
         eqPreset = custom.id,
         eqBands = clampBands(custom.bands),
         bassBoost = custom.bassBoost.coerceIn(0, 1000),
-        loudnessGain = custom.loudnessGain.coerceIn(0, 1500),
+        loudnessGain = custom.loudnessGain.coerceIn(0, 1200),
       )
     }
   }
@@ -206,35 +240,46 @@ class AudioEffectsRepository(
   fun updateBand(index: Int, millibels: Int) {
     if (index !in 0 until 5) return
     val clamped = millibels.coerceIn(-1500, 1500)
-    settingsRepository.update { current ->
-      val nextBands = clampBands(current.eqBands).toMutableList()
+    var updated: AudioEffectsState? = null
+    _state.update { current ->
+      val nextBands = clampBands(current.bands).toMutableList()
       nextBands[index] = clamped
       current.copy(
-        eqEnabled = true,
-        eqPreset = "custom",
-        eqBands = nextBands,
-      )
+        enabled = true,
+        presetId = "custom",
+        bands = nextBands,
+      ).also { updated = it }
     }
+    updated?.let { pushToNativeDsp(it) }
+    scheduleSliderPersist()
   }
 
   fun updateBassBoost(strength: Int) {
     val clamped = strength.coerceIn(0, 1000)
-    settingsRepository.update {
+    var updated: AudioEffectsState? = null
+    _state.update {
       it.copy(
-        eqEnabled = true,
+        enabled = true,
+        presetId = "custom",
         bassBoost = clamped,
-      )
+      ).also { next -> updated = next }
     }
+    updated?.let { pushToNativeDsp(it) }
+    scheduleSliderPersist()
   }
 
   fun updateLoudnessGain(millibels: Int) {
-    val clamped = millibels.coerceIn(0, 1500)
-    settingsRepository.update {
+    val clamped = millibels.coerceIn(0, 1200)
+    var updated: AudioEffectsState? = null
+    _state.update {
       it.copy(
-        eqEnabled = true,
+        enabled = true,
+        presetId = "custom",
         loudnessGain = clamped,
-      )
+      ).also { next -> updated = next }
     }
+    updated?.let { pushToNativeDsp(it) }
+    scheduleSliderPersist()
   }
 
   fun saveCustomProfile(name: String): EqCustomProfile? {
@@ -247,23 +292,42 @@ class AudioEffectsRepository(
       name = clean,
       bands = clampBands(cur.bands),
       bassBoost = cur.bassBoost.coerceIn(0, 1000),
-      loudnessGain = cur.loudnessGain.coerceIn(0, 1500),
+      loudnessGain = cur.loudnessGain.coerceIn(0, 1200),
       updatedAt = System.currentTimeMillis(),
     )
-    val nextList = (cur.customProfiles.filterNot { it.id == profile.id } + profile)
-      .sortedByDescending { it.updatedAt }
-    _state.value = cur.copy(customProfiles = nextList, presetId = profile.id)
+    val nextList = synchronized(writeLock) {
+      profilesMutated = true
+      var updatedProfiles: List<EqCustomProfile> = emptyList()
+      _state.update { st ->
+        updatedProfiles = (st.customProfiles.filterNot { it.id == profile.id } + profile)
+          .sortedByDescending { it.updatedAt }
+        st.copy(customProfiles = updatedProfiles, presetId = profile.id)
+      }
+      updatedProfiles
+    }
     settingsRepository.update { it.copy(eqPreset = profile.id) }
     persistProfiles(nextList)
     return profile
   }
 
   fun deleteCustomProfile(id: String) {
-    val cur = _state.value
-    val nextList = cur.customProfiles.filterNot { it.id == id }
-    val nextPreset = if (cur.presetId == id) "custom" else cur.presetId
-    _state.value = cur.copy(customProfiles = nextList, presetId = nextPreset)
-    if (cur.presetId == id) {
+    var shouldResetPreset = false
+    val nextList = synchronized(writeLock) {
+      profilesMutated = true
+      var updatedProfiles: List<EqCustomProfile> = emptyList()
+      _state.update { st ->
+        updatedProfiles = st.customProfiles.filterNot { it.id == id }
+        val nextPreset = if (st.presetId == id) {
+          shouldResetPreset = true
+          "custom"
+        } else {
+          st.presetId
+        }
+        st.copy(customProfiles = updatedProfiles, presetId = nextPreset)
+      }
+      updatedProfiles
+    }
+    if (shouldResetPreset) {
       settingsRepository.update { it.copy(eqPreset = "custom") }
     }
     persistProfiles(nextList)
@@ -277,16 +341,19 @@ class AudioEffectsRepository(
       presetId = s.eqPreset,
       bands = clampBands(s.eqBands),
       bassBoost = s.bassBoost.coerceIn(0, 1000),
-      loudnessGain = s.loudnessGain.coerceIn(0, 1500),
+      loudnessGain = s.loudnessGain.coerceIn(0, 1200),
       volumeNorm = s.volumeNorm,
       customProfiles = profiles,
     )
-    _state.value = next
+    synchronized(writeLock) {
+      profilesMutated = true
+      _state.value = next
+    }
     pushToNativeDsp(next)
   }
 
   private fun persistProfiles(profiles: List<EqCustomProfile>) {
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(writeLock) {
         val raw = storageEngine.getItem(KEY_PROFILES)
         storageEngine.setItem(KEY_PROFILES, serializeProfilesJson(raw, profiles))

@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.widget.Toast
+import androidx.core.graphics.ColorUtils
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -80,7 +82,10 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,11 +98,13 @@ fun ListeningStatsSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
+  val resources = LocalResources.current
   val scope = rememberCoroutineScope()
   val snapshot by AppGraph.listeningStatsRepository.snapshot.collectAsState()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   var selectedTab by remember { mutableStateOf("overview") }
+  var exportingPoster by remember { mutableStateOf(false) }
   var trendDays by remember { mutableIntStateOf(7) }
   var selectedArtist by remember { mutableStateOf<String?>(null) }
   var toastMsg by remember { mutableStateOf<String?>(null) }
@@ -171,22 +178,58 @@ fun ListeningStatsSheet(
             icon = Icons.Rounded.Share,
             variant = ExpressiveButtonVariant.Tonal,
             size = ExpressiveButtonSize.Sm,
+            enabled = !exportingPoster,
             onClick = {
-              scope.launch {
-                val bmp = renderStatsPosterBitmap(
-                  snap = snapshot,
-                  title = context.getString(R.string.stats_poster_title),
-                  topHeader = context.getString(R.string.stats_poster_top_songs),
-                  durText = formatDur(snapshot.totalSeconds),
-                  playsText = context.getString(R.string.stats_total_plays).replace("{count}", snapshot.totalPlays.toString()),
-                  accentArgb = scheme.primary.toArgb(),
-                  surfaceArgb = scheme.surfaceContainerHighest.toArgb(),
-                  onSurfaceArgb = scheme.onSurface.toArgb(),
-                )
-                val file = AppGraph.posterShareHelper.saveBitmapToCachePng(bmp)
-                AppGraph.posterShareHelper.saveImageToGallery(file.absolutePath, "xmusic_stats")
-                AppGraph.posterShareHelper.shareImage(file.absolutePath, context.getString(R.string.stats_poster_title))
-                Toast.makeText(context, context.getString(R.string.stats_share_poster_saved), Toast.LENGTH_SHORT).show()
+              if (exportingPoster) return@ExpressiveButton
+              exportingPoster = true
+              val posterTitle = resources.getString(R.string.stats_poster_title)
+              val topHeader = resources.getString(R.string.stats_poster_top_songs)
+              val durText = formatDur(snapshot.totalSeconds)
+              val playsText = resources.getString(R.string.stats_total_plays).replace("{count}", snapshot.totalPlays.toString())
+              val savedMsg = resources.getString(R.string.stats_share_poster_saved)
+              val failedMsg = resources.getString(R.string.lyric_poster_failed)
+              val accentArgb = scheme.primary.toArgb()
+              val surfaceArgb = scheme.surfaceContainerHighest.toArgb()
+              val onSurfaceArgb = scheme.onSurface.toArgb()
+              val snapCopy = snapshot
+              AppGraph.appScope.launch {
+                try {
+                  val file = withContext(Dispatchers.Default) {
+                    val bmp = renderStatsPosterBitmap(
+                      snap = snapCopy,
+                      title = posterTitle,
+                      topHeader = topHeader,
+                      durText = durText,
+                      playsText = playsText,
+                      accentArgb = accentArgb,
+                      surfaceArgb = surfaceArgb,
+                      onSurfaceArgb = onSurfaceArgb,
+                    )
+                    try {
+                      AppGraph.posterShareHelper.saveBitmapToCachePng(bmp)
+                    } finally {
+                      if (!bmp.isRecycled) bmp.recycle()
+                    }
+                  }
+                  val gallerySaved = try {
+                    AppGraph.posterShareHelper.saveImageToGallery(file.absolutePath, "xmusic_stats")
+                    true
+                  } catch (ce: CancellationException) {
+                    throw ce
+                  } catch (_: Exception) {
+                    false
+                  }
+                  AppGraph.posterShareHelper.shareImage(file.absolutePath, posterTitle)
+                  if (gallerySaved) {
+                    Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
+                  }
+                } catch (ce: CancellationException) {
+                  throw ce
+                } catch (_: Exception) {
+                  Toast.makeText(context, failedMsg, Toast.LENGTH_SHORT).show()
+                } finally {
+                  exportingPoster = false
+                }
               }
             },
             modifier = Modifier.testTag("stats_share_poster_btn"),
@@ -653,7 +696,7 @@ private fun renderStatsPosterBitmap(
       0f,
       w.toFloat(),
       h.toFloat(),
-      intArrayOf(surfaceArgb, accentArgb and 0x33FFFFFF or (surfaceArgb and 0xFF000000.toInt())),
+      intArrayOf(surfaceArgb, ColorUtils.blendARGB(surfaceArgb, accentArgb, 0.22f)),
       null,
       Shader.TileMode.CLAMP,
     )

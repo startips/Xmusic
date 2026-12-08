@@ -91,4 +91,5 @@
   <string name="stats_share_poster_saved">Stats poster saved to Pictures/Xmusic</string>
   <string name="play_detail_eq">EQ</string>
   <string name="play_detail_poster">Poster</string>
+  <string name="load_more">Load more</string>
 </resources>

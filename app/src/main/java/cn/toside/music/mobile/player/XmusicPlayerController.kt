@@ -20,6 +20,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Metadata
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -35,6 +36,7 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.extractor.metadata.flac.VorbisComment as FlacVorbisComment
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import cn.toside.music.mobile.player.cache.PlayerMediaCache
@@ -79,16 +81,18 @@ class XmusicPlayerController(
   private val wakeLock: PowerManager.WakeLock?
   private val wifiLock: WifiManager.WifiLock?
 
-  private var stopWithApp: Boolean = true
+  private var stopWithApp: Boolean = false
   private var requestedAudioOffload: Boolean = false
   private var previousState: Int = PlaybackStateCompat.STATE_NONE
   private var lastMetadataPlayState: String? = null
   private var hasActiveTrack: Boolean = false
+  private var trackEndedEmitted: Boolean = false
   private var isSwitchingTrack: Boolean = false
   private var isLoadingTrack: Boolean = false
   private var currentTrackIsLocal: Boolean = false
   private var currentTrackId: String = ""
   private var currentTrackUrl: String = ""
+  private var currentCacheKey: String? = null
   private var currentAudioFormat: AudioFormatSnapshot? = null
   private var explicitDurationMs: Long = 0L
 
@@ -156,15 +160,15 @@ class XmusicPlayerController(
     }
   }
 
-  fun persistRecoveryPosition() {
+  fun persistRecoveryPosition(sync: Boolean = false) {
     player?.currentPosition?.takeIf { it > 0L }?.let { pos ->
-      PlaybackRecoveryStore.savePosition(service, pos)
+      PlaybackRecoveryStore.savePosition(service, pos, sync = sync)
     }
   }
 
   init {
     val pm = service.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "xmusic-player-wake-lock")?.apply {
+    wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "xmusic:player-wake-lock")?.apply {
       setReferenceCounted(false)
     }
     val wm = service.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -267,6 +271,12 @@ class XmusicPlayerController(
 
   fun shouldStopWithApp(): Boolean = stopWithApp
 
+  fun isPlayingOrBuffering(): Boolean = isPlayingLikeState(getState())
+
+  fun hasPlayer(): Boolean = player != null
+
+  fun hasActiveTrack(): Boolean = hasActiveTrack && (player?.mediaItemCount ?: 0) > 0
+
   fun setAudioTransitionConfig(softPlayPause: Boolean, crossfadeMs: Int) {
     this.softPlayPause = softPlayPause
     this.crossfadeMs = crossfadeMs.coerceIn(0, 6000)
@@ -312,10 +322,12 @@ class XmusicPlayerController(
     XmusicDspConfig.clearTrackReplayGain()
     currentTrackId = trackId
     currentTrackUrl = url
+    currentCacheKey = cacheKey
     currentAudioFormat = null
     currentTrackIsLocal = PlayerMediaCache.isLocalUri(uri)
     explicitDurationMs = if (durationSec > 0.0) (durationSec * 1000.0).toLong() else 0L
     hasActiveTrack = true
+    trackEndedEmitted = false
     isSwitchingTrack = false
     isLoadingTrack = autoPlay
 
@@ -405,6 +417,9 @@ class XmusicPlayerController(
 
     if (p.playbackState == Player.STATE_IDLE && hasActiveTrack) {
       p.prepare()
+    } else if (p.playbackState == Player.STATE_ENDED && hasActiveTrack) {
+      trackEndedEmitted = false
+      p.seekTo(0L)
     }
 
     val useTrackFadeIn = freshTrack && crossfadeMs > 0
@@ -508,8 +523,10 @@ class XmusicPlayerController(
     rampFactor = 1.0f
     eofFactor = 1.0f
     hasActiveTrack = false
+    trackEndedEmitted = false
     currentTrackId = ""
     currentTrackUrl = ""
+    currentCacheKey = null
     currentAudioFormat = null
     explicitDurationMs = 0L
     clearQueuedNextStateOnly()
@@ -554,14 +571,19 @@ class XmusicPlayerController(
     val p = player ?: return
     if (!hasActiveTrack) return
     val posMs = max(0L, (seconds * 1000.0).toLong())
+    trackEndedEmitted = false
+    eofFactor = 1.0f
     if (p.playbackState == Player.STATE_IDLE) {
       p.prepare()
     }
     if (!pauseRamping && pendingPlayRampMs <= 0 && activeRampTask == null && rampFactor < 1.0f && p.playWhenReady) {
       rampFactor = 1.0f
-      applyEffectiveVolume()
     }
+    applyEffectiveVolume()
     p.seekTo(posMs)
+    if (notificationManager.session.isActive) {
+      notificationManager.updatePlayback(buildSessionSnapshot())
+    }
   }
 
   fun setVolume(volume: Float) {
@@ -733,8 +755,11 @@ class XmusicPlayerController(
     pauseRamping = false
     isSwitchingTrack = false
     isLoadingTrack = false
+    hasActiveTrack = false
+    trackEndedEmitted = false
     currentTrackId = ""
     currentTrackUrl = ""
+    currentCacheKey = null
     currentAudioFormat = null
     clearQueuedNextStateOnly()
     broadcastAudioSession(0)
@@ -775,9 +800,11 @@ class XmusicPlayerController(
     currentTrackIsLocal = queuedNextIsLocal
     explicitDurationMs = queuedNextDurationMs
     val nextCacheKey = queuedNextCacheKey
+    currentCacheKey = nextCacheKey
     val nextUserAgent = queuedNextUserAgent
     val nextHeaders = queuedNextHeaders
     currentAudioFormat = null
+    trackEndedEmitted = false
     freshTrack = false
     eofFactor = 1.0f
     clearQueuedNextStateOnly()
@@ -892,8 +919,8 @@ class XmusicPlayerController(
       refreshAudioFormat(player?.currentTracks)
       syncDurationToNotificationIfNeeded()
     }
-    if (playbackState == Player.STATE_ENDED && hasActiveTrack) {
-      hasActiveTrack = false
+    if (playbackState == Player.STATE_ENDED && hasActiveTrack && !trackEndedEmitted) {
+      trackEndedEmitted = true
       cancelActiveRamp()
       mainHandler.removeCallbacks(eofMonitorTask)
       XmusicPlayerEventBus.emit("playback-track-ended")
@@ -1035,18 +1062,54 @@ class XmusicPlayerController(
   }
 
   override fun onPlayerError(error: PlaybackException) {
+    val p = player
+    val failedPeriodIndex = if (p != null && error is ExoPlaybackException && error.mediaPeriodId != null && !p.currentTimeline.isEmpty) {
+      p.currentTimeline.getIndexOfPeriod(error.mediaPeriodId!!.periodUid)
+    } else {
+      C.INDEX_UNSET
+    }
+    if (p != null && failedPeriodIndex > 0 && p.currentMediaItemIndex == 0 && hasActiveTrack) {
+      val badKey = queuedNextCacheKey
+      val resumePos = p.currentPosition.coerceAtLeast(0L)
+      val wasPlaying = p.playWhenReady
+      clearNextTrack()
+      if (!badKey.isNullOrBlank()) {
+        PlayerMediaCache.removeResource(badKey)
+      }
+      if (p.playbackState == Player.STATE_IDLE) {
+        p.seekTo(0, resumePos)
+        p.prepare()
+        p.playWhenReady = wasPlaying
+      }
+      return
+    }
+
+    val failedTrackId = currentTrackId
+    val failedCacheKey = currentCacheKey
     hasActiveTrack = false
     clearQueuedNextStateOnly()
     cancelActiveRamp()
     mainHandler.removeCallbacks(eofMonitorTask)
     mainHandler.removeCallbacks(recoveryCheckpointTask)
     val cause = error.cause
-    val code = when (cause) {
-      is HttpDataSource.HttpDataSourceException -> "playback-source"
-      is ExoPlaybackException -> "playback-renderer"
+    val isSourceOrParseErr = cause is HttpDataSource.HttpDataSourceException ||
+      cause is UnrecognizedInputFormatException ||
+      cause is ParserException ||
+      error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+      error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+      error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+      (error is ExoPlaybackException && error.type == ExoPlaybackException.TYPE_SOURCE)
+    val code = when {
+      isSourceOrParseErr -> "playback-source"
+      error is ExoPlaybackException && error.type == ExoPlaybackException.TYPE_RENDERER -> "playback-renderer"
       else -> "playback"
     }
-    XmusicPlayerEventBus.emitError(code, cause?.message ?: error.message)
+    XmusicPlayerEventBus.emitError(
+      code = code,
+      message = cause?.message ?: error.message,
+      trackId = failedTrackId,
+      cacheKey = failedCacheKey,
+    )
   }
 
   private fun handlePlaybackStateChange() {

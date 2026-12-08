@@ -22,6 +22,7 @@ import cn.toside.music.mobile.data.musicsdk.common.formatFileSize
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayCount
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
 import cn.toside.music.mobile.data.musicsdk.common.parseIntervalToSeconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -220,6 +221,8 @@ class KgMusicSdk : MusicPlatformSdk {
           limit = limit,
           allPage = ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1),
         )
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
         lastErr = e
       }
@@ -229,11 +232,11 @@ class KgMusicSdk : MusicPlatformSdk {
   }
 
   private suspend fun searchMusicMobileFallback(keyword: String, page: Int, limit: Int): SearchMusicResult? {
-    return runCatching {
+    return try {
       val url = "http://mobilecdn.kugou.com/api/v3/search/song?format=json" +
         "&keyword=${SdkCryptoUtils.urlEncode(keyword)}&page=$page&pagesize=$limit&showtype=1"
       val body = JSONObject(SdkHttp.getText(url).body)
-      if (body.optInt("errcode", -1) != 0) return@runCatching null
+      if (body.optInt("errcode", -1) != 0) return null
       val data = body.optJSONObject("data") ?: JSONObject()
       val info = data.optJSONArray("info") ?: JSONArray()
       val seen = HashSet<String>()
@@ -260,7 +263,11 @@ class KgMusicSdk : MusicPlatformSdk {
         limit = limit,
         allPage = ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1),
       )
-    }.getOrNull()
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Exception) {
+      null
+    }
   }
 
   override suspend fun getHotSearch(): List<String> {
@@ -556,9 +563,13 @@ class KgMusicSdk : MusicPlatformSdk {
   override suspend fun getLyric(track: MusicTrack): LyricInfo {
     val hash = track.hash ?: track.qualities.firstOrNull { !it.hash.isNullOrBlank() }?.hash
       ?: throw IllegalStateException("Missing kg hash")
-    val timeSec = if (track.durationSec > 0.0) track.durationSec.toInt() else parseIntervalToSeconds(track.interval).toInt()
+    val timeMs = (if (track.durationSec > 0.0) {
+      (track.durationSec * 1000.0).toLong()
+    } else {
+      (parseIntervalToSeconds(track.interval) * 1000.0).toLong()
+    }).coerceAtLeast(0L)
     val searchUrl = "http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${SdkCryptoUtils.urlEncode(track.name)}" +
-      "&hash=$hash&timelength=$timeSec&lrctxt=1"
+      "&hash=$hash&timelength=$timeMs&lrctxt=1"
     val searchResp = JSONObject(SdkHttp.getText(searchUrl, LYRIC_HEADERS).body)
     val cand = searchResp.optJSONArray("candidates")?.optJSONObject(0)
       ?: throw IllegalStateException("Get lyric failed")
@@ -576,7 +587,7 @@ class KgMusicSdk : MusicPlatformSdk {
         KgCrypto.parseKrcLyric(raw)
       }
       "lrc" -> {
-        val plain = String(Base64.getDecoder().decode(content.trim()), StandardCharsets.UTF_8)
+        val plain = String(Base64.getMimeDecoder().decode(content.trim()), StandardCharsets.UTF_8)
         LyricInfo(lyric = plain)
       }
       else -> throw IllegalStateException("Unsupported kg lyric fmt")

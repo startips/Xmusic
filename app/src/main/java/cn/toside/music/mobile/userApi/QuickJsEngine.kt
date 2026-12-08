@@ -16,10 +16,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -30,6 +34,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class UserApiScriptInfo(
   val id: String,
@@ -42,9 +47,9 @@ data class UserApiScriptInfo(
 )
 
 sealed interface UserApiEvent {
-  data class Action(val action: String, val data: String?) : UserApiEvent
+  data class Action(val action: String, val data: String?, val loadToken: Long = 0L) : UserApiEvent
   data class Log(val type: String, val log: String) : UserApiEvent
-  data class InitFailed(val errorMessage: String, val data: String) : UserApiEvent
+  data class InitFailed(val errorMessage: String, val data: String, val loadToken: Long = 0L) : UserApiEvent
 }
 
 /**
@@ -76,27 +81,54 @@ class QuickJsEngine(
   private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
   private val httpClient = QuickJsHttpClient()
 
-  private val _events = MutableSharedFlow<UserApiEvent>(
+  private val _controlEvents = Channel<UserApiEvent>(Channel.UNLIMITED)
+  val controlEvents: Flow<UserApiEvent> = _controlEvents.receiveAsFlow()
+
+  private val _logs = MutableSharedFlow<UserApiEvent.Log>(
     replay = 0,
     extraBufferCapacity = 64,
+    onBufferOverflow = BufferOverflow.DROP_OLDEST,
   )
-  val events: SharedFlow<UserApiEvent> = _events.asSharedFlow()
+  val logs: SharedFlow<UserApiEvent.Log> = _logs.asSharedFlow()
 
   private val destroyed = AtomicBoolean(false)
+  private val submissionSeq = AtomicLong(0L)
   private val timeoutJobs = HashMap<String, Job>()
   private var jsContext: QuickJSContext? = null
   private var key: String = ""
   private var inited: Boolean = false
+  private var activeLoadToken: Long = 0L
 
-  fun loadScript(info: UserApiScriptInfo) {
+  fun loadScript(info: UserApiScriptInfo, loadToken: Long = 0L) {
     if (destroyed.get()) return
+    val seq = submissionSeq.incrementAndGet()
     scope.launch {
-      if (destroyed.get()) return@launch
-      val err = evaluateScriptOnJsThread(info)
+      if (destroyed.get() || seq != submissionSeq.get()) return@launch
+      val err = evaluateScriptOnJsThread(info, loadToken)
       if (err.isNotEmpty()) {
         Log.w(TAG, "script load failed: $err")
         emitInitFailed(err)
       }
+    }
+  }
+
+  fun unloadScript() {
+    if (destroyed.get()) return
+    submissionSeq.incrementAndGet()
+    httpClient.cancelAll()
+    scope.launch {
+      if (destroyed.get()) return@launch
+      httpClient.cancelAll()
+      cancelAllTimeoutJobs()
+      key = ""
+      inited = false
+      activeLoadToken = 0L
+      jsContext?.let {
+        try {
+          it.destroy()
+        } catch (_: Exception) {}
+      }
+      jsContext = null
     }
   }
 
@@ -111,6 +143,7 @@ class QuickJsEngine(
   fun destroy() {
     if (!destroyed.compareAndSet(false, true)) return
     httpClient.cancelAll()
+    _controlEvents.close()
     ioScope.cancel()
     scope.cancel()
     try {
@@ -138,7 +171,7 @@ class QuickJsEngine(
     timeoutJobs.clear()
   }
 
-  private fun evaluateScriptOnJsThread(info: UserApiScriptInfo): String {
+  private fun evaluateScriptOnJsThread(info: UserApiScriptInfo, loadToken: Long): String {
     if (!loaderInitialized) {
       QuickJSLoader.init()
       loaderInitialized = true
@@ -147,6 +180,7 @@ class QuickJsEngine(
     cancelAllTimeoutJobs()
     key = UUID.randomUUID().toString()
     inited = false
+    activeLoadToken = loadToken
 
     jsContext?.let {
       try {
@@ -207,9 +241,22 @@ class QuickJsEngine(
     val requestKey = payload.optString("requestKey", "")
     val url = payload.optString("url", "")
     val options = payload.optJSONObject("options")
-    if (requestKey.isEmpty() || url.isEmpty()) return
-
+    if (requestKey.isEmpty()) return
     val activeKey = key
+    if (url.isBlank()) {
+      val errPayload = JSONObject().apply {
+        put("requestKey", requestKey)
+        put("error", "Invalid request URL")
+        put("response", JSONObject.NULL)
+      }.toString()
+      scope.launch {
+        if (!destroyed.get() && jsContext != null && key == activeKey) {
+          callJsOnJsThread("response", errPayload)
+        }
+      }
+      return
+    }
+
     httpClient.execute(requestKey, url, options, ioScope) { reqKey, error, respJson ->
       if (destroyed.get()) return@execute
       val responsePayload = JSONObject().apply {
@@ -406,18 +453,19 @@ class QuickJsEngine(
   }
 
   private fun emitAction(action: String, data: String?) {
-    _events.tryEmit(UserApiEvent.Action(action, data))
+    _controlEvents.trySend(UserApiEvent.Action(action, data, activeLoadToken))
   }
 
   private fun emitLog(type: String, log: String) {
-    _events.tryEmit(UserApiEvent.Log(type, log))
+    _logs.tryEmit(UserApiEvent.Log(type, log))
   }
 
   private fun emitInitFailed(errorMessage: String) {
-    _events.tryEmit(
+    _controlEvents.trySend(
       UserApiEvent.InitFailed(
         errorMessage = errorMessage,
         data = "{ \"info\": null, \"status\": false, \"errorMessage\": \"Create JavaScript Env Failed\" }",
+        loadToken = activeLoadToken,
       ),
     )
     emitLog("error", errorMessage)

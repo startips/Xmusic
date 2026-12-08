@@ -47,6 +47,10 @@ object CrossSourceMatcher {
 
   private val singersSplitRxp = Regex("、|&|;|；|/|,|，|\\|")
   private val filterCharsRxp = Regex("[\\s'.,，&\"、()（）`~\\-<>|/\\]\\[!！]")
+  private val normalizedVersionChars: List<String> = versionChars
+    .map { filterStr(it).lowercase() }
+    .filter { it.isNotEmpty() }
+    .distinct()
 
   private data class NormalizedCandidate(
     val track: MusicTrack,
@@ -57,8 +61,11 @@ object CrossSourceMatcher {
   )
 
   private fun sortSingle(singer: String): String {
-    if (!singersSplitRxp.containsMatchIn(singer)) return singer
-    return singer.split(singersSplitRxp).sorted().joinToString("、")
+    val parts = singer.split(singersSplitRxp)
+      .map { filterStr(it).lowercase() }
+      .filter { it.isNotEmpty() }
+    if (parts.size <= 1) return parts.firstOrNull().orEmpty()
+    return parts.sorted().joinToString("、")
   }
 
   private fun filterStr(str: String?): String =
@@ -96,7 +103,7 @@ object CrossSourceMatcher {
     }
 
     fun isEqualsVersionMusicNameChar(candidateName: String): Boolean {
-      for (vc in versionChars) {
+      for (vc in normalizedVersionChars) {
         if (candidateName.contains(vc) != fMusicName.contains(vc)) return false
       }
       return true

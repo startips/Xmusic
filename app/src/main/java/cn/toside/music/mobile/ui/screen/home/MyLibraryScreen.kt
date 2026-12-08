@@ -79,6 +79,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -105,6 +106,7 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardGroup
 import cn.toside.music.mobile.ui.components.m3e.SegmentedCardItem
 import cn.toside.music.mobile.ui.components.list.TrackListItem
+import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import kotlinx.coroutines.launch
@@ -152,6 +154,7 @@ fun MyLibraryScreen(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
+  val resources = LocalResources.current
   val scope = rememberCoroutineScope()
 
   var showFilterBar by remember { mutableStateOf(false) }
@@ -180,8 +183,10 @@ fun MyLibraryScreen(
   }
   val permLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestPermission(),
-  ) { _ ->
-    onScanLocal()
+  ) { granted ->
+    if (granted) {
+      onScanLocal()
+    }
   }
   val folderLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.OpenDocumentTree(),
@@ -201,7 +206,7 @@ fun MyLibraryScreen(
           importFeedback = "${pl.name} ($count)"
         }
         .onFailure { err ->
-          importFeedback = err.message ?: context.getString(R.string.list_import_tip__failed)
+          importFeedback = err.message ?: resources.getString(R.string.list_import_tip__failed)
         }
     }
   }
@@ -214,10 +219,10 @@ fun MyLibraryScreen(
     scope.launch {
       runCatching { AppGraph.backupRepository.exportSinglePlaylistToUri(target.id, target.name, uri) }
         .onSuccess {
-          importFeedback = "${target.name} · ${context.getString(R.string.list_export)}"
+          importFeedback = "${target.name} · ${resources.getString(R.string.list_export)}"
         }
         .onFailure { err ->
-          importFeedback = err.message ?: context.getString(R.string.list_import_tip__failed)
+          importFeedback = err.message ?: resources.getString(R.string.list_import_tip__failed)
         }
     }
   }
@@ -255,10 +260,10 @@ fun MyLibraryScreen(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       val builtinTabs = listOf(
-        PlaylistRepository.LIST_ID_LOVE to context.getString(R.string.list_name_love),
-        PlaylistRepository.LIST_ID_DEFAULT to context.getString(R.string.list_name_default),
-        PlaylistRepository.LIST_ID_LOCAL to context.getString(R.string.list_name_local),
-        PlaylistRepository.LIST_ID_DOWNLOAD to context.getString(R.string.list_name_download),
+        PlaylistRepository.LIST_ID_LOVE to resources.getString(R.string.list_name_love),
+        PlaylistRepository.LIST_ID_DEFAULT to resources.getString(R.string.list_name_default),
+        PlaylistRepository.LIST_ID_LOCAL to resources.getString(R.string.list_name_local),
+        PlaylistRepository.LIST_ID_DOWNLOAD to resources.getString(R.string.list_name_download),
       )
       items(builtinTabs, key = { it.first }) { (id, label) ->
         PlaylistTabChip(
@@ -543,6 +548,10 @@ fun MyLibraryScreen(
       )
     }
 
+    val selectedTracks = remember(displayTracks, selectedIds) {
+      displayTracks.filter { it.id in selectedIds }
+    }
+
     AnimatedVisibility(visible = selectionMode) {
       Row(
         modifier = Modifier
@@ -556,7 +565,7 @@ fun MyLibraryScreen(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Text(
-          text = stringResource(R.string.list_select_count).replace("{count}", "${selectedIds.size}"),
+          text = stringResource(R.string.list_select_count).replace("{count}", "${selectedTracks.size}"),
           color = scheme.onSecondaryContainer,
           fontSize = 12.5.sp,
           fontWeight = FontWeight.SemiBold,
@@ -693,10 +702,7 @@ fun MyLibraryScreen(
       }
     }
 
-    AnimatedVisibility(visible = selectionMode && selectedIds.isNotEmpty()) {
-      val selectedTracks = remember(displayTracks, selectedIds) {
-        displayTracks.filter { it.id in selectedIds }
-      }
+    AnimatedVisibility(visible = selectionMode && selectedTracks.isNotEmpty()) {
       Surface(
         color = scheme.surfaceContainerHigh,
         tonalElevation = 3.dp,
@@ -748,7 +754,7 @@ fun MyLibraryScreen(
             label = stringResource(R.string.list_remove),
             testTag = "multiselect_remove",
             onClick = {
-              onRemoveTracks(selectedListId, selectedIds.toList())
+              onRemoveTracks(selectedListId, selectedTracks.map { it.id })
               selectionMode = false
               selectedIds = emptySet()
             },
@@ -818,6 +824,7 @@ fun MyLibraryScreen(
       scrimColor = scheme.scrim,
       shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
     ) {
+      SyncDialogSystemBars()
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -942,6 +949,7 @@ fun MyLibraryScreen(
       scrimColor = scheme.scrim,
       shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
     ) {
+      SyncDialogSystemBars()
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -1020,6 +1028,7 @@ fun MyLibraryScreen(
       scrimColor = scheme.scrim,
       shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
     ) {
+      SyncDialogSystemBars()
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -1141,7 +1150,7 @@ fun MyLibraryScreen(
                 importFeedback = "${created.name} ($count)"
               }.onFailure { err ->
                 urlImporting = false
-                importFeedback = err.message ?: context.getString(R.string.list_import_tip__failed)
+                importFeedback = err.message ?: resources.getString(R.string.list_import_tip__failed)
               }
             }
           },
@@ -1282,7 +1291,7 @@ private fun DownloadTasksSection(
       fontSize = 12.5.sp,
       fontWeight = FontWeight.SemiBold,
     )
-    tasks.take(4).forEach { task ->
+    tasks.take(20).forEach { task ->
       Row(
         modifier = Modifier
           .fillMaxWidth()

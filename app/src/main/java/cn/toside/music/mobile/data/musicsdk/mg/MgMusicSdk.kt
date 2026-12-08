@@ -22,6 +22,7 @@ import cn.toside.music.mobile.data.musicsdk.common.formatFileSize
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayCount
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
 import cn.toside.music.mobile.data.musicsdk.common.parseIntervalToSeconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
@@ -58,6 +59,13 @@ class MgMusicSdk : MusicPlatformSdk {
     private val LIST_LINK_RXP = Regex("""^.+/playlist/(\d+)(?:\?.*|&.*$|#.*$|$)""")
     private val LIST_SHARE_ID_RXP = Regex("""(?:playlistId|id)=(\d+)""")
 
+    internal fun extractMiguPlaylistId(raw: String): String? {
+      val trimmed = raw.trim()
+      LIST_SHARE_ID_RXP.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
+      LIST_LINK_RXP.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it }
+      return null
+    }
+
     val LEADERBOARDS: List<LeaderboardItem> = listOf(
       "27553319" to "新歌榜",
       "27186466" to "热歌榜",
@@ -88,9 +96,15 @@ class MgMusicSdk : MusicPlatformSdk {
         val f = arr.optJSONObject(i) ?: continue
         val fmtType = f.optString("formatType", "")
         val bytes = if (isSearchFormat) {
-          f.opt("asize")?.toString()?.toLongOrNull() ?: f.opt("isize")?.toString()?.toLongOrNull()
+          f.opt("asize")?.toString()?.toLongOrNull()
+            ?: f.opt("isize")?.toString()?.toLongOrNull()
+            ?: f.opt("size")?.toString()?.toLongOrNull()
+            ?: f.opt("androidSize")?.toString()?.toLongOrNull()
         } else {
-          f.opt("size")?.toString()?.toLongOrNull() ?: f.opt("androidSize")?.toString()?.toLongOrNull()
+          f.opt("size")?.toString()?.toLongOrNull()
+            ?: f.opt("androidSize")?.toString()?.toLongOrNull()
+            ?: f.opt("asize")?.toString()?.toLongOrNull()
+            ?: f.opt("isize")?.toString()?.toLongOrNull()
         }
         val sizeStr = formatFileSize(bytes)
         when (fmtType) {
@@ -197,7 +211,7 @@ class MgMusicSdk : MusicPlatformSdk {
             interval = if (durSec > 0) formatPlayTime(durSec.toDouble()) else "",
             durationSec = durSec.toDouble(),
             img = img,
-            qualities = mapFormats(item.optJSONArray("audioFormats"), isSearchFormat = false),
+            qualities = mapFormats(item.optJSONArray("audioFormats"), isSearchFormat = true),
             copyrightId = item.optString("copyrightId").takeIf { it.isNotBlank() },
             lrcUrl = item.optString("lrcUrl").takeIf { it.isNotBlank() },
             mrcUrl = item.optString("mrcUrl").takeIf { it.isNotBlank() },
@@ -379,14 +393,15 @@ class MgMusicSdk : MusicPlatformSdk {
 
   override suspend fun getSongListDetail(id: String, page: Int): SongListDetailResult = coroutineScope {
     var cleanId = id.trim()
-    if (cleanId.contains("/playlist/") || cleanId.contains("/playlist?")) {
-      cleanId = LIST_SHARE_ID_RXP.find(cleanId)?.groupValues?.get(1) ?: cleanId
-    } else if (LIST_LINK_RXP.matches(cleanId)) {
-      cleanId = LIST_LINK_RXP.replace(cleanId, "$1")
-    } else if (cleanId.contains("http")) {
-      val finalUrl = SdkHttp.getText(cleanId, mapOf("User-Agent" to IOS_HEADERS_UA, "Referer" to cleanId)).finalUrl
-      cleanId = LIST_SHARE_ID_RXP.find(finalUrl)?.groupValues?.get(1)
-        ?: LIST_LINK_RXP.replace(finalUrl, "$1")
+    if (cleanId.contains("http://") || cleanId.contains("https://") || cleanId.contains("/playlist")) {
+      cleanId = extractMiguPlaylistId(cleanId) ?: run {
+        if (cleanId.startsWith("http://") || cleanId.startsWith("https://")) {
+          val finalUrl = SdkHttp.getText(cleanId, mapOf("User-Agent" to IOS_HEADERS_UA, "Referer" to cleanId)).finalUrl
+          extractMiguPlaylistId(finalUrl) ?: cleanId
+        } else {
+          cleanId
+        }
+      }
     }
 
     val limit = 1000
@@ -399,10 +414,10 @@ class MgMusicSdk : MusicPlatformSdk {
       tracks to data.optInt("totalCount", tracks.size)
     }
     val infoDeferred = async {
-      runCatching {
+      try {
         val url = "https://c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0?playlistId=$cleanId"
         val body = JSONObject(SdkHttp.getText(url, PLAYLIST_HEADERS).body)
-        val data = body.optJSONObject("data") ?: return@runCatching SongListDetailInfo("", null, null, "", null)
+        val data = body.optJSONObject("data") ?: return@async SongListDetailInfo("", null, null, "", null)
         SongListDetailInfo(
           name = data.optString("title"),
           img = data.optJSONObject("imgItem")?.optString("img")?.takeIf { it.isNotBlank() },
@@ -410,7 +425,11 @@ class MgMusicSdk : MusicPlatformSdk {
           author = data.optString("ownerName"),
           playCount = formatPlayCount(data.optJSONObject("opNumItem")?.optLong("playNum", 0L) ?: 0L),
         )
-      }.getOrDefault(SongListDetailInfo("", null, null, "", null))
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        SongListDetailInfo("", null, null, "", null)
+      }
     }
 
     val (tracks, total) = songsDeferred.await()
@@ -464,21 +483,43 @@ class MgMusicSdk : MusicPlatformSdk {
     } else {
       track
     }
-    val mainDeferred = when {
-      !target.mrcUrl.isNullOrBlank() -> async {
-        val raw = SdkHttp.getText(target.mrcUrl, LYRIC_HEADERS).body
-        val (lrc, lx) = MgCrypto.parseMrcLyric(MgCrypto.decryptMrc(raw))
-        LyricInfo(lyric = lrc, lxlyric = lx)
+    val mainDeferred = async {
+      if (!target.mrcUrl.isNullOrBlank()) {
+        val mrcInfo = try {
+          val resp = SdkHttp.getText(target.mrcUrl, LYRIC_HEADERS)
+          if (resp.statusCode == 200 && resp.body.isNotBlank()) {
+            val (lrc, lx) = MgCrypto.parseMrcLyric(MgCrypto.decryptMrc(resp.body))
+            if (lrc.isNotBlank()) LyricInfo(lyric = lrc, lxlyric = lx) else null
+          } else null
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (_: Exception) {
+          null
+        }
+        if (mrcInfo != null) return@async mrcInfo
       }
-      !target.lrcUrl.isNullOrBlank() -> async {
-        val raw = SdkHttp.getText(target.lrcUrl, LYRIC_HEADERS).body
-        LyricInfo(lyric = raw)
+      if (!target.lrcUrl.isNullOrBlank()) {
+        val resp = SdkHttp.getText(target.lrcUrl, LYRIC_HEADERS)
+        if (resp.statusCode == 200 && resp.body.isNotBlank()) {
+          return@async LyricInfo(lyric = resp.body)
+        }
       }
-      else -> throw IllegalStateException("获取歌词失败")
+      throw IllegalStateException("获取歌词失败")
     }
     val trcDeferred = async {
       val trcUrl = target.trcUrl
-      if (trcUrl.isNullOrBlank()) "" else runCatching { SdkHttp.getText(trcUrl, LYRIC_HEADERS).body }.getOrDefault("")
+      if (trcUrl.isNullOrBlank()) {
+        ""
+      } else {
+        try {
+          val resp = SdkHttp.getText(trcUrl, LYRIC_HEADERS)
+          if (resp.statusCode == 200) resp.body else ""
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (_: Exception) {
+          ""
+        }
+      }
     }
     val info = mainDeferred.await()
     val tlyric = trcDeferred.await()
@@ -531,7 +572,9 @@ class MgMusicSdk : MusicPlatformSdk {
 
   override suspend fun getComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult {
     val rid = track.songId
-    if (page == 1) lastCommentIds.clear()
+    if (page == 1) {
+      lastCommentIds.keys.removeIf { it.startsWith("${rid}_") }
+    }
     val lastId = if (page > 1) lastCommentIds["${rid}_$page"] ?: "" else ""
     val url = "https://app.c.nf.migu.cn/MIGUM3.0/user/comment/stack/v1.0?pageSize=$limit" +
       "&queryType=1&resourceId=$rid&resourceType=2&commentId=$lastId"
@@ -540,7 +583,10 @@ class MgMusicSdk : MusicPlatformSdk {
     val data = body.getJSONObject("data")
     val total = data.optString("commentNums", "0").toIntOrNull() ?: 0
     val list = mapComments(data.optJSONArray("comments"))
-    if (list.isNotEmpty()) lastCommentIds["${rid}_${page + 1}"] = list.last().id
+    if (list.isNotEmpty()) {
+      if (lastCommentIds.size > 200) lastCommentIds.clear()
+      lastCommentIds["${rid}_${page + 1}"] = list.last().id
+    }
     return CommentPageResult("mg", list, total, page, limit, ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1))
   }
 

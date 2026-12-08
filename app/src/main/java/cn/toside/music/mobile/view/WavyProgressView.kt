@@ -8,7 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
-import android.os.PowerManager
+import cn.toside.music.mobile.utils.PowerSaveMonitor
 import android.view.View
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
 import kotlin.math.PI
@@ -96,8 +96,6 @@ class WavyProgressView(context: Context) : View(context) {
   private val thumbRect = RectF()
 
   // Fused audio spectrum state (zero-GC)
-  private val powerManager: PowerManager? =
-    context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
   private var powerSaveMode = false
   private var spectrumRegistered = false
   private var spectrumFactor = 0f
@@ -157,11 +155,7 @@ class WavyProgressView(context: Context) : View(context) {
   }
 
   private fun refreshPowerSaveState() {
-    powerSaveMode = try {
-      powerManager?.isPowerSaveMode == true
-    } catch (_: Exception) {
-      false
-    }
+    powerSaveMode = PowerSaveMonitor.isPowerSaveMode(context)
   }
 
   private fun isSpectrumMode(): Boolean =

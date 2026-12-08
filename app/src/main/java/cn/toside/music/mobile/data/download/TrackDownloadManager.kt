@@ -15,6 +15,7 @@ import cn.toside.music.mobile.utils.DownloadRequest
 import cn.toside.music.mobile.utils.NativeDownloadHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,13 +73,31 @@ class TrackDownloadManager(
       return File(root, "XmusicDownloads")
     }
 
-    internal fun sanitizeFileName(raw: String): String {
+    internal fun sanitizeFileName(raw: String, maxUtf8Bytes: Int = 96): String {
       val cleaned = INVALID_FILENAME_CHARS.replace(raw, "_")
         .replace(Regex("""\s+"""), " ")
         .trim()
         .trim('.', ' ')
       val safe = cleaned.ifBlank { "track" }
-      return if (safe.length > 96) safe.substring(0, 96).trim() else safe
+      if (safe.toByteArray(StandardCharsets.UTF_8).size <= maxUtf8Bytes) return safe
+      val sb = StringBuilder()
+      var byteCount = 0
+      var i = 0
+      while (i < safe.length) {
+        val cp = Character.codePointAt(safe, i)
+        val charLen = Character.charCount(cp)
+        val utf8Len = when {
+          cp <= 0x7F -> 1
+          cp <= 0x7FF -> 2
+          cp <= 0xFFFF -> 3
+          else -> 4
+        }
+        if (byteCount + utf8Len > maxUtf8Bytes) break
+        sb.append(safe, i, i + charLen)
+        byteCount += utf8Len
+        i += charLen
+      }
+      return sb.toString().trim().trim('.', ' ').ifBlank { "track" }
     }
 
     internal fun resolveAudioExtension(
@@ -114,6 +133,7 @@ class TrackDownloadManager(
 
   private val jobIdGen = AtomicInteger(1000)
   private val semaphore = Semaphore(2)
+  private val enqueueLock = Any()
   private val activeJobs = ConcurrentHashMap<String, Pair<Job, Int>>()
 
   private val _tasks = MutableStateFlow<List<DownloadTaskItem>>(emptyList())
@@ -137,54 +157,71 @@ class TrackDownloadManager(
     qualityOverride: String? = null,
   ) {
     if (track.source == "local") return
-    val existingActive = _tasks.value.firstOrNull {
-      it.taskId == track.id && (it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING)
-    }
-    if (existingActive != null) return
 
-    val existingFile = findLocalFileForTrack(track)
-    if (existingFile != null) {
-      val downloadedTrack = track.copy(
-        localFilePath = existingFile.absolutePath,
-        localExt = existingFile.extension.lowercase(Locale.ROOT),
-      )
-      playlistRepository.addTracksToPlaylist(
-        listId = PlaylistRepository.LIST_ID_DOWNLOAD,
-        tracks = listOf(downloadedTrack),
-        atTop = true,
-      )
-      upsertTask(
-        DownloadTaskItem(
-          taskId = track.id,
-          track = downloadedTrack,
-          quality = qualityOverride ?: settingsRepository.settings.value.playQuality,
-          status = DownloadStatus.COMPLETED,
-          progress = 1f,
-          bytesWritten = existingFile.length(),
-          totalBytes = existingFile.length(),
-          filePath = existingFile.absolutePath,
-        ),
-      )
-      return
-    }
-
-    val targetQuality = qualityOverride ?: settingsRepository.settings.value.playQuality
-    val initial = DownloadTaskItem(
-      taskId = track.id,
-      track = track,
-      quality = targetQuality,
-      status = DownloadStatus.QUEUED,
-      progress = 0f,
-    )
-    upsertTask(initial)
-
-    val nativeJobId = jobIdGen.incrementAndGet()
-    val job = scope.launch(Dispatchers.IO) {
-      semaphore.withPermit {
-        executeDownload(track, targetQuality, nativeJobId)
+    val jobToStart: Job = synchronized(enqueueLock) {
+      if (activeJobs.containsKey(track.id)) return
+      val existingActive = _tasks.value.firstOrNull {
+        it.taskId == track.id && (it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING)
       }
+      if (existingActive != null) return
+
+      val existingFile = findLocalFileForTrack(track)
+      if (existingFile != null) {
+        val downloadedTrack = track.copy(
+          localFilePath = existingFile.absolutePath,
+          localExt = existingFile.extension.lowercase(Locale.ROOT),
+        )
+        playlistRepository.addTracksToPlaylist(
+          listId = PlaylistRepository.LIST_ID_DOWNLOAD,
+          tracks = listOf(downloadedTrack),
+          atTop = true,
+        )
+        upsertTask(
+          DownloadTaskItem(
+            taskId = track.id,
+            track = downloadedTrack,
+            quality = qualityOverride ?: settingsRepository.settings.value.playQuality,
+            status = DownloadStatus.COMPLETED,
+            progress = 1f,
+            bytesWritten = existingFile.length(),
+            totalBytes = existingFile.length(),
+            filePath = existingFile.absolutePath,
+          ),
+        )
+        return
+      }
+
+      val targetQuality = qualityOverride ?: settingsRepository.settings.value.playQuality
+      val initial = DownloadTaskItem(
+        taskId = track.id,
+        track = track,
+        quality = targetQuality,
+        status = DownloadStatus.QUEUED,
+        progress = 0f,
+      )
+      upsertTask(initial)
+
+      val nativeJobId = jobIdGen.incrementAndGet()
+      var entry: Pair<Job, Int>? = null
+      val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        try {
+          semaphore.withPermit {
+            executeDownload(track, targetQuality, nativeJobId)
+          }
+        } finally {
+          val e = entry
+          if (e != null) {
+            activeJobs.remove(track.id, e)
+          } else {
+            activeJobs.remove(track.id)
+          }
+        }
+      }
+      entry = job to nativeJobId
+      activeJobs[track.id] = entry
+      job
     }
-    activeJobs[track.id] = job to nativeJobId
+    jobToStart.start()
   }
 
   fun enqueueBatch(tracks: List<MusicTrack>) {
@@ -298,13 +335,26 @@ class TrackDownloadManager(
         ""
       }
 
-      LocalAudioTagEditor.writeTags(
-        filePath = finalFile.absolutePath,
-        title = track.name,
-        artist = track.singer,
-        album = track.albumName,
-        lyric = lyricText,
-      )
+      val isFlacHeader = runCatching {
+        finalFile.inputStream().use { ins ->
+          val hdr = ByteArray(4)
+          ins.read(hdr) == 4 &&
+            hdr[0] == 'f'.code.toByte() &&
+            hdr[1] == 'L'.code.toByte() &&
+            hdr[2] == 'a'.code.toByte() &&
+            hdr[3] == 'C'.code.toByte()
+        }
+      }.getOrDefault(false)
+
+      if (!(isFlacHeader && !finalFile.extension.equals("flac", ignoreCase = true))) {
+        LocalAudioTagEditor.writeTags(
+          filePath = finalFile.absolutePath,
+          title = track.name,
+          artist = track.singer,
+          album = track.albumName,
+          lyric = lyricText,
+        )
+      }
       if (lyricText.isNotBlank()) {
         try {
           File(finalFile.parentFile, "${finalFile.nameWithoutExtension}.lrc")
@@ -346,8 +396,6 @@ class TrackDownloadManager(
           errorMessage = e.message ?: "Download failed",
         )
       }
-    } finally {
-      activeJobs.remove(track.id)
     }
   }
 

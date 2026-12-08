@@ -10,7 +10,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -31,6 +34,7 @@ data class HttpBytesResponse(
  * Coroutine-friendly OkHttp wrapper with immediate `call.cancel()` on coroutine cancellation.
  */
 object SdkHttp {
+  private const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
   private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
   private val client: OkHttpClient by lazy {
     XmusicHttpClients.baseClient.newBuilder()
@@ -92,7 +96,14 @@ object SdkHttp {
       override fun onResponse(call: Call, response: Response) {
         response.use { resp ->
           val bodyText = try {
-            resp.body?.string().orEmpty()
+            val body = resp.body
+            if (body == null) {
+              ""
+            } else {
+              val bytes = body.byteStream().use { readCappedBytes(it, MAX_RESPONSE_BYTES) }
+              val charset = body.contentType()?.charset(StandardCharsets.UTF_8) ?: StandardCharsets.UTF_8
+              String(bytes, charset)
+            }
           } catch (e: IOException) {
             if (cont.isActive) cont.resumeWithException(e)
             return
@@ -122,7 +133,7 @@ object SdkHttp {
       override fun onResponse(call: Call, response: Response) {
         response.use { resp ->
           val bytes = try {
-            resp.body?.bytes() ?: ByteArray(0)
+            resp.body?.byteStream()?.use { readCappedBytes(it, MAX_RESPONSE_BYTES) } ?: ByteArray(0)
           } catch (e: IOException) {
             if (cont.isActive) cont.resumeWithException(e)
             return
@@ -139,5 +150,22 @@ object SdkHttp {
         }
       }
     })
+  }
+
+  private fun readCappedBytes(stream: InputStream, maxBytes: Int): ByteArray {
+    val out = ByteArrayOutputStream(8192)
+    val buf = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+      val read = stream.read(buf)
+      if (read < 0) break
+      if (read == 0) continue
+      total += read
+      if (total > maxBytes) {
+        throw IOException("Response body exceeds limit ($maxBytes bytes)")
+      }
+      out.write(buf, 0, read)
+    }
+    return out.toByteArray()
   }
 }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,12 +68,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
-import cn.toside.music.mobile.data.musicsdk.common.SongListDetailResult
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
-import cn.toside.music.mobile.data.storage.BrowseCacheRepository
 import cn.toside.music.mobile.ui.components.list.SourceSelectorRow
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
@@ -83,13 +84,6 @@ import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSecondaryWeight
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-
-private enum class SearchMode { MUSIC, SONGLIST }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,182 +97,36 @@ fun SearchScreen(
   collectedSourceListKeys: Set<String> = emptySet(),
   onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   modifier: Modifier = Modifier,
+  vm: SearchViewModel = viewModel(),
 ) {
   val scheme = MaterialTheme.colorScheme
-  val scope = rememberCoroutineScope()
   val keyboard = LocalSoftwareKeyboardController.current
+  val uiState by vm.uiState.collectAsStateWithLifecycle()
 
   val sourceChoices = remember { listOf("all") + AppGraph.musicSdkRegistry.orderedSources }
-  var selectedSource by rememberSaveable { mutableStateOf("all") }
-  var searchMode by rememberSaveable { mutableStateOf(SearchMode.MUSIC) }
-  var query by rememberSaveable { mutableStateOf("") }
-  var submittedQuery by rememberSaveable { mutableStateOf("") }
-  var hotWords by remember {
-    mutableStateOf(
-      AppGraph.browseCacheRepository.peekHotSearch(if (selectedSource == "all") "wy" else selectedSource)?.value.orEmpty(),
-    )
-  }
-  var results by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
-  var playlistResults by remember { mutableStateOf<List<SongListItem>>(emptyList()) }
-  var page by remember { mutableIntStateOf(1) }
-  var hasMore by remember { mutableStateOf(false) }
-  var isLoading by remember { mutableStateOf(false) }
-  var errorMsg by remember { mutableStateOf<String?>(null) }
+  var lastSubmitAtMs by remember { mutableLongStateOf(0L) }
 
-  var openedPlaylist by remember { mutableStateOf<SongListItem?>(null) }
-  var detailResult by remember { mutableStateOf<SongListDetailResult?>(null) }
-  var detailLoading by remember { mutableStateOf(false) }
-  var detailError by remember { mutableStateOf<String?>(null) }
+  val selectedSource = uiState.selectedSource
+  val searchMode = uiState.searchMode
+  val query = uiState.query
+  val submittedQuery = uiState.submittedQuery
+  val hotWords = uiState.hotWords
+  val results = uiState.results
+  val playlistResults = uiState.playlistResults
+  val page = uiState.page
+  val hasMore = uiState.hasMore
+  val isLoading = uiState.isLoading
+  val errorMsg = uiState.errorMsg
 
-  LaunchedEffect(selectedSource) {
-    val cache = AppGraph.browseCacheRepository
-    val target = if (selectedSource == "all") "wy" else selectedSource
-    cache.peekHotSearch(target)?.let { hit ->
-      hotWords = hit.value
-      if (hit.isFresh(BrowseCacheRepository.TTL_META_MS)) return@LaunchedEffect
-    }
-    val fetched = try {
-      cache.fetchHotSearch(target)
-    } catch (_: Exception) {
-      emptyList()
-    }
-    hotWords = fetched.ifEmpty {
-      try {
-        cache.fetchHotSearch("wy")
-      } catch (_: Exception) {
-        emptyList()
-      }
-    }
-  }
-
-  fun openPlaylistDetail(item: SongListItem) {
-    val cache = AppGraph.browseCacheRepository
-    openedPlaylist = item
-    detailError = null
-    val memHit = cache.peekSongListDetail(item.source, item.id)
-    if (memHit != null) {
-      detailResult = memHit.value
-      detailLoading = false
-      if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) return
-      scope.launch {
-        runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
-          .onSuccess { fresh ->
-            if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
-              detailResult = fresh
-            }
-          }
-      }
-      return
-    }
-    detailResult = null
-    detailLoading = true
-    scope.launch {
-      try {
-        val diskHit = cache.readCachedSongListDetail(item.source, item.id)
-        if (diskHit != null) {
-          if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
-            detailResult = diskHit.data
-            detailLoading = false
-          }
-          if (!diskHit.isStale) return@launch
-          runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }
-            .onSuccess { fresh ->
-              if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && fresh.list.isNotEmpty()) {
-                detailResult = fresh
-              }
-            }
-          return@launch
-        }
-        val fetched = cache.fetchSongListDetail(item.source, item.id, forceRefresh = false)
-        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
-          detailResult = fetched
-        }
-      } catch (e: Exception) {
-        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source && detailResult == null) {
-          detailError = e.message ?: "Failed to load playlist detail"
-        }
-      } finally {
-        if (openedPlaylist?.id == item.id && openedPlaylist?.source == item.source) {
-          detailLoading = false
-        }
-      }
-    }
-  }
-
-  fun performSearch(
-    keyword: String,
-    targetPage: Int,
-    targetSource: String = selectedSource,
-    targetMode: SearchMode = searchMode,
-  ) {
+  fun submit(keyword: String, targetPage: Int = 1) {
     val clean = keyword.trim()
     if (clean.isEmpty()) return
     keyboard?.hide()
-    submittedQuery = clean
-    if (targetPage == 1) {
-      AppGraph.searchHistoryRepository.add(clean)
-    }
-    isLoading = true
-    errorMsg = null
-    scope.launch {
-      try {
-        if (targetMode == SearchMode.MUSIC) {
-          val res = if (targetSource == "all") {
-            AppGraph.musicSdkRegistry.searchAggregated(clean, page = targetPage)
-          } else {
-            AppGraph.musicSdkRegistry.get(targetSource)?.searchMusic(clean, page = targetPage)
-              ?: AppGraph.wySdk.searchMusic(clean, page = targetPage)
-          }
-          if (targetSource == selectedSource && targetMode == searchMode) {
-            results = if (targetPage == 1) res.list else results + res.list
-            page = targetPage
-            hasMore = targetPage < res.allPage && res.list.isNotEmpty()
-          }
-        } else {
-          val merged = if (targetSource == "all") {
-            coroutineScope {
-              val picks = listOf("wy", "kw", "tx").mapNotNull { AppGraph.musicSdkRegistry.get(it) }
-              val pages = picks.map { sdk ->
-                async {
-                  try {
-                    sdk.searchSongLists(clean, page = targetPage, limit = 15)
-                  } catch (ce: CancellationException) {
-                    throw ce
-                  } catch (_: Exception) {
-                    null
-                  }
-                }
-              }.awaitAll().filterNotNull()
-              val interleaved = ArrayList<SongListItem>()
-              val maxLen = pages.maxOfOrNull { it.list.size } ?: 0
-              for (i in 0 until maxLen) {
-                for (p in pages) {
-                  if (i < p.list.size) interleaved.add(p.list[i])
-                }
-              }
-              interleaved to pages.any { it.list.isNotEmpty() && targetPage * it.limit < it.total }
-            }
-          } else {
-            val res = AppGraph.musicSdkRegistry.get(targetSource)?.searchSongLists(clean, page = targetPage, limit = 20)
-              ?: AppGraph.wySdk.searchSongLists(clean, page = targetPage, limit = 20)
-            res.list to (res.list.isNotEmpty() && targetPage * res.limit < res.total)
-          }
-          if (targetSource == selectedSource && targetMode == searchMode) {
-            playlistResults = if (targetPage == 1) merged.first else playlistResults + merged.first
-            page = targetPage
-            hasMore = merged.second
-          }
-        }
-      } catch (e: Exception) {
-        if (targetSource == selectedSource && targetMode == searchMode) {
-          errorMsg = e.message ?: "Search failed"
-        }
-      } finally {
-        if (targetSource == selectedSource && targetMode == searchMode) {
-          isLoading = false
-        }
-      }
-    }
+    vm.submitSearch(clean, targetPage)
+  }
+
+  LaunchedEffect(Unit) {
+    vm.reloadIfEmptyAfterRestore()
   }
 
   Column(
@@ -308,7 +156,7 @@ fun SearchScreen(
           modifier = Modifier
             .size(19.dp)
             .clip(CircleShape)
-            .clickable { performSearch(query, 1) }
+            .clickable { submit(query, 1) }
             .testTag("search_submit_btn"),
         )
         Box(
@@ -329,7 +177,7 @@ fun SearchScreen(
           }
           BasicTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = { vm.onQueryChange(it) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(
               color = scheme.onSurface,
@@ -338,12 +186,24 @@ fun SearchScreen(
             ),
             cursorBrush = SolidColor(scheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { performSearch(query, 1) }),
+            keyboardActions = KeyboardActions(
+              onSearch = {
+                val now = System.currentTimeMillis()
+                if (now - lastSubmitAtMs > 250L) {
+                  lastSubmitAtMs = now
+                  submit(query, 1)
+                }
+              },
+            ),
             modifier = Modifier
               .fillMaxWidth()
               .onPreviewKeyEvent {
-                if (it.type == KeyEventType.KeyUp && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
-                  performSearch(query, 1)
+                if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
+                  val now = System.currentTimeMillis()
+                  if (now - lastSubmitAtMs > 250L) {
+                    lastSubmitAtMs = now
+                    submit(query, 1)
+                  }
                   true
                 } else {
                   false
@@ -354,13 +214,7 @@ fun SearchScreen(
         }
         if (query.isNotEmpty()) {
           IconButton(
-            onClick = {
-              query = ""
-              submittedQuery = ""
-              results = emptyList()
-              playlistResults = emptyList()
-              errorMsg = null
-            },
+            onClick = { vm.clearSearch() },
             modifier = Modifier
               .size(36.dp)
               .testTag("search_clear_btn"),
@@ -382,11 +236,9 @@ fun SearchScreen(
           .background(if (searchMode == SearchMode.SONGLIST) scheme.secondaryContainer else scheme.surfaceContainer)
           .clickable {
             val nextMode = if (searchMode == SearchMode.MUSIC) SearchMode.SONGLIST else SearchMode.MUSIC
-            searchMode = nextMode
-            if (submittedQuery.isNotBlank()) {
-              performSearch(submittedQuery, 1, targetMode = nextMode)
-            } else if (query.isNotBlank()) {
-              performSearch(query, 1, targetMode = nextMode)
+            vm.selectMode(nextMode)
+            if (submittedQuery.isBlank() && query.isNotBlank()) {
+              submit(query, 1)
             }
           }
           .testTag("search_mode_toggle")
@@ -408,11 +260,9 @@ fun SearchScreen(
       sources = sourceChoices,
       selectedSource = selectedSource,
       onSelect = { src ->
-        selectedSource = src
-        if (submittedQuery.isNotBlank()) {
-          performSearch(submittedQuery, 1, targetSource = src)
-        } else if (query.isNotBlank()) {
-          performSearch(query, 1, targetSource = src)
+        vm.selectSource(src)
+        if (submittedQuery.isBlank() && query.isNotBlank()) {
+          submit(query, 1)
         }
       },
       modifier = Modifier.fillMaxWidth(),
@@ -473,8 +323,8 @@ fun SearchScreen(
                       .clip(RoundedCornerShape(XmusicRadius.full))
                       .background(scheme.surfaceContainerHigh)
                       .clickable {
-                        query = word
-                        performSearch(word, 1)
+                        vm.onQueryChange(word)
+                        submit(word, 1)
                       }
                       .testTag("search_history_$idx")
                       .padding(horizontal = 11.dp, vertical = 6.dp),
@@ -514,8 +364,8 @@ fun SearchScreen(
                       .clip(RoundedCornerShape(XmusicRadius.full))
                       .background(scheme.surfaceContainer)
                       .clickable {
-                        query = word
-                        performSearch(word, 1)
+                        vm.onQueryChange(word)
+                        submit(word, 1)
                       }
                       .testTag("search_hot_word_$idx")
                       .padding(horizontal = 11.dp, vertical = 6.dp),
@@ -553,7 +403,7 @@ fun SearchScreen(
             )
             ExpressiveButton(
               text = stringResource(R.string.lyric__retry),
-              onClick = { performSearch(submittedQuery, 1) },
+              onClick = { submit(submittedQuery, 1) },
               size = ExpressiveButtonSize.Sm,
             )
           }
@@ -590,7 +440,7 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .testTag("songlist_card_$index")
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { openPlaylistDetail(item) }
+                .clickable { vm.openPlaylistDetail(item) }
                 .padding(bottom = 4.dp),
             ) {
               Box(
@@ -647,8 +497,8 @@ fun SearchScreen(
                   )
                 } else {
                   ExpressiveButton(
-                    text = stringResource(R.string.loading),
-                    onClick = { performSearch(submittedQuery, page + 1) },
+                    text = stringResource(R.string.load_more),
+                    onClick = { vm.loadNextPage() },
                     variant = ExpressiveButtonVariant.Surface,
                     size = ExpressiveButtonSize.Sm,
                   )
@@ -698,8 +548,8 @@ fun SearchScreen(
                   )
                 } else {
                   ExpressiveButton(
-                    text = stringResource(R.string.loading),
-                    onClick = { performSearch(submittedQuery, page + 1) },
+                    text = stringResource(R.string.load_more),
+                    onClick = { vm.loadNextPage() },
                     variant = ExpressiveButtonVariant.Surface,
                     size = ExpressiveButtonSize.Sm,
                   )
@@ -712,13 +562,13 @@ fun SearchScreen(
     }
   }
 
-  val activeSheetPlaylist = openedPlaylist
+  val activeSheetPlaylist = uiState.openedPlaylist
   if (activeSheetPlaylist != null) {
     SongListDetailSheet(
       playlist = activeSheetPlaylist,
-      detailResult = detailResult,
-      detailLoading = detailLoading,
-      detailError = detailError,
+      detailResult = uiState.detailResult,
+      detailLoading = uiState.detailLoading,
+      detailError = uiState.detailError,
       currentTrackId = currentTrackId,
       favoriteIds = favoriteIds,
       onPlayTrack = onPlayTrack,
@@ -726,7 +576,7 @@ fun SearchScreen(
       onOpenTrackActions = onOpenTrackActions,
       isAlreadyCollected = "${activeSheetPlaylist.source}|${activeSheetPlaylist.id}" in collectedSourceListKeys,
       onCollectPlaylist = onCollectPlaylist,
-      onDismiss = { openedPlaylist = null },
+      onDismiss = { vm.dismissPlaylistDetail() },
     )
   }
 }

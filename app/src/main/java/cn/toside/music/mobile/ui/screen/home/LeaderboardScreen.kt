@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
 import cn.toside.music.mobile.data.musicsdk.common.LeaderboardItem
@@ -59,198 +61,24 @@ fun LeaderboardScreen(
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
   modifier: Modifier = Modifier,
+  vm: LeaderboardViewModel = viewModel(),
 ) {
   val scheme = MaterialTheme.colorScheme
-  val scope = rememberCoroutineScope()
-  val cache = AppGraph.browseCacheRepository
+  val uiState by vm.uiState.collectAsStateWithLifecycle()
 
-  var selectedSource by rememberSaveable { mutableStateOf(cache.lastLeaderboardSource) }
-  val initialBoards = remember(selectedSource) { cache.peekLeaderboards(selectedSource)?.value.orEmpty() }
-  val initialBoard = remember(selectedSource, initialBoards) {
-    val savedId = cache.getLastLeaderboardId(selectedSource)
-    initialBoards.firstOrNull { it.id == savedId } ?: initialBoards.firstOrNull()
-  }
-  val initialTracks = remember(selectedSource, initialBoard) {
-    initialBoard?.let { cache.peekLeaderboardDetail(selectedSource, it.bangId)?.value?.list }.orEmpty()
-  }
-
-  var boards by remember { mutableStateOf(initialBoards) }
-  var selectedBoard by remember { mutableStateOf(initialBoard) }
-  var tracks by remember { mutableStateOf(initialTracks) }
-  var isLoading by remember { mutableStateOf(false) }
-  var isRefreshing by remember { mutableStateOf(false) }
-  var errorMsg by remember { mutableStateOf<String?>(null) }
-
-  fun loadBoard(
-    board: LeaderboardItem,
-    targetSource: String = selectedSource,
-    forceRefresh: Boolean = false,
-  ) {
-    selectedBoard = board
-    cache.setLastLeaderboardId(targetSource, board.id)
-    errorMsg = null
-
-    if (!forceRefresh) {
-      val memHit = cache.peekLeaderboardDetail(targetSource, board.bangId)
-      if (memHit != null) {
-        tracks = memHit.value.list
-        isLoading = false
-        isRefreshing = false
-        if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) {
-          return
-        }
-        scope.launch {
-          runCatching {
-            cache.fetchLeaderboardDetail(targetSource, board.bangId, forceRefresh = true)
-          }.onSuccess { fresh ->
-            if (targetSource == selectedSource && selectedBoard?.bangId == board.bangId && fresh.list.isNotEmpty()) {
-              tracks = fresh.list
-            }
-          }
-        }
-        return
-      }
-    }
-
-    if (forceRefresh) {
-      isRefreshing = true
-    }
-
-    scope.launch {
-      try {
-        if (!forceRefresh) {
-          val diskHit = cache.readCachedLeaderboardDetail(targetSource, board.bangId)
-          if (diskHit != null) {
-            if (targetSource == selectedSource && selectedBoard?.bangId == board.bangId) {
-              tracks = diskHit.data.list
-              isLoading = false
-            }
-            if (!diskHit.isStale) return@launch
-            runCatching {
-              cache.fetchLeaderboardDetail(targetSource, board.bangId, forceRefresh = true)
-            }.onSuccess { fresh ->
-              if (targetSource == selectedSource && selectedBoard?.bangId == board.bangId && fresh.list.isNotEmpty()) {
-                tracks = fresh.list
-              }
-            }
-            return@launch
-          }
-          if (targetSource == selectedSource && selectedBoard?.bangId == board.bangId) {
-            tracks = emptyList()
-            isLoading = true
-          }
-        }
-
-        val res = cache.fetchLeaderboardDetail(targetSource, board.bangId, forceRefresh = forceRefresh).list
-        if (targetSource == selectedSource && selectedBoard?.bangId == board.bangId) {
-          if (res.isNotEmpty() || tracks.isEmpty()) {
-            tracks = res
-          }
-        }
-      } catch (e: Exception) {
-        if (targetSource == selectedSource && selectedBoard?.bangId == board.bangId && tracks.isEmpty()) {
-          errorMsg = e.message ?: "Failed to load chart"
-        }
-      } finally {
-        if (targetSource == selectedSource && selectedBoard?.bangId == board.bangId) {
-          isLoading = false
-          isRefreshing = false
-        }
-      }
-    }
-  }
-
-  LaunchedEffect(selectedSource) {
-    val src = selectedSource
-    cache.lastLeaderboardSource = src
-    errorMsg = null
-
-    val memBoards = cache.peekLeaderboards(src)
-    if (memBoards != null) {
-      val list = memBoards.value
-      boards = list
-      val savedId = cache.getLastLeaderboardId(src)
-      val target = list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
-      if (target != null) {
-        loadBoard(target, src, forceRefresh = false)
-      } else {
-        selectedBoard = null
-        tracks = emptyList()
-        isLoading = false
-      }
-      if (!memBoards.isFresh(BrowseCacheRepository.TTL_META_MS)) {
-        launch {
-          runCatching { cache.fetchLeaderboards(src, forceRefresh = true) }
-            .onSuccess { fresh ->
-              if (src == selectedSource && fresh.isNotEmpty()) {
-                boards = fresh
-              }
-            }
-        }
-      }
-      return@LaunchedEffect
-    }
-
-    val diskBoards = cache.readCachedLeaderboards(src)
-    if (diskBoards != null) {
-      if (src == selectedSource) {
-        boards = diskBoards.data
-        val savedId = cache.getLastLeaderboardId(src)
-        val target = diskBoards.data.firstOrNull { it.id == savedId } ?: diskBoards.data.firstOrNull()
-        if (target != null) {
-          loadBoard(target, src, forceRefresh = false)
-        } else {
-          selectedBoard = null
-          tracks = emptyList()
-          isLoading = false
-        }
-        if (diskBoards.isStale) {
-          launch {
-            runCatching { cache.fetchLeaderboards(src, forceRefresh = true) }
-              .onSuccess { fresh ->
-                if (src == selectedSource && fresh.isNotEmpty()) {
-                  boards = fresh
-                }
-              }
-          }
-        }
-      }
-      return@LaunchedEffect
-    }
-
-    boards = emptyList()
-    selectedBoard = null
-    tracks = emptyList()
-    isLoading = true
-    try {
-      val list = cache.fetchLeaderboards(src, forceRefresh = false)
-      if (src == selectedSource) {
-        boards = list
-        val savedId = cache.getLastLeaderboardId(src)
-        val target = list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
-        if (target != null) {
-          loadBoard(target, src, forceRefresh = false)
-        } else {
-          isLoading = false
-        }
-      }
-    } catch (e: Exception) {
-      if (src == selectedSource) {
-        errorMsg = e.message ?: "Failed to load charts"
-        isLoading = false
-      }
-    }
-  }
+  val selectedSource = uiState.selectedSource
+  val boards = uiState.boards
+  val selectedBoard = uiState.selectedBoard
+  val tracks = uiState.tracks
+  val isLoading = uiState.isLoading
+  val isRefreshing = uiState.isRefreshing
+  val errorMsg = uiState.errorMsg
 
   Column(modifier = modifier.fillMaxSize()) {
     SourceSelectorRow(
       sources = AppGraph.musicSdkRegistry.orderedSources,
       selectedSource = selectedSource,
-      onSelect = { src ->
-        if (src != selectedSource) {
-          selectedSource = src
-        }
-      },
+      onSelect = { src -> vm.selectSource(src) },
       modifier = Modifier.fillMaxWidth(),
     )
     Spacer(Modifier.height(6.dp))
@@ -263,7 +91,7 @@ fun LeaderboardScreen(
         TagChip(
           label = board.name,
           selected = selectedBoard?.id == board.id,
-          onClick = { loadBoard(board) },
+          onClick = { vm.selectBoard(board) },
         )
       }
     }
@@ -300,7 +128,7 @@ fun LeaderboardScreen(
 
     PullToRefreshBox(
       isRefreshing = isRefreshing,
-      onRefresh = { selectedBoard?.let { loadBoard(it, selectedSource, forceRefresh = true) } },
+      onRefresh = { vm.refresh() },
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth(),
@@ -319,7 +147,7 @@ fun LeaderboardScreen(
               Spacer(Modifier.height(XmusicSpacing.xs))
               ExpressiveButton(
                 text = stringResource(R.string.lyric__retry),
-                onClick = { selectedBoard?.let { loadBoard(it, selectedSource, forceRefresh = true) } },
+                onClick = { vm.retry() },
                 size = ExpressiveButtonSize.Sm,
               )
             }

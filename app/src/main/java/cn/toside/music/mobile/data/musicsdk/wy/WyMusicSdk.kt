@@ -20,6 +20,7 @@ import cn.toside.music.mobile.data.musicsdk.common.SongListTagsResult
 import cn.toside.music.mobile.data.musicsdk.common.formatFileSize
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayCount
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
@@ -140,7 +141,7 @@ class WyMusicSdk : MusicPlatformSdk {
           privAtIdx
         } else {
           privById[sid]
-        } ?: continue
+        }
         parseSongObject(song, privilege)?.let { result.add(it) }
       }
       return result
@@ -292,6 +293,8 @@ class WyMusicSdk : MusicPlatformSdk {
             return parseSearchResponse(json, page, limit)
           }
         }
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
         lastErr = e
       }
@@ -353,6 +356,8 @@ class WyMusicSdk : MusicPlatformSdk {
           page = page,
           limit = 100000,
         )
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
         lastErr = e
       }
@@ -644,18 +649,20 @@ class WyMusicSdk : MusicPlatformSdk {
       orderType = 1
       offset = 0
     } else {
-      cursor = state.cursor
       when {
         page > state.page -> {
+          cursor = state.cursor
           orderType = 1
           offset = (page - state.page - 1) * limit
         }
         page < state.page -> {
+          cursor = state.cursor
           orderType = 0
           offset = (state.page - page - 1) * limit
         }
         else -> {
-          state.cursor = state.prevCursor
+          cursor = state.prevCursor
+          state.cursor = cursor
           orderType = state.orderType
           offset = state.offset
         }
@@ -683,7 +690,9 @@ class WyMusicSdk : MusicPlatformSdk {
     }
     val data = body.optJSONObject("data") ?: JSONObject()
     val nextCursor = data.optLong("cursor", cursor)
-    state.prevCursor = state.cursor
+    if (page != state.page) {
+      state.prevCursor = cursor
+    }
     state.cursor = nextCursor
     state.orderType = orderType
     state.offset = offset
@@ -802,11 +811,13 @@ private object WyLyricParser {
       val lines = parseHeaderInfo(ylrc)
       if (!lines.isNullOrEmpty()) {
         val result = parseYrcLines(lines)
-        val parsedT = if (!ytlrc.isNullOrBlank()) {
-          parseHeaderInfo(ytlrc)?.let { fixTimeTag(result.lyric, it.joinToString("\n")) }.orEmpty()
+        val rawTrans = ytlrc?.takeIf { it.isNotBlank() } ?: tlrc?.takeIf { it.isNotBlank() }
+        val rawRoma = yrlrc?.takeIf { it.isNotBlank() } ?: rlrc?.takeIf { it.isNotBlank() }
+        val parsedT = if (rawTrans != null) {
+          parseHeaderInfo(rawTrans)?.let { fixTimeTag(result.lyric, it.joinToString("\n")) }.orEmpty()
         } else ""
-        val parsedR = if (!yrlrc.isNullOrBlank()) {
-          parseHeaderInfo(yrlrc)?.let { fixTimeTag(result.lyric, it.joinToString("\n")) }.orEmpty()
+        val parsedR = if (rawRoma != null) {
+          parseHeaderInfo(rawRoma)?.let { fixTimeTag(result.lyric, it.joinToString("\n")) }.orEmpty()
         } else ""
         val headers = lines.filter { TIME_PREFIX_RXP.containsMatchIn(it) }.joinToString("\n")
         val fullLyric = if (headers.isNotEmpty() && result.lyric.isNotEmpty()) {
@@ -893,8 +904,8 @@ private object WyLyricParser {
 
   private fun msFormat(timeMs: Long, pad3: Boolean): String {
     if (timeMs < 0L) return ""
-    val rawMs = (timeMs % 1000L).toString().padStart(if (pad3) 3 else 2, '0')
-    val msStr = if (!pad3 && rawMs.length > 2) rawMs.substring(0, 2) else rawMs
+    val ms3 = (timeMs % 1000L).toString().padStart(3, '0')
+    val msStr = if (pad3) ms3 else ms3.substring(0, 2)
     val totalSec = timeMs / 1000L
     val mins = (totalSec / 60L).toString().padStart(2, '0')
     val secs = (totalSec % 60L).toString().padStart(2, '0')

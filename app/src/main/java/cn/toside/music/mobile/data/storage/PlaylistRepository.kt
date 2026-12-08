@@ -149,6 +149,9 @@ class PlaylistRepository(
   private val stateLock = Any()
   private val dbWriteLock = Any()
   private val tracksCache = LinkedHashMap<String, List<MusicTrack>>()
+  private var initialHydrationDone = false
+  private val locallyMutatedLists = HashSet<String>()
+  private var userListsMutated = false
 
   private val _favoriteTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
   val favoriteTracks: StateFlow<List<MusicTrack>> = _favoriteTracks.asStateFlow()
@@ -178,11 +181,11 @@ class PlaylistRepository(
   val playlistCounts: StateFlow<Map<String, Int>> = _playlistCounts.asStateFlow()
 
   init {
-    refreshAll()
+    refreshAll(preserveLocalMutations = true)
   }
 
-  fun refreshAll() {
-    scope.launch(Dispatchers.IO) {
+  fun refreshAll(preserveLocalMutations: Boolean = false) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       val userLists = parseUserListJson(storageEngine.getItem(KEY_USER_LIST))
       val allIds = BUILTIN_IDS + userLists.map { it.id }
       val loaded = LinkedHashMap<String, List<MusicTrack>>(allIds.size)
@@ -190,19 +193,117 @@ class PlaylistRepository(
         loaded[id] = parseTracksArray(storageEngine.getPlaylistTracksJson(id))
       }
       synchronized(stateLock) {
-        tracksCache.clear()
-        tracksCache.putAll(loaded)
-        _userPlaylists.value = userLists
-        if (_selectedListId.value !in loaded.keys) {
-          _selectedListId.value = LIST_ID_LOVE
+        if (preserveLocalMutations && !initialHydrationDone) {
+          val effectiveUserLists = if (userListsMutated) _userPlaylists.value else userLists
+          val effectiveIds = BUILTIN_IDS + effectiveUserLists.map { it.id }
+          for (id in effectiveIds) {
+            if (id !in locallyMutatedLists) {
+              tracksCache[id] = loaded[id].orEmpty()
+            }
+          }
+          if (!userListsMutated) {
+            _userPlaylists.value = userLists
+          }
+          if (_selectedListId.value !in tracksCache.keys && _selectedListId.value !in effectiveIds) {
+            _selectedListId.value = LIST_ID_LOVE
+          }
+          initialHydrationDone = true
+          locallyMutatedLists.clear()
+          userListsMutated = false
+        } else {
+          tracksCache.clear()
+          tracksCache.putAll(loaded)
+          _userPlaylists.value = userLists
+          if (_selectedListId.value !in loaded.keys) {
+            _selectedListId.value = LIST_ID_LOVE
+          }
+          initialHydrationDone = true
+          locallyMutatedLists.clear()
+          userListsMutated = false
         }
         publishFlowsLocked()
       }
     }
   }
 
+  /**
+   * Synchronously and atomically applies restored/synced playlists to SQLite and in-memory state
+   * without async `refreshAll()` races, while cleaning up orphaned tracks of deleted user playlists.
+   * Callers should invoke this on a background/IO thread.
+   */
+  fun applyRestoredPlaylists(
+    defaultTracks: List<MusicTrack>? = null,
+    loveTracks: List<MusicTrack>? = null,
+    userLists: List<Pair<UserPlaylistInfo, List<MusicTrack>>>? = null,
+  ) {
+    val dedupedDefault = defaultTracks?.distinctBy { it.id }
+    val dedupedLove = loveTracks?.distinctBy { it.id }
+    val dedupedUsers = userLists?.map { (info, tracks) -> info to tracks.distinctBy { it.id } }
+
+    val obsoleteUserIds = if (dedupedUsers != null) {
+      val newIds = dedupedUsers.mapTo(HashSet()) { it.first.id }
+      val existingFromMemory = synchronized(stateLock) { _userPlaylists.value.map { it.id } }
+      val existingFromDisk = parseUserListJson(storageEngine.getItem(KEY_USER_LIST)).map { it.id }
+      (existingFromMemory + existingFromDisk).distinct().filter { it !in newIds && it !in BUILTIN_IDS }
+    } else {
+      emptyList()
+    }
+
+    val defaultJson = dedupedDefault?.let { list ->
+      JSONArray().apply { list.forEach { put(it.toStorageJson()) } }.toString()
+    }
+    val loveJson = dedupedLove?.let { list ->
+      JSONArray().apply { list.forEach { put(it.toStorageJson()) } }.toString()
+    }
+    val userMetaJson = dedupedUsers?.let { lists ->
+      serializeUserListJson(lists.map { it.first })
+    }
+    val userTracksJsonMap = dedupedUsers?.associate { (info, tracks) ->
+      info.id to JSONArray().apply { tracks.forEach { put(it.toStorageJson()) } }.toString()
+    }
+
+    synchronized(dbWriteLock) {
+      storageEngine.restorePlaylistsTransaction(
+        defaultTracksJson = defaultJson,
+        loveTracksJson = loveJson,
+        userListMetaKey = KEY_USER_LIST,
+        userListMetaJson = userMetaJson,
+        userListTracksById = userTracksJsonMap,
+        obsoleteUserListIds = obsoleteUserIds,
+      )
+    }
+
+    synchronized(stateLock) {
+      if (dedupedDefault != null) {
+        tracksCache[LIST_ID_DEFAULT] = dedupedDefault
+        if (!initialHydrationDone) locallyMutatedLists.add(LIST_ID_DEFAULT)
+      }
+      if (dedupedLove != null) {
+        tracksCache[LIST_ID_LOVE] = dedupedLove
+        if (!initialHydrationDone) locallyMutatedLists.add(LIST_ID_LOVE)
+      }
+      if (dedupedUsers != null) {
+        for (oldId in obsoleteUserIds) {
+          tracksCache.remove(oldId)
+        }
+        val infos = dedupedUsers.map { it.first }
+        _userPlaylists.value = infos
+        if (!initialHydrationDone) userListsMutated = true
+        for ((info, tracks) in dedupedUsers) {
+          tracksCache[info.id] = tracks
+          if (!initialHydrationDone) locallyMutatedLists.add(info.id)
+        }
+        val validIds = BUILTIN_IDS + infos.map { it.id }
+        if (_selectedListId.value !in validIds) {
+          _selectedListId.value = LIST_ID_LOVE
+        }
+      }
+      publishFlowsLocked()
+    }
+  }
+
   fun refreshFavorites() {
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       val tracks = parseTracksArray(storageEngine.getPlaylistTracksJson(LIST_ID_LOVE))
       synchronized(stateLock) {
         tracksCache[LIST_ID_LOVE] = tracks
@@ -243,10 +344,11 @@ class PlaylistRepository(
       val existing = tracksCache[LIST_ID_DEFAULT].orEmpty().filterNot { it.id == track.id }
       val updated = (listOf(track) + existing).take(MAX_DEFAULT_HISTORY)
       tracksCache[LIST_ID_DEFAULT] = updated
+      if (!initialHydrationDone) locallyMutatedLists.add(LIST_ID_DEFAULT)
       publishFlowsLocked()
       updated
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.removePlaylistTracks(LIST_ID_DEFAULT, listOf(track.id))
         val arr = JSONArray().put(track.toStorageJson()).toString()
@@ -292,11 +394,13 @@ class PlaylistRepository(
     val updatedLists = synchronized(stateLock) {
       val next = _userPlaylists.value + info
       _userPlaylists.value = next
+      if (!initialHydrationDone) userListsMutated = true
       tracksCache[info.id] = distinctInitial
+      if (!initialHydrationDone) locallyMutatedLists.add(info.id)
       publishFlowsLocked()
       next
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
         if (distinctInitial.isNotEmpty()) {
@@ -317,9 +421,10 @@ class PlaylistRepository(
         if (it.id == listId) it.copy(name = cleanName) else it
       }
       _userPlaylists.value = next
+      if (!initialHydrationDone) userListsMutated = true
       next
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
       }
@@ -331,14 +436,16 @@ class PlaylistRepository(
     val updatedLists = synchronized(stateLock) {
       val next = _userPlaylists.value.filterNot { it.id == listId }
       _userPlaylists.value = next
+      if (!initialHydrationDone) userListsMutated = true
       tracksCache.remove(listId)
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
       if (_selectedListId.value == listId) {
         _selectedListId.value = LIST_ID_LOVE
       }
       publishFlowsLocked()
       next
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
         storageEngine.clearPlaylistTracks(listOf(listId))
@@ -357,9 +464,10 @@ class PlaylistRepository(
       val item = current.removeAt(idx)
       current.add(target, item)
       _userPlaylists.value = current
+      if (!initialHydrationDone) userListsMutated = true
       current
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
       }
@@ -378,10 +486,11 @@ class PlaylistRepository(
       val fresh = tracks.distinctBy { it.id }.filter { it.id !in existingIds }
       if (fresh.isEmpty()) return 0
       tracksCache[listId] = if (atTop) fresh + current else current + fresh
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
       publishFlowsLocked()
       fresh
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         val arr = JSONArray()
         toInsert.forEach { arr.put(it.toStorageJson()) }
@@ -395,9 +504,10 @@ class PlaylistRepository(
     val deduped = tracks.distinctBy { it.id }
     synchronized(stateLock) {
       tracksCache[listId] = deduped
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
       publishFlowsLocked()
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         val arr = JSONArray()
         deduped.forEach { arr.put(it.toStorageJson()) }
@@ -414,9 +524,10 @@ class PlaylistRepository(
       val filtered = current.filterNot { it.id in idSet }
       if (filtered.size == current.size) return
       tracksCache[listId] = filtered
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
       publishFlowsLocked()
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.removePlaylistTracks(listId, idSet.toList())
       }
@@ -434,37 +545,90 @@ class PlaylistRepository(
   }
 
   fun updateTrackMetadata(track: MusicTrack, listIds: Collection<String> = emptyList()) {
-    val targetLists = synchronized(stateLock) {
-      val matched = ArrayList<String>()
+    val updates = synchronized(stateLock) {
+      val matched = ArrayList<Pair<String, MusicTrack>>()
       val candidates = if (listIds.isEmpty()) tracksCache.keys.toList() else listIds.toList()
       for (lid in candidates) {
         val list = tracksCache[lid] ?: continue
         var changed = false
+        var mergedForList: MusicTrack? = null
         val updated = list.map { item ->
           if (item.id == track.id) {
             changed = true
-            track
+            val merged = track.copy(
+              localFilePath = track.localFilePath?.takeIf { it.isNotBlank() } ?: item.localFilePath,
+              localExt = track.localExt?.takeIf { it.isNotBlank() } ?: item.localExt,
+              localLyric = if (track.localFilePath.isNullOrBlank() && track.localLyric == null) {
+                item.localLyric
+              } else {
+                track.localLyric
+              },
+            )
+            mergedForList = merged
+            merged
           } else {
             item
           }
         }
-        if (changed) {
+        if (changed && mergedForList != null) {
           tracksCache[lid] = updated
-          matched.add(lid)
+          if (!initialHydrationDone) locallyMutatedLists.add(lid)
+          matched.add(lid to mergedForList!!)
         }
       }
       if (matched.isNotEmpty()) publishFlowsLocked()
       matched
     }
-    if (targetLists.isEmpty()) return
-    scope.launch(Dispatchers.IO) {
+    if (updates.isEmpty()) return
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         val arr = JSONArray()
-        val trackJson = track.toStorageJson()
-        for (lid in targetLists) {
+        for ((lid, mergedTrack) in updates) {
           arr.put(JSONObject().apply {
             put("id", lid)
-            put("musicInfo", trackJson)
+            put("musicInfo", mergedTrack.toStorageJson())
+          })
+        }
+        storageEngine.updatePlaylistTracks(arr.toString())
+      }
+    }
+  }
+
+  fun updateTrackCover(trackId: String, img: String) {
+    if (trackId.isBlank() || img.isBlank()) return
+    val updates = synchronized(stateLock) {
+      val matched = ArrayList<Pair<String, MusicTrack>>()
+      for (lid in tracksCache.keys.toList()) {
+        val list = tracksCache[lid] ?: continue
+        var changed = false
+        var updatedItem: MusicTrack? = null
+        val updated = list.map { item ->
+          if (item.id == trackId && item.img.isNullOrBlank()) {
+            changed = true
+            val copy = item.copy(img = img)
+            updatedItem = copy
+            copy
+          } else {
+            item
+          }
+        }
+        if (changed && updatedItem != null) {
+          tracksCache[lid] = updated
+          if (!initialHydrationDone) locallyMutatedLists.add(lid)
+          matched.add(lid to updatedItem!!)
+        }
+      }
+      if (matched.isNotEmpty()) publishFlowsLocked()
+      matched
+    }
+    if (updates.isEmpty()) return
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      synchronized(dbWriteLock) {
+        val arr = JSONArray()
+        for ((lid, updatedTrack) in updates) {
+          arr.put(JSONObject().apply {
+            put("id", lid)
+            put("musicInfo", updatedTrack.toStorageJson())
           })
         }
         storageEngine.updatePlaylistTracks(arr.toString())
@@ -486,10 +650,11 @@ class PlaylistRepository(
       val moved = current.removeAt(idx)
       current.add(target, moved)
       tracksCache[listId] = current
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
       publishFlowsLocked()
       current.map { it.id }
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.reorderPlaylistTracks(listId, orderedIds)
       }
@@ -506,10 +671,11 @@ class PlaylistRepository(
       if (current.size <= 1) return
       val sorted = sortTracks(current, field, order)
       tracksCache[listId] = sorted
+      if (!initialHydrationDone) locallyMutatedLists.add(listId)
       publishFlowsLocked()
       sorted.map { it.id }
     }
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
         storageEngine.reorderPlaylistTracks(listId, orderedIds)
       }

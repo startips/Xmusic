@@ -67,8 +67,10 @@ class CacheManagerRepository(
       val mediaBytes = CacheUtils.getDirSize(mediaDir)
       val internalCache = CacheUtils.getDirSize(appContext.cacheDir)
       val externalCache = CacheUtils.getDirSize(appContext.externalCacheDir)
-      val totalCacheTree = internalCache + externalCache
-      val appOtherBytes = (totalCacheTree - mediaBytes).coerceAtLeast(0L)
+      val preservedBytes = CacheUtils.getDirSize(File(appContext.cacheDir, "local_covers")) +
+        CacheUtils.getDirSize(File(appContext.cacheDir, "updates")) +
+        File(appContext.cacheDir, "widget_cover.png").let { if (it.isFile) it.length() else 0L }
+      val appOtherBytes = (internalCache + externalCache - preservedBytes).coerceAtLeast(0L)
 
       val allKeys = storageEngine.getAllKeys()
       val metaKeysCount = allKeys.count {
@@ -103,10 +105,10 @@ class CacheManagerRepository(
     _stats.update { it.copy(isClearing = true) }
     scope.launch(Dispatchers.IO) {
       try {
-        PlayerMediaCache.clearCache()
-        clearDirectoryChildren(appContext.cacheDir, preserveNames = setOf("media3_cache", "widget_cover.png"))
+        PlayerMediaCache.clearCache(appContext)
+        clearDirectoryChildren(appContext.cacheDir, preserveNames = setOf("widget_cover.png", "local_covers", "updates"))
         appContext.externalCacheDir?.let { ext ->
-          clearDirectoryChildren(ext, preserveNames = setOf("media3_cache"))
+          clearDirectoryChildren(ext, preserveNames = emptySet())
         }
         val metaKeys = storageEngine.getAllKeys().filter {
           it.startsWith("@music_url__") ||
@@ -124,12 +126,7 @@ class CacheManagerRepository(
     }
   }
 
-  private fun resolveMediaCacheDir(): File {
-    val ext = appContext.externalCacheDir
-    val candidate = if (ext != null) File(ext, "media3_cache") else File(appContext.cacheDir, "media3_cache")
-    if (candidate.exists()) return candidate
-    return File(appContext.cacheDir, "media3_cache")
-  }
+  private fun resolveMediaCacheDir(): File = PlayerMediaCache.getCacheDir(appContext)
 
   private fun clearDirectoryChildren(dir: File?, preserveNames: Set<String>) {
     if (dir == null || !dir.isDirectory) return

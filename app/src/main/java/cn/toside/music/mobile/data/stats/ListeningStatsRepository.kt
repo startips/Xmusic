@@ -304,11 +304,52 @@ class ListeningStatsRepository(
   }
 
   private val lock = Any()
-  private var rawData: RawStatsData = parseStatsJson(storageEngine.getItem(KEY_STATS))
-  private val _snapshot = MutableStateFlow(buildSnapshot(rawData))
+  private var hydrated = false
+  private var rawData: RawStatsData = RawStatsData()
+  private val _snapshot = MutableStateFlow(ListeningStatsSnapshot())
   val snapshot: StateFlow<ListeningStatsSnapshot> = _snapshot.asStateFlow()
 
   private var pendingWrites = 0
+
+  init {
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val loaded = parseStatsJson(runCatching { storageEngine.getItem(KEY_STATS) }.getOrNull())
+      synchronized(lock) {
+        if (!hydrated) {
+          if (rawData.totalPlays > 0 || rawData.totalSeconds > 0L) {
+            loaded.totalPlays += rawData.totalPlays
+            loaded.totalSeconds += rawData.totalSeconds
+            for ((k, v) in rawData.dailySeconds) {
+              loaded.dailySeconds[k] = (loaded.dailySeconds[k] ?: 0L) + v
+            }
+            for (h in 0 until 24) {
+              loaded.hourlySeconds[h] += rawData.hourlySeconds[h]
+            }
+            for ((id, entry) in rawData.tracks) {
+              val prev = loaded.tracks[id]
+              loaded.tracks[id] = if (prev == null) entry else prev.copy(
+                playCount = prev.playCount + entry.playCount,
+                totalSeconds = prev.totalSeconds + entry.totalSeconds,
+                lastPlayedAt = max(prev.lastPlayedAt, entry.lastPlayedAt),
+                trackJson = entry.trackJson ?: prev.trackJson,
+              )
+            }
+            for (recent in rawData.recentHistory.asReversed()) {
+              loaded.recentHistory.removeAll { it.id == recent.id }
+              loaded.recentHistory.add(0, recent)
+            }
+            if (loaded.recentHistory.size > MAX_RECENT_HISTORY) {
+              loaded.recentHistory.subList(MAX_RECENT_HISTORY, loaded.recentHistory.size).clear()
+            }
+          }
+          rawData = loaded
+          hydrated = true
+          pruneTracksLocked()
+          _snapshot.value = buildSnapshot(rawData)
+        }
+      }
+    }
+  }
 
   fun recordTrackPlayStarted(track: MusicTrack) {
     val now = System.currentTimeMillis()
@@ -416,8 +457,19 @@ class ListeningStatsRepository(
   fun reloadFromStorage() {
     synchronized(lock) {
       rawData = parseStatsJson(storageEngine.getItem(KEY_STATS))
+      hydrated = true
+      pendingWrites = 0
       _snapshot.value = buildSnapshot(rawData)
     }
+  }
+
+  fun flushSync() {
+    val payload = synchronized(lock) {
+      if (pendingWrites <= 0) return
+      pendingWrites = 0
+      serializeStatsJson(rawData)
+    }
+    runCatching { storageEngine.setItem(KEY_STATS, payload) }
   }
 
   private fun pruneTracksLocked() {
@@ -434,7 +486,7 @@ class ListeningStatsRepository(
     _snapshot.value = snap
     if (forceFlush) {
       val payload = serializeStatsJson(rawData)
-      scope.launch(Dispatchers.IO) {
+      scope.launch(storageEngine.ioWriteDispatcher) {
         storageEngine.setItem(KEY_STATS, payload)
       }
     }

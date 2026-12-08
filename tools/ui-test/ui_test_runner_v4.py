@@ -1995,18 +1995,19 @@ class UiTestRunnerV4:
             has_title = '<string name="title">' in prefs_xml and '<string name="title"></string>' not in prefs_xml
             has_playing = '<boolean name="isPlaying" value="true"' in prefs_xml
             # Dispatch widget toggle favorite (twice to restore state) and play/pause toggle
+            # XmusicPlaybackService has android:exported="false", so invoke via su 0 on Redroid
             self.adb.shell(
-                f"am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
+                f"su 0 am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
                 check=False,
             )
             time.sleep(0.3)
             self.adb.shell(
-                f"am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
+                f"su 0 am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
                 check=False,
             )
             time.sleep(0.3)
             self.adb.shell(
-                f"am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_widget_play_pause",
+                f"su 0 am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_widget_play_pause",
                 check=False,
             )
             time.sleep(0.6)
@@ -2149,11 +2150,28 @@ class UiTestRunnerV4:
                             if exp_btn:
                                 eb = find_clickable_ancestor(bs_nodes, exp_btn)
                                 self.adb.tap(eb.cx, eb.cy)
+                                # Handle Android SAF CreateDocument picker (DocumentsUI Save button)
+                                time.sleep(1.5)
+                                _, saf_nodes = self.dump_nodes(profile, "_V4-13D_saf")
+                                if find_by_res_id(saf_nodes, "backup_sync_feedback") is None and find_by_res_id(saf_nodes, "backup_sync_sheet") is None:
+                                    save_btn = next(
+                                        (
+                                            n for n in saf_nodes
+                                            if n.enabled and (
+                                                n.res_id.endswith(":id/button1")
+                                                or (n.text or "").strip().lower() in {"save", "保存"}
+                                            )
+                                        ),
+                                        None,
+                                    )
+                                    if save_btn is not None:
+                                        sb = find_clickable_ancestor(saf_nodes, save_btn)
+                                        self.adb.tap(sb.cx, sb.cy)
                                 fb_node, fb_nodes, _ = self.wait_until(
                                     profile,
                                     "V4-13D_bs_fb",
                                     lambda ns: find_by_res_id(ns, "backup_sync_feedback"),
-                                    timeout_s=5.0,
+                                    timeout_s=6.0,
                                 )
                                 has_dav = fb_node is not None and find_by_res_id(fb_nodes, "webdav_url_input") is not None
                                 has_sync = find_by_res_id(fb_nodes, "sync_host_input") is not None

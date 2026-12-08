@@ -9,7 +9,7 @@ import android.graphics.RadialGradient
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
-import android.os.PowerManager
+import cn.toside.music.mobile.utils.PowerSaveMonitor
 import android.util.Log
 import android.view.View
 import androidx.annotation.RequiresApi
@@ -116,8 +116,6 @@ class FluidBgView(context: Context) : View(context) {
   private var transitionActive = false
   private var transitionStartNs = 0L
 
-  private val powerManager: PowerManager? =
-    context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
   private var playing = false
   private var audioReactive = false
   private var spectrumRegistered = false
@@ -152,11 +150,7 @@ class FluidBgView(context: Context) : View(context) {
   }
 
   private fun refreshPowerSaveState() {
-    powerSaveMode = try {
-      powerManager?.isPowerSaveMode == true
-    } catch (_: Exception) {
-      false
-    }
+    powerSaveMode = PowerSaveMonitor.isPowerSaveMode(context)
   }
 
   private fun cancelScheduledFrames() {

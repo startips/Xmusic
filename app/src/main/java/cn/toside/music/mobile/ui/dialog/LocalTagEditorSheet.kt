@@ -36,6 +36,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,7 @@ import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -67,6 +69,7 @@ fun LocalTagEditorSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
+  val resources = LocalResources.current
   val scope = rememberCoroutineScope()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -78,15 +81,31 @@ fun LocalTagEditorSheet(
   var saving by remember(track.id) { mutableStateOf(false) }
   var feedbackText by remember(track.id) { mutableStateOf<String?>(null) }
 
-  val fileName = remember(track.id) {
-    track.localFilePath?.substringAfterLast('/')?.substringAfterLast('\\')
-      ?: "${track.name}.${track.localExt ?: "mp3"}"
+  val effectiveTrack = remember(track.id, track.localFilePath) {
+    if (!track.localFilePath.isNullOrBlank()) {
+      track
+    } else {
+      val localFile = AppGraph.trackDownloadManager.findLocalFileForTrack(track)
+      if (localFile != null) {
+        track.copy(
+          localFilePath = localFile.absolutePath,
+          localExt = localFile.extension.lowercase(Locale.ROOT),
+        )
+      } else {
+        track
+      }
+    }
   }
 
-  LaunchedEffect(track.id) {
-    if (lyric.isBlank() && !track.localFilePath.isNullOrBlank()) {
+  val fileName = remember(effectiveTrack.id, effectiveTrack.localFilePath) {
+    effectiveTrack.localFilePath?.substringAfterLast('/')?.substringAfterLast('\\')
+      ?: "${effectiveTrack.name}.${effectiveTrack.localExt ?: "mp3"}"
+  }
+
+  LaunchedEffect(effectiveTrack.id, effectiveTrack.localFilePath) {
+    if (lyric.isBlank() && !effectiveTrack.localFilePath.isNullOrBlank()) {
       val loaded = withContext(Dispatchers.IO) {
-        LocalAudioTagEditor.readMetadata(context, track.localFilePath).lyric
+        LocalAudioTagEditor.readMetadata(context, effectiveTrack.localFilePath).lyric
       }
       if (loaded.isNotBlank() && lyric.isBlank()) {
         lyric = loaded
@@ -234,9 +253,9 @@ fun LocalTagEditorSheet(
               matchingLyric = false
               if (!matched.isNullOrBlank()) {
                 lyric = matched
-                feedbackText = context.getString(R.string.metadata_edit_modal_form_match_lyric_success)
+                feedbackText = resources.getString(R.string.metadata_edit_modal_form_match_lyric_success)
               } else {
-                feedbackText = context.getString(R.string.metadata_edit_modal_form_match_lyric_failed)
+                feedbackText = resources.getString(R.string.metadata_edit_modal_form_match_lyric_failed)
               }
             }
           },
@@ -291,14 +310,14 @@ fun LocalTagEditorSheet(
             saving = true
             scope.launch {
               val res = AppGraph.localMusicRepository.saveTrackTags(
-                track = track,
+                track = effectiveTrack,
                 title = name,
                 artist = singer,
                 album = album,
                 lyric = lyric,
               )
               saving = false
-              feedbackText = context.getString(
+              feedbackText = resources.getString(
                 if (res.fileUpdated) R.string.library_tag_file_updated else R.string.library_tag_meta_only,
               )
               onSaved()

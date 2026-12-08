@@ -28,6 +28,7 @@ class PosterShareHelper(
     }
     val existing = dir.listFiles()
     if (existing != null && existing.size > 6) {
+      existing.sortBy { it.lastModified() }
       for (i in 0 until existing.size - 4) {
         try { existing[i].delete() } catch (_: Exception) {}
       }
@@ -79,15 +80,20 @@ class PosterShareHelper(
       }
       val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
         ?: throw IllegalStateException("Failed to create MediaStore entry")
-      FileInputStream(src).use { input ->
-        resolver.openOutputStream(uri)?.use { output ->
-          input.copyTo(output, bufferSize = 8192)
-        } ?: throw IllegalStateException("Null OutputStream")
+      try {
+        FileInputStream(src).use { input ->
+          resolver.openOutputStream(uri)?.use { output ->
+            input.copyTo(output, bufferSize = 8192)
+          } ?: throw IllegalStateException("Null OutputStream")
+        }
+        values.clear()
+        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        uri.toString()
+      } catch (t: Throwable) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw t
       }
-      values.clear()
-      values.put(MediaStore.Images.Media.IS_PENDING, 0)
-      resolver.update(uri, values, null, null)
-      uri.toString()
     } else {
       @Suppress("DEPRECATION")
       val pubDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Xmusic").apply {

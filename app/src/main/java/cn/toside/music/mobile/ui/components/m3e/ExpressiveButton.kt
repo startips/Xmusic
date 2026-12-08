@@ -112,11 +112,13 @@ fun ExpressiveButton(
     label = "btnScale",
   )
 
+  val safeLeftRadius = animLeftRadius.coerceAtLeast(0.dp)
+  val safeRightRadius = animRightRadius.coerceAtLeast(0.dp)
   val shape = RoundedCornerShape(
-    topStart = animLeftRadius,
-    bottomStart = animLeftRadius,
-    topEnd = animRightRadius,
-    bottomEnd = animRightRadius,
+    topStart = safeLeftRadius,
+    bottomStart = safeLeftRadius,
+    topEnd = safeRightRadius,
+    bottomEnd = safeRightRadius,
   )
 
   Box(

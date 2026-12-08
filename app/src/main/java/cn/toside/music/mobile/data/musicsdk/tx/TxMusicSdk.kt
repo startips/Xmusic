@@ -21,6 +21,7 @@ import cn.toside.music.mobile.data.musicsdk.common.SongListTagsResult
 import cn.toside.music.mobile.data.musicsdk.common.formatFileSize
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayCount
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
@@ -223,21 +224,32 @@ class TxMusicSdk : MusicPlatformSdk {
       fun fixTimeTag(target: String, baseLrc: String): String {
         if (target.isBlank() || baseLrc.isBlank()) return target
         val targetLines = target.split('\n')
-        val baseQueue = ArrayDeque(baseLrc.split('\n'))
+        val baseEntries = baseLrc.split('\n').mapNotNull { baseLine ->
+          val bm = LINE_TIME2_RXP.find(baseLine) ?: return@mapNotNull null
+          getIntv(bm.groupValues[1]) to bm.value
+        }
+        if (baseEntries.isEmpty()) return target
+        val used = BooleanArray(baseEntries.size)
         val out = ArrayList<String>()
         for (line in targetLines) {
           val m = LINE_TIME2_RXP.find(line) ?: continue
           val words = line.substring(m.range.last + 1)
           if (words.isBlank()) continue
           val t1 = getIntv(m.groupValues[1])
-          while (baseQueue.isNotEmpty()) {
-            val baseLine = baseQueue.removeFirst()
-            val bm = LINE_TIME2_RXP.find(baseLine) ?: continue
-            val t2 = getIntv(bm.groupValues[1])
-            if (abs(t1 - t2) < 100L) {
-              out.add(bm.value + words)
-              break
+          var bestIdx = -1
+          var bestDiff = 100L
+          for (i in baseEntries.indices) {
+            if (used[i]) continue
+            val diff = abs(t1 - baseEntries[i].first)
+            if (diff < bestDiff) {
+              bestDiff = diff
+              bestIdx = i
+              if (diff == 0L) break
             }
+          }
+          if (bestIdx >= 0) {
+            used[bestIdx] = true
+            out.add(baseEntries[bestIdx].second + words)
           }
         }
         return out.joinToString("\n")
@@ -333,6 +345,8 @@ class TxMusicSdk : MusicPlatformSdk {
           limit = limit,
           allPage = ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1),
         )
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
         lastErr = e
       }
@@ -579,8 +593,8 @@ class TxMusicSdk : MusicPlatformSdk {
       "&onlysong=0&new_format=1&disstid=$cleanId&loginUin=0&hostUin=0&format=json" +
       "&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
     val body = JSONObject(SdkHttp.getText(url, headers).body)
-    if (body.optInt("code", -1) == 0 && body.optInt("subcode", -1) == 0 && body.optJSONArray("cdlist") != null) {
-      val cdlist = body.getJSONArray("cdlist").getJSONObject(0)
+    val cdlist = body.optJSONArray("cdlist")?.optJSONObject(0)
+    if (body.optInt("code", -1) == 0 && body.optInt("subcode", -1) == 0 && cdlist != null) {
       val arr = cdlist.optJSONArray("songlist") ?: JSONArray()
       val tracks = ArrayList<MusicTrack>(arr.length())
       for (i in 0 until arr.length()) {

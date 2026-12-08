@@ -12,7 +12,7 @@ import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
-import android.os.PowerManager
+import cn.toside.music.mobile.utils.PowerSaveMonitor
 import android.view.View
 import androidx.annotation.RequiresApi
 import cn.toside.music.mobile.player.dsp.AudioSpectrumEngine
@@ -92,8 +92,6 @@ class SpectrumView(context: Context) : View(context) {
   }
 
   private val density = context.resources.displayMetrics.density
-  private val powerManager: PowerManager? =
-    context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
   private var mode: String = MODE_BARS
   private var playing = false
@@ -164,11 +162,7 @@ class SpectrumView(context: Context) : View(context) {
   }
 
   private fun refreshPowerSaveState() {
-    powerSaveMode = try {
-      powerManager?.isPowerSaveMode == true
-    } catch (_: Exception) {
-      false
-    }
+    powerSaveMode = PowerSaveMonitor.isPowerSaveMode(context)
   }
 
   private fun syncConsumerRegistration() {

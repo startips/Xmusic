@@ -1,11 +1,13 @@
 package cn.toside.music.mobile.ui.shell
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -88,8 +90,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +121,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.toside.music.mobile.R
 import cn.toside.music.mobile.core.AppGraph
@@ -127,6 +134,7 @@ import cn.toside.music.mobile.data.local.LocalScanState
 import cn.toside.music.mobile.data.musicsdk.common.MusicTrack
 import cn.toside.music.mobile.data.musicsdk.common.SongListItem
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
+import cn.toside.music.mobile.data.player.PlaybackProgressState
 import cn.toside.music.mobile.data.player.PlaybackUiState
 import cn.toside.music.mobile.data.storage.AppSettings
 import cn.toside.music.mobile.data.storage.CacheManagerRepository
@@ -153,6 +161,7 @@ import cn.toside.music.mobile.ui.dialog.EqualizerSheet
 import cn.toside.music.mobile.ui.dialog.ListeningStatsSheet
 import cn.toside.music.mobile.ui.dialog.LocalTagEditorSheet
 import cn.toside.music.mobile.ui.dialog.LyricPosterSheet
+import cn.toside.music.mobile.ui.dialog.SettingsSheetContent
 import cn.toside.music.mobile.ui.dialog.SleepTimerSheet
 import cn.toside.music.mobile.ui.dialog.TrackActionSheet
 import cn.toside.music.mobile.ui.dialog.UpdateSheet
@@ -238,6 +247,33 @@ fun XmusicApp() {
     ) {
       val isHorizontal = maxWidth >= 600.dp && (maxWidth / maxHeight) > 1.15f
 
+      val homeTabSlot = remember {
+        movableContentOf<Modifier> { contentMod ->
+          HomeTabContent(
+            activeTab = activeTab,
+            playbackState = playbackState,
+            selectedListId = selectedListId,
+            activeLibraryTracks = activeLibraryTracks,
+            userPlaylists = userPlaylists,
+            playlistCounts = playlistCounts,
+            favoriteIds = favoriteIds,
+            downloadedIds = downloadedIds,
+            downloadTasks = downloadTasks,
+            localScanState = localScanState,
+            searchHistory = searchHistory,
+            onOpenTrackActions = { track -> actionTrack = track },
+            onBatchAddToPlaylist = { list ->
+              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = null)
+            },
+            onBatchMoveToPlaylist = { list ->
+              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
+            },
+            onOpenStats = { showStatsSheet = true },
+            modifier = contentMod,
+          )
+        }
+      }
+
       FluidBackdrop(
         enabled = settings.dynamicBg,
         playing = playbackState.isPlaying,
@@ -279,28 +315,7 @@ fun XmusicApp() {
               title = stringResource(activeTab.labelRes),
               onOpenSettings = { showSettingsSheet = true },
             )
-            HomeTabContent(
-              activeTab = activeTab,
-              playbackState = playbackState,
-              selectedListId = selectedListId,
-              activeLibraryTracks = activeLibraryTracks,
-              userPlaylists = userPlaylists,
-              playlistCounts = playlistCounts,
-              favoriteIds = favoriteIds,
-              downloadedIds = downloadedIds,
-              downloadTasks = downloadTasks,
-              localScanState = localScanState,
-              searchHistory = searchHistory,
-              onOpenTrackActions = { track -> actionTrack = track },
-              onBatchAddToPlaylist = { list ->
-                pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = null)
-              },
-              onBatchMoveToPlaylist = { list ->
-                pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
-              },
-              onOpenStats = { showStatsSheet = true },
-              modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
+            homeTabSlot(Modifier.weight(1f).fillMaxWidth())
             FloatingPlayerBar(
               state = playbackState,
               isFavorite = playbackState.currentTrack?.id in favoriteIds,
@@ -321,28 +336,7 @@ fun XmusicApp() {
             title = stringResource(activeTab.labelRes),
             onOpenSettings = { showSettingsSheet = true },
           )
-          HomeTabContent(
-            activeTab = activeTab,
-            playbackState = playbackState,
-            selectedListId = selectedListId,
-            activeLibraryTracks = activeLibraryTracks,
-            userPlaylists = userPlaylists,
-            playlistCounts = playlistCounts,
-            favoriteIds = favoriteIds,
-            downloadedIds = downloadedIds,
-            downloadTasks = downloadTasks,
-            localScanState = localScanState,
-            searchHistory = searchHistory,
-            onOpenTrackActions = { track -> actionTrack = track },
-            onBatchAddToPlaylist = { list ->
-              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = null)
-            },
-            onBatchMoveToPlaylist = { list ->
-              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
-            },
-            onOpenStats = { showStatsSheet = true },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-          )
+          homeTabSlot(Modifier.weight(1f).fillMaxWidth())
           FloatingPlayerBar(
             state = playbackState,
             isFavorite = playbackState.currentTrack?.id in favoriteIds,
@@ -377,6 +371,8 @@ fun XmusicApp() {
           preferredQuality = settings.playQuality,
           userApiStatus = userApiStatus,
           isFavorite = playbackState.currentTrack?.id in favoriteIds,
+          favoriteIds = favoriteIds,
+          onToggleTrackFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
           onDismiss = { showPlayDetail = false },
           onTogglePlayPause = { AppGraph.playbackManager.togglePlayPause() },
           onPrev = { AppGraph.playbackManager.playPrevious() },
@@ -443,7 +439,7 @@ fun XmusicApp() {
           track = activeActionTrack,
           isFavorite = activeActionTrack.id in favoriteIds,
           isDownloaded = activeActionTrack.id in downloadedIds,
-          activePlaylistId = if (activeTab == HomeTab.LOVE) selectedListId else null,
+          activePlaylistId = if (!showPlayDetail && activeTab == HomeTab.LOVE) selectedListId else null,
           onPlayNext = { t -> AppGraph.playbackManager.enqueueNext(t) },
           onToggleFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
           onOpenComments = { t ->
@@ -481,8 +477,10 @@ fun XmusicApp() {
       if (showSleepTimerSheet) {
         SleepTimerSheet(
           remainingSec = playbackState.sleepTimerRemainingSec,
+          selectedPresetMinutes = playbackState.sleepTimerTotalMinutes,
           waitTrackEnd = playbackState.sleepTimerWaitTrackEnd,
           onStartTimer = { mins, waitEnd -> AppGraph.playbackManager.startSleepTimer(mins, waitEnd) },
+          onToggleWaitTrackEnd = { AppGraph.playbackManager.setSleepTimerWaitTrackEnd(it) },
           onCancelTimer = { AppGraph.playbackManager.cancelSleepTimer() },
           onDismiss = { showSleepTimerSheet = false },
         )
@@ -744,9 +742,6 @@ private fun FloatingPlayerBar(
   val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val bottomMargin = if (isHorizontal) 14.dp + navBottom else 8.dp
   val track = state.currentTrack
-  val duration = state.durationSec.coerceAtLeast(0.0)
-  val progressFrac = if (duration > 0.0) (state.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
-  val bufferedFrac = if (duration > 0.0) (state.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
   val paletteInts = remember(dynamicCoverColor, state.coverPaletteColors) {
     if (dynamicCoverColor) state.coverPaletteColors?.map { it.toArgb() } else null
   }
@@ -826,27 +821,17 @@ private fun FloatingPlayerBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
-          if (track != null && duration > 0.0) {
-            Text(
-              text = "${formatPlayTime(state.positionSec)} / ${formatPlayTime(duration)}",
-              color = scheme.onSurfaceVariant,
-              fontSize = 11.sp,
-              fontWeight = XmusicSecondaryWeight,
-              style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-              maxLines = 1,
-              modifier = Modifier.padding(start = 6.dp),
-            )
+          if (track != null) {
+            MiniPlayerTimeLabel(progressFlow = AppGraph.playbackManager.progress)
           }
         }
         if (track != null) {
           Spacer(Modifier.height(3.dp))
-          MiniWavyProgressBar(
-            progress = progressFrac,
-            buffered = bufferedFrac,
+          MiniPlayerWavyProgress(
+            progressFlow = AppGraph.playbackManager.progress,
             playing = state.isPlaying && !occluded,
             visualizerMode = visualizerMode,
             coverPaletteColors = paletteInts,
-            modifier = Modifier.fillMaxWidth(),
           )
         }
       }
@@ -894,6 +879,47 @@ private fun FloatingPlayerBar(
       }
     }
   }
+}
+
+@Composable
+private fun MiniPlayerTimeLabel(
+  progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val progress by progressFlow.collectAsStateWithLifecycle()
+  val duration = progress.durationSec.coerceAtLeast(0.0)
+  if (duration > 0.0) {
+    Text(
+      text = "${formatPlayTime(progress.positionSec)} / ${formatPlayTime(duration)}",
+      color = scheme.onSurfaceVariant,
+      fontSize = 11.sp,
+      fontWeight = XmusicSecondaryWeight,
+      style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+      maxLines = 1,
+      modifier = Modifier.padding(start = 6.dp),
+    )
+  }
+}
+
+@Composable
+private fun MiniPlayerWavyProgress(
+  progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+  playing: Boolean,
+  visualizerMode: String,
+  coverPaletteColors: List<Int>?,
+) {
+  val progress by progressFlow.collectAsStateWithLifecycle()
+  val duration = progress.durationSec.coerceAtLeast(0.0)
+  val progressFrac = if (duration > 0.0) (progress.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  val bufferedFrac = if (duration > 0.0) (progress.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  MiniWavyProgressBar(
+    progress = progressFrac,
+    buffered = bufferedFrac,
+    playing = playing,
+    visualizerMode = visualizerMode,
+    coverPaletteColors = coverPaletteColors,
+    modifier = Modifier.fillMaxWidth(),
+  )
 }
 
 @Composable
@@ -995,1277 +1021,6 @@ private fun BottomNavBar(
               fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-private fun SettingsSheetContent(
-  settings: AppSettings,
-  apis: List<UserApiInfo>,
-  apiStatus: UserApiStatus,
-  cacheStats: CacheStats,
-  onOpenEqualizer: () -> Unit,
-  onOpenBackupSync: () -> Unit,
-  onOpenUpdate: () -> Unit,
-  onClose: () -> Unit,
-) {
-  val scheme = MaterialTheme.colorScheme
-  val context = LocalContext.current
-  val haptics = LocalXmusicHaptics.current
-  val scope = rememberCoroutineScope()
-
-  var urlInput by rememberSaveable { mutableStateOf("") }
-  var importing by remember { mutableStateOf(false) }
-  var importError by remember { mutableStateOf<String?>(null) }
-  val storedCacheGb = remember(settings.cacheMaxSizeMb) {
-    if (settings.cacheMaxSizeMb <= 0) 0 else (settings.cacheMaxSizeMb / 1024.0).roundToInt().coerceIn(1, 64)
-  }
-  var cacheGbInput by remember(settings.cacheMaxSizeMb) { mutableStateOf(storedCacheGb.toString()) }
-  var widgetPinMessage by remember { mutableStateOf<String?>(null) }
-  var desktopLyricPermTip by remember { mutableStateOf<String?>(null) }
-  var notificationsGranted by remember { mutableStateOf(true) }
-  var batteryUnrestricted by remember {
-    mutableStateOf(BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName))
-  }
-  var overlayGranted by remember {
-    mutableStateOf(AppGraph.desktopLyricOverlay.hasOverlayPermission())
-  }
-
-  LaunchedEffect(Unit) {
-    AppGraph.cacheManagerRepository.refreshStats()
-    notificationsGranted = AppGraph.permissionHelper.isNotificationsEnabled()
-    batteryUnrestricted = BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName)
-    overlayGranted = AppGraph.desktopLyricOverlay.hasOverlayPermission()
-  }
-
-  SyncDialogSystemBars()
-
-  fun importSource(url: String) {
-    if (importing) return
-    val cleanUrl = url.trim()
-    if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
-      importError = context.getString(R.string.user_api_btn_import_online_input_tip)
-      return
-    }
-    importing = true
-    importError = null
-    scope.launch {
-      try {
-        AppGraph.userApiRepository.importFromUrl(cleanUrl)
-        urlInput = ""
-      } catch (e: Exception) {
-        importError = e.message ?: context.getString(R.string.user_api_add_failed_tip)
-      } finally {
-        importing = false
-      }
-    }
-  }
-
-  fun importOnlineOrClipboard() {
-    if (importing) return
-    val typed = urlInput.trim()
-    if (typed.isNotEmpty()) {
-      importSource(typed)
-      return
-    }
-    val clipText = runCatching {
-      val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-    }.getOrNull().orEmpty()
-    if (clipText.startsWith("http://") || clipText.startsWith("https://")) {
-      urlInput = clipText
-      importSource(clipText)
-    } else {
-      importError = context.getString(R.string.user_api_btn_import_online_input_tip)
-    }
-  }
-
-  val localScriptLauncher = rememberLauncherForActivityResult(
-    ActivityResultContracts.OpenDocument(),
-  ) { uri ->
-    if (uri == null || importing) return@rememberLauncherForActivityResult
-    importing = true
-    importError = null
-    scope.launch {
-      try {
-        val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-          ?: throw IllegalArgumentException(context.getString(R.string.user_api_add_failed_tip))
-        AppGraph.userApiRepository.importFromScript(text)
-      } catch (e: Exception) {
-        importError = e.message ?: context.getString(R.string.user_api_add_failed_tip)
-      } finally {
-        importing = false
-      }
-    }
-  }
-
-  fun commitCacheGb() {
-    val parsed = cacheGbInput.trim().toIntOrNull()
-    val gb = (parsed ?: 1).coerceIn(0, 64)
-    cacheGbInput = gb.toString()
-    AppGraph.settingsRepository.update { it.copy(cacheMaxSizeMb = gb * 1024) }
-  }
-
-  LazyColumn(
-    modifier = Modifier
-      .fillMaxWidth()
-      .semantics { testTagsAsResourceId = true }
-      .testTag("settings_sheet"),
-    contentPadding = PaddingValues(
-      start = XmusicSpacing.md,
-      end = XmusicSpacing.md,
-      bottom = XmusicSpacing.xl,
-    ),
-    verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
-  ) {
-    item {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = stringResource(R.string.nav_setting),
-          color = scheme.onSurface,
-          fontSize = 19.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        ExpressiveButton(
-          text = stringResource(R.string.close),
-          onClick = onClose,
-          variant = ExpressiveButtonVariant.Tonal,
-          size = ExpressiveButtonSize.Sm,
-          icon = Icons.Rounded.Close,
-          modifier = Modifier.testTag("settings_close"),
-        )
-      }
-    }
-
-    // Custom Music Source (UserApi)
-    item {
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Text(
-                text = stringResource(R.string.setting_basic_source),
-                color = scheme.onSurface,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-              )
-              val statusLabel = when (apiStatus) {
-                is UserApiStatus.Ready -> "${apiStatus.name} · ${stringResource(R.string.setting_basic_source_status_success)}"
-                is UserApiStatus.Initializing -> stringResource(R.string.setting_basic_source_status_initing)
-                is UserApiStatus.Failed -> "${stringResource(R.string.setting_basic_source_status_failed)}: ${apiStatus.error}"
-                UserApiStatus.Idle -> stringResource(R.string.setting_basic_source_title)
-              }
-              Text(
-                text = statusLabel,
-                color = when (apiStatus) {
-                  is UserApiStatus.Ready -> scheme.primary
-                  is UserApiStatus.Failed -> scheme.error
-                  else -> scheme.onSurfaceVariant
-                },
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                  .padding(start = 8.dp)
-                  .testTag("settings_api_status"),
-              )
-            }
-
-            Spacer(Modifier.height(XmusicSpacing.xs))
-
-            XmusicFilledTextField(
-              value = urlInput,
-              onValueChange = {
-                urlInput = it
-                importError = null
-              },
-              singleLine = true,
-              label = { Text(stringResource(R.string.user_api_btn_import_online_input_tip), fontSize = 12.sp) },
-              placeholder = { Text("https://.../script.js", fontSize = 12.sp) },
-              trailingIcon = if (urlInput.isNotBlank()) {
-                {
-                  IconButton(onClick = { urlInput = "" }) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                  }
-                }
-              } else null,
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_url_input"),
-            )
-
-            Spacer(Modifier.height(XmusicSpacing.xs))
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              ExpressiveButton(
-                text = if (importing) "..." else stringResource(R.string.user_api_btn_import_online),
-                onClick = { importOnlineOrClipboard() },
-                enabled = !importing,
-                variant = ExpressiveButtonVariant.Filled,
-                size = ExpressiveButtonSize.Sm,
-                modifier = Modifier.testTag("btn_import_source"),
-              )
-              ExpressiveButton(
-                text = stringResource(R.string.user_api_btn_import_local),
-                onClick = { localScriptLauncher.launch(arrayOf("*/*")) },
-                enabled = !importing,
-                variant = ExpressiveButtonVariant.Tonal,
-                size = ExpressiveButtonSize.Sm,
-                modifier = Modifier.testTag("btn_import_local_source"),
-              )
-              if (importing) {
-                CircularProgressIndicator(
-                  color = scheme.primary,
-                  modifier = Modifier.size(18.dp),
-                  strokeWidth = 2.dp,
-                )
-              }
-            }
-
-            if (importError != null) {
-              Spacer(Modifier.height(6.dp))
-              Text(
-                text = importError.orEmpty(),
-                color = scheme.error,
-                fontSize = 12.sp,
-              )
-            }
-
-            if (apis.isNotEmpty()) {
-              Spacer(Modifier.height(XmusicSpacing.sm))
-              apis.forEach { api ->
-                val isSelected = settings.apiSource == api.id
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_api_item_${api.id}")
-                    .clip(RoundedCornerShape(XmusicRadius.sm))
-                    .background(if (isSelected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surfaceContainerHigh)
-                    .clickable { AppGraph.userApiRepository.activateApi(api.id) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  if (isSelected) {
-                    Icon(
-                      imageVector = Icons.Rounded.CheckCircle,
-                      contentDescription = null,
-                      tint = scheme.primary,
-                      modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                  }
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = "${api.name} ${api.version}".trim(),
-                      color = scheme.onSurface,
-                      fontSize = 14.sp,
-                      fontWeight = FontWeight.Medium,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    if (api.description.isNotBlank()) {
-                      Text(
-                        text = api.description,
-                        color = scheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        fontWeight = XmusicSecondaryWeight,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    }
-                  }
-                  IconButton(
-                    onClick = { AppGraph.userApiRepository.removeApi(api.id) },
-                    modifier = Modifier
-                      .size(32.dp)
-                      .testTag("settings_api_delete_${api.id}"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.DeleteOutline,
-                      contentDescription = null,
-                      tint = scheme.onSurfaceVariant,
-                      modifier = Modifier.size(17.dp),
-                    )
-                  }
-                }
-                Spacer(Modifier.height(4.dp))
-              }
-            }
-          }
-        }
-
-        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.setting_play_play_quality),
-              color = scheme.onSurface,
-              fontSize = 15.5.sp,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButtonGroup(
-              options = listOf(
-                ExpressiveGroupOption("128k", "128k", testTag = "quality_128k"),
-                ExpressiveGroupOption("320k", "320k", testTag = "quality_320k"),
-                ExpressiveGroupOption("flac", "FLAC", testTag = "quality_flac"),
-                ExpressiveGroupOption("flac24bit", "24bit", testTag = "quality_flac24bit"),
-              ),
-              selectedId = settings.playQuality,
-              onSelect = { q -> AppGraph.settingsRepository.update { it.copy(playQuality = q) } },
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_play_show_translation),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.showLyricTranslation,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(showLyricTranslation = enabled) }
-              },
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_play_show_roma),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.showLyricRoma,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(showLyricRoma = enabled) }
-              },
-            )
-          }
-        }
-      }
-    }
-
-    // Theme & Appearance
-    item {
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 7, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.setting_basic_theme_mode),
-              color = scheme.onSurface,
-              fontSize = 15.5.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButtonGroup(
-              options = listOf(
-                ExpressiveGroupOption(ThemeMode.SYSTEM, stringResource(R.string.setting_basic_theme_mode_system), testTag = "theme_system"),
-                ExpressiveGroupOption(ThemeMode.LIGHT, stringResource(R.string.setting_basic_theme_mode_light), testTag = "theme_light"),
-                ExpressiveGroupOption(ThemeMode.DARK, stringResource(R.string.setting_basic_theme_mode_dark), testTag = "theme_dark"),
-              ),
-              selectedId = settings.themeMode,
-              onSelect = { mode ->
-                AppGraph.settingsRepository.update { it.copy(themeMode = mode) }
-              },
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.setting_basic_theme_seed),
-              color = scheme.onSurface,
-              fontSize = 15.5.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.xs),
-            ) {
-              XmusicThemeSeeds.options.forEach { option ->
-                val selected = !settings.dynamicCoverColor && settings.themeSeedId == option.id
-                Column(
-                  modifier = Modifier
-                    .weight(1f)
-                    .testTag("seed_${option.id}")
-                    .clip(RoundedCornerShape(XmusicRadius.sm))
-                    .clickable {
-                      haptics.perform(HapticType.TICK)
-                      AppGraph.settingsRepository.update {
-                        it.copy(themeSeedId = option.id, customSeedColor = null, dynamicCoverColor = false)
-                      }
-                    }
-                    .padding(vertical = 6.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  Box(
-                    modifier = Modifier
-                      .size(28.dp)
-                      .clip(CircleShape)
-                      .background(option.seed)
-                      .then(
-                        if (selected) Modifier.border(2.5.dp, scheme.onSurface, CircleShape)
-                        else Modifier,
-                      ),
-                  )
-                  Spacer(Modifier.height(4.dp))
-                  Text(
-                    text = stringResource(option.nameRes),
-                    color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-            }
-          }
-        }
-
-        SegmentedCardItem(index = 2, count = 7, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_basic_theme_dynamic_cover_color),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.dynamicCoverColor,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(dynamicCoverColor = enabled) }
-              },
-              modifier = Modifier.testTag("settings_dynamic_cover_color_switch"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 3, count = 7, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_basic_theme_dynamic_bg),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.dynamicBg,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(dynamicBg = enabled) }
-              },
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 4, count = 7, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_list_show_album_name),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.showAlbumName,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(showAlbumName = enabled) }
-              },
-              modifier = Modifier.testTag("settings_show_album_name_switch"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 5, count = 7, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_common_enable_haptics),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.enableHaptics,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(enableHaptics = enabled) }
-              },
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 6, count = 7, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.play_detail_setting_visualizer),
-              color = scheme.onSurface,
-              fontSize = 15.5.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButtonGroup(
-              options = listOf(
-                ExpressiveGroupOption("off", stringResource(R.string.play_detail_setting_visualizer_off), testTag = "vis_off"),
-                ExpressiveGroupOption("ambient", stringResource(R.string.play_detail_setting_visualizer_ambient), testTag = "vis_ambient"),
-                ExpressiveGroupOption("bars", stringResource(R.string.play_detail_setting_visualizer_bars), testTag = "vis_bars"),
-                ExpressiveGroupOption("ribbon", stringResource(R.string.play_detail_setting_visualizer_ribbon), testTag = "vis_ribbon"),
-              ),
-              selectedId = settings.visualizerMode,
-              onSelect = { mode ->
-                AppGraph.settingsRepository.update { it.copy(visualizerMode = mode) }
-              },
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
-        }
-      }
-    }
-
-    // Language
-    item {
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.setting_basic_lang),
-              color = scheme.onSurface,
-              fontSize = 15.5.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            val currentLang = AppLanguage.fromSetting(settings.langId)
-            ExpressiveButtonGroup(
-              options = listOf(
-                ExpressiveGroupOption(AppLanguage.SYSTEM, stringResource(R.string.setting_basic_theme_mode_system), testTag = "lang_system"),
-                ExpressiveGroupOption(AppLanguage.ZH_CN, "简体中文", testTag = "lang_zh_cn"),
-                ExpressiveGroupOption(AppLanguage.ZH_TW, "繁體中文", testTag = "lang_zh_tw"),
-                ExpressiveGroupOption(AppLanguage.EN_US, "English", testTag = "lang_en_us"),
-              ),
-              selectedId = currentLang,
-                onSelect = { lang ->
-                AppGraph.settingsRepository.update { it.copy(langId = lang.settingValue) }
-                LocaleManager.applyLanguage(lang.settingValue)
-              },
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
-        }
-      }
-    }
-
-    // Storage & Cache Management (M3)
-    item {
-      SegmentedCardGroup(
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("settings_storage_cache_section"),
-      ) {
-        SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Text(
-                text = stringResource(R.string.setting_storage_cache),
-                color = scheme.onSurface,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = CacheManagerRepository.formatBytes(cacheStats.totalCacheBytes),
-                color = scheme.primary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.testTag("settings_cache_total_text"),
-              )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-              text = "${stringResource(R.string.settings_cache_media)}: ${CacheManagerRepository.formatBytes(cacheStats.mediaCacheBytes)} · " +
-                "${stringResource(R.string.settings_cache_app)}: ${CacheManagerRepository.formatBytes(cacheStats.appCacheBytes)}",
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.5.sp,
-              fontWeight = XmusicSecondaryWeight,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = "${stringResource(R.string.settings_cache_downloads)}: ${CacheManagerRepository.formatBytes(cacheStats.downloadsBytes)} (${cacheStats.downloadsCount})",
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.5.sp,
-              fontWeight = XmusicSecondaryWeight,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButton(
-              text = if (cacheStats.isClearing) "..." else stringResource(R.string.setting_storage_cache_clear_all),
-              icon = Icons.Rounded.DeleteOutline,
-              variant = ExpressiveButtonVariant.Tonal,
-              size = ExpressiveButtonSize.Sm,
-              enabled = !cacheStats.isClearing,
-              onClick = { AppGraph.cacheManagerRepository.clearAllCaches() },
-              modifier = Modifier.testTag("settings_clear_cache_btn"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Text(
-                text = stringResource(R.string.setting_storage_cache_limit),
-                color = scheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = if (storedCacheGb <= 0) stringResource(R.string.setting_storage_cache_off) else "$storedCacheGb GB",
-                color = scheme.primary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-              )
-            }
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              XmusicFilledTextField(
-                value = cacheGbInput,
-                onValueChange = { raw ->
-                  cacheGbInput = raw.filter { it.isDigit() }.take(2)
-                },
-                singleLine = true,
-                placeholder = { Text("1") },
-                suffix = { Text("GB", fontWeight = FontWeight.SemiBold) },
-                keyboardOptions = KeyboardOptions(
-                  keyboardType = KeyboardType.Number,
-                  imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { commitCacheGb() }),
-                modifier = Modifier
-                  .weight(1f)
-                  .testTag("settings_cache_gb_input"),
-              )
-              ExpressiveButton(
-                text = stringResource(R.string.common_confirm),
-                variant = ExpressiveButtonVariant.Tonal,
-                size = ExpressiveButtonSize.Sm,
-                onClick = { commitCacheGb() },
-                modifier = Modifier.testTag("settings_cache_gb_save_btn"),
-              )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-              text = "0 GB = ${stringResource(R.string.setting_storage_cache_off)}",
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.5.sp,
-              fontWeight = XmusicSecondaryWeight,
-            )
-          }
-        }
-      }
-    }
-
-    // Desktop Widgets Pinning (M3)
-    item {
-      SegmentedCardGroup(
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("settings_widgets_section"),
-      ) {
-        SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.settings_widgets_title),
-              color = scheme.onSurface,
-              fontSize = 15.5.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              ExpressiveButton(
-                text = stringResource(R.string.settings_widget_pin_capsule),
-                variant = ExpressiveButtonVariant.Tonal,
-                size = ExpressiveButtonSize.Sm,
-                onClick = {
-                  val mgr = AppWidgetManager.getInstance(context)
-                  val supported = mgr != null && mgr.isRequestPinAppWidgetSupported &&
-                    mgr.requestPinAppWidget(ComponentName(context, XmusicCapsuleWidgetProvider::class.java), null, null)
-                  widgetPinMessage = context.getString(
-                    if (supported) R.string.settings_widget_pin_requested else R.string.settings_widget_pin_unsupported,
-                  )
-                },
-                modifier = Modifier
-                  .weight(1f)
-                  .testTag("btn_pin_widget_capsule"),
-              )
-              ExpressiveButton(
-                text = stringResource(R.string.settings_widget_pin_card),
-                variant = ExpressiveButtonVariant.Tonal,
-                size = ExpressiveButtonSize.Sm,
-                onClick = {
-                  val mgr = AppWidgetManager.getInstance(context)
-                  val supported = mgr != null && mgr.isRequestPinAppWidgetSupported &&
-                    mgr.requestPinAppWidget(ComponentName(context, XmusicCardWidgetProvider::class.java), null, null)
-                  widgetPinMessage = context.getString(
-                    if (supported) R.string.settings_widget_pin_requested else R.string.settings_widget_pin_unsupported,
-                  )
-                },
-                modifier = Modifier
-                  .weight(1f)
-                  .testTag("btn_pin_widget_card"),
-              )
-            }
-            if (widgetPinMessage != null) {
-              Spacer(Modifier.height(6.dp))
-              Text(
-                text = widgetPinMessage.orEmpty(),
-                color = scheme.onSurfaceVariant,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                modifier = Modifier.testTag("settings_widget_pin_feedback"),
-              )
-            }
-          }
-        }
-      }
-    }
-
-    // M4 Audio Effects, Transitions & Lyrics
-    item {
-      SegmentedCardGroup(
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("settings_m4_audio_section"),
-      ) {
-        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-              Text(
-                text = stringResource(R.string.eq_title),
-                color = scheme.onSurface,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = stringResource(if (settings.eqEnabled) R.string.eq_on else R.string.eq_off),
-                color = if (settings.eqEnabled) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            ExpressiveButton(
-              text = stringResource(R.string.eq_open_btn),
-              icon = Icons.Rounded.Tune,
-              variant = ExpressiveButtonVariant.Tonal,
-              size = ExpressiveButtonSize.Sm,
-              onClick = onOpenEqualizer,
-              modifier = Modifier.testTag("settings_open_eq_btn"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_player_save_play_time),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.savePlayTime,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(savePlayTime = enabled) }
-              },
-              modifier = Modifier.testTag("settings_save_play_time_switch"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-              Text(
-                text = stringResource(R.string.setting_play_crossfade),
-                color = scheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = if (settings.crossfadeDurationSec > 0) "2s" else stringResource(R.string.setting_storage_cache_off),
-                color = if (settings.crossfadeDurationSec > 0) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            ExpressiveSwitch(
-              checked = settings.crossfadeDurationSec > 0,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(crossfadeDurationSec = if (enabled) 2 else 0) }
-              },
-              modifier = Modifier.testTag("settings_crossfade_switch"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_play_show_bluetooth_lyric),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
-            )
-            ExpressiveSwitch(
-              checked = settings.showBluetoothLyric,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(showBluetoothLyric = enabled) }
-              },
-              modifier = Modifier.testTag("settings_bluetooth_lyric_switch"),
-            )
-          }
-        }
-
-        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-                Text(
-                  text = stringResource(R.string.settings_desktop_lyric),
-                  color = scheme.onSurface,
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.Medium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = stringResource(R.string.settings_desktop_lyric_desc),
-                  color = scheme.onSurfaceVariant,
-                  fontSize = 12.5.sp,
-                  fontWeight = XmusicSecondaryWeight,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-              ExpressiveSwitch(
-                checked = settings.desktopLyricEnabled,
-                onCheckedChange = { enabled ->
-                  if (enabled && !AppGraph.desktopLyricOverlay.hasOverlayPermission()) {
-                    desktopLyricPermTip = context.getString(R.string.settings_desktop_lyric_perm_tip)
-                    runCatching {
-                      context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                      )
-                    }
-                  } else {
-                    desktopLyricPermTip = null
-                    AppGraph.settingsRepository.update { it.copy(desktopLyricEnabled = enabled) }
-                  }
-                },
-                modifier = Modifier.testTag("settings_desktop_lyric_switch"),
-              )
-            }
-            if (settings.desktopLyricEnabled) {
-              Spacer(Modifier.height(6.dp))
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Text(
-                  text = stringResource(R.string.settings_desktop_lyric_lock),
-                  color = scheme.onSurfaceVariant,
-                  fontSize = 13.sp,
-                  modifier = Modifier.weight(1f),
-                )
-                ExpressiveSwitch(
-                  checked = settings.desktopLyricLocked,
-                  onCheckedChange = { locked ->
-                    AppGraph.settingsRepository.update { it.copy(desktopLyricLocked = locked) }
-                  },
-                  modifier = Modifier.testTag("settings_desktop_lyric_lock_switch"),
-                )
-              }
-            }
-            if (desktopLyricPermTip != null) {
-              Spacer(Modifier.height(4.dp))
-              Text(
-                text = desktopLyricPermTip.orEmpty(),
-                color = scheme.primary,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-              )
-            }
-          }
-        }
-      }
-    }
-
-    // M4 Backup, WebDAV & LX Sync
-    item {
-      SegmentedCardGroup(
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("settings_m4_backup_sync_section"),
-      ) {
-        SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-              Text(
-                text = stringResource(R.string.setting_backup),
-                color = scheme.onSurface,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = "${stringResource(R.string.setting_webdav_title)} · ${stringResource(R.string.setting_sync)}",
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            ExpressiveButton(
-              text = stringResource(R.string.setting_backup),
-              icon = Icons.Rounded.Backup,
-              variant = ExpressiveButtonVariant.Tonal,
-              size = ExpressiveButtonSize.Sm,
-              onClick = onOpenBackupSync,
-              modifier = Modifier.testTag("settings_open_backup_sync_btn"),
-            )
-          }
-        }
-      }
-    }
-
-    // M4 Permissions & In-App Updates
-    item {
-      SegmentedCardGroup(
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("settings_m4_permissions_update_section"),
-      ) {
-        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable {
-                BatteryOptimizationUtil.requestIgnoreBatteryOptimization(context, context.packageName)
-                batteryUnrestricted = BatteryOptimizationUtil.isIgnoringBatteryOptimization(context, context.packageName)
-              }
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)
-              .testTag("settings_perm_battery_row"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = scheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = stringResource(R.string.settings_perm_battery),
-                color = scheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = stringResource(
-                  if (batteryUnrestricted) R.string.settings_perm_battery_unrestricted
-                  else R.string.settings_perm_battery_restricted,
-                ),
-                color = if (batteryUnrestricted) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-
-        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable {
-                scope.launch {
-                  AppGraph.permissionHelper.openNotificationPermissionActivity()
-                  notificationsGranted = AppGraph.permissionHelper.isNotificationsEnabled()
-                }
-              }
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)
-              .testTag("settings_perm_notif_row"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = scheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = stringResource(R.string.settings_perm_notification),
-                color = scheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = stringResource(
-                  if (notificationsGranted) R.string.settings_perm_granted
-                  else R.string.settings_perm_not_granted,
-                ),
-                color = if (notificationsGranted) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-
-        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable {
-                runCatching {
-                  context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                  )
-                }
-                overlayGranted = AppGraph.desktopLyricOverlay.hasOverlayPermission()
-              }
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)
-              .testTag("settings_perm_overlay_row"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null, tint = scheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = stringResource(R.string.settings_perm_overlay),
-                color = scheme.onSurface,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = stringResource(
-                  if (overlayGranted) R.string.settings_perm_granted
-                  else R.string.settings_perm_not_granted,
-                ),
-                color = if (overlayGranted) scheme.primary else scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-
-        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-              Text(
-                text = stringResource(R.string.setting_version),
-                color = scheme.onSurface,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = stringResource(
-                  if (settings.updateChannel == "dev") R.string.setting_version_channel_dev
-                  else R.string.setting_version_channel_stable,
-                ),
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                fontWeight = XmusicSecondaryWeight,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            ExpressiveButton(
-              text = stringResource(R.string.version_check_btn),
-              icon = Icons.Rounded.SystemUpdate,
-              variant = ExpressiveButtonVariant.Tonal,
-              size = ExpressiveButtonSize.Sm,
-              onClick = onOpenUpdate,
-              modifier = Modifier.testTag("settings_open_update_btn"),
             )
           }
         }

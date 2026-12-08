@@ -225,6 +225,7 @@ class XmusicCoreUnitTest {
 
     val client = QuickJsHttpClient()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    QuickJsHttpClient.allowLoopbackForTest = true
     try {
       val getRes = CompletableDeferred<Pair<String?, JSONObject?>>()
       client.execute("req-get", "http://127.0.0.1:$port/fast", JSONObject().put("method", "GET"), scope) { _, err, resp ->
@@ -246,6 +247,7 @@ class XmusicCoreUnitTest {
       assertNotNull(err2)
       assertNull(resp2)
     } finally {
+      QuickJsHttpClient.allowLoopbackForTest = false
       client.cancelAll()
       scope.cancel()
       try { server.close() } catch (_: Exception) {}

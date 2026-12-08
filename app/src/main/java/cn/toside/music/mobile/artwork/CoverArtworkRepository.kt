@@ -5,7 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import cn.toside.music.mobile.net.XmusicHttpClients
-import com.bumptech.glide.Glide
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
+import coil3.size.Scale
+import coil3.toBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -17,9 +24,9 @@ import java.util.LinkedHashMap
 import kotlin.math.max
 
 /**
- * Shared artwork loader and palette repository backed by Glide disk/memory cache
+ * Shared artwork loader and palette repository backed by Coil 3 disk/memory cache
  * with an in-memory LRU palette cache, avoiding duplicate cover downloads across
- * player notifications, dynamic theme extraction, and desktop widgets.
+ * Compose UI, player notifications, dynamic theme extraction, and desktop widgets.
  */
 object CoverArtworkRepository {
   private const val MAX_STREAM_BYTES = 4 * 1024 * 1024
@@ -53,6 +60,8 @@ object CoverArtworkRepository {
           paletteCache[key] = computed
           computed
         }
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (_: Exception) {
         CoverPaletteExtractor.emptyNeutral()
       } finally {
@@ -70,26 +79,35 @@ object CoverArtworkRepository {
 
   /**
    * Returns (Bitmap, isOwnedByCallerAndShouldRecycle).
-   * Glide-managed bitmaps belong to Glide's pool and MUST NOT be recycled manually.
+   * Always copies to an owned software ARGB_8888 bitmap so Coil's cache bitmap is never mutated or recycled.
    */
-  private fun loadBitmapInternal(
+  private suspend fun loadBitmapInternal(
     appContext: Context,
     uri: String,
     targetMaxSide: Int,
   ): Pair<Bitmap?, Boolean> {
     if (uri.isEmpty()) return null to false
 
-    // Try Glide first so artwork shares memory/disk cache with XmusicMediaNotificationManager
     try {
-      val glideBmp = Glide.with(appContext)
-        .asBitmap()
-        .load(uri)
-        .override(targetMaxSide, targetMaxSide)
-        .submit()
-        .get()
-      if (glideBmp != null && !glideBmp.isRecycled && glideBmp.width > 0 && glideBmp.height > 0) {
-        return glideBmp to false
+      val req = ImageRequest.Builder(appContext)
+        .data(uri)
+        .size(targetMaxSide, targetMaxSide)
+        .scale(Scale.FILL)
+        .allowHardware(false)
+        .bitmapConfig(Bitmap.Config.ARGB_8888)
+        .build()
+      val result = SingletonImageLoader.get(appContext).execute(req)
+      if (result is SuccessResult) {
+        val bmp = result.image.toBitmap()
+        if (!bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+          val owned = bmp.copy(Bitmap.Config.ARGB_8888, false)
+          if (owned != null && !owned.isRecycled) {
+            return owned to true
+          }
+        }
       }
+    } catch (ce: CancellationException) {
+      throw ce
     } catch (_: Exception) {
       // Fall through to direct stream decoding fallback
     }
@@ -161,7 +179,7 @@ object CoverArtworkRepository {
     return bos.toByteArray()
   }
 
-  private fun computeInSampleSize(width: Int, height: Int, targetMaxSide: Int): Int {
+  internal fun computeInSampleSize(width: Int, height: Int, targetMaxSide: Int): Int {
     var inSampleSize = 1
     val maxDim = max(width, height)
     while ((maxDim / (inSampleSize * 2)) >= targetMaxSide) {

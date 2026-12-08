@@ -20,6 +20,7 @@ import cn.toside.music.mobile.data.musicsdk.common.SongListTagGroup
 import cn.toside.music.mobile.data.musicsdk.common.SongListTagsResult
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayCount
 import cn.toside.music.mobile.data.musicsdk.common.formatPlayTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
@@ -219,6 +220,8 @@ class KwMusicSdk : MusicPlatformSdk {
         val obj = JSONObject(resp.body)
         if (obj.optString("TOTAL") != "0" && obj.optString("SHOW") == "0") continue
         return parseSearchResponse(obj, page, limit)
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
         lastErr = e
       }
@@ -290,6 +293,8 @@ class KwMusicSdk : MusicPlatformSdk {
         }
         val total = data.opt("total")?.toString()?.toIntOrNull() ?: tracks.size
         return LeaderboardDetailResult("kw", tracks, total, page, limit)
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
         lastErr = e
       }

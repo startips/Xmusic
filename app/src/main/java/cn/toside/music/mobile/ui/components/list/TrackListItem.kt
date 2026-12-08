@@ -29,6 +29,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -193,14 +194,17 @@ fun TrackListItem(
         if (showSourceBadge && track.source.isNotBlank()) {
           SourceTagBadge(track.source)
         }
-        track.bestQualityBadge()?.let { badge ->
+        val qualityBadge = remember(track) { track.bestQualityBadge() }
+        qualityBadge?.let { badge ->
           QualityTagBadge(badge)
         }
-        val subtitle = buildString {
-          append(track.singer)
-          if (showAlbumName && track.albumName.isNotBlank()) {
-            append(" · ")
-            append(track.albumName)
+        val subtitle = remember(track.singer, track.albumName, showAlbumName) {
+          buildString {
+            append(track.singer)
+            if (showAlbumName && track.albumName.isNotBlank()) {
+              append(" · ")
+              append(track.albumName)
+            }
           }
         }
         Text(

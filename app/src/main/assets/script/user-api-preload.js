@@ -21,8 +21,9 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   for (const name of nativeFuncNames) {
     const nativeFunc = globalThis[name]
     delete globalThis[name]
+    const maxLen = name === '__lx_native_call__utils_b642buf' ? 25165824 : 1048576
     nativeFuncs[name.replace('__lx_native_call__', '')] = (...args) => {
-      for (const arg of args) checkLength(arg)
+      for (const arg of args) checkLength(arg, maxLen)
       return nativeFunc(...args)
     }
   }
@@ -88,39 +89,69 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     tagret.callback(...tagret.params)
   }
 
-  // 将字节数组解码为字符串（UTF-8）
+  // 将字节数组解码为字符串（完整 UTF-8，含 4 字节代理对）
   function bytesToString(bytes) {
     let result = ''
     let i = 0
-    while (i < bytes.length) {
-      const byte = bytes[i]
-      if (byte < 128) {
-        result += String.fromCharCode(byte)
+    const len = bytes.length
+    while (i < len) {
+      const b0 = bytes[i] & 0xFF
+      if (b0 < 0x80) {
+        result += String.fromCharCode(b0)
         i++
-      } else if (byte >= 192 && byte < 224) {
-        result += String.fromCharCode(((byte & 31) << 6) | (bytes[i + 1] & 63))
+      } else if (b0 >= 0xC2 && b0 < 0xE0 && i + 1 < len) {
+        const b1 = bytes[i + 1] & 0xFF
+        result += String.fromCharCode(((b0 & 0x1F) << 6) | (b1 & 0x3F))
         i += 2
-      } else {
-        result += String.fromCharCode(((byte & 15) << 12) | ((bytes[i + 1] & 63) << 6) | (bytes[i + 2] & 63))
+      } else if (b0 >= 0xE0 && b0 < 0xF0 && i + 2 < len) {
+        const b1 = bytes[i + 1] & 0xFF
+        const b2 = bytes[i + 2] & 0xFF
+        result += String.fromCharCode(((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F))
         i += 3
+      } else if (b0 >= 0xF0 && b0 <= 0xF4 && i + 3 < len) {
+        const b1 = bytes[i + 1] & 0xFF
+        const b2 = bytes[i + 2] & 0xFF
+        const b3 = bytes[i + 3] & 0xFF
+        const cp = (((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F)) - 0x10000
+        if (cp >= 0 && cp <= 0xFFFFF) {
+          result += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF))
+        } else {
+          result += '\uFFFD'
+        }
+        i += 4
+      } else {
+        result += '\uFFFD'
+        i++
       }
     }
     return result
   }
-  // 将字符串编码为字节数组（UTF-8）
+  // 将字符串编码为字节数组（完整 UTF-8，含代理对）
   function stringToBytes(inputString) {
     const bytes = []
     for (let i = 0; i < inputString.length; i++) {
-      const charCode = inputString.charCodeAt(i)
-      if (charCode < 128) {
-        bytes.push(charCode)
-      } else if (charCode < 2048) {
-        bytes.push((charCode >> 6) | 192)
-        bytes.push((charCode & 63) | 128)
+      let cp = inputString.charCodeAt(i)
+      if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < inputString.length) {
+        const low = inputString.charCodeAt(i + 1)
+        if (low >= 0xDC00 && low <= 0xDFFF) {
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00)
+          i++
+        }
+      }
+      if (cp < 0x80) {
+        bytes.push(cp)
+      } else if (cp < 0x800) {
+        bytes.push((cp >> 6) | 0xC0)
+        bytes.push((cp & 0x3F) | 0x80)
+      } else if (cp < 0x10000) {
+        bytes.push((cp >> 12) | 0xE0)
+        bytes.push(((cp >> 6) & 0x3F) | 0x80)
+        bytes.push((cp & 0x3F) | 0x80)
       } else {
-        bytes.push((charCode >> 12) | 224)
-        bytes.push(((charCode >> 6) & 63) | 128)
-        bytes.push((charCode & 63) | 128)
+        bytes.push((cp >> 18) | 0xF0)
+        bytes.push(((cp >> 12) & 0x3F) | 0x80)
+        bytes.push(((cp >> 6) & 0x3F) | 0x80)
+        bytes.push((cp & 0x3F) | 0x80)
       }
     }
     return bytes
@@ -225,17 +256,29 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       if (aborts) aborts.delete(targetRequest.requestInfo.abort)
     }
     targetRequest.requestInfo.aborted = true
-    if (error == null) {
-      if (response && response.isBinary && typeof response.body === 'string') {
-        response.body = utils.buffer.from(response.body, 'base64')
-        delete response.isBinary
+    const prevKey = activeUserRequestKey
+    activeUserRequestKey = targetRequest.parentUserKey
+    try {
+      if (error == null) {
+        if (response && response.isBinary && typeof response.body === 'string') {
+          response.body = utils.buffer.from(response.body, 'base64')
+          delete response.isBinary
+        }
+        targetRequest.callback(null, response)
+      } else {
+        targetRequest.callback(new Error(error), null)
       }
-      targetRequest.callback(null, response)
-    } else targetRequest.callback(new Error(error), null)
+    } finally {
+      activeUserRequestKey = prevKey
+    }
   }
 
   const handleCancelUserApiRequest = (userRequestKey) => {
     if (!userRequestKey) return
+    if (cancelledUserRequests.size >= 256) {
+      const oldest = cancelledUserRequests.values().next().value
+      if (oldest !== undefined) cancelledUserRequests.delete(oldest)
+    }
     cancelledUserRequests.add(userRequestKey)
     const aborts = userRequestSubAborts.get(userRequestKey)
     if (aborts) {
@@ -246,13 +289,19 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     }
   }
 
+  const formatErrMessage = (err) => {
+    if (err && typeof err === 'object' && err.message != null) return String(err.message)
+    if (err != null) return String(err)
+    return 'Request failed'
+  }
+
   const handleRequest = ({ requestKey, data }) => {
     // console.log(data)
     if (!events.request) return nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: 'Request event is not defined' })
     const prevKey = activeUserRequestKey
     activeUserRequestKey = requestKey
     try {
-      const reqPromise = events.request.call(globalThis.lx, { source: data.source, action: data.action, info: data.info })
+      const reqPromise = Promise.resolve(events.request.call(globalThis.lx, { source: data.source, action: data.action, info: data.info }))
       activeUserRequestKey = prevKey
       reqPromise.then(response => {
         userRequestSubAborts.delete(requestKey)
@@ -291,14 +340,14 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
         userRequestSubAborts.delete(requestKey)
         if (cancelledUserRequests.delete(requestKey)) return
         // console.log('handleRequest err', err)
-        nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: err.message })
+        nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: formatErrMessage(err) })
       })
     } catch (err) {
       activeUserRequestKey = prevKey
       userRequestSubAborts.delete(requestKey)
       if (cancelledUserRequests.delete(requestKey)) return
       // console.log('handleRequest call err', err)
-      nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: err.message })
+      nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: formatErrMessage(err) })
     }
   }
 
@@ -453,14 +502,15 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       bufToString(buf, format) {
         // console.log('buffer.bufToString', buf, format)
         if (Array.isArray(buf) || ArrayBuffer.isView(buf)) {
+          const bytes = ArrayBuffer.isView(buf)
+            ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+            : new Uint8Array(buf)
           switch (format) {
             case 'binary':
-              // return new TextDecoder('latin1').decode(new Uint8Array(buf))
               return buf
             case 'hex':
-              return new Uint8Array(buf).reduce((str, byte) => str + byte.toString(16).padStart(2, '0'), '')
+              return bytes.reduce((str, byte) => str + byte.toString(16).padStart(2, '0'), '')
             case 'base64': {
-              const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
               if (bytes.length === 0) return ''
               let hex = ''
               for (let i = 0; i < bytes.length; i++) {
@@ -471,7 +521,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
             case 'utf8':
             case 'utf-8':
             default:
-              return bytesToString(Array.from(buf))
+              return bytesToString(bytes)
           }
         } else {
           throw new Error('Input is not a valid buffer: ' + buf + ' format: ' + format)
@@ -500,7 +550,8 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
 
   globalThis.lx = {
     EVENT_NAMES,
-    request(url, { method = 'get', timeout, headers, body, form, formData, binary }, callback) {
+    request(url, opts, callback) {
+      const { method = 'get', timeout, headers, body, form, formData, binary } = opts || {}
       let options = { headers, binary: binary === true }
       // let data
       // if (body) {
@@ -532,7 +583,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       })
 
       return () => {
-        if (!request.aborted) request.abort()
+        if (request && !request.aborted) request.abort()
         request = null
       }
     },

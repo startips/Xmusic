@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.Process
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.media.session.MediaButtonReceiver
 import androidx.media3.common.util.UnstableApi
@@ -36,6 +35,16 @@ class XmusicPlaybackService : Service() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val binder = LocalBinder()
   private var controller: XmusicPlayerController? = null
+
+  private val coldStartCleanupTask = Runnable {
+    val ctrl = controller
+    val sessionActive = ctrl?.notificationManager?.session?.isActive == true
+    val hasTrack = ctrl?.hasActiveTrack() == true
+    val isLoading = runCatching { AppGraph.playbackManager.state.value.isLoadingUrl }.getOrDefault(false)
+    if (!sessionActive && !hasTrack && !isLoading) {
+      stopIfColdStart()
+    }
+  }
 
   private fun ensureController(): XmusicPlayerController {
     return controller ?: XmusicPlayerController(this).also { controller = it }
@@ -70,15 +79,11 @@ class XmusicPlaybackService : Service() {
       else -> null
     }
     if (serviceEvent != null) {
-      if (XmusicPlayerEventBus.hasActiveBridge()) {
-        XmusicPlayerEventBus.emit(serviceEvent)
-        return START_NOT_STICKY
-      }
-      if (controller == null || !ensureController().notificationManager.session.isActive) {
-        stopIfColdStart()
-        return START_NOT_STICKY
-      }
+      val ctrl = ensureController()
       XmusicPlayerEventBus.emit(serviceEvent)
+      if (!ctrl.notificationManager.session.isActive) {
+        stopIfColdStart()
+      }
       return START_NOT_STICKY
     }
 
@@ -119,15 +124,17 @@ class XmusicPlaybackService : Service() {
     }
 
     val ctrl = ensureController()
-    if (!ctrl.notificationManager.session.isActive) {
-      promotePlaceholderIfStartedForeground()
+    if (!ctrl.notificationManager.session.isActive && startedAsFgs) {
+      stopIfColdStart()
     }
     return START_NOT_STICKY
   }
 
   private fun handleColdStartPlayRequest(ctrl: XmusicPlayerController) {
+    mainHandler.removeCallbacks(coldStartCleanupTask)
     if (XmusicPlayerEventBus.hasActiveBridge()) {
       XmusicPlayerEventBus.emit("remote-play")
+      mainHandler.postDelayed(coldStartCleanupTask, 5_000L)
       return
     }
     if (ctrl.tryResumeFromRecovery()) {
@@ -159,6 +166,7 @@ class XmusicPlaybackService : Service() {
       } else {
         startForeground(XmusicMediaNotificationManager.NOTIFICATION_ID, placeholder)
       }
+      ctrl.notificationManager.markPromotedToForeground()
     } catch (_: Exception) {}
   }
 
@@ -190,15 +198,21 @@ class XmusicPlaybackService : Service() {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     super.onTaskRemoved(rootIntent)
+    mainHandler.removeCallbacks(coldStartCleanupTask)
     val ctrl = controller
-    ctrl?.persistRecoveryPosition()
+    ctrl?.persistRecoveryPosition(sync = true)
     runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
-    if (ctrl == null || ctrl.shouldStopWithApp()) {
-      ctrl?.stop()
-      ctrl?.destroy()
-      controller = null
-      stopSelf()
-      Process.killProcess(Process.myPid())
+    runCatching { AppGraph.listeningStatsRepository.flushSync() }
+    if (ctrl != null && ctrl.isPlayingOrBuffering() && !ctrl.shouldStopWithApp()) {
+      return
     }
+    ctrl?.stop()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      stopForeground(STOP_FOREGROUND_REMOVE)
+    } else {
+      @Suppress("DEPRECATION")
+      stopForeground(true)
+    }
+    stopSelf()
   }
 }

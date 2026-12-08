@@ -21,6 +21,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 @Immutable
 data class UserApiInfo(
@@ -107,7 +108,9 @@ class UserApiRepository(
     }
   }
 
-  private val _apis = MutableStateFlow(loadStoredApiList())
+  private val apisLock = Any()
+  private var apisMutated = false
+  private val _apis = MutableStateFlow<List<UserApiInfo>>(emptyList())
   val apis: StateFlow<List<UserApiInfo>> = _apis.asStateFlow()
 
   private val _status = MutableStateFlow<UserApiStatus>(UserApiStatus.Idle)
@@ -121,20 +124,40 @@ class UserApiRepository(
   @Volatile
   private var activeApiId: String = ""
 
+  val currentActiveApiId: String
+    get() = activeApiId
+
+  private val loadTokenSeq = AtomicLong(0L)
+
+  @Volatile
+  private var activeLoadToken: Long = 0L
+
   @Volatile
   private var initWaiter: CompletableDeferred<UserApiStatus>? = null
 
   init {
     scope.launch {
-      quickJsEngine.events.collect { event ->
+      quickJsEngine.controlEvents.collect { event ->
         handleEngineEvent(event)
       }
     }
-    val savedId = settingsRepository.settings.value.apiSource
-    if (savedId.isNotBlank() && _apis.value.any { it.id == savedId }) {
-      activateApi(savedId)
-    } else if (_apis.value.isNotEmpty() && savedId.isBlank()) {
-      activateApi(_apis.value.first().id)
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val loaded = runCatching { loadStoredApiList() }.getOrDefault(emptyList())
+      val listToUse = synchronized(apisLock) {
+        if (!apisMutated) {
+          _apis.value = loaded
+          loaded
+        } else {
+          _apis.value
+        }
+      }
+      if (activeApiId.isNotBlank()) return@launch
+      val savedId = settingsRepository.settings.value.apiSource
+      if (savedId.isNotBlank() && listToUse.any { it.id == savedId }) {
+        activateApi(savedId)
+      } else if (listToUse.isNotEmpty() && savedId.isBlank()) {
+        activateApi(listToUse.first().id)
+      }
     }
   }
 
@@ -166,24 +189,32 @@ class UserApiRepository(
       homepage = meta.homepage,
       allowShowUpdateAlert = existing?.allowShowUpdateAlert ?: true,
     )
-    val updated = if (existing != null) {
-      _apis.value.map { if (it.id == info.id) info else it }
-    } else {
-      _apis.value + info
+    val updated = synchronized(apisLock) {
+      apisMutated = true
+      val next = if (existing != null) {
+        _apis.value.map { if (it.id == info.id) info else it }
+      } else {
+        _apis.value + info
+      }
+      _apis.value = next
+      next
     }
-    storageEngine.multiSet(
-      listOf(
-        KEY_USER_API_LIST to serializeApiList(updated),
-        "$KEY_USER_API_LIST${info.id}" to script,
-      ),
-    )
-    _apis.value = updated
+    withContext(storageEngine.ioWriteDispatcher) {
+      storageEngine.multiSet(
+        listOf(
+          KEY_USER_API_LIST to serializeApiList(updated),
+          "$KEY_USER_API_LIST${info.id}" to script,
+        ),
+      )
+    }
     activateApi(info.id)
     info
   }
 
   fun activateApi(apiId: String) {
     val target = _apis.value.firstOrNull { it.id == apiId } ?: return
+    val token = loadTokenSeq.incrementAndGet()
+    activeLoadToken = token
     activeApiId = target.id
     settingsRepository.update { it.copy(apiSource = target.id) }
     synchronized(urlCache) { urlCache.clear() }
@@ -191,18 +222,20 @@ class UserApiRepository(
 
     _status.value = UserApiStatus.Initializing(target.id, target.name)
     initWaiter?.cancel()
-    initWaiter = CompletableDeferred()
+    val waiter = CompletableDeferred<UserApiStatus>()
+    initWaiter = waiter
 
     scope.launch(Dispatchers.IO) {
       val script = storageEngine.getItem("$KEY_USER_API_LIST${target.id}")
+      if (activeLoadToken != token) return@launch
       if (script.isNullOrBlank()) {
         val failed = UserApiStatus.Failed(target.id, target.name, "Script content not found")
         _status.value = failed
-        initWaiter?.complete(failed)
+        waiter.complete(failed)
         return@launch
       }
       quickJsEngine.loadScript(
-        UserApiScriptInfo(
+        info = UserApiScriptInfo(
           id = target.id,
           name = target.name,
           description = target.description,
@@ -211,15 +244,19 @@ class UserApiRepository(
           homepage = target.homepage,
           script = script,
         ),
+        loadToken = token,
       )
     }
   }
 
   fun removeApi(apiId: String) {
-    val current = _apis.value
-    val next = current.filterNot { it.id == apiId }
-    _apis.value = next
-    scope.launch(Dispatchers.IO) {
+    val next = synchronized(apisLock) {
+      apisMutated = true
+      val filtered = _apis.value.filterNot { it.id == apiId }
+      _apis.value = filtered
+      filtered
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
       storageEngine.setItem(KEY_USER_API_LIST, serializeApiList(next))
       storageEngine.removeItem("$KEY_USER_API_LIST$apiId")
     }
@@ -230,6 +267,10 @@ class UserApiRepository(
       if (next.isNotEmpty()) {
         activateApi(next.first().id)
       } else {
+        activeLoadToken = loadTokenSeq.incrementAndGet()
+        initWaiter?.cancel()
+        initWaiter = null
+        quickJsEngine.unloadScript()
         settingsRepository.update { it.copy(apiSource = "") }
         _status.value = UserApiStatus.Idle
       }
@@ -327,12 +368,14 @@ class UserApiRepository(
   private fun handleEngineEvent(event: UserApiEvent) {
     when (event) {
       is UserApiEvent.Action -> {
+        if (event.loadToken != activeLoadToken) return
         when (event.action) {
           "init" -> handleInitPayload(event.data)
           "response" -> handleResponsePayload(event.data)
         }
       }
       is UserApiEvent.InitFailed -> {
+        if (event.loadToken != activeLoadToken) return
         val currentName = _apis.value.firstOrNull { it.id == activeApiId }?.name ?: "UserApi"
         val failed = UserApiStatus.Failed(activeApiId, currentName, event.errorMessage)
         _status.value = failed

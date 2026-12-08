@@ -233,18 +233,18 @@ object QrcDecoder {
     val cleanHex = hexStr.trim()
     val byteLen = cleanHex.length / 2
     if (byteLen == 0) return ""
-    val encrypted = ByteArray(byteLen) { i ->
-      cleanHex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
-    }
-    val schedules = des3KeySetup(QRC_KEY, DES_DECRYPT)
-    val block = ByteArray(8)
-    var i = 0
-    while (i + 8 <= encrypted.size) {
-      des3CryptBlock(encrypted, i, schedules, block)
-      System.arraycopy(block, 0, encrypted, i, 8)
-      i += 8
-    }
     return try {
+      val encrypted = ByteArray(byteLen) { i ->
+        cleanHex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+      }
+      val schedules = des3KeySetup(QRC_KEY, DES_DECRYPT)
+      val block = ByteArray(8)
+      var i = 0
+      while (i + 8 <= encrypted.size) {
+        des3CryptBlock(encrypted, i, schedules, block)
+        System.arraycopy(block, 0, encrypted, i, 8)
+        i += 8
+      }
       String(SdkCryptoUtils.zlibInflate(encrypted), StandardCharsets.UTF_8)
     } catch (_: Exception) {
       ""

@@ -5,6 +5,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -183,10 +186,15 @@ class XmusicStorageEngine private constructor(
   }
 
   private val appContext: Context = appContext.applicationContext
+  internal val context: Context
+    get() = appContext
   private val blobDir: File = File(this.appContext.filesDir, BLOB_DIR_NAME)
   private val migrationLock = Any()
   private val writeLock = Any()
   private val blobSeq = AtomicLong(0L)
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val ioWriteDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
 
   @Volatile
   private var migrationChecked = false
@@ -328,15 +336,19 @@ class XmusicStorageEngine private constructor(
 
     val rawLegacy = LinkedHashMap<String, String>()
     // Read older RKStorage first, then newer Room-based AsyncStorage so newer entries win on conflict.
-    readLegacyDb(appContext.getDatabasePath("RKStorage"), "catalystLocalStorage", rawLegacy)
-    readLegacyDb(appContext.getDatabasePath("AsyncStorage"), "Storage", rawLegacy)
+    val rkOk = readLegacyDb(appContext.getDatabasePath("RKStorage"), "catalystLocalStorage", rawLegacy)
+    val asyncOk = readLegacyDb(appContext.getDatabasePath("AsyncStorage"), "Storage", rawLegacy)
+    if (!rkOk || !asyncOk) {
+      Log.w(TAG, "Legacy DB read incomplete (rkOk=$rkOk, asyncOk=$asyncOk); deferring migration mark")
+      return
+    }
 
     if (rawLegacy.isNotEmpty()) {
       val assembled = reassembleLegacyEntries(rawLegacy)
       val obsoleteBlobs = ArrayList<String>()
       val createdBlobs = ArrayList<String>()
       var committed = false
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         for ((k, v) in assembled) {
           writeEntryLocked(db, k, v, obsoleteBlobs, createdBlobs)
@@ -372,16 +384,16 @@ class XmusicStorageEngine private constructor(
     dbFile: File,
     tableName: String,
     out: MutableMap<String, String>,
-  ) {
-    if (!dbFile.exists() || dbFile.length() == 0L) return
+  ): Boolean {
+    if (!dbFile.exists() || dbFile.length() == 0L) return true
     var legacyDb: SQLiteDatabase? = null
-    try {
+    return try {
       legacyDb = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
       val tableExists = legacyDb.rawQuery(
         "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
         arrayOf(tableName),
       ).use { it.moveToFirst() }
-      if (!tableExists) return
+      if (!tableExists) return true
 
       val largeKeys = ArrayList<Pair<String, Int>>()
       legacyDb.rawQuery(
@@ -415,8 +427,10 @@ class XmusicStorageEngine private constructor(
         }
         out[key] = sb.toString()
       }
+      true
     } catch (e: Exception) {
       Log.w(TAG, "Failed reading legacy db ${dbFile.name}:$tableName", e)
+      false
     } finally {
       try { legacyDb?.close() } catch (_: Exception) {}
     }
@@ -435,7 +449,7 @@ class XmusicStorageEngine private constructor(
       val obsoleteBlobs = ArrayList<String>(1)
       val createdBlobs = ArrayList<String>(1)
       var committed = false
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         writeEntryLocked(db, key, value, obsoleteBlobs, createdBlobs)
         db.setTransactionSuccessful()
@@ -454,7 +468,7 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(1)
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         removeEntryLocked(db, key, obsoleteBlobs)
         db.setTransactionSuccessful()
@@ -534,7 +548,7 @@ class XmusicStorageEngine private constructor(
       val obsoleteBlobs = ArrayList<String>()
       val createdBlobs = ArrayList<String>()
       var committed = false
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         for ((k, v) in entries) {
           writeEntryLocked(db, k, v, obsoleteBlobs, createdBlobs)
@@ -556,7 +570,7 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>()
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         for (k in keys) {
           removeEntryLocked(db, k, obsoleteBlobs)
@@ -572,7 +586,7 @@ class XmusicStorageEngine private constructor(
   fun clear() {
     synchronized(writeLock) {
       val db = ensureReady()
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         db.delete(TABLE_KV, null, null)
         db.delete(TABLE_PLAYLIST_TRACKS, null, null)
@@ -602,7 +616,7 @@ class XmusicStorageEngine private constructor(
     if (!hasLegacyPlaylistBlob(db, listId)) return
     synchronized(writeLock) {
       val obsoleteBlobs = ArrayList<String>(1)
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         migrateLegacyPlaylistInTransaction(db, listId, obsoleteBlobs)
         db.setTransactionSuccessful()
@@ -625,8 +639,13 @@ class XmusicStorageEngine private constructor(
       arrayOf(listId),
     ).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
 
-    if (existingCount == 0L) {
-      val entries = parsePlaylistJsonEntries(rawJson)
+    if (existingCount == 0L && rawJson.isNotBlank()) {
+      val entries = try {
+        parsePlaylistJsonEntriesStrict(rawJson)
+      } catch (e: Exception) {
+        Log.w(TAG, "Refusing to delete unparseable legacy playlist '$listId': ${e.message}")
+        return
+      }
       if (entries.isNotEmpty()) {
         val stmt = db.compileStatement(
           "INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS " +
@@ -686,43 +705,105 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(1)
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
-        db.delete(TABLE_PLAYLIST_TRACKS, "list_id = ?", arrayOf(listId))
-        removeEntryLocked(db, "$LEGACY_LIST_PREFIX$listId", obsoleteBlobs)
-        if (entries.isNotEmpty()) {
-          val stmt = db.compileStatement(
-            "INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS " +
-              "(list_id, track_id, pos, payload, search_name, search_singer, search_album) " +
-              "VALUES (?, ?, ?, ?, ?, ?, ?)"
-          )
-          try {
-            for (i in entries.indices) {
-              val (trackId, payload) = entries[i]
-              val fields = try {
-                extractSearchFields(JSONObject(payload))
-              } catch (_: Exception) {
-                Triple("", "", "")
-              }
-              stmt.clearBindings()
-              stmt.bindString(1, listId)
-              stmt.bindString(2, trackId)
-              stmt.bindLong(3, i.toLong())
-              stmt.bindString(4, payload)
-              stmt.bindString(5, fields.first)
-              stmt.bindString(6, fields.second)
-              stmt.bindString(7, fields.third)
-              stmt.executeInsert()
-            }
-          } finally {
-            stmt.close()
-          }
-        }
+        overwritePlaylistTracksInTransaction(db, listId, entries, obsoleteBlobs)
         db.setTransactionSuccessful()
       } finally {
         db.endTransaction()
       }
       deleteBlobFilesQuietly(obsoleteBlobs)
+    }
+  }
+
+  /**
+   * Atomically restores default/love/user playlists, `@user_list` metadata, and removes
+   * orphaned rows of deleted user playlists inside a single SQLite transaction.
+   */
+  fun restorePlaylistsTransaction(
+    defaultTracksJson: String?,
+    loveTracksJson: String?,
+    userListMetaKey: String = "@user_list",
+    userListMetaJson: String?,
+    userListTracksById: Map<String, String>?,
+    obsoleteUserListIds: List<String> = emptyList(),
+  ) {
+    val parsedDefault = defaultTracksJson?.let { parsePlaylistJsonEntriesStrict(it) }
+    val parsedLove = loveTracksJson?.let { parsePlaylistJsonEntriesStrict(it) }
+    val parsedUserMap = userListTracksById?.mapValues { (_, raw) -> parsePlaylistJsonEntriesStrict(raw) }
+
+    synchronized(writeLock) {
+      val db = ensureReady()
+      val obsoleteBlobs = ArrayList<String>()
+      val createdBlobs = ArrayList<String>()
+      var committed = false
+      db.beginTransactionNonExclusive()
+      try {
+        if (parsedDefault != null) {
+          overwritePlaylistTracksInTransaction(db, "default", parsedDefault, obsoleteBlobs)
+        }
+        if (parsedLove != null) {
+          overwritePlaylistTracksInTransaction(db, "love", parsedLove, obsoleteBlobs)
+        }
+        for (obsoleteId in obsoleteUserListIds) {
+          db.delete(TABLE_PLAYLIST_TRACKS, "list_id = ?", arrayOf(obsoleteId))
+          removeEntryLocked(db, "$LEGACY_LIST_PREFIX$obsoleteId", obsoleteBlobs)
+        }
+        if (userListMetaJson != null) {
+          writeEntryLocked(db, userListMetaKey, userListMetaJson, obsoleteBlobs, createdBlobs)
+        }
+        if (parsedUserMap != null) {
+          for ((listId, entries) in parsedUserMap) {
+            overwritePlaylistTracksInTransaction(db, listId, entries, obsoleteBlobs)
+          }
+        }
+        db.setTransactionSuccessful()
+        committed = true
+      } finally {
+        db.endTransaction()
+        if (!committed) {
+          deleteBlobFilesQuietly(createdBlobs)
+        }
+      }
+      deleteBlobFilesQuietly(obsoleteBlobs)
+    }
+  }
+
+  private fun overwritePlaylistTracksInTransaction(
+    db: SQLiteDatabase,
+    listId: String,
+    entries: List<Pair<String, String>>,
+    obsoleteBlobs: MutableList<String>,
+  ) {
+    db.delete(TABLE_PLAYLIST_TRACKS, "list_id = ?", arrayOf(listId))
+    removeEntryLocked(db, "$LEGACY_LIST_PREFIX$listId", obsoleteBlobs)
+    if (entries.isNotEmpty()) {
+      val stmt = db.compileStatement(
+        "INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS " +
+          "(list_id, track_id, pos, payload, search_name, search_singer, search_album) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?)"
+      )
+      try {
+        for (i in entries.indices) {
+          val (trackId, payload) = entries[i]
+          val fields = try {
+            extractSearchFields(JSONObject(payload))
+          } catch (_: Exception) {
+            Triple("", "", "")
+          }
+          stmt.clearBindings()
+          stmt.bindString(1, listId)
+          stmt.bindString(2, trackId)
+          stmt.bindLong(3, i.toLong())
+          stmt.bindString(4, payload)
+          stmt.bindString(5, fields.first)
+          stmt.bindString(6, fields.second)
+          stmt.bindString(7, fields.third)
+          stmt.executeInsert()
+        }
+      } finally {
+        stmt.close()
+      }
     }
   }
 
@@ -732,7 +813,7 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(1)
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         migrateLegacyPlaylistInTransaction(db, listId, obsoleteBlobs)
         var minPos: Long? = null
@@ -786,7 +867,7 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(1)
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         migrateLegacyPlaylistInTransaction(db, listId, obsoleteBlobs)
         val stmt = db.compileStatement(
@@ -823,7 +904,7 @@ class XmusicStorageEngine private constructor(
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>()
       val migratedLists = HashSet<String>()
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         val stmt = db.compileStatement(
           "UPDATE $TABLE_PLAYLIST_TRACKS SET payload = ?, search_name = ?, search_singer = ?, search_album = ? " +
@@ -865,7 +946,7 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(1)
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         migrateLegacyPlaylistInTransaction(db, listId, obsoleteBlobs)
         val stmt = db.compileStatement(
@@ -895,7 +976,7 @@ class XmusicStorageEngine private constructor(
     synchronized(writeLock) {
       val db = ensureReady()
       val obsoleteBlobs = ArrayList<String>(listIds.size)
-      db.beginTransaction()
+      db.beginTransactionNonExclusive()
       try {
         for (listId in listIds) {
           db.delete(TABLE_PLAYLIST_TRACKS, "list_id = ?", arrayOf(listId))
@@ -1001,9 +1082,15 @@ class XmusicStorageEngine private constructor(
       val fileName = "${sha256Hex(key)}_$versionTag.dat"
       val tmpFile = File(blobDir, "$fileName.tmp")
       val targetFile = File(blobDir, fileName)
-      FileOutputStream(tmpFile).use { fos ->
-        fos.write(value.toByteArray(StandardCharsets.UTF_8))
-        fos.flush()
+      try {
+        FileOutputStream(tmpFile).use { fos ->
+          fos.write(value.toByteArray(StandardCharsets.UTF_8))
+          fos.flush()
+          runCatching { fos.fd.sync() }
+        }
+      } catch (t: Throwable) {
+        runCatching { tmpFile.delete() }
+        throw t
       }
       if (!tmpFile.renameTo(targetFile)) {
         tmpFile.delete()

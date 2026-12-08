@@ -41,7 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +61,13 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveSwitch
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -69,7 +75,7 @@ fun BackupSyncSheet(
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val context = LocalContext.current
+  val resources = LocalResources.current
   val scope = rememberCoroutineScope()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -94,16 +100,39 @@ fun BackupSyncSheet(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri ->
     if (uri != null) {
-      scope.launch {
+      AppGraph.appScope.launch(Dispatchers.Main) {
         busy = true
-        runCatching { AppGraph.backupRepository.importBackupFromUri(uri) }
-          .onSuccess {
-            statusMsg = context.getString(R.string.settings_backup_full_restored)
-          }
-          .onFailure { err ->
-            statusMsg = context.getString(R.string.settings_backup_failed, err.message ?: "Error")
-          }
-        busy = false
+        try {
+          AppGraph.backupRepository.importBackupFromUri(uri)
+          statusMsg = resources.getString(R.string.settings_backup_full_restored)
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (err: Exception) {
+          statusMsg = resources.getString(R.string.settings_backup_failed, err.message ?: "Error")
+        } finally {
+          busy = false
+        }
+      }
+    }
+  }
+
+  val exportLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json"),
+  ) { uri ->
+    if (uri != null) {
+      AppGraph.appScope.launch(Dispatchers.Main) {
+        busy = true
+        try {
+          AppGraph.backupRepository.exportAllToUri(uri)
+          val displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "xmusic-backup.json"
+          statusMsg = resources.getString(R.string.settings_backup_full_saved, displayName)
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (err: Exception) {
+          statusMsg = resources.getString(R.string.settings_backup_failed, err.message ?: "Error")
+        } finally {
+          busy = false
+        }
       }
     }
   }
@@ -208,17 +237,8 @@ fun BackupSyncSheet(
                 size = ExpressiveButtonSize.Sm,
                 enabled = !busy,
                 onClick = {
-                  scope.launch {
-                    busy = true
-                    runCatching { AppGraph.backupRepository.exportAllToFile() }
-                      .onSuccess { file ->
-                        statusMsg = context.getString(R.string.settings_backup_full_saved, file.name)
-                      }
-                      .onFailure { err ->
-                        statusMsg = context.getString(R.string.settings_backup_failed, err.message ?: "Error")
-                      }
-                    busy = false
-                  }
+                  val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                  exportLauncher.launch("xmusic-backup-$stamp.json")
                 },
                 modifier = Modifier
                   .weight(1f)
@@ -331,15 +351,23 @@ fun BackupSyncSheet(
                 onClick = {
                   commitDavInputs()
                   if (davUrl.isBlank()) {
-                    statusMsg = context.getString(R.string.settings_webdav_need_url)
+                    statusMsg = resources.getString(R.string.settings_webdav_need_url)
                     return@ExpressiveButton
                   }
-                  scope.launch {
+                  AppGraph.appScope.launch(Dispatchers.Main) {
                     busy = true
-                    AppGraph.webDavRepository.testConnection()
-                      .onSuccess { statusMsg = context.getString(R.string.setting_webdav_test_ok) }
-                      .onFailure { statusMsg = "${context.getString(R.string.setting_webdav_action_fail)}: ${it.message}" }
-                    busy = false
+                    try {
+                      AppGraph.webDavRepository.testConnection()
+                        .onSuccess { statusMsg = resources.getString(R.string.setting_webdav_test_ok) }
+                        .onFailure {
+                          statusMsg = resources.getString(R.string.setting_webdav_action_fail)
+                            .replace("{msg}", it.message ?: "Error")
+                        }
+                    } catch (ce: CancellationException) {
+                      throw ce
+                    } finally {
+                      busy = false
+                    }
                   }
                 },
                 modifier = Modifier.weight(1f).testTag("webdav_test_btn"),
@@ -353,15 +381,23 @@ fun BackupSyncSheet(
                 onClick = {
                   commitDavInputs()
                   if (davUrl.isBlank()) {
-                    statusMsg = context.getString(R.string.settings_webdav_need_url)
+                    statusMsg = resources.getString(R.string.settings_webdav_need_url)
                     return@ExpressiveButton
                   }
-                  scope.launch {
+                  AppGraph.appScope.launch(Dispatchers.Main) {
                     busy = true
-                    AppGraph.webDavRepository.uploadBackup()
-                      .onSuccess { statusMsg = context.getString(R.string.setting_webdav_backup_ok) }
-                      .onFailure { statusMsg = "${context.getString(R.string.setting_webdav_action_fail)}: ${it.message}" }
-                    busy = false
+                    try {
+                      AppGraph.webDavRepository.uploadBackup()
+                        .onSuccess { statusMsg = resources.getString(R.string.setting_webdav_backup_ok) }
+                        .onFailure {
+                          statusMsg = resources.getString(R.string.setting_webdav_action_fail)
+                            .replace("{msg}", it.message ?: "Error")
+                        }
+                    } catch (ce: CancellationException) {
+                      throw ce
+                    } finally {
+                      busy = false
+                    }
                   }
                 },
                 modifier = Modifier.weight(1f).testTag("webdav_backup_btn"),
@@ -375,15 +411,23 @@ fun BackupSyncSheet(
               onClick = {
                 commitDavInputs()
                 if (davUrl.isBlank()) {
-                  statusMsg = context.getString(R.string.settings_webdav_need_url)
+                  statusMsg = resources.getString(R.string.settings_webdav_need_url)
                   return@ExpressiveButton
                 }
-                scope.launch {
+                AppGraph.appScope.launch(Dispatchers.Main) {
                   busy = true
-                  AppGraph.webDavRepository.listSnapshots()
-                    .onSuccess { showSnapshotDialog = true }
-                    .onFailure { statusMsg = "${context.getString(R.string.setting_webdav_action_fail)}: ${it.message}" }
-                  busy = false
+                  try {
+                    AppGraph.webDavRepository.listSnapshots()
+                      .onSuccess { showSnapshotDialog = true }
+                      .onFailure {
+                        statusMsg = resources.getString(R.string.setting_webdav_action_fail)
+                          .replace("{msg}", it.message ?: "Error")
+                      }
+                  } catch (ce: CancellationException) {
+                    throw ce
+                  } finally {
+                    busy = false
+                  }
                 }
               },
               modifier = Modifier.fillMaxWidth().testTag("webdav_restore_btn"),
@@ -539,17 +583,30 @@ fun BackupSyncSheet(
       onDismissRequest = { pendingRestoreSnapshot = null },
       modifier = Modifier.semantics { testTagsAsResourceId = true },
       title = { Text(stringResource(R.string.setting_webdav_restore_btn)) },
-      text = { Text(stringResource(R.string.setting_webdav_restore_confirm)) },
+      text = {
+        Text(
+          stringResource(R.string.setting_webdav_restore_confirm)
+            .replace("{name}", restoreTarget.name),
+        )
+      },
       confirmButton = {
         TextButton(
           onClick = {
             pendingRestoreSnapshot = null
-            scope.launch {
+            AppGraph.appScope.launch(Dispatchers.Main) {
               busy = true
-              AppGraph.webDavRepository.restoreSnapshot(restoreTarget)
-                .onSuccess { statusMsg = context.getString(R.string.setting_webdav_restore_ok) }
-                .onFailure { statusMsg = "${context.getString(R.string.setting_webdav_action_fail)}: ${it.message}" }
-              busy = false
+              try {
+                AppGraph.webDavRepository.restoreSnapshot(restoreTarget)
+                  .onSuccess { statusMsg = resources.getString(R.string.setting_webdav_restore_ok) }
+                  .onFailure {
+                    statusMsg = resources.getString(R.string.setting_webdav_action_fail)
+                      .replace("{msg}", it.message ?: "Error")
+                  }
+              } catch (ce: CancellationException) {
+                throw ce
+              } finally {
+                busy = false
+              }
             }
           },
         ) {

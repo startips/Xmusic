@@ -2,19 +2,9 @@
 
 -keep class cn.toside.music.mobile.view.** { *; }
 
--keep class org.jaudiotagger.** { *; }
-
--keep public class * implements com.bumptech.glide.module.GlideModule
--keep public class * extends com.bumptech.glide.module.AppGlideModule
--keep public enum com.bumptech.glide.load.ImageHeaderParser$** {
-  **[] $VALUES;
-  public *;
-}
-
-# Kotlin Coroutines, Serialization & Native Services
+# Kotlin Coroutines & Native Services
 -dontwarn kotlinx.coroutines.**
 -keepattributes *Annotation*, InnerClasses
--dontnote kotlinx.serialization.AnnotationsKt
 
 -keep class cn.toside.music.mobile.player.PlaybackRecoveryStore { *; }
 -keep class cn.toside.music.mobile.player.XmusicPlaybackService { *; }

@@ -163,12 +163,25 @@ class LxSyncClient(
     }
   }
 
-  private val _state = MutableStateFlow(loadInitialState())
+  private val _state = MutableStateFlow(LxSyncUiState())
   val state: StateFlow<LxSyncUiState> = _state.asStateFlow()
 
   private var activeWebSocket: WebSocket? = null
   private var activeKeyInfo: SyncKeyInfo? = null
   private var heartbeatJob: Job? = null
+
+  init {
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val initial = runCatching { loadInitialState() }.getOrNull() ?: return@launch
+      _state.update { cur ->
+        if (cur.isConnecting || cur.isConnected || cur.host.isNotBlank() || cur.historyHosts.isNotEmpty()) {
+          cur
+        } else {
+          cur.copy(host = initial.host, historyHosts = initial.historyHosts)
+        }
+      }
+    }
+  }
 
   private fun loadInitialState(): LxSyncUiState {
     val host = storageEngine.getItem(KEY_SYNC_HOST).orEmpty()
@@ -198,7 +211,9 @@ class LxSyncClient(
         val keyInfo = withContext(Dispatchers.IO) {
           performHandshake(baseUrl, authCode.trim())
         }
-        saveHostHistory(baseUrl)
+        withContext(storageEngine.ioWriteDispatcher) {
+          saveHostHistory(baseUrl)
+        }
         activeKeyInfo = keyInfo
         openSocket(baseUrl, keyInfo)
       } catch (e: Exception) {
@@ -443,23 +458,15 @@ class LxSyncClient(
 
   private fun applySyncedListData(payload: JSONObject) {
     val (defList, loveList, userLists) = cn.toside.music.mobile.data.backup.BackupRepository.parsePlaylistPayload(payload)
-    if (payload.has("defaultList")) {
-      playlistRepository.replacePlaylistTracks(PlaylistRepository.LIST_ID_DEFAULT, defList)
-    }
-    if (payload.has("loveList")) {
-      playlistRepository.replacePlaylistTracks(PlaylistRepository.LIST_ID_LOVE, loveList)
-    }
-    if (payload.has("userList")) {
-      val infos = userLists.map { it.first }
-      storageEngine.setItem(
-        PlaylistRepository.KEY_USER_LIST,
-        JSONArray().apply { infos.forEach { put(it.toJson()) } }.toString(),
+    val hasDefault = payload.has("defaultList")
+    val hasLove = payload.has("loveList")
+    val hasUserList = payload.has("userList")
+    if (hasDefault || hasLove || hasUserList) {
+      playlistRepository.applyRestoredPlaylists(
+        defaultTracks = if (hasDefault) defList else null,
+        loveTracks = if (hasLove) loveList else null,
+        userLists = if (hasUserList) userLists else null,
       )
-      for ((info, tracks) in userLists) {
-        val arr = JSONArray().apply { tracks.forEach { put(it.toStorageJson()) } }
-        storageEngine.overwritePlaylistTracks(info.id, arr.toString())
-      }
-      playlistRepository.refreshAll()
     }
   }
 

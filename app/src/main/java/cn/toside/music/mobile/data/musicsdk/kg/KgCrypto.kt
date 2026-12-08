@@ -23,13 +23,17 @@ object KgCrypto {
 
   fun decodeKrcLyric(base64Str: String): String {
     if (base64Str.isBlank()) return ""
-    val raw = Base64.getDecoder().decode(base64Str.trim())
-    if (raw.size <= 4) return ""
-    val payload = ByteArray(raw.size - 4)
-    for (i in payload.indices) {
-      payload[i] = ((raw[i + 4].toInt() and 0xFF) xor KRC_ENC_KEY[i % 16]).toByte()
+    return try {
+      val raw = Base64.getMimeDecoder().decode(base64Str.trim())
+      if (raw.size <= 4) return ""
+      val payload = ByteArray(raw.size - 4)
+      for (i in payload.indices) {
+        payload[i] = ((raw[i + 4].toInt() and 0xFF) xor KRC_ENC_KEY[i % 16]).toByte()
+      }
+      String(SdkCryptoUtils.zlibInflate(payload), StandardCharsets.UTF_8)
+    } catch (_: Exception) {
+      ""
     }
-    return String(SdkCryptoUtils.zlibInflate(payload), StandardCharsets.UTF_8)
   }
 
   fun parseKrcLyric(rawKrc: String): LyricInfo {
@@ -40,23 +44,27 @@ object KgCrypto {
     val langMatch = LANG_EXP.find(str)
     if (langMatch != null) {
       str = LANG_EXP.replaceFirst(str, "")
-      val decoded = String(Base64.getDecoder().decode(langMatch.groupValues[1]), StandardCharsets.UTF_8)
-      val content = JSONObject(decoded).optJSONArray("content")
-      if (content != null) {
-        for (i in 0 until content.length()) {
-          val item = content.optJSONObject(i) ?: continue
-          val lyricContent = item.optJSONArray("lyricContent") ?: continue
-          val extracted = MutableList(lyricContent.length()) { idx ->
-            val segs = lyricContent.optJSONArray(idx) ?: return@MutableList ""
-            buildString {
-              for (j in 0 until segs.length()) append(segs.optString(j))
+      try {
+        val decoded = String(Base64.getMimeDecoder().decode(langMatch.groupValues[1]), StandardCharsets.UTF_8)
+        val content = JSONObject(decoded).optJSONArray("content")
+        if (content != null) {
+          for (i in 0 until content.length()) {
+            val item = content.optJSONObject(i) ?: continue
+            val lyricContent = item.optJSONArray("lyricContent") ?: continue
+            val extracted = MutableList(lyricContent.length()) { idx ->
+              val segs = lyricContent.optJSONArray(idx) ?: return@MutableList ""
+              buildString {
+                for (j in 0 until segs.length()) append(segs.optString(j))
+              }
+            }
+            when (item.optInt("type", -1)) {
+              0 -> rLines = extracted
+              1 -> tLines = extracted
             }
           }
-          when (item.optInt("type", -1)) {
-            0 -> rLines = extracted
-            1 -> tLines = extracted
-          }
         }
+      } catch (_: Exception) {
+        // Ignore malformed [language:...] metadata and keep main KRC lyrics
       }
     }
 

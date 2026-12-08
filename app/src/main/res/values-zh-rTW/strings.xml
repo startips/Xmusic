@@ -91,4 +91,5 @@
   <string name="stats_share_poster_saved">聽歌報告海報已儲存到相簿</string>
   <string name="play_detail_eq">音效</string>
   <string name="play_detail_poster">海報</string>
+  <string name="load_more">載入更多</string>
 </resources>

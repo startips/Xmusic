@@ -12,7 +12,7 @@ data class LyricLine(
 
 open class LyricPlayer {
   private val timeFieldExp = "^(?:\\[[\\d:.]+])+"
-  private val timeExp = "\\d{1,3}(:\\d{1,3}){0,2}(?:\\.\\d{1,3})"
+  private val timeExp = "\\d{1,3}(:\\d{1,3}){0,2}(?:\\.\\d{1,3})?"
   private val tagPattern = Pattern.compile("\\[(ti|ar|al|offset|by):([^\\]]*)]")
 
   private val timeoutHandler: Handler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -24,6 +24,9 @@ open class LyricPlayer {
   private var extendedLyrics: List<String> = emptyList()
   protected var lines: List<LyricLine> = emptyList()
   private val tags: MutableMap<String, Any> = HashMap()
+
+  val tagOffsetMs: Int
+    get() = (tags["offset"] as? Int) ?: 0
 
   private var isPlay: Boolean = false
   @JvmField
@@ -126,7 +129,21 @@ open class LyricPlayer {
           val timeMatchResult = timePattern.matcher(timeField)
           while (timeMatchResult.find()) {
             val timeMs = parseTimeLabelMs(timeMatchResult.group()) ?: continue
-            linesMap[timeMs]?.extendedLyrics?.add(text)
+            val direct = linesMap[timeMs]
+            if (direct != null) {
+              direct.extendedLyrics.add(text)
+            } else {
+              var nearest: LyricLine? = null
+              var bestDiff = 81
+              for ((k, v) in linesMap) {
+                val diff = kotlin.math.abs(k - timeMs)
+                if (diff < bestDiff) {
+                  bestDiff = diff
+                  nearest = v
+                }
+              }
+              nearest?.extendedLyrics?.add(text)
+            }
           }
         }
       }
@@ -218,37 +235,44 @@ open class LyricPlayer {
   }
 
   private fun refresh() {
-    curLineNum++
+    val maxSteps = (lines.size + 4).coerceAtLeast(8)
+    var steps = 0
+    while (steps < maxSteps) {
+      steps++
+      curLineNum++
 
-    if (curLineNum >= maxLine) {
-      handleMaxLine()
-      return
-    }
-    val curLine = lines[curLineNum]
-    val currentTime = getCurrentTime()
-    val driftTime = currentTime - curLine.time
-
-    if (driftTime >= 0 || curLineNum == 0) {
-      val nextLine = lines[curLineNum + 1]
-      val delay = ((nextLine.time - curLine.time - driftTime) / playbackRate).toLong()
-      if (delay > 0L) {
-        if (isPlay) {
-          startTimeout(delay) {
-            if (!isPlay) return@startTimeout
-            refresh()
-          }
-        }
-        onPlay(curLineNum)
-      } else {
-        val newCurLineNum = findCurLineNum(currentTime, curLineNum + 1)
-        if (newCurLineNum > curLineNum) curLineNum = newCurLineNum - 1
-        refresh()
+      if (curLineNum >= maxLine) {
+        curLineNum = maxLine.coerceAtLeast(0)
+        handleMaxLine()
+        return
       }
-      return
-    }
+      val curLine = lines[curLineNum]
+      val currentTime = getCurrentTime()
+      val driftTime = currentTime - curLine.time
 
-    curLineNum = findCurLineNum(currentTime, curLineNum) - 1
-    refresh()
+      if (driftTime >= 0 || curLineNum == 0) {
+        val nextLine = lines[curLineNum + 1]
+        val delay = ((nextLine.time - curLine.time - driftTime) / playbackRate).toLong()
+        if (delay > 0L) {
+          if (isPlay) {
+            startTimeout(delay) {
+              if (!isPlay) return@startTimeout
+              refresh()
+            }
+          }
+          onPlay(curLineNum)
+          return
+        } else {
+          val newCurLineNum = findCurLineNum(currentTime, curLineNum + 1)
+          if (newCurLineNum > curLineNum) curLineNum = newCurLineNum - 1
+        }
+      } else {
+        curLineNum = findCurLineNum(currentTime, curLineNum) - 1
+      }
+    }
+    if (curLineNum in lines.indices) {
+      onPlay(curLineNum)
+    }
   }
 
   fun setLyric(lyric: String?, extendedLyrics: List<String>?) {

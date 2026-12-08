@@ -3,9 +3,11 @@ package cn.toside.music.mobile.utils
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Process
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.LocaleManagerCompat
 import androidx.core.content.FileProvider
@@ -37,18 +39,25 @@ class DevicePermissionHelper(
 
   fun getSupportedAbis(): List<String> = Build.SUPPORTED_ABIS.toList()
 
-  fun installApk(filePath: String, fileProviderAuthority: String = "${appContext.packageName}.provider") {
+  fun installApk(filePath: String, fileProviderAuthority: String = "${appContext.packageName}.provider"): Boolean {
     val file = File(filePath)
     require(file.exists()) { "installApk: file does not exist '$filePath'" }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
+      val settingsIntent = Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:${appContext.packageName}"),
+      ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      runCatching { appContext.startActivity(settingsIntent) }
+      return false
+    }
     val contentUri = FileProvider.getUriForFile(appContext, fileProviderAuthority, file)
-    @Suppress("DEPRECATION")
-    val installApp = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+    val installApp = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(contentUri, "application/vnd.android.package-archive")
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      data = contentUri
-      putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, appContext.applicationInfo.packageName)
     }
     appContext.startActivity(installApp)
+    return true
   }
 
   suspend fun getWifiIpv4Address(): String? = withContext(Dispatchers.IO) {

@@ -2,12 +2,14 @@ package cn.toside.music.mobile.userApi
 
 import android.util.Base64
 import cn.toside.music.mobile.net.XmusicHttpClients
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import okhttp3.Call
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -19,11 +21,13 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 /**
  * Native OkHttp HTTP executor for QuickJS UserApi scripts, eliminating double-JS-engine
@@ -37,6 +41,61 @@ class QuickJsHttpClient {
     private const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
     internal const val DEFAULT_USER_AGENT =
       "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36"
+
+    @Volatile
+    internal var allowLoopbackForTest: Boolean = false
+
+    internal fun isDisallowedAddress(addr: InetAddress): Boolean {
+      if (addr.isAnyLocalAddress ||
+        addr.isLoopbackAddress ||
+        addr.isLinkLocalAddress ||
+        addr.isSiteLocalAddress ||
+        addr.isMulticastAddress
+      ) {
+        return true
+      }
+      val bytes = addr.address
+      if (bytes.size == 4) {
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        // 100.64.0.0/10 (Carrier-Grade NAT) or 0.0.0.0/8
+        if (b0 == 0 || (b0 == 100 && (b1 and 0xC0) == 64)) return true
+      } else if (bytes.size == 16) {
+        val b0 = bytes[0].toInt() and 0xFF
+        // IPv6 ULA fc00::/7
+        if ((b0 and 0xFE) == 0xFC) return true
+      }
+      return false
+    }
+
+    internal fun isDisallowedHostOrIp(host: String): Boolean {
+      val clean = host.trim().trim('[', ']').lowercase(Locale.US)
+      if (clean.isEmpty()) return true
+      if (clean == "localhost" ||
+        clean.endsWith(".localhost") ||
+        clean.endsWith(".local") ||
+        clean.endsWith(".internal")
+      ) {
+        return true
+      }
+      val isNumericLiteral = clean.all { it in '0'..'9' || it == '.' } || clean.contains(':')
+      if (isNumericLiteral) {
+        val addr = runCatching { InetAddress.getByName(clean) }.getOrNull() ?: return true
+        return isDisallowedAddress(addr)
+      }
+      return false
+    }
+
+    internal fun validateScriptRequestUrl(url: String) {
+      val parsed = url.toHttpUrlOrNull()
+        ?: throw IllegalArgumentException("Invalid HTTP(S) URL")
+      if (parsed.scheme != "http" && parsed.scheme != "https") {
+        throw IllegalArgumentException("Unsupported URL scheme: ${parsed.scheme}")
+      }
+      if (!allowLoopbackForTest && isDisallowedHostOrIp(parsed.host)) {
+        throw IllegalArgumentException("Blocked local/private network request")
+      }
+    }
 
     internal fun mergeHeadersCaseInsensitive(userHeaders: Map<String, String>): LinkedHashMap<String, String> {
       val result = LinkedHashMap<String, String>()
@@ -89,10 +148,12 @@ class QuickJsHttpClient {
       val trimmed = raw.trim()
       if (trimmed.isEmpty()) return raw
       val first = trimmed[0]
-      if (first != '{' && first != '[') return raw
+      val last = trimmed[trimmed.length - 1]
+      if (!((first == '{' && last == '}') || (first == '[' && last == ']'))) return raw
       return try {
-        val parsed = JSONTokener(trimmed).nextValue()
-        if (parsed is JSONObject || parsed is JSONArray) parsed else raw
+        val tokener = JSONTokener(trimmed)
+        val parsed = tokener.nextValue()
+        if ((parsed is JSONObject || parsed is JSONArray) && !tokener.more()) parsed else raw
       } catch (_: Exception) {
         raw
       }
@@ -100,6 +161,7 @@ class QuickJsHttpClient {
   }
 
   private val activeCalls = ConcurrentHashMap<String, Call>()
+  private val cancelledKeys = ConcurrentHashMap.newKeySet<String>()
 
   fun execute(
     requestKey: String,
@@ -108,10 +170,14 @@ class QuickJsHttpClient {
     scope: CoroutineScope,
     onComplete: (requestKey: String, error: String?, response: JSONObject?) -> Unit,
   ) {
-    val callHolder = arrayOfNulls<Call>(1)
+    cancelledKeys.remove(requestKey)
     val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
       var registeredCall: Call? = null
       try {
+        if (cancelledKeys.remove(requestKey)) {
+          onComplete(requestKey, "Canceled", null)
+          return@launch
+        }
         val methodRaw = options?.optString("method", "GET")?.trim().orEmpty()
         val method = if (methodRaw.isEmpty()) "GET" else methodRaw.uppercase(Locale.US)
         val timeoutMs = (options?.optLong("timeout", DEFAULT_TIMEOUT_MS) ?: DEFAULT_TIMEOUT_MS)
@@ -138,6 +204,8 @@ class QuickJsHttpClient {
           headersBuilder.addUnsafeNonAscii(k, v)
         }
 
+        validateScriptRequestUrl(url)
+
         val req = Request.Builder()
           .url(url)
           .headers(headersBuilder.build())
@@ -149,15 +217,28 @@ class QuickJsHttpClient {
           .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
           .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
           .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+          .addNetworkInterceptor { chain ->
+            val peerAddr = chain.connection()?.socket()?.inetAddress
+            if (!allowLoopbackForTest && peerAddr != null && isDisallowedAddress(peerAddr)) {
+              throw IOException("Blocked local/private network request")
+            }
+            chain.proceed(chain.request())
+          }
           .build()
 
         val call = client.newCall(req)
         registeredCall = call
-        callHolder[0] = call
         activeCalls[requestKey] = call
+        if (cancelledKeys.remove(requestKey)) {
+          call.cancel()
+          onComplete(requestKey, "Canceled", null)
+          return@launch
+        }
 
         call.execute().use { resp ->
-          val bodyBytes = resp.body?.byteStream()?.use { stream ->
+          val isGzip = resp.header("Content-Encoding").equals("gzip", ignoreCase = true)
+          val bodyBytes = resp.body?.byteStream()?.use { rawStream ->
+            val stream = if (isGzip) GZIPInputStream(rawStream) else rawStream
             readCappedBytes(stream, MAX_RESPONSE_BYTES)
           } ?: ByteArray(0)
 
@@ -178,16 +259,23 @@ class QuickJsHttpClient {
               put("isBinary", true)
               put("body", Base64.encodeToString(bodyBytes, Base64.NO_WRAP))
             } else {
-              val text = String(bodyBytes, StandardCharsets.UTF_8)
+              val charset = resp.body?.contentType()?.charset(StandardCharsets.UTF_8) ?: StandardCharsets.UTF_8
+              val text = String(bodyBytes, charset)
               put("body", parseJsonOrRawString(text))
             }
           }
           onComplete(requestKey, null, respJson)
         }
+      } catch (ce: CancellationException) {
+        if (cancelledKeys.remove(requestKey)) {
+          onComplete(requestKey, "Canceled", null)
+        }
+        throw ce
       } catch (e: Exception) {
         val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
         onComplete(requestKey, msg, null)
       } finally {
+        cancelledKeys.remove(requestKey)
         registeredCall?.let { activeCalls.remove(requestKey, it) }
       }
     }
@@ -195,12 +283,14 @@ class QuickJsHttpClient {
   }
 
   fun cancel(requestKey: String) {
+    cancelledKeys.add(requestKey)
     activeCalls.remove(requestKey)?.cancel()
   }
 
   fun cancelAll() {
     val keys = activeCalls.keys.toList()
     for (k in keys) {
+      cancelledKeys.add(k)
       activeCalls.remove(k)?.cancel()
     }
   }
