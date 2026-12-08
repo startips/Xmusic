@@ -644,6 +644,7 @@ class PlaybackManager(
         currentTrack = track,
         isLoadingUrl = true,
         isSwitchingQuality = false,
+        activeQuality = null,
         resolvedSource = track.source,
         statusHint = null,
         errorMessage = null,
@@ -1236,6 +1237,7 @@ class PlaybackManager(
         isSwitchingQuality = false,
         activeQuality = prepared?.resolved?.actualQuality ?: it.activeQuality,
         resolvedSource = effectiveSource,
+        audioFormat = binder?.controller?.getAudioFormat(),
         statusHint = if (prepared != null && !prepared.isLocal && prepared.effectiveTrack.source != track.source) {
           "${track.source} -> ${prepared.effectiveTrack.source}"
         } else null,

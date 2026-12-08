@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -115,6 +116,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -145,6 +147,7 @@ import cn.toside.music.mobile.data.storage.AppSettings
 import cn.toside.music.mobile.data.storage.CacheManagerRepository
 import cn.toside.music.mobile.data.storage.CacheStats
 import cn.toside.music.mobile.data.storage.ThemeMode
+import cn.toside.music.mobile.data.storage.PlaylistRepository
 import cn.toside.music.mobile.data.storage.UserPlaylistInfo
 import cn.toside.music.mobile.data.userapi.UserApiInfo
 import cn.toside.music.mobile.data.userapi.UserApiStatus
@@ -221,6 +224,7 @@ fun XmusicApp() {
   val selectedListId by AppGraph.playlistRepository.selectedListId.collectAsStateWithLifecycle()
   val activeLibraryTracks by AppGraph.playlistRepository.activeTracks.collectAsStateWithLifecycle()
   val playlistCounts by AppGraph.playlistRepository.playlistCounts.collectAsStateWithLifecycle()
+  val playlistCovers by AppGraph.playlistRepository.playlistCovers.collectAsStateWithLifecycle()
   val downloadTasks by AppGraph.trackDownloadManager.tasks.collectAsStateWithLifecycle()
   val localScanState by AppGraph.localMusicRepository.scanState.collectAsStateWithLifecycle()
   val cacheStats by AppGraph.cacheManagerRepository.stats.collectAsStateWithLifecycle()
@@ -247,6 +251,8 @@ fun XmusicApp() {
     coverSeedColor = playbackState.coverSeedColor,
   ) {
     val scheme = MaterialTheme.colorScheme
+    val appContext = LocalContext.current
+    val resources = LocalResources.current
     BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
@@ -265,6 +271,7 @@ fun XmusicApp() {
             activeLibraryTracks = activeLibraryTracks,
             userPlaylists = userPlaylists,
             playlistCounts = playlistCounts,
+            playlistCovers = playlistCovers,
             favoriteIds = favoriteIds,
             downloadedIds = downloadedIds,
             downloadTasks = downloadTasks,
@@ -337,6 +344,11 @@ fun XmusicApp() {
               onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
               onNext = { AppGraph.playbackManager.playNext() },
               onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+              onAddToPlaylist = {
+                playbackState.currentTrack?.let { t ->
+                  pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+                }
+              },
             )
           }
         }
@@ -359,6 +371,11 @@ fun XmusicApp() {
             onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
             onNext = { AppGraph.playbackManager.playNext() },
             onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+            onAddToPlaylist = {
+              playbackState.currentTrack?.let { t ->
+                pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+              }
+            },
           )
           BottomNavBar(
             activeTab = activeTab,
@@ -413,6 +430,11 @@ fun XmusicApp() {
           onSeekTo = { sec -> AppGraph.playbackManager.seekTo(sec) },
           onCyclePlayMode = { AppGraph.playbackManager.cyclePlayMode() },
           onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+          onAddToPlaylist = {
+            playbackState.currentTrack?.let { t ->
+              pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+            }
+          },
           onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
           onSelectQuality = { q -> AppGraph.playbackManager.switchPlayQuality(q) },
           onOpenComments = { commentsTrack = playbackState.currentTrack },
@@ -530,6 +552,8 @@ fun XmusicApp() {
             } else {
               AppGraph.playlistRepository.addTracksToPlaylist(created.id, playlistReq.tracks, atTop = true)
             }
+            val msgRes = if (fromId != null) R.string.library_moved_to_playlist_toast else R.string.library_added_to_playlist_toast
+            Toast.makeText(appContext, resources.getString(msgRes, created.name), Toast.LENGTH_SHORT).show()
             pendingPlaylistRequest = null
           },
           onSelectPlaylist = { targetId ->
@@ -538,6 +562,15 @@ fun XmusicApp() {
               AppGraph.playlistRepository.moveTracksBetweenPlaylists(fromId, targetId, playlistReq.tracks)
             } else {
               AppGraph.playlistRepository.addTracksToPlaylist(targetId, playlistReq.tracks, atTop = true)
+            }
+            val targetName = when (targetId) {
+              PlaylistRepository.LIST_ID_LOVE -> resources.getString(R.string.list_name_love)
+              PlaylistRepository.LIST_ID_DEFAULT -> resources.getString(R.string.list_name_default)
+              else -> userPlaylists.firstOrNull { it.id == targetId }?.name.orEmpty()
+            }
+            if (targetName.isNotBlank()) {
+              val msgRes = if (fromId != null) R.string.library_moved_to_playlist_toast else R.string.library_added_to_playlist_toast
+              Toast.makeText(appContext, resources.getString(msgRes, targetName), Toast.LENGTH_SHORT).show()
             }
             pendingPlaylistRequest = null
           },
@@ -594,6 +627,7 @@ private fun HomeTabContent(
   activeLibraryTracks: List<MusicTrack>,
   userPlaylists: List<UserPlaylistInfo>,
   playlistCounts: Map<String, Int>,
+  playlistCovers: Map<String, String?>,
   favoriteIds: Set<String>,
   downloadedIds: Set<String>,
   downloadTasks: List<DownloadTaskItem>,
@@ -742,6 +776,8 @@ private fun HomeTabContent(
         tracks = activeLibraryTracks,
         userPlaylists = userPlaylists,
         playlistCounts = playlistCounts,
+        playlistCovers = playlistCovers,
+        isHorizontal = isHorizontal,
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
         downloadedIds = downloadedIds,
@@ -869,6 +905,7 @@ private fun FloatingPlayerBar(
   onTogglePlay: () -> Unit,
   onNext: () -> Unit,
   onToggleFavorite: () -> Unit,
+  onAddToPlaylist: () -> Unit = {},
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
@@ -979,6 +1016,7 @@ private fun FloatingPlayerBar(
               haptics.perform(HapticType.HEART)
               onToggleFavorite()
             },
+            onLongClick = onAddToPlaylist,
             active = isFavorite,
             size = 36.dp,
             backgroundColor = scheme.surfaceContainerHighest,

@@ -652,24 +652,25 @@
   <string name="quality_popup_title" formatted="false">Audio Quality</string>
   <string name="quality_current_label" formatted="false">Now Playing</string>
   <string name="quality_local_label" formatted="false">Local Audio</string>
-  <string name="quality_local_tip" formatted="false">Local files play directly in their original format.</string>
+  <string name="quality_local_tip" formatted="false">Local files play in original format. Options below apply to online streaming.</string>
   <string name="quality_select_title" formatted="false">Preferred Quality</string>
-  <string name="quality_option_flac24bit_title" formatted="false">Hi-Res 24-bit</string>
+  <string name="quality_option_flac24bit_title" formatted="false">HR Master</string>
   <string name="quality_option_flac24bit_desc" formatted="false">High-Res Lossless · Up to 96 kHz / 24-bit</string>
   <string name="quality_option_flac_title" formatted="false">SQ Lossless</string>
   <string name="quality_option_flac_desc" formatted="false">CD-Quality FLAC · 44.1 kHz / 16-bit</string>
   <string name="quality_option_320k_title" formatted="false">HQ High</string>
   <string name="quality_option_320k_desc" formatted="false">320 kbps · Balanced quality &amp; data</string>
-  <string name="quality_option_128k_title" formatted="false">Standard</string>
+  <string name="quality_option_128k_title" formatted="false">SD Standard</string>
   <string name="quality_option_128k_desc" formatted="false">128 kbps · Data saver &amp; fast streaming</string>
   <string name="quality_badge_playing" formatted="false">Playing</string>
-  <string name="quality_badge_preferred" formatted="false">Preferred</string>
+  <string name="quality_badge_actual" formatted="false">Actual</string>
+  <string name="quality_badge_preferred" formatted="false">Target</string>
   <string name="quality_switching" formatted="false">Switching quality...</string>
   <string name="quality_switched_toast" formatted="false">Switched to {quality}</string>
   <string name="quality_pref_only_toast" formatted="false">Preferred quality set to {quality}; keeping highest available for this track</string>
   <string name="quality_switch_failed_toast" formatted="false">Failed to switch quality; keeping current stream</string>
-  <string name="quality_downgrade_tip" formatted="false">Target {target}; playing {actual}</string>
-  <string name="quality_fake_lossless_tip" formatted="false">Source delivered a lossy stream · {detail}</string>
+  <string name="quality_downgrade_tip" formatted="false">Target {target}, playing highest available {actual}</string>
+  <string name="quality_fake_lossless_tip" formatted="false">Target {target}, but source delivered {detail} ({actual})</string>
   <string name="quality_toggle_source_tip" formatted="false">Auto-switched source to {source}</string>
   <string name="quality_unsupported_track" formatted="false">Unavailable for this track</string>
   <string name="quality_unsupported_source" formatted="false">Unsupported by current source</string>

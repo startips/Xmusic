@@ -32,7 +32,7 @@
 | `V4-07` | 弹窗 - 歌单详情 (`ModalBottomSheet`) | 点击 `songlist_card_0` 打开 `songlist_detail_sheet` | 歌单封面、标题、`songlist_detail_collect`、`songlist_detail_play_all` 及歌曲列表正常显示（横竖屏无按钮挤压/标题重叠） |
 | `V4-08` | 首页 - 排行榜 (`LeaderboardScreen`) | 切至 `nav_top` | 音源切换条、榜单切换条、`leaderboard_play_all` 与榜单曲目（`track_item_0`）正常展示 |
 | `V4-08B` | 排行榜 - 多音源切换 (`LeaderboardScreen`) | 在 `flagship_411dp` 与 `compact_360dp` 下依次点击 `source_chip_kw` 与 `source_chip_tx` | 非 WY 原生 Kotlin SDK（酷我、QQ 音乐）实时拉取榜单与曲目并渲染 `track_item_0` |
-| `V4-09` | 首页 - 我的列表 (`MyLibraryScreen`) | 切至 `nav_love` | `library_header` 完整无截断，工具栏双行胶囊按钮与已收藏曲目列表正常展示 |
+| `V4-09` | 首页 - 我的列表 (`MyLibraryScreen`) | 切至 `nav_love`，校验 L1 曲库总览（快捷栏 + 2×2 内置磁贴 + 纵向歌单列表）并进入 `library_tab_love` L2 详情（横屏校验双栏） | `library_builtin_grid`、`library_create_playlist_btn`、`library_import_btn`、`library_stats_btn` 与 L2 `library_header` / 已收藏曲目正常展示 |
 | `V4-09B` | 曲库 - 歌单管理、多选批量与排序 (`MyLibraryScreen`) | 在 `compact_360dp` / `flagship_411dp` 新建自定义歌单 `M3Test`，从收藏多选全选并批量加入该歌单，切换至 `M3Test` 执行排序并清理删除测试歌单 | 自建歌单增删改、多选批量操作（`add_to_playlist_sheet`）与歌曲排序（`library_sort_sheet`）正常 |
 | `V4-09C` | 曲库 - 下载、本地扫描与标签编辑 (`TrackDownloadManager` / `LocalMusicRepository` / `LocalTagEditorSheet`) | 对首曲触发 `action_download_track`，切至 `library_tab_download` 等待完成，再切至 `library_tab_local` 点击 `library_scan_local_btn`，打开 `action_edit_tags` 保存 | 歌曲可真实下载落盘并在「已下载 / 本地音乐」可扫出，标签编辑器（`tag_editor_sheet`）保存成功 |
 | `V4-09D` | 曲库 - 本机听歌统计报表 (`ListeningStatsSheet`) | 在 `compact_360dp` / `flagship_411dp` 点击 `library_stats_btn` 打开统计报表，切换 `stats_tab_recent` 与 `stats_tab_overview` | 弹出 `listening_stats_sheet`，KPI 时长/趋势图/最近播放与报告海报分享入口完整渲染 |

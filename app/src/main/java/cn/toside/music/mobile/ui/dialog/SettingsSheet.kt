@@ -553,10 +553,10 @@ internal fun SettingsSheetContent(
             Spacer(Modifier.height(XmusicSpacing.xs))
             ExpressiveButtonGroup(
               options = listOf(
-                ExpressiveGroupOption("128k", "128k", testTag = "quality_128k"),
-                ExpressiveGroupOption("320k", "320k", testTag = "quality_320k"),
-                ExpressiveGroupOption("flac", "FLAC", testTag = "quality_flac"),
-                ExpressiveGroupOption("flac24bit", "24bit", testTag = "quality_flac24bit"),
+                ExpressiveGroupOption("128k", "SD", testTag = "quality_128k"),
+                ExpressiveGroupOption("320k", "HQ", testTag = "quality_320k"),
+                ExpressiveGroupOption("flac", "SQ", testTag = "quality_flac"),
+                ExpressiveGroupOption("flac24bit", "HR", testTag = "quality_flac24bit"),
               ),
               selectedId = settings.playQuality,
               onSelect = { q -> AppGraph.settingsRepository.update { it.copy(playQuality = q) } },

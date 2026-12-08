@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class HapticType {
   LIGHT,
   TICK,
+  SCRUB_TICK,
   CONFIRM,
   HEART,
   HEAVY,
@@ -132,6 +133,11 @@ class SystemUiHelper(
     if (view != null) {
       val constant = when (type) {
         HapticType.TICK -> HapticFeedbackConstants.CLOCK_TICK
+        HapticType.SCRUB_TICK -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+          HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        } else {
+          HapticFeedbackConstants.CLOCK_TICK
+        }
         HapticType.CONFIRM, HapticType.HEART -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
           HapticFeedbackConstants.CONFIRM
         } else {

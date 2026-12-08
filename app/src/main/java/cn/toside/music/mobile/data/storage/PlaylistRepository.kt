@@ -180,6 +180,9 @@ class PlaylistRepository(
   private val _playlistCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
   val playlistCounts: StateFlow<Map<String, Int>> = _playlistCounts.asStateFlow()
 
+  private val _playlistCovers = MutableStateFlow<Map<String, String?>>(emptyMap())
+  val playlistCovers: StateFlow<Map<String, String?>> = _playlistCovers.asStateFlow()
+
   init {
     refreshAll(preserveLocalMutations = true)
   }
@@ -695,10 +698,13 @@ class PlaylistRepository(
     _activeTracks.value = tracksCache[_selectedListId.value].orEmpty()
 
     val counts = LinkedHashMap<String, Int>(tracksCache.size)
+    val covers = LinkedHashMap<String, String?>(tracksCache.size)
     for ((k, v) in tracksCache) {
       counts[k] = v.size
+      covers[k] = v.firstOrNull { !it.img.isNullOrBlank() }?.img
     }
     _playlistCounts.value = counts
+    _playlistCovers.value = covers
   }
 
   private fun parseTracksArray(rawJson: String): List<MusicTrack> {

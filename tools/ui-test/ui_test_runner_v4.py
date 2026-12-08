@@ -1220,17 +1220,21 @@ class UiTestRunnerV4:
                 notes=[f"sl_hit={sl_elapsed:.2f}s", f"top_hit={top_elapsed:.2f}s"],
             )
 
-        # V4-09: My Library
+        # V4-09: My Library (L1 Hub + L2 Detail in portrait; dual-pane in landscape)
         t0 = time.time()
         nav_love = self.tap_nav(profile, "nav_love")
-        lib_hdr, lib_nodes, _ = self.wait_until(
+        love_tile, lib_nodes, _ = self.wait_until(
             profile,
-            "V4-09_lib",
-            lambda ns: find_by_res_id(ns, "library_header"),
+            "V4-09_lib_hub",
+            lambda ns: find_by_res_id(ns, "library_tab_love"),
             timeout_s=6.0,
         )
-        lib_has_track = find_by_res_id(lib_nodes, "track_item_0") is not None
         lib_import_ok = find_by_res_id(lib_nodes, "library_import_btn") is not None
+        lib_hub_ok = (
+            love_tile is not None
+            and find_by_res_id(lib_nodes, "library_create_playlist_btn") is not None
+            and find_by_res_id(lib_nodes, "library_stats_btn") is not None
+        )
         if lib_import_ok and profile.id in {"compact_360dp", "xiaomi14u_2k"}:
             ibtn = find_by_res_id(lib_nodes, "library_import_btn")
             if ibtn is not None:
@@ -1249,14 +1253,41 @@ class UiTestRunnerV4:
                 )
                 self.adb.key(4)
                 time.sleep(0.4)
+        # Capture L1 Hub (portrait) / Dual-Pane (landscape) screenshot
         self.capture_and_audit(
             profile,
             "V4-09_my_library",
-            "首页 - 我的列表",
-            nav_love and lib_hdr is not None and lib_has_track and lib_import_ok,
+            "首页 - 我的列表（曲库总览）",
+            nav_love and lib_hub_ok and lib_import_ok,
             t0,
-            notes=[f"header={lib_hdr.text!r}" if lib_hdr else "header missing", f"import_sheet={lib_import_ok}"],
+            notes=[f"hub_ok={lib_hub_ok}", f"import_sheet={lib_import_ok}"],
         )
+
+        # Verify entering L2 Detail (portrait) or right pane (landscape) shows tracks
+        if love_tile is not None and not profile.is_landscape:
+            _, hub_nodes_now = self.dump_nodes(profile, "_V4-09_enter_detail")
+            lt_now = find_by_res_id(hub_nodes_now, "library_tab_love")
+            if lt_now is not None:
+                ltc = find_clickable_ancestor(hub_nodes_now, lt_now)
+                self.adb.tap(ltc.cx, ltc.cy)
+                self.wait_until(
+                    profile,
+                    "V4-09_detail_loaded",
+                    lambda ns: find_by_res_id(ns, "library_header") if find_by_res_id(ns, "track_item_0") is not None else None,
+                    timeout_s=5.0,
+                )
+                # Return to L1 Hub for V4-09D/V4-09B
+                _, det_nodes = self.dump_nodes(profile, "_V4-09_detail_back")
+                bk = find_by_res_id(det_nodes, "library_back_btn")
+                if bk is not None:
+                    bkc = find_clickable_ancestor(det_nodes, bk)
+                    self.adb.tap(bkc.cx, bkc.cy)
+                    self.wait_until(
+                        profile,
+                        "V4-09_back_hub",
+                        lambda ns: find_by_res_id(ns, "library_stats_btn"),
+                        timeout_s=4.0,
+                    )
 
         # V4-09D: Listening Stats Sheet (compact_360dp & flagship_411dp)
         if profile.id in {"compact_360dp", "flagship_411dp"}:
@@ -1300,24 +1331,30 @@ class UiTestRunnerV4:
             self.adb.key(4)
             time.sleep(0.5)
 
+        def return_to_library_hub(step_tag: str) -> List[Node]:
+            _, cur_nodes = self.dump_nodes(profile, f"_{step_tag}_chk")
+            if not profile.is_landscape:
+                bk_btn = find_by_res_id(cur_nodes, "library_back_btn")
+                if bk_btn is not None:
+                    bkc = find_clickable_ancestor(cur_nodes, bk_btn)
+                    self.adb.tap(bkc.cx, bkc.cy)
+                    _, cur_nodes, _ = self.wait_until(
+                        profile,
+                        f"{step_tag}_hub",
+                        lambda ns: find_by_res_id(ns, "library_tab_love"),
+                        timeout_s=4.0,
+                    )
+            return cur_nodes
+
         # V4-09B: Playlist CRUD, multi-select batch add & sorting (compact_360dp & flagship_411dp)
         if profile.id in {"compact_360dp", "flagship_411dp"}:
             t0_m3b = time.time()
             m3b_ok = False
             m3b_notes: List[str] = []
             try:
-                # Create playlist M3Test
-                _, ln = self.dump_nodes(profile, "_V4-09B_init")
-                tabs_row = find_by_res_id(ln, "library_playlist_tabs")
+                # Create playlist M3Test from L1 Hub
+                ln = return_to_library_hub("V4-09B_init")
                 create_btn = find_by_res_id(ln, "library_create_playlist_btn")
-                if create_btn is None and tabs_row is not None:
-                    for i in range(3):
-                        self.adb.swipe(tabs_row.bounds[2] - 40, tabs_row.cy, tabs_row.bounds[0] + 40, tabs_row.cy, 250)
-                        time.sleep(0.4)
-                        _, ln = self.dump_nodes(profile, f"_V4-09B_tabs_{i}")
-                        create_btn = find_by_res_id(ln, "library_create_playlist_btn")
-                        if create_btn is not None:
-                            break
                 if create_btn is not None:
                     tc = find_clickable_ancestor(ln, create_btn)
                     self.adb.tap(tc.cx, tc.cy)
@@ -1340,23 +1377,18 @@ class UiTestRunnerV4:
                             self.adb.tap(tcf.cx, tcf.cy)
                             time.sleep(0.6)
 
-                # Switch back to love list, multi-select all, add to M3Test
-                _, ln2 = self.dump_nodes(profile, "_V4-09B_after_create")
+                # Open love list from L1 Hub, multi-select all, add to M3Test
+                ln2 = return_to_library_hub("V4-09B_after_create")
                 love_tab = find_by_res_id(ln2, "library_tab_love")
-                if love_tab is None:
-                    tabs2 = find_by_res_id(ln2, "library_playlist_tabs")
-                    if tabs2 is not None:
-                        for j in range(3):
-                            self.adb.swipe(tabs2.bounds[0] + 40, tabs2.cy, tabs2.bounds[2] - 40, tabs2.cy, 250)
-                            time.sleep(0.4)
-                            _, ln2 = self.dump_nodes(profile, f"_V4-09B_back_{j}")
-                            love_tab = find_by_res_id(ln2, "library_tab_love")
-                            if love_tab is not None:
-                                break
                 if love_tab is not None:
                     tl = find_clickable_ancestor(ln2, love_tab)
                     self.adb.tap(tl.cx, tl.cy)
-                    time.sleep(0.4)
+                    self.wait_until(
+                        profile,
+                        "V4-09B_love_detail",
+                        lambda ns: find_by_res_id(ns, "library_multiselect_btn"),
+                        timeout_s=4.0,
+                    )
 
                 _, ln3 = self.dump_nodes(profile, "_V4-09B_love")
                 ms_btn = find_by_res_id(ln3, "library_multiselect_btn")
@@ -1392,19 +1424,9 @@ class UiTestRunnerV4:
                                 self.adb.tap(tm3.cx, tm3.cy)
                                 time.sleep(0.5)
 
-                # Switch to M3Test tab, verify track_item_0, sort it
-                _, ln4 = self.dump_nodes(profile, "_V4-09B_find_m3")
+                # Return to L1 Hub, open M3Test vertically, verify track_item_0 & sort it
+                ln4 = return_to_library_hub("V4-09B_find_m3")
                 m3_tab = find_by_texts(ln4, ["M3Test"])
-                if m3_tab is None:
-                    tabs4 = find_by_res_id(ln4, "library_playlist_tabs")
-                    if tabs4 is not None:
-                        for k in range(3):
-                            self.adb.swipe(tabs4.bounds[2] - 40, tabs4.cy, tabs4.bounds[0] + 40, tabs4.cy, 250)
-                            time.sleep(0.4)
-                            _, ln4 = self.dump_nodes(profile, f"_V4-09B_find_m3_{k}")
-                            m3_tab = find_by_texts(ln4, ["M3Test"])
-                            if m3_tab is not None:
-                                break
                 if m3_tab is not None:
                     tm3t = find_clickable_ancestor(ln4, m3_tab)
                     self.adb.tap(tm3t.cx, tm3t.cy)
@@ -1440,7 +1462,7 @@ class UiTestRunnerV4:
                     t0_m3b,
                     notes=m3b_notes,
                 )
-                # Clean up M3Test playlist and return to love tab
+                # Clean up M3Test playlist
                 _, ln_clean = self.dump_nodes(profile, "_V4-09B_clean")
                 mgr_btn = find_by_res_id(ln_clean, "library_manage_playlist_btn")
                 if mgr_btn is not None:
@@ -1472,11 +1494,16 @@ class UiTestRunnerV4:
             m3c_ok = False
             m3c_notes: List[str] = []
             try:
-                _, lc0 = self.dump_nodes(profile, "_V4-09C_init")
+                lc0 = return_to_library_hub("V4-09C_init")
                 love0 = find_by_res_id(lc0, "library_tab_love")
                 if love0 is not None:
                     self.adb.tap(find_clickable_ancestor(lc0, love0).cx, find_clickable_ancestor(lc0, love0).cy)
-                    time.sleep(0.4)
+                    self.wait_until(
+                        profile,
+                        "V4-09C_love_tracks",
+                        lambda ns: find_by_res_id(ns, "track_more_0"),
+                        timeout_s=4.0,
+                    )
                 _, lc1 = self.dump_nodes(profile, "_V4-09C_love")
                 more0 = find_by_res_id(lc1, "track_more_0")
                 if more0 is not None:
@@ -1492,7 +1519,7 @@ class UiTestRunnerV4:
                         time.sleep(0.5)
 
                 # Switch to Downloads tab & wait for track_item_0
-                _, lc2 = self.dump_nodes(profile, "_V4-09C_go_dl")
+                lc2 = return_to_library_hub("V4-09C_go_dl")
                 dl_tab = find_by_res_id(lc2, "library_tab_download")
                 if dl_tab is not None:
                     self.adb.tap(find_clickable_ancestor(lc2, dl_tab).cx, find_clickable_ancestor(lc2, dl_tab).cy)
@@ -1506,7 +1533,7 @@ class UiTestRunnerV4:
                     m3c_notes.append(f"download_ready={dl_tr is not None}")
 
                 # Switch to Local Music tab, trigger scan, open tag editor & save
-                _, lc3 = self.dump_nodes(profile, "_V4-09C_go_local")
+                lc3 = return_to_library_hub("V4-09C_go_local")
                 local_tab = find_by_res_id(lc3, "library_tab_local")
                 if local_tab is not None:
                     self.adb.tap(find_clickable_ancestor(lc3, local_tab).cx, find_clickable_ancestor(lc3, local_tab).cy)
@@ -1576,11 +1603,7 @@ class UiTestRunnerV4:
                     notes=m3c_notes,
                 )
                 self.ensure_on_home(profile)
-                _, lc_back = self.dump_nodes(profile, "_V4-09C_back_love")
-                love_bk = find_by_res_id(lc_back, "library_tab_love")
-                if love_bk is not None:
-                    self.adb.tap(find_clickable_ancestor(lc_back, love_bk).cx, find_clickable_ancestor(lc_back, love_bk).cy)
-                    time.sleep(0.4)
+                return_to_library_hub("V4-09C_back_hub")
 
         # V4-10: PlayDetail + Live Online Playback Verification
         t0 = time.time()
@@ -1666,13 +1689,14 @@ class UiTestRunnerV4:
             notes=live_notes,
         )
 
-        # V4-10D: Quality Badge opens dedicated QualitySwitchSheet (not PlaySettingsSheet)
+        # V4-10D: Quality Badge opens dedicated QualitySwitchSheet + Heart long-press opens AddToPlaylistSheet
         if pd_entered and profile.id in {"compact_360dp", "flagship_411dp", "xiaomi14u_2k"}:
             t0_q = time.time()
             q_ok = False
             q_notes: List[str] = []
             _, q_pre_nodes = self.dump_nodes(profile, "_V4-10D_pre")
             q_badge = find_by_res_id(q_pre_nodes, "play_detail_format_badge")
+            pill_label = q_badge.text.strip() if q_badge is not None else ""
             if q_badge is not None:
                 qb = find_clickable_ancestor(q_pre_nodes, q_badge)
                 self.adb.tap(qb.cx, qb.cy)
@@ -1688,8 +1712,13 @@ class UiTestRunnerV4:
                         for qid in ("flac24bit", "flac", "320k", "128k")
                     )
                     not_settings = find_by_res_id(q_nodes, "play_detail_settings_sheet") is None
-                    q_ok = has_all_opts and not_settings
-                    q_notes.append(f"all_4_opts={has_all_opts}, not_settings={not_settings}")
+                    sheet_badge_node = find_by_res_id(q_nodes, "quality_sheet_actual_badge")
+                    sheet_badge_texts = collect_descendant_texts(q_nodes, sheet_badge_node.idx) if sheet_badge_node is not None else []
+                    badge_consistent = (not pill_label) or (pill_label in sheet_badge_texts)
+                    q_ok = has_all_opts and not_settings and badge_consistent
+                    q_notes.append(
+                        f"all_4_opts={has_all_opts}, not_settings={not_settings}, badge_sync={pill_label!r}->{sheet_badge_texts}"
+                    )
             self.capture_and_audit(
                 profile,
                 "V4-10D_quality_sheet",
@@ -1700,6 +1729,23 @@ class UiTestRunnerV4:
             )
             self.adb.key(4)
             time.sleep(0.5)
+
+            # Verify long-pressing heart button opens AddToPlaylistSheet
+            if profile.id == "flagship_411dp":
+                _, fav_pre = self.dump_nodes(profile, "_V4-10D_fav_pre")
+                fav_btn = find_by_res_id(fav_pre, "play_detail_fav")
+                if fav_btn is not None:
+                    fb = find_clickable_ancestor(fav_pre, fav_btn)
+                    self.adb.swipe(fb.cx, fb.cy, fb.cx, fb.cy, 700)
+                    add_sh, _, _ = self.wait_until(
+                        profile,
+                        "V4-10D_fav_long_sheet",
+                        lambda ns: find_by_res_id(ns, "add_to_playlist_sheet"),
+                        timeout_s=4.0,
+                    )
+                    if add_sh is not None:
+                        self.adb.key(4)
+                        time.sleep(0.5)
 
         # Helper to open PlayDetail settings sheet and tap a target tag inside it
         def open_play_setting_and_tap(step_prefix: str, target_tag: str, dismiss_after: bool = False) -> bool:
@@ -2335,10 +2381,25 @@ class UiTestRunnerV4:
                     time.sleep(0.8)
                 self.close_settings(profile)
 
-            # Check retained favorites
+            # Check retained favorites (enter L2 detail from L1 Hub)
             self.tap_nav(profile, "nav_love")
-            _, love_cr = self.dump_nodes(profile, "_V4-14_love")
-            fav_persisted = find_by_res_id(love_cr, "track_item_0") is not None
+            love_cr_tile, love_cr_hub, _ = self.wait_until(
+                profile,
+                "V4-14_love_hub",
+                lambda ns: find_by_res_id(ns, "library_tab_love"),
+                timeout_s=5.0,
+            )
+            fav_persisted = False
+            if love_cr_tile is not None:
+                ltc = find_clickable_ancestor(love_cr_hub, love_cr_tile)
+                self.adb.tap(ltc.cx, ltc.cy)
+                tr_cr, _, _ = self.wait_until(
+                    profile,
+                    "V4-14_love_tracks",
+                    lambda ns: find_by_res_id(ns, "track_item_0"),
+                    timeout_s=5.0,
+                )
+                fav_persisted = tr_cr is not None
 
             cr_ok = zh_persisted and api_ready and fav_persisted
             self.capture_and_audit(

@@ -652,24 +652,25 @@
   <string name="quality_popup_title" formatted="false">音質與解碼</string>
   <string name="quality_current_label" formatted="false">目前實際播放</string>
   <string name="quality_local_label" formatted="false">本機音訊</string>
-  <string name="quality_local_tip" formatted="false">本機檔案依原始編碼直出，無須切換線上音質</string>
+  <string name="quality_local_tip" formatted="false">本機檔案依原始編碼直出，以下選項僅對線上播放生效</string>
   <string name="quality_select_title" formatted="false">優先播放音質</string>
-  <string name="quality_option_flac24bit_title" formatted="false">24bit 母帶</string>
+  <string name="quality_option_flac24bit_title" formatted="false">HR 母帶</string>
   <string name="quality_option_flac24bit_desc" formatted="false">高解析度無損 · 最高 96 kHz / 24-bit</string>
   <string name="quality_option_flac_title" formatted="false">SQ 無損</string>
   <string name="quality_option_flac_desc" formatted="false">CD 級無損 FLAC · 44.1 kHz / 16-bit</string>
-  <string name="quality_option_320k_title" formatted="false">HQ 高品質</string>
+  <string name="quality_option_320k_title" formatted="false">HQ 高品</string>
   <string name="quality_option_320k_desc" formatted="false">高碼率 320 kbps · 音質與流量均衡</string>
-  <string name="quality_option_128k_title" formatted="false">標準音質</string>
+  <string name="quality_option_128k_title" formatted="false">SD 標準</string>
   <string name="quality_option_128k_desc" formatted="false">128 kbps · 省流量，弱網更流暢</string>
   <string name="quality_badge_playing" formatted="false">目前播放</string>
-  <string name="quality_badge_preferred" formatted="false">全域優先</string>
+  <string name="quality_badge_actual" formatted="false">目前實播</string>
+  <string name="quality_badge_preferred" formatted="false">目標偏好</string>
   <string name="quality_switching" formatted="false">正在切換音質...</string>
   <string name="quality_switched_toast" formatted="false">已切換至 {quality}</string>
   <string name="quality_pref_only_toast" formatted="false">已將優先音質設為 {quality}，本曲維持目前最高可用音質</string>
   <string name="quality_switch_failed_toast" formatted="false">音質切換失敗，已保持目前播放</string>
-  <string name="quality_downgrade_tip" formatted="false">目標 {target}，目前最高提供 {actual}</string>
-  <string name="quality_fake_lossless_tip" formatted="false">音源實際下發有損串流 · {detail}</string>
+  <string name="quality_downgrade_tip" formatted="false">已設為優先 {target}，目前最高提供 {actual}</string>
+  <string name="quality_fake_lossless_tip" formatted="false">已設為優先 {target}，目前音源實發 {detail}（{actual}）</string>
   <string name="quality_toggle_source_tip" formatted="false">已自動換源至「{source}」播放</string>
   <string name="quality_unsupported_track" formatted="false">本曲暫不支援</string>
   <string name="quality_unsupported_source" formatted="false">目前音源不支援</string>

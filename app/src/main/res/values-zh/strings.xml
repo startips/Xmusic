@@ -91,5 +91,14 @@
   <string name="stats_share_poster_saved">听歌报告海报已保存到相册</string>
   <string name="play_detail_eq">音效</string>
   <string name="play_detail_poster">海报</string>
+  <string name="play_detail_more_actions">更多操作...</string>
+  <string name="library_added_to_playlist_toast">已添加到「%1$s」</string>
+  <string name="library_moved_to_playlist_toast">已移动到「%1$s」</string>
+  <string name="library_my_playlists">我的歌单</string>
+  <string name="library_track_count">%1$d 首</string>
+  <string name="library_action_new">新建歌单</string>
+  <string name="library_action_import">导入</string>
+  <string name="library_action_stats">统计</string>
+  <string name="library_playlists_empty_tip">新建或导入歌单，按心情与场景整理音乐</string>
   <string name="load_more">加载更多</string>
 </resources>

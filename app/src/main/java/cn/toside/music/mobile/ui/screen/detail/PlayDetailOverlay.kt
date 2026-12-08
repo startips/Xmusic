@@ -122,7 +122,7 @@ import cn.toside.music.mobile.data.userapi.UserApiStatus
 import cn.toside.music.mobile.lyric.LyricLine
 import cn.toside.music.mobile.ui.dialog.QualitySwitchSheet
 import cn.toside.music.mobile.ui.dialog.resolveDetailedFormatSummary
-import cn.toside.music.mobile.ui.dialog.resolveSimpleQualityBadge
+import cn.toside.music.mobile.ui.dialog.resolveEffectivePlaybackQuality
 import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.list.sourceDisplayNameRes
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
@@ -170,6 +170,7 @@ fun PlayDetailOverlay(
   onSeekTo: (Double) -> Unit,
   onCyclePlayMode: () -> Unit,
   onToggleFavorite: () -> Unit,
+  onAddToPlaylist: () -> Unit = {},
   onPlayQueueIndex: (Int) -> Unit,
   onSelectQuality: (String) -> Unit = {},
   onOpenComments: () -> Unit,
@@ -271,8 +272,9 @@ fun PlayDetailOverlay(
       track != null && it.isNotBlank() && it != track.source
     }
     val fallbackLabel = fallbackSource?.let { stringResource(sourceDisplayNameRes(it)) }
-    val formatBadge = resolveSimpleQualityBadge(state)
-    val detailedFormatSummary = resolveDetailedFormatSummary(state, fallbackLabel)
+    val isLocalTrack = track?.isLocal == true || state.resolvedSource == "local"
+    val effectiveQuality = resolveEffectivePlaybackQuality(state, preferredQuality)
+    val detailedFormatSummary = resolveDetailedFormatSummary(state, fallbackLabel, preferredQuality)
 
     val portraitBottomExtra = (screenHeight * 0.095f).coerceIn(52.dp, 88.dp)
     val bottomPadding = if (isLandscape) navBottom + 10.dp else navBottom + portraitBottomExtra
@@ -287,16 +289,26 @@ fun PlayDetailOverlay(
         verticalAlignment = Alignment.CenterVertically,
         modifier = rowModifier.fillMaxWidth(),
       ) {
-        Box(
+        val losslessBadge = effectiveQuality.actualTier?.isLossless == true
+        val showDowngradeDot = !isLocalTrack &&
+          effectiveQuality.isDowngradedFromPreferred &&
+          !state.isLoadingUrl &&
+          !state.isSwitchingQuality
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
           modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(scheme.primaryContainer.copy(alpha = 0.72f))
+            .background(
+              if (losslessBadge) scheme.primaryContainer.copy(alpha = 0.78f)
+              else scheme.secondaryContainer.copy(alpha = 0.78f),
+            )
             .clickable { showQualitySheet = true }
             .padding(horizontal = 9.dp, vertical = 4.dp),
         ) {
           Text(
-            text = formatBadge,
-            color = scheme.onPrimaryContainer,
+            text = effectiveQuality.badgeLabel,
+            color = if (losslessBadge) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.sp,
@@ -305,6 +317,14 @@ fun PlayDetailOverlay(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("play_detail_format_badge"),
           )
+          if (showDowngradeDot) {
+            Box(
+              modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(scheme.primary),
+            )
+          }
         }
 
         ExpressiveIconButton(
@@ -312,6 +332,12 @@ fun PlayDetailOverlay(
             haptics.perform(HapticType.HEART)
             onToggleFavorite()
           },
+          onLongClick = if (track != null) {
+            { onAddToPlaylist() }
+          } else {
+            null
+          },
+          enabled = track != null,
           active = isFavorite,
           size = if (isLandscape) 36.dp else 40.dp,
           backgroundColor = Color.Transparent,
@@ -998,7 +1024,7 @@ fun PlayDetailOverlay(
               SegmentedCardItem(index = 3, count = lyricCount, modifier = Modifier.fillMaxWidth()) {
                 PlaySettingActionRow(
                   icon = Icons.Rounded.MoreHoriz,
-                  title = stringResource(R.string.add_to),
+                  title = stringResource(R.string.play_detail_more_actions),
                   badge = null,
                   onClick = {
                     sheetScope.dismissThen { onOpenTrackActions() }

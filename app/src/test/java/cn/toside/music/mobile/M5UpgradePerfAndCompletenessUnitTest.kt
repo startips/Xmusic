@@ -561,6 +561,38 @@ class M5UpgradePerfAndCompletenessUnitTest {
   }
 
   @Test
+  fun effectivePlaybackQualityDetectsFakeLosslessVbrAndLoadingFallback() {
+    val fakeLossless = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = "flac",
+      audioFormat = cn.toside.music.mobile.player.AudioFormatSnapshot("MP3", "audio/mpeg", 44100, 0, 320000, 2),
+    )
+    val fakeRes = cn.toside.music.mobile.ui.dialog.resolveEffectivePlaybackQuality(fakeLossless, preferredQuality = "flac")
+    assertEquals("HQ", fakeRes.badgeLabel)
+    assertEquals(cn.toside.music.mobile.ui.dialog.AudioQualityTier.HQ, fakeRes.actualTier)
+    assertEquals(cn.toside.music.mobile.ui.dialog.AudioQualityTier.SQ, fakeRes.preferredTier)
+    assertTrue(fakeRes.isDowngradedFromPreferred)
+    assertEquals(cn.toside.music.mobile.ui.dialog.QualityMismatchReason.FAKE_LOSSLESS, fakeRes.mismatchReason)
+
+    val unheaderedVbr = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = "flac",
+      audioFormat = cn.toside.music.mobile.player.AudioFormatSnapshot("MP3", "audio/mpeg", 44100, 0, 0, 2),
+    )
+    val vbrRes = cn.toside.music.mobile.ui.dialog.resolveEffectivePlaybackQuality(unheaderedVbr, preferredQuality = "flac")
+    assertEquals("HQ", vbrRes.badgeLabel)
+    assertEquals(cn.toside.music.mobile.ui.dialog.AudioQualityTier.HQ, vbrRes.actualTier)
+    assertEquals(cn.toside.music.mobile.ui.dialog.QualityMismatchReason.FAKE_LOSSLESS, vbrRes.mismatchReason)
+
+    val loadingState = cn.toside.music.mobile.data.player.PlaybackUiState(
+      activeQuality = null,
+      audioFormat = null,
+    )
+    val loadingRes = cn.toside.music.mobile.ui.dialog.resolveEffectivePlaybackQuality(loadingState, preferredQuality = "flac")
+    assertEquals("SQ", loadingRes.badgeLabel)
+    assertEquals(cn.toside.music.mobile.ui.dialog.AudioQualityTier.SQ, loadingRes.actualTier)
+    assertEquals(cn.toside.music.mobile.ui.dialog.QualityMismatchReason.NONE, loadingRes.mismatchReason)
+  }
+
+  @Test
   fun completedAndCancelledDownloadTasksAreHiddenFromActiveSection() {
     val sample = MusicTrack(id = "wy_1", source = "wy", songId = "1", name = "Song", singer = "Artist", albumName = "")
     val tasks = listOf(
