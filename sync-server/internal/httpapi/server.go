@@ -540,20 +540,32 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 
 	if current == nil {
 		finalPayload = incoming
+		if module == merge.ModulePlaylists {
+			if deduped, changed, dErr := merge.DedupePlaylists(incoming); dErr == nil && changed {
+				finalPayload = deduped
+				merged = true
+			}
+		}
 		nextRev = 1
 	} else if req.BaseRevision >= current.Revision {
-		if store.HashBytes(incoming) == current.SHA256 {
+		finalPayload = incoming
+		if module == merge.ModulePlaylists {
+			if deduped, changed, dErr := merge.DedupePlaylists(incoming); dErr == nil && changed {
+				finalPayload = deduped
+				merged = true
+			}
+		}
+		if store.HashBytes(finalPayload) == current.SHA256 {
 			writeJSON(w, r, http.StatusOK, map[string]any{
 				"module":    module,
 				"revision":  current.Revision,
 				"sha256":    current.SHA256,
 				"updatedAt": current.UpdatedAt,
-				"merged":    false,
+				"merged":    merged,
 				"payload":   json.RawMessage(current.Payload),
 			})
 			return
 		}
-		finalPayload = incoming
 		nextRev = current.Revision + 1
 	} else {
 		var basePayload []byte
@@ -710,6 +722,11 @@ func (s *Server) serveModuleRollback(w http.ResponseWriter, r *http.Request, act
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load snapshot")
 		return
+	}
+	if module == merge.ModulePlaylists {
+		if deduped, changed, dErr := merge.DedupePlaylists(targetPayload); dErr == nil && changed {
+			targetPayload = deduped
+		}
 	}
 
 	nowMs := store.NowMs()

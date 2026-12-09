@@ -731,6 +731,7 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertEquals(null, legacyParsed.playingPlayLaterTrack)
   }
 
+  @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
   @Test
   fun bottomSheetFlingGuardBlocksInertialBoundaryLeakWhilePreservingDragDismiss() = kotlinx.coroutines.runBlocking {
     val pulledScrolls = mutableListOf<Float>()
@@ -882,6 +883,55 @@ class M5UpgradePerfAndCompletenessUnitTest {
       ),
     )
     assertEquals(listOf(2500f, 0f, 600f), absorbedFlings)
+
+    // 6. Dragged down slightly then upward overscroll at bottom resets drag state
+    guard.onPostScroll(
+      consumed = androidx.compose.ui.geometry.Offset.Zero,
+      available = androidx.compose.ui.geometry.Offset(0f, 20f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+    )
+    assertEquals(
+      androidx.compose.ui.geometry.Offset(0f, -40f),
+      guard.onPostScroll(
+        consumed = androidx.compose.ui.geometry.Offset.Zero,
+        available = androidx.compose.ui.geometry.Offset(0f, -40f),
+        source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+      ),
+    )
+    assertEquals(
+      androidx.compose.ui.unit.Velocity(0f, 300f),
+      guard.onPostFling(
+        consumed = androidx.compose.ui.unit.Velocity.Zero,
+        available = androidx.compose.ui.unit.Velocity(0f, 300f),
+      ),
+    )
+
+    // 7. Sheet outer gestures stay disabled during initial Hidden -> Expanded opening animation
+    assertFalse(
+      com.startips.xmusic.ui.components.m3e.shouldEnableSheetGestures(
+        currentValue = androidx.compose.material3.SheetValue.Hidden,
+        hasExpandedOnce = false,
+      ),
+    )
+    assertTrue(
+      com.startips.xmusic.ui.components.m3e.shouldEnableSheetGestures(
+        currentValue = androidx.compose.material3.SheetValue.Expanded,
+        hasExpandedOnce = false,
+      ),
+    )
+    assertTrue(
+      com.startips.xmusic.ui.components.m3e.shouldEnableSheetGestures(
+        currentValue = androidx.compose.material3.SheetValue.Hidden,
+        hasExpandedOnce = true,
+      ),
+    )
+    assertFalse(
+      com.startips.xmusic.ui.components.m3e.shouldEnableSheetGestures(
+        currentValue = androidx.compose.material3.SheetValue.Expanded,
+        hasExpandedOnce = true,
+        requestedEnabled = false,
+      ),
+    )
   }
 
   @Test

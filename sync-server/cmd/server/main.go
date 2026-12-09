@@ -11,6 +11,7 @@ import (
 	"xmusic-sync-server/internal/config"
 	"xmusic-sync-server/internal/httpapi"
 	"xmusic-sync-server/internal/hub"
+	"xmusic-sync-server/internal/merge"
 	"xmusic-sync-server/internal/store"
 )
 
@@ -25,6 +26,15 @@ func main() {
 		log.Fatalf("store open error: %v", err)
 	}
 	defer st.Close()
+
+	// Automatically deduplicate any pre-existing duplicate playlists on startup (preserving all tracks).
+	if cur, err := st.GetModule(context.Background(), merge.ModulePlaylists); err == nil && cur != nil {
+		if deduped, changed, dErr := merge.DedupePlaylists(cur.Payload); dErr == nil && changed {
+			if meta, sErr := st.SaveModuleRevision(context.Background(), merge.ModulePlaylists, cur.Revision+1, deduped, "server_dedupe", store.NowMs(), cfg.MaxRevisions); sErr == nil {
+				log.Printf("deduplicated playlists module: r%d -> r%d", cur.Revision, meta.Revision)
+			}
+		}
+	}
 
 	wsHub := hub.New()
 	api := httpapi.NewServer(cfg, st, wsHub)

@@ -238,6 +238,97 @@ func playlistFingerprint(u userPlaylistObj) string {
 	return string(b)
 }
 
+func ptrStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return strings.TrimSpace(*p)
+}
+
+func sameLogicalPlaylist(a, b userPlaylistObj) bool {
+	if a.ID != "" && a.ID == b.ID {
+		return true
+	}
+	aSrc, aListID := strings.ToLower(ptrStr(a.Source)), ptrStr(a.SourceListID)
+	bSrc, bListID := strings.ToLower(ptrStr(b.Source)), ptrStr(b.SourceListID)
+	aHasOnline := aSrc != "" && aListID != ""
+	bHasOnline := bSrc != "" && bListID != ""
+	if aHasOnline && bHasOnline {
+		return aSrc == bSrc && aListID == bListID
+	}
+	aName := strings.ToLower(strings.TrimSpace(a.Name))
+	bName := strings.ToLower(strings.TrimSpace(b.Name))
+	return aName != "" && aName == bName
+}
+
+func mergeUserPlaylistEntries(primary, secondary userPlaylistObj) userPlaylistObj {
+	out := primary
+	if strings.TrimSpace(out.Name) == "" {
+		out.Name = secondary.Name
+	}
+	if ptrStr(out.Source) == "" && ptrStr(secondary.Source) != "" {
+		out.Source = secondary.Source
+	}
+	if ptrStr(out.SourceListID) == "" && ptrStr(secondary.SourceListID) != "" {
+		out.SourceListID = secondary.SourceListID
+	}
+	if secondary.LocationUpdateTime != nil && (out.LocationUpdateTime == nil || *secondary.LocationUpdateTime > *out.LocationUpdateTime) {
+		out.LocationUpdateTime = secondary.LocationUpdateTime
+	}
+	out.List = mergeTrackList(nil, primary.List, secondary.List, false, 0)
+	if out.List == nil {
+		out.List = []json.RawMessage{}
+	}
+	return out
+}
+
+func dedupeUserPlaylists(list []userPlaylistObj) ([]userPlaylistObj, bool) {
+	out := make([]userPlaylistObj, 0, len(list))
+	changed := false
+	for _, item := range list {
+		if item.ID == "" {
+			continue
+		}
+		if item.List == nil {
+			item.List = []json.RawMessage{}
+		}
+		matchedIdx := -1
+		for i := range out {
+			if sameLogicalPlaylist(out[i], item) {
+				matchedIdx = i
+				break
+			}
+		}
+		if matchedIdx >= 0 {
+			out[matchedIdx] = mergeUserPlaylistEntries(out[matchedIdx], item)
+			changed = true
+		} else {
+			out = append(out, item)
+		}
+	}
+	return out, changed
+}
+
+func DedupePlaylists(raw []byte) ([]byte, bool, error) {
+	p, err := parsePlaylists(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	dedupedUsers, changed := dedupeUserPlaylists(p.UserList)
+	if !changed {
+		return raw, false, nil
+	}
+	if p.DefaultList == nil {
+		p.DefaultList = []json.RawMessage{}
+	}
+	if p.LoveList == nil {
+		p.LoveList = []json.RawMessage{}
+	}
+	p.UserList = dedupedUsers
+	out, err := json.Marshal(p)
+	return out, true, err
+}
+
 func MergePlaylists(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 	hasBase := len(bytes.TrimSpace(baseRaw)) > 0
 	base, err := parsePlaylists(baseRaw)
@@ -255,6 +346,51 @@ func MergePlaylists(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 
 	mergedDefault := mergeTrackList(base.DefaultList, remote.DefaultList, local.DefaultList, hasBase, 200)
 	mergedLove := mergeTrackList(base.LoveList, remote.LoveList, local.LoveList, hasBase, 0)
+
+	if !hasBase {
+		mergedUsers := make([]userPlaylistObj, 0, len(remote.UserList)+len(local.UserList))
+		for _, r := range remote.UserList {
+			if r.ID == "" {
+				continue
+			}
+			if r.List == nil {
+				r.List = []json.RawMessage{}
+			}
+			mergedUsers = append(mergedUsers, r)
+		}
+		for _, l := range local.UserList {
+			if l.ID == "" {
+				continue
+			}
+			matchedIdx := -1
+			for i := range mergedUsers {
+				if sameLogicalPlaylist(mergedUsers[i], l) {
+					matchedIdx = i
+					break
+				}
+			}
+			if matchedIdx >= 0 {
+				mergedUsers[matchedIdx] = mergeUserPlaylistEntries(mergedUsers[matchedIdx], l)
+			} else {
+				if l.List == nil {
+					l.List = []json.RawMessage{}
+				}
+				mergedUsers = append(mergedUsers, l)
+			}
+		}
+		mergedUsers, _ = dedupeUserPlaylists(mergedUsers)
+		if mergedDefault == nil {
+			mergedDefault = []json.RawMessage{}
+		}
+		if mergedLove == nil {
+			mergedLove = []json.RawMessage{}
+		}
+		return json.Marshal(playlistPayload{
+			DefaultList: mergedDefault,
+			LoveList:    mergedLove,
+			UserList:    mergedUsers,
+		})
+	}
 
 	baseUsers := make(map[string]userPlaylistObj, len(base.UserList))
 	for _, u := range base.UserList {
@@ -280,28 +416,6 @@ func MergePlaylists(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 		r, inRemote := remoteUsers[id]
 		l, inLocal := localUsers[id]
 
-		if !hasBase {
-			if inRemote && inLocal {
-				merged := r
-				if l.Name != "" && r.Name == "" {
-					merged.Name = l.Name
-				}
-				if l.LocationUpdateTime != nil && (r.LocationUpdateTime == nil || *l.LocationUpdateTime > *r.LocationUpdateTime) {
-					merged.LocationUpdateTime = l.LocationUpdateTime
-				}
-				merged.List = mergeTrackList(nil, r.List, l.List, false, 0)
-				return merged, true
-			}
-			if inRemote {
-				return r, true
-			}
-			if inLocal {
-				return l, true
-			}
-			return userPlaylistObj{}, false
-		}
-
-		// With base:
 		if inRemote && inLocal {
 			merged := r
 			if inBase {
@@ -317,24 +431,20 @@ func MergePlaylists(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 		}
 		if inRemote && !inLocal {
 			if inBase {
-				// Deleted locally; keep only if remote modified it vs base.
 				if playlistFingerprint(r) != playlistFingerprint(b) {
 					return r, true
 				}
 				return userPlaylistObj{}, false
 			}
-			// Added remotely.
 			return r, true
 		}
 		if !inRemote && inLocal {
 			if inBase {
-				// Deleted remotely; keep only if local modified it vs base.
 				if playlistFingerprint(l) != playlistFingerprint(b) {
 					return l, true
 				}
 				return userPlaylistObj{}, false
 			}
-			// Added locally.
 			return l, true
 		}
 		return userPlaylistObj{}, false
@@ -363,6 +473,7 @@ func MergePlaylists(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 	for _, u := range local.UserList {
 		appendIfKept(u.ID)
 	}
+	mergedUsers, _ = dedupeUserPlaylists(mergedUsers)
 
 	if mergedDefault == nil {
 		mergedDefault = []json.RawMessage{}

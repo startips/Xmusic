@@ -81,11 +81,10 @@ func (h *Hub) ServeConn(parentCtx context.Context, deviceID string, conn *websoc
 		}
 	}()
 
-	// Reader loop: handle client keepalive frames or closure.
+	// Reader loop: rely on the 30s Ping/Pong goroutine above for dead-peer detection
+	// rather than a per-read timeout (coder/websocket handles control frames internally).
 	for {
-		rCtx, rCancel := context.WithTimeout(ctx, 75*time.Second)
-		_, data, err := conn.Read(rCtx)
-		rCancel()
+		_, data, err := conn.Read(ctx)
 		if err != nil {
 			return
 		}

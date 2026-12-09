@@ -75,6 +75,69 @@ func TestMergePlaylistsInitialUnionNoBase(t *testing.T) {
 	}
 }
 
+func TestMergePlaylistsLogicalDedupAcrossDifferentIDs(t *testing.T) {
+	// Phone A and Phone B independently created "Favorites Plus" with different UUIDs,
+	// and also both imported online playlist (wy, 9988) with different UUIDs.
+	remote := []byte(`{
+		"defaultList":[],
+		"loveList":[],
+		"userList":[
+			{"id":"userlist_aaa","name":"Favorites Plus","list":[{"id":"t1"},{"id":"t2"}]},
+			{"id":"userlist_wy1","name":"My WY List","source":"wy","sourceListId":"9988","list":[{"id":"t10"}]},
+			{"id":"userlist_diff1","name":"Classic","source":"wy","sourceListId":"111","list":[{"id":"t20"}]}
+		]
+	}`)
+	local := []byte(`{
+		"defaultList":[],
+		"loveList":[],
+		"userList":[
+			{"id":"userlist_bbb","name":"favorites plus ","list":[{"id":"t2"},{"id":"t3"}]},
+			{"id":"userlist_wy2","name":"Renamed WY List","source":"wy","sourceListId":"9988","list":[{"id":"t11"}]},
+			{"id":"userlist_diff2","name":"Classic","source":"tx","sourceListId":"222","list":[{"id":"t21"}]}
+		]
+	}`)
+
+	merged, err := MergePlaylists(nil, remote, local)
+	if err != nil {
+		t.Fatalf("MergePlaylists error: %v", err)
+	}
+	var out playlistPayload
+	_ = json.Unmarshal(merged, &out)
+	// Expected: 4 playlists:
+	// 1. Favorites Plus (merged t1,t2,t3)
+	// 2. My WY List (merged t10,t11 via same source+sourceListId)
+	// 3. Classic wy/111 (kept separate)
+	// 4. Classic tx/222 (kept separate because different online sourceListId)
+	if len(out.UserList) != 4 {
+		t.Fatalf("expected 4 playlists after logical dedup, got %d: %+v", len(out.UserList), out.UserList)
+	}
+	if out.UserList[0].ID != "userlist_aaa" || len(out.UserList[0].List) != 3 {
+		t.Fatalf("expected merged Favorites Plus with 3 tracks, got %+v", out.UserList[0])
+	}
+	if out.UserList[1].ID != "userlist_wy1" || len(out.UserList[1].List) != 2 {
+		t.Fatalf("expected merged WY list with 2 tracks, got %+v", out.UserList[1])
+	}
+
+	// DedupePlaylists should also collapse pre-existing duplicates within a single payload.
+	dupPayload := []byte(`{
+		"defaultList":[],
+		"loveList":[],
+		"userList":[
+			{"id":"userlist_1","name":"Driving","list":[{"id":"a"}]},
+			{"id":"userlist_2","name":"Driving","list":[{"id":"a"},{"id":"b"}]}
+		]
+	}`)
+	deduped, changed, err := DedupePlaylists(dupPayload)
+	if err != nil || !changed {
+		t.Fatalf("expected DedupePlaylists changed=true, err=%v changed=%v", err, changed)
+	}
+	var dOut playlistPayload
+	_ = json.Unmarshal(deduped, &dOut)
+	if len(dOut.UserList) != 1 || len(dOut.UserList[0].List) != 2 {
+		t.Fatalf("expected 1 deduped playlist with 2 tracks, got %+v", dOut.UserList)
+	}
+}
+
 func TestAggregateListeningStatsMultiDevice(t *testing.T) {
 	shardA := []byte(`{
 		"totalSeconds":120,

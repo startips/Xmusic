@@ -14,6 +14,7 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -100,6 +101,7 @@ internal class BottomSheetFlingGuardNestedScrollConnection(
         sheetDraggedDownByUser = false
       }
       if (available.y < 0f) {
+        sheetDraggedDownByUser = false
         overscrollEffect?.applyToScroll(Offset(0f, available.y), source) { Offset.Zero }
         return Offset(0f, available.y)
       }
@@ -126,11 +128,19 @@ internal class BottomSheetFlingGuardNestedScrollConnection(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+internal fun shouldEnableSheetGestures(
+  currentValue: SheetValue,
+  hasExpandedOnce: Boolean,
+  requestedEnabled: Boolean = true,
+): Boolean = requestedEnabled && (hasExpandedOnce || currentValue != SheetValue.Hidden)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun XmusicBottomSheet(
   onDismissRequest: () -> Unit,
   modifier: Modifier = Modifier,
   skipPartiallyExpanded: Boolean = true,
+  sheetGesturesEnabled: Boolean = true,
   containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
   scrimColor: Color = MaterialTheme.colorScheme.scrim,
   shape: Shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
@@ -138,6 +148,12 @@ fun XmusicBottomSheet(
   content: @Composable ColumnScope.(XmusicBottomSheetScope) -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+  var hasExpandedOnce by remember(sheetState) { mutableStateOf(false) }
+  LaunchedEffect(sheetState.currentValue) {
+    if (sheetState.currentValue != SheetValue.Hidden) {
+      hasExpandedOnce = true
+    }
+  }
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val density = LocalDensity.current
@@ -184,6 +200,11 @@ fun XmusicBottomSheet(
     },
     modifier = modifier,
     sheetState = sheetState,
+    sheetGesturesEnabled = shouldEnableSheetGestures(
+      currentValue = sheetState.currentValue,
+      hasExpandedOnce = hasExpandedOnce,
+      requestedEnabled = sheetGesturesEnabled,
+    ),
     containerColor = containerColor,
     scrimColor = scrimColor,
     shape = shape,
