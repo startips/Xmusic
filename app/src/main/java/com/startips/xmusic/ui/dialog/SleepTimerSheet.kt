@@ -43,10 +43,12 @@ import com.startips.xmusic.R
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
+import com.startips.xmusic.ui.components.m3e.ExpressiveChip
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -78,30 +80,11 @@ fun SleepTimerSheet(
         .padding(horizontal = XmusicSpacing.md)
         .padding(bottom = XmusicSpacing.lg),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = stringResource(R.string.play_detail_setting_timeout_exit),
-          color = scheme.onSurface,
-          fontSize = 18.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        IconButton(
-          onClick = { sheetScope.dismiss() },
-          modifier = Modifier.testTag("sleep_timer_close"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = stringResource(R.string.close),
-            tint = scheme.onSurfaceVariant,
-          )
-        }
-      }
+      XmusicSheetHeader(
+        title = stringResource(R.string.play_detail_setting_timeout_exit),
+        onClose = { sheetScope.dismiss() },
+        closeTestTag = "sleep_timer_close",
+      )
 
       Spacer(Modifier.height(XmusicSpacing.xs))
 
@@ -141,23 +124,17 @@ fun SleepTimerSheet(
       ) {
         SLEEP_PRESETS_MIN.forEach { minutes ->
           val approxActive = remainingSec != null && selectedPresetMinutes == minutes
-          Box(
-            modifier = Modifier
-              .testTag("sleep_preset_$minutes")
-              .clip(RoundedCornerShape(XmusicRadius.full))
-              .background(if (approxActive) scheme.secondaryContainer else scheme.surfaceContainerHigh)
-              .clickable { onStartTimer(minutes, waitFinishToggle) }
-              .padding(horizontal = 14.dp, vertical = 9.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = "$minutes $minSuffix",
-              color = if (approxActive) scheme.onSecondaryContainer else scheme.onSurface,
-              fontSize = 13.5.sp,
-              fontWeight = if (approxActive) FontWeight.Bold else FontWeight.SemiBold,
-              maxLines = 1,
-            )
-          }
+          ExpressiveChip(
+            label = "$minutes $minSuffix",
+            selected = approxActive,
+            showCheckWhenSelected = true,
+            height = 38.dp,
+            horizontalPadding = 14.dp,
+            unselectedContainerColor = scheme.surfaceContainerHigh,
+            unselectedContentColor = scheme.onSurface,
+            onClick = { onStartTimer(minutes, waitFinishToggle) },
+            modifier = Modifier.testTag("sleep_preset_$minutes"),
+          )
         }
       }
 

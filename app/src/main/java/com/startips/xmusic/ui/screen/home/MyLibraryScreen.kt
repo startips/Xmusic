@@ -18,8 +18,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -138,10 +142,16 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
+import com.startips.xmusic.ui.components.m3e.XmusicFloatingToolbar
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.XmusicWavyLinearProgress
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
@@ -225,6 +235,7 @@ fun MyLibraryScreen(
   val context = LocalContext.current
   val resources = LocalResources.current
   val haptics = LocalXmusicHaptics.current
+  val snackbar = LocalXmusicSnackbar.current
   val density = LocalDensity.current
   val scope = rememberCoroutineScope()
 
@@ -445,11 +456,7 @@ fun MyLibraryScreen(
 
   fun applyRefreshedOnlinePlaylist(pl: UserPlaylistInfo, freshTracks: List<MusicTrack>) {
     AppGraph.playlistRepository.updateOnlinePlaylistTracks(pl.id, freshTracks)
-    Toast.makeText(
-      context,
-      resources.getString(R.string.library_playlist_refresh_success, pl.name, freshTracks.size),
-      Toast.LENGTH_SHORT,
-    ).show()
+    snackbar?.show(resources.getString(R.string.library_playlist_refresh_success, pl.name, freshTracks.size))
   }
 
   fun refreshOnlinePlaylist(pl: UserPlaylistInfo) {
@@ -465,11 +472,7 @@ fun MyLibraryScreen(
           fetchPage = { page -> sdk.getSongListDetail(srcListId, page) },
         )
         if (freshTracks.isEmpty()) {
-          Toast.makeText(
-            context,
-            resources.getString(R.string.list_update_error).replace("{name}", pl.name),
-            Toast.LENGTH_SHORT,
-          ).show()
+          snackbar?.show(resources.getString(R.string.list_update_error).replace("{name}", pl.name))
           return@launch
         }
         val existing = AppGraph.playlistRepository.getTracksSnapshot(pl.id)
@@ -481,11 +484,7 @@ fun MyLibraryScreen(
           applyRefreshedOnlinePlaylist(pl, freshTracks)
         }
       } catch (_: Exception) {
-        Toast.makeText(
-          context,
-          resources.getString(R.string.list_update_error).replace("{name}", pl.name),
-          Toast.LENGTH_SHORT,
-        ).show()
+        snackbar?.show(resources.getString(R.string.list_update_error).replace("{name}", pl.name))
       } finally {
         refreshingPlaylistId = null
       }
@@ -926,11 +925,7 @@ fun MyLibraryScreen(
                     .testTag("library_playlist_more_${pl.id}"),
                 ) {
                   if (isRefreshing) {
-                    CircularProgressIndicator(
-                      color = scheme.primary,
-                      strokeWidth = 2.dp,
-                      modifier = Modifier.size(16.dp),
-                    )
+                    XmusicLoadingIndicator(size = 20.dp, contained = false)
                   } else {
                     Icon(
                       imageVector = Icons.Rounded.MoreHoriz,
@@ -1285,11 +1280,7 @@ fun MyLibraryScreen(
                           .testTag("library_playlist_more_${pl.id}"),
                       ) {
                         if (isRefreshing) {
-                          CircularProgressIndicator(
-                            color = scheme.primary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                          )
+                          XmusicLoadingIndicator(size = 22.dp, contained = false)
                         } else {
                           Icon(
                             imageVector = Icons.Rounded.MoreHoriz,
@@ -1317,52 +1308,37 @@ fun MyLibraryScreen(
 
   if (showCreateDialog) {
     val editing = renameTarget
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { showCreateDialog = false },
-      title = {
-        Text(
-          stringResource(if (editing != null) R.string.list_rename_title else R.string.list_create),
-        )
-      },
-      text = {
-        XmusicFilledTextField(
-          value = playlistNameInput,
-          onValueChange = { playlistNameInput = it },
-          singleLine = true,
-          placeholder = { Text(stringResource(R.string.list_create_input_placeholder)) },
-          modifier = Modifier
-            .fillMaxWidth()
-            .semantics { testTagsAsResourceId = true }
-            .testTag("playlist_name_input"),
-        )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            val clean = playlistNameInput.trim()
-            if (clean.isNotEmpty()) {
-              if (editing != null) {
-                onRenamePlaylist(editing.id, clean)
-              } else {
-                onCreatePlaylist(clean)
-              }
-              showCreateDialog = false
-              manageTarget = null
-            }
-          },
-          modifier = Modifier
-            .semantics { testTagsAsResourceId = true }
-            .testTag("playlist_name_confirm"),
-        ) {
-          Text(stringResource(R.string.common_confirm))
+      title = stringResource(if (editing != null) R.string.list_rename_title else R.string.list_create),
+      icon = if (editing != null) Icons.Rounded.Edit else Icons.Rounded.Add,
+      confirmText = stringResource(R.string.common_confirm),
+      confirmTestTag = "playlist_name_confirm",
+      onConfirm = {
+        val clean = playlistNameInput.trim()
+        if (clean.isNotEmpty()) {
+          if (editing != null) {
+            onRenamePlaylist(editing.id, clean)
+          } else {
+            onCreatePlaylist(clean)
+          }
+          showCreateDialog = false
+          manageTarget = null
         }
       },
-      dismissButton = {
-        TextButton(onClick = { showCreateDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      XmusicFilledTextField(
+        value = playlistNameInput,
+        onValueChange = { playlistNameInput = it },
+        singleLine = true,
+        placeholder = { Text(stringResource(R.string.list_create_input_placeholder)) },
+        modifier = Modifier
+          .fillMaxWidth()
+          .semantics { testTagsAsResourceId = true }
+          .testTag("playlist_name_input"),
+      )
+    }
   }
 
   val targetForManage = manageTarget
@@ -1448,68 +1424,47 @@ fun MyLibraryScreen(
   val refreshConfirm = pendingRefreshConfirm
   if (refreshConfirm != null) {
     val (targetPl, freshTracks) = refreshConfirm
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { pendingRefreshConfirm = null },
-      title = { Text(stringResource(R.string.library_playlist_refresh)) },
-      text = {
-        Text(
-          text = stringResource(R.string.list_sync_confirm_tip).replace("{name}", targetPl.name),
-        )
+      title = stringResource(R.string.library_playlist_refresh),
+      icon = Icons.Rounded.Refresh,
+      confirmText = stringResource(R.string.common_confirm),
+      confirmTestTag = "playlist_refresh_confirm",
+      onConfirm = {
+        applyRefreshedOnlinePlaylist(targetPl, freshTracks)
+        pendingRefreshConfirm = null
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            applyRefreshedOnlinePlaylist(targetPl, freshTracks)
-            pendingRefreshConfirm = null
-          },
-          modifier = Modifier
-            .semantics { testTagsAsResourceId = true }
-            .testTag("playlist_refresh_confirm"),
-        ) {
-          Text(stringResource(R.string.common_confirm))
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { pendingRefreshConfirm = null }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      Text(
+        text = stringResource(R.string.list_sync_confirm_tip).replace("{name}", targetPl.name),
+      )
+    }
   }
 
   val pendingDelete = deleteConfirmTarget
   if (pendingDelete != null) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { deleteConfirmTarget = null },
-      title = { Text(stringResource(R.string.common_delete)) },
-      text = {
-        Text(
-          text = stringResource(R.string.library_playlist_delete_confirm, pendingDelete.name),
-        )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            if (selectedListId == pendingDelete.id) {
-              isInDetail = false
-            }
-            onDeletePlaylist(pendingDelete.id)
-            deleteConfirmTarget = null
-            manageTarget = null
-          },
-          modifier = Modifier
-            .semantics { testTagsAsResourceId = true }
-            .testTag("playlist_delete_confirm"),
-        ) {
-          Text(stringResource(R.string.common_confirm), color = scheme.error)
+      title = stringResource(R.string.common_delete),
+      icon = Icons.Rounded.DeleteOutline,
+      confirmText = stringResource(R.string.common_confirm),
+      confirmTestTag = "playlist_delete_confirm",
+      isDestructive = true,
+      onConfirm = {
+        if (selectedListId == pendingDelete.id) {
+          isInDetail = false
         }
+        onDeletePlaylist(pendingDelete.id)
+        deleteConfirmTarget = null
+        manageTarget = null
       },
-      dismissButton = {
-        TextButton(onClick = { deleteConfirmTarget = null }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      Text(
+        text = stringResource(R.string.library_playlist_delete_confirm, pendingDelete.name),
+      )
+    }
   }
 
   if (showSortSheet) {
@@ -1645,93 +1600,80 @@ fun MyLibraryScreen(
   }
 
   if (showUrlImportDialog) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { if (!urlImporting) showUrlImportDialog = false },
-      modifier = Modifier
-        .semantics { testTagsAsResourceId = true }
-        .testTag("library_import_url_dialog"),
-      title = { Text(stringResource(R.string.list_import)) },
-      text = {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          SourceSelectorRow(
-            sources = AppGraph.musicSdkRegistry.orderedSources,
-            selectedSource = urlImportSource,
-            onSelect = { urlImportSource = it },
-            contentPadding = PaddingValues(0.dp),
-            modifier = Modifier.fillMaxWidth(),
-          )
-          XmusicFilledTextField(
-            value = urlImportInput,
-            onValueChange = { value ->
-              urlImportInput = value
-              val detected = BackupRepository.detectSourceFromPlaylistInput(value, urlImportSource)
-              if (detected != urlImportSource) {
-                urlImportSource = detected
-              }
-            },
-            placeholder = { Text(stringResource(R.string.songlist_open_input_placeholder), fontSize = 13.sp) },
-            singleLine = true,
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("library_import_url_input"),
-          )
-          Text(
-            text = stringResource(R.string.songlist_open_input_tip),
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-          )
+      title = stringResource(R.string.list_import),
+      icon = Icons.Rounded.Link,
+      confirmText = if (urlImporting) "..." else stringResource(R.string.common_confirm),
+      confirmEnabled = !urlImporting && urlImportInput.isNotBlank(),
+      confirmTestTag = "library_import_url_confirm",
+      onConfirm = {
+        val clean = urlImportInput.trim()
+        val src = BackupRepository.detectSourceFromPlaylistInput(clean, urlImportSource)
+        urlImporting = true
+        scope.launch {
+          runCatching {
+            val sdk = AppGraph.musicSdkRegistry.get(src) ?: AppGraph.wySdk
+            val detail = sdk.getSongListDetail(clean, page = 1)
+            val title = detail.info.name.ifBlank { clean }
+            val created = AppGraph.playlistRepository.createUserPlaylist(
+              name = title,
+              source = src,
+              sourceListId = clean,
+              initialTracks = detail.list,
+            )
+            created to detail.list.size
+          }.onSuccess { (created, count) ->
+            urlImporting = false
+            showUrlImportDialog = false
+            showImportSheet = false
+            onSelectPlaylist(created.id)
+            isInDetail = true
+            importFeedback = "${created.name} ($count)"
+          }.onFailure { err ->
+            urlImporting = false
+            importFeedback = err.message ?: resources.getString(R.string.list_import_tip__failed)
+          }
         }
       },
-      confirmButton = {
-        TextButton(
-          enabled = !urlImporting && urlImportInput.isNotBlank(),
-          onClick = {
-            val clean = urlImportInput.trim()
-            val src = BackupRepository.detectSourceFromPlaylistInput(clean, urlImportSource)
-            urlImporting = true
-            scope.launch {
-              runCatching {
-                val sdk = AppGraph.musicSdkRegistry.get(src) ?: AppGraph.wySdk
-                val detail = sdk.getSongListDetail(clean, page = 1)
-                val title = detail.info.name.ifBlank { clean }
-                val created = AppGraph.playlistRepository.createUserPlaylist(
-                  name = title,
-                  source = src,
-                  sourceListId = clean,
-                  initialTracks = detail.list,
-                )
-                created to detail.list.size
-              }.onSuccess { (created, count) ->
-                urlImporting = false
-                showUrlImportDialog = false
-                showImportSheet = false
-                onSelectPlaylist(created.id)
-                isInDetail = true
-                importFeedback = "${created.name} ($count)"
-              }.onFailure { err ->
-                urlImporting = false
-                importFeedback = err.message ?: resources.getString(R.string.list_import_tip__failed)
-              }
+      dismissText = stringResource(R.string.common_cancel),
+      onDismissClick = { if (!urlImporting) showUrlImportDialog = false },
+      modifier = Modifier.testTag("library_import_url_dialog"),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        SourceSelectorRow(
+          sources = AppGraph.musicSdkRegistry.orderedSources,
+          selectedSource = urlImportSource,
+          onSelect = { urlImportSource = it },
+          contentPadding = PaddingValues(0.dp),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        XmusicFilledTextField(
+          value = urlImportInput,
+          onValueChange = { value ->
+            urlImportInput = value
+            val detected = BackupRepository.detectSourceFromPlaylistInput(value, urlImportSource)
+            if (detected != urlImportSource) {
+              urlImportSource = detected
             }
           },
-          modifier = Modifier.testTag("library_import_url_confirm"),
-        ) {
-          Text(if (urlImporting) "..." else stringResource(R.string.common_confirm))
-        }
-      },
-      dismissButton = {
-        TextButton(
-          enabled = !urlImporting,
-          onClick = { showUrlImportDialog = false },
-        ) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+          placeholder = { Text(stringResource(R.string.songlist_open_input_placeholder), fontSize = 13.sp) },
+          singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("library_import_url_input"),
+        )
+        Text(
+          text = stringResource(R.string.songlist_open_input_tip),
+          color = scheme.onSurfaceVariant,
+          fontSize = 12.sp,
+          lineHeight = 17.sp,
+        )
+      }
+    }
   }
 }
 
@@ -1778,6 +1720,7 @@ private fun LibraryDetailPane(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val snackbar = LocalXmusicSnackbar.current
   val density = LocalDensity.current
   val selectedTracks = remember(displayTracks, selectedIds) {
     displayTracks.filter { it.id in selectedIds }
@@ -2002,11 +1945,7 @@ private fun LibraryDetailPane(
               .testTag("library_manage_playlist_btn"),
           ) {
             if (isRefreshingPlaylist) {
-              CircularProgressIndicator(
-                color = scheme.primary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(16.dp),
-              )
+              XmusicLoadingIndicator(size = 20.dp, contained = false)
             } else {
               Icon(
                 imageVector = Icons.Rounded.MoreHoriz,
@@ -2084,40 +2023,39 @@ private fun LibraryDetailPane(
         Text(
           text = stringResource(R.string.list_select_count).replace("{count}", "${selectedTracks.size}"),
           color = scheme.onSecondaryContainer,
-          fontSize = 12.5.sp,
+          fontSize = 13.sp,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          ExpressiveButton(
             text = stringResource(R.string.list_select_all),
-            color = scheme.primary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-              .clickable { onSelectedIdsChange(displayTracks.mapTo(HashSet()) { it.id }) }
-              .testTag("multiselect_select_all"),
+            variant = ExpressiveButtonVariant.Tonal,
+            size = ExpressiveButtonSize.Sm,
+            onClick = { onSelectedIdsChange(displayTracks.mapTo(HashSet()) { it.id }) },
+            modifier = Modifier.testTag("multiselect_select_all"),
           )
-          Text(
+          ExpressiveButton(
             text = stringResource(R.string.list_select_unall),
-            color = scheme.primary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-              .clickable {
-                val allSet = displayTracks.mapTo(HashSet()) { it.id }
-                onSelectedIdsChange(allSet - selectedIds)
-              }
-              .testTag("multiselect_invert"),
+            variant = ExpressiveButtonVariant.Tonal,
+            size = ExpressiveButtonSize.Sm,
+            onClick = {
+              val allSet = displayTracks.mapTo(HashSet()) { it.id }
+              onSelectedIdsChange(allSet - selectedIds)
+            },
+            modifier = Modifier.testTag("multiselect_invert"),
           )
-          Text(
+          ExpressiveButton(
             text = stringResource(R.string.list_select_cancel),
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier
-              .clickable(onClick = onToggleSelectionMode)
-              .testTag("multiselect_cancel"),
+            variant = ExpressiveButtonVariant.Surface,
+            size = ExpressiveButtonSize.Sm,
+            onClick = onToggleSelectionMode,
+            modifier = Modifier.testTag("multiselect_cancel"),
           )
         }
       }
@@ -2163,11 +2101,7 @@ private fun LibraryDetailPane(
             )
             if (selectedListId == PlaylistRepository.LIST_ID_LOCAL && localScanState.isScanning) {
               Spacer(Modifier.height(8.dp))
-              CircularProgressIndicator(
-                color = scheme.primary,
-                modifier = Modifier.size(22.dp),
-                strokeWidth = 2.dp,
-              )
+              XmusicLoadingIndicator(size = 28.dp, contained = false)
             }
           }
         }
@@ -2230,7 +2164,7 @@ private fun LibraryDetailPane(
             }
             .testTag("library_list")
             .padding(horizontal = XmusicSpacing.xs),
-          contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+          contentPadding = PaddingValues(bottom = if (selectionMode && selectedTracks.isNotEmpty()) 84.dp else XmusicSpacing.md),
         ) {
           itemsIndexed(
             items = workingTracks,
@@ -2283,48 +2217,61 @@ private fun LibraryDetailPane(
           }
         }
       }
-    }
 
-    AnimatedVisibility(visible = selectionMode && selectedTracks.isNotEmpty()) {
-      Surface(
-        color = scheme.surfaceContainerHigh,
-        tonalElevation = 3.dp,
+      androidx.compose.animation.AnimatedVisibility(
+        visible = selectionMode && selectedTracks.isNotEmpty(),
+        enter = slideInVertically { it / 2 } + scaleIn(initialScale = 0.92f) + fadeIn(),
+        exit = slideOutVertically { it / 2 } + scaleOut(targetScale = 0.92f) + fadeOut(),
         modifier = Modifier
-          .fillMaxWidth()
-          .testTag("library_multiselect_actions"),
+          .align(Alignment.BottomCenter)
+          .padding(bottom = 12.dp),
       ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = XmusicSpacing.md, vertical = 8.dp),
-          horizontalArrangement = Arrangement.SpaceEvenly,
-          verticalAlignment = Alignment.CenterVertically,
+        XmusicFloatingToolbar(
+          containerColor = scheme.primaryContainer,
+          contentColor = scheme.onPrimaryContainer,
+          modifier = Modifier.testTag("library_multiselect_actions"),
         ) {
-          BatchActionButton(
-            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-            label = stringResource(R.string.library_add_to_playlist),
-            testTag = "multiselect_add_to_playlist",
+          ExpressiveIconButton(
             onClick = { onBatchAddToPlaylist(selectedTracks) },
+            size = 40.dp,
+            backgroundColor = Color.Transparent,
+            contentColor = scheme.onPrimaryContainer,
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            iconSize = 20.dp,
+            contentDescription = stringResource(R.string.library_add_to_playlist),
+            modifier = Modifier.testTag("multiselect_add_to_playlist"),
           )
-          BatchActionButton(
-            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-            label = stringResource(R.string.library_move_to_playlist),
-            testTag = "multiselect_move_to_playlist",
+          ExpressiveIconButton(
             onClick = { onBatchMoveToPlaylist(selectedTracks) },
+            size = 40.dp,
+            backgroundColor = Color.Transparent,
+            contentColor = scheme.onPrimaryContainer,
+            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+            iconSize = 20.dp,
+            contentDescription = stringResource(R.string.library_move_to_playlist),
+            modifier = Modifier.testTag("multiselect_move_to_playlist"),
           )
           if (selectedListId != PlaylistRepository.LIST_ID_LOCAL) {
-            BatchActionButton(
-              icon = Icons.Rounded.Download,
-              label = stringResource(R.string.library_download_track),
-              testTag = "multiselect_download",
+            ExpressiveIconButton(
               onClick = { onBatchDownload(selectedTracks) },
+              size = 40.dp,
+              backgroundColor = Color.Transparent,
+              contentColor = scheme.onPrimaryContainer,
+              icon = Icons.Rounded.Download,
+              iconSize = 20.dp,
+              contentDescription = stringResource(R.string.library_download_track),
+              modifier = Modifier.testTag("multiselect_download"),
             )
           }
-          BatchActionButton(
-            icon = Icons.Rounded.DeleteOutline,
-            label = stringResource(R.string.list_remove),
-            testTag = "multiselect_remove",
+          ExpressiveIconButton(
             onClick = { onRemoveTracks(selectedTracks.map { it.id }) },
+            size = 40.dp,
+            backgroundColor = scheme.errorContainer,
+            contentColor = scheme.onErrorContainer,
+            icon = Icons.Rounded.DeleteOutline,
+            iconSize = 20.dp,
+            contentDescription = stringResource(R.string.list_remove),
+            modifier = Modifier.testTag("multiselect_remove"),
           )
         }
       }
@@ -2663,11 +2610,10 @@ private fun DownloadTasksSection(
             overflow = TextOverflow.Ellipsis,
           )
           if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
-            Spacer(Modifier.height(3.dp))
-            LinearProgressIndicator(
+            Spacer(Modifier.height(4.dp))
+            XmusicWavyLinearProgress(
               progress = { task.progress.coerceIn(0f, 1f) },
-              modifier = Modifier.fillMaxWidth().height(3.dp),
-              color = scheme.primary,
+              modifier = Modifier.fillMaxWidth(),
             )
           } else {
             val statusStr = when (task.status) {

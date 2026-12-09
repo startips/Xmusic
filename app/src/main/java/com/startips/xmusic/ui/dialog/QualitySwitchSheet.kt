@@ -47,6 +47,8 @@ import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
@@ -329,24 +331,10 @@ fun QualitySwitchSheet(
         .padding(bottom = XmusicSpacing.xl),
       verticalArrangement = Arrangement.spacedBy(XmusicSpacing.sm),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = stringResource(R.string.quality_popup_title),
-          color = scheme.onSurface,
-          fontSize = 18.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = { sheetScope.dismiss() }) {
-          Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
-        }
-      }
+      XmusicSheetHeader(
+        title = stringResource(R.string.quality_popup_title),
+        onClose = { sheetScope.dismiss() },
+      )
 
       // Active Decoding / Current Format Summary Card (unified badge + real decoded details)
       Surface(
@@ -400,11 +388,7 @@ fun QualitySwitchSheet(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                  CircularProgressIndicator(
-                    color = scheme.primary,
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 2.dp,
-                  )
+                  XmusicLoadingIndicator(size = 18.dp, contained = false)
                   Text(
                     text = stringResource(R.string.quality_switching),
                     color = scheme.primary,

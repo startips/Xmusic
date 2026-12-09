@@ -72,6 +72,7 @@ import com.startips.xmusic.ui.components.list.SourceTagBadge
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -396,11 +397,7 @@ fun TrackActionSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                CircularProgressIndicator(
-                  color = scheme.primary,
-                  modifier = Modifier.size(16.dp),
-                  strokeWidth = 2.dp,
-                )
+                XmusicLoadingIndicator(size = 20.dp, contained = false)
                 Text(
                   text = stringResource(R.string.toggle_source_try),
                   color = scheme.onSurfaceVariant,

@@ -158,9 +158,11 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveGroupSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
+import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.player.WavyProgressBar
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
@@ -227,6 +229,7 @@ fun PlayDetailOverlay(
   val context = LocalContext.current
   val resources = LocalResources.current
   val haptics = LocalXmusicHaptics.current
+  val snackbar = LocalXmusicSnackbar.current
   val scope = rememberCoroutineScope()
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -475,7 +478,7 @@ fun PlayDetailOverlay(
         val text = if (current.singer.isNotBlank()) "${current.name} - ${current.singer}" else current.name
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("track", text))
-        Toast.makeText(context, resources.getString(R.string.copy_name_tip), Toast.LENGTH_SHORT).show()
+        snackbar?.show(resources.getString(R.string.copy_name_tip))
       }
     }
 
@@ -1220,11 +1223,7 @@ fun PlayDetailOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                   ) {
-                    CircularProgressIndicator(
-                      color = scheme.primary,
-                      modifier = Modifier.size(16.dp),
-                      strokeWidth = 2.dp,
-                    )
+                    XmusicLoadingIndicator(size = 20.dp, contained = false)
                     Text(
                       text = stringResource(R.string.toggle_source_try),
                       color = scheme.onSurfaceVariant,
@@ -1974,11 +1973,7 @@ private fun PlayDetailProgressBlock(
           .padding(horizontal = 52.dp)
           .testTag("play_detail_loading_hint"),
       ) {
-        CircularProgressIndicator(
-          color = scheme.primary,
-          modifier = Modifier.size(12.dp),
-          strokeWidth = 1.8.dp,
-        )
+        XmusicLoadingIndicator(size = 18.dp, contained = false)
         Text(
           text = statusHintText.orEmpty(),
           color = scheme.onSurfaceVariant,

@@ -65,6 +65,8 @@ import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -192,45 +194,24 @@ fun CommentsSheet(
         .testTag("comments_sheet")
         .padding(horizontal = XmusicSpacing.md),
     ) {
+      XmusicSheetHeader(
+        title = stringResource(R.string.comment_title).replace("{name}", track.name),
+        onClose = { sheetScope.dismiss() },
+        closeTestTag = "comments_close",
+      )
       Row(
-        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = stringResource(R.string.comment_title).replace("{name}", track.name),
-            color = scheme.onSurface,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Spacer(Modifier.height(3.dp))
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            SourceTagBadge(track.source)
-            Text(
-              text = track.singer,
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-        IconButton(
-          onClick = { sheetScope.dismiss() },
-          modifier = Modifier.testTag("comments_close"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = stringResource(R.string.close),
-            tint = scheme.onSurfaceVariant,
-          )
-        }
+        SourceTagBadge(track.source)
+        Text(
+          text = track.singer,
+          color = scheme.onSurfaceVariant,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Medium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
 
       Spacer(Modifier.height(XmusicSpacing.xs))
@@ -266,7 +247,7 @@ fun CommentsSheet(
               .height(220.dp),
             contentAlignment = Alignment.Center,
           ) {
-            CircularProgressIndicator(color = scheme.primary)
+            XmusicLoadingIndicator(size = 48.dp, contained = true)
           }
         }
 

@@ -62,6 +62,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Leaderboard
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -81,6 +85,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -91,10 +97,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -160,9 +168,12 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
+import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicSnackbarController
+import com.startips.xmusic.ui.components.m3e.XmusicSnackbarHost
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
 import com.startips.xmusic.ui.dialog.AddToPlaylistSheet
 import com.startips.xmusic.ui.dialog.BackupSyncSheet
@@ -182,6 +193,7 @@ import com.startips.xmusic.ui.screen.home.MyLibraryScreen
 import com.startips.xmusic.ui.screen.home.SearchScreen
 import com.startips.xmusic.ui.screen.home.SongListScreen
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
+import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicMotion
@@ -207,12 +219,13 @@ private data class PlaylistPickRequest(
 enum class HomeTab(
   val tag: String,
   @param:StringRes val labelRes: Int,
-  val icon: ImageVector,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
 ) {
-  SEARCH("nav_search", R.string.nav_search, Icons.Rounded.Search),
-  SONGLIST("nav_songlist", R.string.nav_songlist, Icons.Rounded.Album),
-  TOP("nav_top", R.string.nav_top, Icons.Rounded.Leaderboard),
-  LOVE("nav_love", R.string.nav_love, Icons.Rounded.Favorite),
+  SEARCH("nav_search", R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search),
+  SONGLIST("nav_songlist", R.string.nav_songlist, Icons.Rounded.Album, Icons.Outlined.Album),
+  TOP("nav_top", R.string.nav_top, Icons.Rounded.Leaderboard, Icons.Outlined.Leaderboard),
+  LOVE("nav_love", R.string.nav_love, Icons.Rounded.Favorite, Icons.Outlined.FavoriteBorder),
 }
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
@@ -233,6 +246,7 @@ fun XmusicApp() {
   val userApis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
   val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
   val searchHistory by AppGraph.searchHistoryRepository.history.collectAsStateWithLifecycle()
+  val updateState by AppGraph.appUpdateRepository.state.collectAsStateWithLifecycle()
 
   var activeTab by rememberSaveable { mutableStateOf(HomeTab.SEARCH) }
   var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
@@ -256,6 +270,12 @@ fun XmusicApp() {
     val scheme = MaterialTheme.colorScheme
     val appContext = LocalContext.current
     val resources = LocalResources.current
+    val snackbarScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarController = remember(snackbarHostState, snackbarScope) {
+      XmusicSnackbarController(snackbarHostState, snackbarScope)
+    }
+    CompositionLocalProvider(LocalXmusicSnackbar provides snackbarController) {
     BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
@@ -313,15 +333,21 @@ fun XmusicApp() {
           ) {
             Spacer(Modifier.height(XmusicSpacing.md))
             HomeTab.entries.forEach { tab ->
+              val selected = activeTab == tab
               NavigationRailItem(
-                selected = activeTab == tab,
+                selected = selected,
                 onClick = { activeTab = tab },
-                icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
+                icon = {
+                  Icon(
+                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                    contentDescription = stringResource(tab.labelRes),
+                  )
+                },
                 label = {
                   Text(
                     text = stringResource(tab.labelRes),
                     fontSize = 12.sp,
-                    fontWeight = if (activeTab == tab) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
@@ -334,6 +360,7 @@ fun XmusicApp() {
             HomeTopBar(
               activeTab = activeTab,
               isHorizontal = true,
+              hasUpdate = updateState.hasUpdate,
               onOpenSettings = { showSettingsSheet = true },
             )
             homeTabSlot(Modifier.weight(1f).fillMaxWidth(), true)
@@ -361,6 +388,7 @@ fun XmusicApp() {
           HomeTopBar(
             activeTab = activeTab,
             isHorizontal = false,
+            hasUpdate = updateState.hasUpdate,
             onOpenSettings = { showSettingsSheet = true },
           )
           homeTabSlot(Modifier.weight(1f).fillMaxWidth(), false)
@@ -505,7 +533,7 @@ fun XmusicApp() {
           activePlaylistId = if (!showPlayDetail && activeTab == HomeTab.LOVE) selectedListId else null,
           onPlayNext = { t ->
             AppGraph.playbackManager.enqueueNext(t)
-            Toast.makeText(appContext, resources.getString(R.string.queue_added_next), Toast.LENGTH_SHORT).show()
+            snackbarController.show(resources.getString(R.string.queue_added_next))
           },
           onToggleFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
           onOpenComments = { t ->
@@ -569,7 +597,7 @@ fun XmusicApp() {
               AppGraph.playlistRepository.addTracksToPlaylist(created.id, playlistReq.tracks, atTop = true)
             }
             val msgRes = if (fromId != null) R.string.library_moved_to_playlist_toast else R.string.library_added_to_playlist_toast
-            Toast.makeText(appContext, resources.getString(msgRes, created.name), Toast.LENGTH_SHORT).show()
+            snackbarController.show(resources.getString(msgRes, created.name))
             pendingPlaylistRequest = null
           },
           onSelectPlaylist = { targetId ->
@@ -586,7 +614,7 @@ fun XmusicApp() {
             }
             if (targetName.isNotBlank()) {
               val msgRes = if (fromId != null) R.string.library_moved_to_playlist_toast else R.string.library_added_to_playlist_toast
-              Toast.makeText(appContext, resources.getString(msgRes, targetName), Toast.LENGTH_SHORT).show()
+              snackbarController.show(resources.getString(msgRes, targetName))
             }
             pendingPlaylistRequest = null
           },
@@ -637,6 +665,20 @@ fun XmusicApp() {
           onDismiss = { showRuntimeLogSheet = false },
         )
       }
+
+      val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+      val snackbarBottomPadding = when {
+        showPlayDetail -> navBottom + 20.dp
+        isHorizontal -> navBottom + 86.dp
+        else -> navBottom + 148.dp
+      }
+      XmusicSnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(bottom = snackbarBottomPadding),
+      )
+    }
     }
   }
 }
@@ -845,9 +887,11 @@ private fun HomeTabContent(
 private fun HomeTopBar(
   activeTab: HomeTab,
   isHorizontal: Boolean,
+  hasUpdate: Boolean,
   onOpenSettings: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val extra = LocalXmusicExtraColors.current
   val context = LocalContext.current
   val density = LocalDensity.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
@@ -910,16 +954,29 @@ private fun HomeTopBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      ExpressiveIconButton(
-        onClick = onOpenSettings,
-        size = 40.dp,
-        backgroundColor = scheme.surfaceContainer,
-        contentColor = scheme.onSurfaceVariant,
-        icon = Icons.Rounded.Settings,
-        iconSize = 19.dp,
-        contentDescription = stringResource(R.string.nav_setting),
-        modifier = Modifier.testTag("btn_settings"),
-      )
+      BadgedBox(
+        badge = {
+          if (hasUpdate) {
+            Badge(
+              containerColor = extra.updateDot,
+              modifier = Modifier
+                .offset(x = (-6).dp, y = 6.dp)
+                .size(8.dp),
+            )
+          }
+        },
+      ) {
+        ExpressiveIconButton(
+          onClick = onOpenSettings,
+          size = 40.dp,
+          backgroundColor = scheme.surfaceContainer,
+          contentColor = scheme.onSurfaceVariant,
+          icon = Icons.Rounded.Settings,
+          iconSize = 19.dp,
+          contentDescription = stringResource(R.string.nav_setting),
+          modifier = Modifier.testTag("btn_settings"),
+        )
+      }
     }
   }
 }
@@ -1209,11 +1266,21 @@ private fun BottomNavBar(
                 .padding(bottom = 3.dp),
               contentAlignment = Alignment.Center,
             ) {
+              val iconScale by animateFloatAsState(
+                targetValue = if (active) 1.08f else 1f,
+                animationSpec = XmusicMotion.expressiveBounce(),
+                label = "navIconScale",
+              )
               Icon(
-                imageVector = tab.icon,
+                imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
                 contentDescription = stringResource(tab.labelRes),
                 tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier
+                  .size(20.dp)
+                  .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                  },
               )
             }
             Text(

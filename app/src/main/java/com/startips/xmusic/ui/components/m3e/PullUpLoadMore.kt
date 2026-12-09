@@ -340,10 +340,9 @@ fun PullUpLoadMoreFooter(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.Center,
         ) {
-          CircularProgressIndicator(
-            color = scheme.primary,
-            modifier = Modifier.size(16.dp),
-            strokeWidth = 2.dp,
+          XmusicLoadingIndicator(
+            size = 20.dp,
+            contained = false,
           )
           Spacer(Modifier.width(8.dp))
           Text(

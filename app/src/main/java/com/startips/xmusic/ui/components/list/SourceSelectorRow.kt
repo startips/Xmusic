@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,6 +46,7 @@ import androidx.compose.ui.zIndex
 import com.startips.xmusic.R
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.core.util.HapticType
 
@@ -213,8 +216,27 @@ fun SourceSelectorRow(
     items(workingSources, key = { it }) { src ->
       val selected = src == selectedSource
       val isDragged = draggingId == src
-      val dragScale by animateFloatAsState(if (isDragged) 1.06f else 1f, label = "srcDragScale")
+      val interactionSource = remember(src) { MutableInteractionSource() }
+      val pressed by interactionSource.collectIsPressedAsState()
+      val dragScale by animateFloatAsState(
+        targetValue = when {
+          isDragged -> 1.06f
+          pressed -> 0.94f
+          else -> 1f
+        },
+        animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+        label = "srcDragScale",
+      )
       val dragElev by animateDpAsState(if (isDragged) 6.dp else 0.dp, label = "srcDragElev")
+      val chipRadius by animateDpAsState(
+        targetValue = when {
+          isDragged || pressed -> 9.dp
+          selected -> 10.dp
+          else -> HomeHeaderMetrics.ChipHeight / 2f
+        },
+        animationSpec = XmusicMotion.shapeMorph(),
+        label = "srcChipRadius",
+      )
       Box(
         modifier = Modifier
           .then(if (!isDragged) Modifier.animateItem() else Modifier)
@@ -227,7 +249,7 @@ fun SourceSelectorRow(
           }
           .testTag("source_chip_$src")
           .height(HomeHeaderMetrics.ChipHeight)
-          .clip(RoundedCornerShape(XmusicRadius.full))
+          .clip(RoundedCornerShape(chipRadius.coerceAtLeast(0.dp)))
           .background(
             when {
               isDragged -> scheme.primaryContainer
@@ -235,7 +257,14 @@ fun SourceSelectorRow(
               else -> scheme.surfaceContainer
             },
           )
-          .clickable(enabled = draggingId == null) { onSelect(src) }
+          .clickable(
+            enabled = draggingId == null,
+            interactionSource = interactionSource,
+            indication = null,
+          ) {
+            haptics.perform(HapticType.TICK)
+            onSelect(src)
+          }
           .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
       ) {

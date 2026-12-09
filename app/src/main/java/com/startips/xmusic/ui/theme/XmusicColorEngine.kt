@@ -244,27 +244,49 @@ object XmusicColorEngine {
       )
     }
 
-    val extra = XmusicExtraColors(
-      isDark = isDark,
-      seedColor = seedColor,
-      scrim = colorScheme.scrim,
-      badgePrimary = colorScheme.primary,
-      badgeSecondary = colorScheme.tertiary,
-      badgeTertiary = colorScheme.secondary,
-      updateDot = if (isDark) Color(0xFFFF453A) else Color(0xFFE53935),
-    )
+    val extra = buildExtraFromScheme(colorScheme = colorScheme, isDark = isDark, seedColor = seedColor)
 
     return XmusicPalette(colorScheme = colorScheme, extra = extra)
   }
 
+  fun buildExtraFromScheme(
+    colorScheme: ColorScheme,
+    isDark: Boolean,
+    seedColor: Color = colorScheme.primary,
+  ): XmusicExtraColors = XmusicExtraColors(
+    isDark = isDark,
+    seedColor = seedColor,
+    scrim = colorScheme.scrim,
+    badgePrimary = colorScheme.primary,
+    badgeSecondary = colorScheme.tertiary,
+    badgeTertiary = colorScheme.secondary,
+    updateDot = if (isDark) Color(0xFFFF453A) else Color(0xFFE53935),
+  )
+
   fun toSplashThemeSnapshot(themeMode: String, seedColor: Color): SplashThemeSnapshot {
     val light = buildPalette(seedColor, isDark = false).colorScheme
     val dark = buildPalette(seedColor, isDark = true).colorScheme
-    return SplashThemeSnapshot(
+    return toSplashThemeSnapshotFromSchemes(
       themeMode = themeMode,
       isCustomSeed = seedColor != XmusicThemeSeeds.DEFAULT_SEED_COLOR,
+      light = light,
+      dark = dark,
+    )
+  }
+
+  fun toSplashThemeSnapshotFromSchemes(
+    themeMode: String,
+    isCustomSeed: Boolean,
+    light: ColorScheme,
+    dark: ColorScheme,
+  ): SplashThemeSnapshot {
+    return SplashThemeSnapshot(
+      themeMode = themeMode,
+      isCustomSeed = isCustomSeed,
       primaryLight = light.primary.toArgb(),
       primaryDark = dark.primary.toArgb(),
+      primaryContainerLight = light.primaryContainer.toArgb(),
+      primaryContainerDark = dark.primaryContainer.toArgb(),
       secondaryLight = light.secondary.toArgb(),
       secondaryDark = dark.secondary.toArgb(),
       tertiaryLight = light.tertiary.toArgb(),

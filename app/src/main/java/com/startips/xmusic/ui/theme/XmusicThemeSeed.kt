@@ -13,6 +13,7 @@ data class XmusicThemeSeedOption(
 
 object XmusicThemeSeeds {
   const val DEFAULT_SEED_ID = "xmusic"
+  const val DYNAMIC_SEED_ID = "dynamic"
   val DEFAULT_SEED_COLOR = Color(77, 175, 124)
 
   val options: List<XmusicThemeSeedOption> = listOf(

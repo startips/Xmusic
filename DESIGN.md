@@ -11,21 +11,21 @@
 - **整体调性**：**触感化（Tactile）、弹簧物理驱动（Spring-Driven）、色调分层（Tonal-Layered）、专辑封面联动（Cover-Reactive）** 的移动端音乐播放器体验。
   - **信息密度**：日常均衡密度（5/10）——列表清晰易扫视，弹窗/均衡器/统计面板结构克制。
   - **动态表达**：富有弹性的微交互（7/10）——按下形变圆角、连接式胶囊控件、弹性导航指示器与波形进度条。
-- **双模式背景架构**（[PageContent.tsx](src/components/PageContent.tsx)、[FluidBackground.tsx](src/components/common/FluidBackground.tsx)）：
-  1. **动态流光模式（`theme.dynamicBg`）**：由原生 `XmusicFluidBgView` 渲染 4 光斑（4-orb）环境氛围背景，底色绑定 `m3-background`：
-     - 暗色模式：光斑透明度 `[0.38, 0.31, 0.26, 0.22]`，与底色融合比 `0.78`；
-     - 亮色模式：光斑透明度 `[0.24, 0.19, 0.16, 0.13]`，与底色融合比 `0.50`；
-     - 支持随专辑封面取色（`theme.dynamicCoverColor`），并在 `PlayDetail` 开启音乐频谱律动（`audioReactive={visualizerMode === 'bars' || visualizerMode === 'ribbon'}`）；
-     - 具备页面栈感知自动暂停机制，遮罩弹窗/全屏浮层须通过 `acquireFluidPause()` 暂停底层流光渲染，避免冗余 GPU/CPU 消耗。
-  2. **静态色调模式**：使用 `m3-surface` / `c-main-background` 与可选主题背景图，保持干净的低对比底衬。
+- **双模式背景架构**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt)、[FluidBackdrop.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/FluidBackdrop.kt)）：
+  1. **动态流光模式（`settings.dynamicBg`）**：由原生 `FluidBgView` 渲染 4 光斑（4-orb）环境氛围背景，底色绑定 `MaterialTheme.colorScheme.background`：
+     - 支持随专辑封面取色（`settings.dynamicCoverColor`），并在 `PlayDetailOverlay` 开启音乐频谱律动（`audioReactive = isPlaying && (visualizerMode == "bars" || visualizerMode == "ribbon")`）；
+     - 具备遮挡自动暂停机制（`occluded` 参数），弹窗/全屏浮层遮挡时自动暂停底层流光渲染，避免冗余 GPU/CPU 消耗。
+  2. **静态色调模式**：使用 `MaterialTheme.colorScheme.background` / `surface`，保持干净的低对比底衬。
+- **M3E 冷启动开屏动画（Harmonic Morph）**（[XmusicSplashOverlay.kt](app/src/main/java/com/startips/xmusic/ui/splash/XmusicSplashOverlay.kt)、[SplashThemeStore.kt](app/src/main/java/com/startips/xmusic/ui/splash/SplashThemeStore.kt)）：
+  - 基于冷启动主题快照（支持 6 套内置种子色、封面色与 Android 12+ 壁纸动态取色），以 0-GC 原生 Canvas 依次编排：色调环境晕染 + 抗色带抖动噪点 → 同心波浪声波环扩散 → 8 瓣 M3E 扇贝（Cookie/Scallop）容器弹簧过冲形变 → 三层 Xmusic 矢量徽标错峰入场与高光扫光 → 极简 `"Xmusic"` 品牌字标与三段式声波胶囊呼吸动画；完整尊重系统减弱动画设置。
 
 ---
 
 ## 2. 动态色彩体系（Material 3 Expressive Tonal Color System）
 
-> 核心实现：[m3.ts](src/theme/m3.ts)、[palette.ts](src/theme/palette.ts)、[index.ts](src/theme/index.ts)。
+> 核心实现：[XmusicColorEngine.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicColorEngine.kt)、[XmusicThemeSeed.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicThemeSeed.kt)、[XmusicTheme.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicTheme.kt)。
 
-Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor, isDark)` + `createActiveTheme()`）：整个应用的所有主色、容器色、中性背景阶梯、文字与描边均由单个种子色实时推导，严禁在 UI 组件内硬编码静态十六进制颜色。
+Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(seedColor, isDark)`）并兼容 **Android 12+ Material You 系统壁纸动态取色**（`themeSeedId = "dynamic"`，调用 `dynamicLightColorScheme` / `dynamicDarkColorScheme`）：整个应用的所有主色、容器色、中性背景阶梯、文字与描边均由当前 `MaterialTheme.colorScheme` 与 `LocalXmusicExtraColors` 提供，严禁在 UI 组件内硬编码静态十六进制颜色。
 
 ### 2.1 内置主题种子（`XMUSIC_THEME_SEEDS`）
 
@@ -38,7 +38,7 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 | `amber` | 琥珀金（Golden Amber） | `rgb(212, 132, 42)` (`#D4842A`) | 暖调焦糖琥珀 | 黑胶复古、温暖听感 |
 | `slate` | 岩板灰（Cool Slate） | `rgb(92, 118, 130)` (`#5C7682`) | 低饱和青灰 | 极简、专注、专业工具感 |
 
-同时支持用户自定义种子色（`customSeed`）与封面动态取色（`coverPalette`）。
+同时支持 **Android 12+ 系统壁纸动态取色（`dynamic` / Monet）**、用户自定义种子色（`customSeedColor`）与封面动态取色（`dynamicCoverColor`）；设置页色卡采用 Pixel 风格 **三色分区色盘（Primary / PrimaryContainer / Tertiary）** 搭配选中态居中勾选徽章与弹簧缩放。
 
 ### 2.2 对比度与中性色校准规则
 
@@ -69,13 +69,12 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 
 ### 2.4 徽章、状态点与旧版 Token 迁移策略
 
-- **音质徽章（[Badge.tsx](src/components/common/Badge.tsx)）**：
-  - `normal` → `c-badge-primary`（映射 `m3-primary`）
-  - `secondary`（如无损 / 24bit FLAC）→ `c-badge-secondary`（映射 `m3-tertiary`）
-  - `tertiary`（如 320k 高品质）→ `c-badge-tertiary`（映射 `m3-secondary`）
-  - 徽章底色使用 `withAlpha(textColor, theme.isDark ? 0.2 : 0.14)`，克制通透。
-- **更新提醒红点**：[Header.tsx](src/screens/Home/Vertical/Header.tsx) 右上角红点使用 `#E53935`（亮）/ `#FF453A`（暗），外圈描边匹配按钮底色 `m3-surface-container`。
-- **Token 迁移铁律**：`src/theme/palette.ts` 中的 `c-*` 键仅为历史组件兼容别名；**所有新建或重构组件必须直接使用 `m3-*` 语义色与 `withAlpha()`**。
+- **音质徽章（[TrackListItem.kt](app/src/main/java/com/startips/xmusic/ui/components/list/TrackListItem.kt) `QualityTagBadge`）**：
+  - `SECONDARY`（无损 / 24bit FLAC）→ `LocalXmusicExtraColors.current.badgeSecondary`（映射 `tertiary`）
+  - `TERTIARY`（320k 高品质）→ `LocalXmusicExtraColors.current.badgeTertiary`（映射 `secondary`）
+  - 徽章底色使用 `textColor.copy(alpha = if (isDark) 0.20f else 0.14f)`，克制通透。
+- **更新提醒红点**：[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) `HomeTopBar` 设置按钮通过 M3 `BadgedBox` + `Badge` 挂载 `LocalXmusicExtraColors.current.updateDot`（`#E53935` 亮 / `#FF453A` 暗）。
+- **Token 铁律**：**所有新建或重构组件必须直接使用 `MaterialTheme.colorScheme` 语义色与 `LocalXmusicExtraColors`**。
 
 ---
 
@@ -215,26 +214,22 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 
 ## 6. 核心组件与页面范式（Component & Screen Blueprints）
 
-1. **M3E 基础组件库**（`src/components/common/m3e/`）：
-   - `ExpressiveButton`：4 种变体 `Filled`（`primary`）、`Tonal`（`primaryContainer`）、`Secondary`（`secondaryContainer`）、`Surface`（`surfaceContainerHighest`）；3 档尺寸 `Sm`（高 `32dp`，`13sp`）/ `Md`（高 `38dp`，`14sp`）/ `Lg`（高 `44dp`，`15sp`）。
-   - `ExpressiveIconButton`：默认 `36dp`（顶栏常用 `40dp` / `36dp`），带 `hitSlop={4}`。
-   - `ExpressiveSwitch`：`48 × 28` 跑道胶囊，按压态滑块膨胀形变，激活态内置纯 `View` 对勾。
-   - `ExpressiveButtonGroup` & `SegmentedCardGroup`/`SegmentedCardItem`：用于排序/类型切换与分组设置卡片。
-2. **主界面框架（Home Shell）**：
-   - **顶栏**：高 `scaleSizeH(52) + statusBarHeight`，左右 `paddingHorizontal: 14`，左侧页面大标题，右侧动态场景配件（搜索类型选择 / 歌单打开 / 听歌统计）+ 设置圆形按钮。
-   - **悬浮 `PlayerBar`**：`marginHorizontal: 10`，`borderRadius: 22`，底部距导航栏 `8dp`（无底栏时 `14 + navBarHeight`），`common.autoHidePlayBar` 开启且键盘弹出时自动隐藏。
-   - **4-Tab `BottomNavBar`**：`nav_search`、`nav_songlist`、`nav_top`、`nav_love`，激活胶囊尺寸 `scaleSizeW(58) × scaleSizeH(30)`，底色 `m3-surface-container-low`，底部安全 padding `8 + navBarHeight`。
-3. **音乐列表行**（[ListItem.tsx](src/components/OnlineList/ListItem.tsx)）：
-   - 行高 `scaleSizeH(LIST_ITEM_HEIGHT)`（`62`）；扁平无框分隔，不使用重阴影卡片；
-   - 选中态背景 `m3-primary-container`（文字切至 `m3-on-primary-container`），水波纹 `withAlpha(theme['m3-primary'], 0.14)`；
-   - 榜单前三序号使用 `m3-primary` 高亮，音质标签复用 `<Badge>`。
-4. **沉浸播放详情页**（[PlayDetail/index.tsx](src/screens/PlayDetail/index.tsx)）：
-   - 开启 `horizontalSafeArea={false}` 与条件式 `audioReactive` 流光背景；
-   - 集成本地 `WavyProgressBar`、连接翼型 `SpringControlButton` 与歌词/封面联动过渡。
-5. **弹窗、抽屉与输入**（[Dialog.tsx](src/components/common/Dialog.tsx)、[Popup.tsx](src/components/common/Popup.tsx)、[Input.tsx](src/components/common/Input.tsx)）：
-   - `Dialog`：宽 `72%–90%`、最大高 `78%`，避让键盘 `paddingBottom: keyboardShown ? keyboardHeight : 16`，右上角配 `30dp` `ExpressiveIconButton` 关闭键；
-   - `Popup`：支持 `top / left / right / bottom` 四向抽屉与手势下拉关闭，弹出期间自动调用 `acquireFluidPause()`；
-   - `Input`：透明下划线，光标/选区绑定 `m3-primary`，占位符使用 `m3-on-surface-variant`，输入前调用 `notifyImeOpening()` 防止窗口尺寸误测。
+1. **M3E 基础组件库**（`app/src/main/java/com/startips/xmusic/ui/components/m3e/`）：
+   - `ExpressiveButton`：5 种变体 `Filled`（`primary`）、`Tonal`（`primaryContainer`）、`Secondary`（`secondaryContainer`）、`Surface`（`surfaceContainerHighest`）、`Destructive`（`error`）；3 档尺寸 `Sm`（`32dp`）/ `Md`（`38dp`）/ `Lg`（`44dp`）。
+   - `ExpressiveIconButton`：默认 `40dp`（顶栏 `40dp`，弹窗关闭键 `36dp`，列表行 `34dp`），静息圆形 ↔ 按压/激活方圆形变，自动保证 `>= 44dp` 触控热区。
+   - `ExpressiveSwitch`：`48 × 28` 跑道胶囊，按压态滑块膨胀形变，激活态内置对勾。
+   - `ExpressiveChip`：未选全圆角胶囊 ↔ 选中 `10dp` 方圆形变 + 弹簧按压缩放 + 可选勾选图标，统一用于音源栏、分类/榜单标签、搜索模式/热词/历史与定时预设。
+   - `ExpressiveButtonGroup` & `SegmentedCardGroup` / `SegmentedCardItem`：用于排序/音质/主题切换与分组设置卡片。
+   - `XmusicLoadingIndicator` / `XmusicWavyLinearProgress` / `XmusicPullToRefreshBox`：多边形形变加载指示器（四叶草 ↔ 八瓣扇贝 ↔ 六芒柔星）、波浪进度条与 M3E 下拉刷新容器。
+   - `XmusicDialog` / `XmusicBottomSheet` / `XmusicSheetHeader` / `XmusicSnackbarHost` / `XmusicFloatingToolbar`：统一 28dp 模态对话框、防回弹嵌套滚动抽屉、标准化抽屉顶栏、全局主题色 Snackbar 提示条与曲库多选悬浮胶囊工具栏。
+2. **主界面框架（Home Shell）**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt)）：
+   - **顶栏（`HomeTopBar`）**：高 `52dp + statusBars`，左侧方向性切换页面大标题，右侧设置 `ExpressiveIconButton` + `BadgedBox` 更新红点。
+   - **悬浮 `FloatingPlayerBar`**：`horizontal = 10dp`，`RoundedCornerShape(22dp)`，`surfaceContainerHighest`，集成 `MiniWavyProgressBar`。
+   - **4-Tab 导航**：竖屏 `BottomNavBar` + 横屏 `NavigationRail`，统一采用 **未选 `Outlined` / 选中 `Rounded` 双态图标** + 选中弹性微弹与滑动 `secondaryContainer` 指示胶囊。
+3. **音乐列表行**（[TrackListItem.kt](app/src/main/java/com/startips/xmusic/ui/components/list/TrackListItem.kt)）：
+   - 最小行高 `58dp`；扁平无框分隔，选中播放态 `primaryContainer` 高亮，收藏键采用 `ExpressiveIconButton` 形变反馈，音质/音源复用 `QualityTagBadge` / `SourceTagBadge`。
+4. **沉浸播放详情页**（[PlayDetailOverlay.kt](app/src/main/java/com/startips/xmusic/ui/screen/detail/PlayDetailOverlay.kt)）：
+   - 集成 `FluidBackdrop`、原生 `WavyProgressBar`、连接翼型播控键与歌词/封面联动过渡。
 
 ---
 
@@ -274,7 +269,7 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 每次在 Xmusic 中新增页面或调整 UI 样式时，按以下 4 步执行闭环：
 
 1. **对齐规范**：动手前先对照本 `DESIGN.md` 确认色彩角色、表面容器层级、圆角/间距与 M3E 组件选型。
-2. **按规范编码**：优先复用 `src/components/common/m3e/*`、`Text`、`Dialog`、`Popup` 与 `M3Motion` / `M3Spacing` / `M3Radius`，保持中英双语 i18n 文案与安全区适配完整。
+2. **按规范编码**：优先复用 `ui/components/m3e/*`（`ExpressiveButton`、`ExpressiveChip`、`XmusicDialog`、`XmusicBottomSheet`、`XmusicSheetHeader`、`XmusicLoadingIndicator`、`XmusicSnackbarHost`、`XmusicFloatingToolbar`）与 `XmusicMotion` / `XmusicSpacing` / `XmusicRadius`，保持中英双语 i18n 文案与安全区适配完整。
 3. **单元测试与编译检查**：修改后运行 `./gradlew testDebugUnitTest`（覆盖 `adaptiveFontBoostCurveRespectsDpAndAccessibilityScale` 等主题/排版单测）并验证 Release 编译通过。
 4. **双语多 DP 实机/远程验收**：按 [TEST_CASES_V4.md](tools/ui-test/TEST_CASES_V4.md) 流程在远程 Redroid Android 15 环境完成 `compact_360dp`、`xiaomi14u_2k`、`landscape_851dp` 多 DP 与 **简体中文（`zh_cn`）** / **英文（`en_us`）** 双语截图检查，确认 0 文本裁切、0 重叠告警后再清理进程。
 

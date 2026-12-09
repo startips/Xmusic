@@ -25,6 +25,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
@@ -61,9 +62,13 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicDialog
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
+import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
+import com.startips.xmusic.core.util.HapticType
 import java.util.Locale
 
 private val FREQ_LABELS = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
@@ -74,6 +79,7 @@ fun EqualizerSheet(
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
   val repo = AppGraph.audioEffectsRepository
   val eqState by repo.state.collectAsState()
   val presetListState = rememberLazyListState()
@@ -103,36 +109,23 @@ fun EqualizerSheet(
       verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
     ) {
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = stringResource(R.string.eq_title),
-            color = scheme.onSurface,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          ExpressiveButton(
-            text = stringResource(R.string.eq_save_btn),
-            icon = Icons.Rounded.Save,
-            variant = ExpressiveButtonVariant.Tonal,
-            size = ExpressiveButtonSize.Sm,
-            onClick = {
-              profileNameInput = ""
-              showSaveDialog = true
-            },
-            modifier = Modifier.testTag("eq_save_profile_btn"),
-          )
-          Spacer(Modifier.width(4.dp))
-          IconButton(onClick = { sheetScope.dismiss() }) {
-            Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
-          }
-        }
+        XmusicSheetHeader(
+          title = stringResource(R.string.eq_title),
+          onClose = { sheetScope.dismiss() },
+          actions = {
+            ExpressiveButton(
+              text = stringResource(R.string.eq_save_btn),
+              icon = Icons.Rounded.Save,
+              variant = ExpressiveButtonVariant.Tonal,
+              size = ExpressiveButtonSize.Sm,
+              onClick = {
+                profileNameInput = ""
+                showSaveDialog = true
+              },
+              modifier = Modifier.testTag("eq_save_profile_btn"),
+            )
+          },
+        )
       }
 
       // Master Enable + Volume Norm
@@ -256,6 +249,7 @@ fun EqualizerSheet(
                   selectedContainerColor = scheme.secondaryContainer,
                   selectedLabelColor = scheme.onSecondaryContainer,
                 ),
+                shape = RoundedCornerShape(if (selected) 10.dp else 50.dp),
                 modifier = Modifier.testTag("eq_custom_${custom.id}"),
               )
             }
@@ -276,6 +270,7 @@ fun EqualizerSheet(
                   selectedContainerColor = scheme.primaryContainer,
                   selectedLabelColor = scheme.onPrimaryContainer,
                 ),
+                shape = RoundedCornerShape(if (selected) 10.dp else 50.dp),
                 modifier = Modifier.testTag("eq_preset_$pid"),
               )
             }
@@ -316,7 +311,13 @@ fun EqualizerSheet(
                 )
                 Slider(
                   value = mb.toFloat(),
-                  onValueChange = { repo.updateBand(idx, it.toInt()) },
+                  onValueChange = { raw ->
+                    val nextMb = raw.toInt()
+                    if ((mb < 0 && nextMb >= 0) || (mb > 0 && nextMb <= 0) || (mb != 0 && nextMb == 0)) {
+                      haptics.perform(HapticType.TICK)
+                    }
+                    repo.updateBand(idx, nextMb)
+                  },
                   valueRange = -1500f..1500f,
                   modifier = Modifier
                     .weight(1f)
@@ -327,6 +328,8 @@ fun EqualizerSheet(
                   color = scheme.primary,
                   fontSize = 11.5.sp,
                   fontWeight = FontWeight.Bold,
+                  style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                  maxLines = 1,
                   modifier = Modifier.width(54.dp),
                 )
               }
@@ -378,6 +381,8 @@ fun EqualizerSheet(
                 color = scheme.primary,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
                 modifier = Modifier.width(42.dp),
               )
             }
@@ -407,6 +412,8 @@ fun EqualizerSheet(
                 color = scheme.primary,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
                 modifier = Modifier.width(50.dp),
               )
             }
@@ -417,38 +424,28 @@ fun EqualizerSheet(
   }
 
   if (showSaveDialog) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { showSaveDialog = false },
-      modifier = Modifier.semantics { testTagsAsResourceId = true },
-      title = { Text(stringResource(R.string.eq_save_modal_title)) },
-      text = {
-        XmusicFilledTextField(
-          value = profileNameInput,
-          onValueChange = { profileNameInput = it },
-          singleLine = true,
-          placeholder = { Text(stringResource(R.string.eq_save_placeholder)) },
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("eq_save_name_input"),
-        )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            if (repo.saveCustomProfile(profileNameInput) != null) {
-              showSaveDialog = false
-            }
-          },
-          modifier = Modifier.testTag("eq_save_confirm_btn"),
-        ) {
-          Text(stringResource(R.string.common_confirm))
+      title = stringResource(R.string.eq_save_modal_title),
+      icon = Icons.Rounded.Save,
+      confirmText = stringResource(R.string.common_confirm),
+      confirmTestTag = "eq_save_confirm_btn",
+      onConfirm = {
+        if (repo.saveCustomProfile(profileNameInput) != null) {
+          showSaveDialog = false
         }
       },
-      dismissButton = {
-        TextButton(onClick = { showSaveDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      XmusicFilledTextField(
+        value = profileNameInput,
+        onValueChange = { profileNameInput = it },
+        singleLine = true,
+        placeholder = { Text(stringResource(R.string.eq_save_placeholder)) },
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("eq_save_name_input"),
+      )
+    }
   }
 }

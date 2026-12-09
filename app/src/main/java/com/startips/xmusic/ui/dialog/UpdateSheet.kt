@@ -46,6 +46,8 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
+import com.startips.xmusic.ui.components.m3e.XmusicWavyLinearProgress
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -77,30 +79,16 @@ fun UpdateSheet(
         .padding(bottom = XmusicSpacing.xl),
       verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        val headerText = when {
-          updateState.isChecking -> stringResource(R.string.version_title_checking)
-          updateState.errorMessage != null -> stringResource(R.string.version_title_unknown)
-          updateState.hasUpdate -> stringResource(R.string.version_title_new)
-          else -> stringResource(R.string.version_title_latest)
-        }
-        Text(
-          text = headerText,
-          color = scheme.onSurface,
-          fontSize = 16.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = { sheetScope.dismiss() }) {
-          Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
-        }
+      val headerText = when {
+        updateState.isChecking -> stringResource(R.string.version_title_checking)
+        updateState.errorMessage != null -> stringResource(R.string.version_title_unknown)
+        updateState.hasUpdate -> stringResource(R.string.version_title_new)
+        else -> stringResource(R.string.version_title_latest)
       }
+      XmusicSheetHeader(
+        title = headerText,
+        onClose = { sheetScope.dismiss() },
+      )
 
       // Channel Switcher
       ExpressiveButtonGroup(
@@ -163,8 +151,8 @@ fun UpdateSheet(
       }
 
       if (updateState.isDownloading) {
-        LinearProgressIndicator(
-          progress = { updateState.downloadProgress },
+        XmusicWavyLinearProgress(
+          progress = { updateState.downloadProgress.coerceIn(0f, 1f) },
           modifier = Modifier.fillMaxWidth(),
         )
       }

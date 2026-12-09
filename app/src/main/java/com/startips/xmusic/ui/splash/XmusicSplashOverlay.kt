@@ -2,7 +2,6 @@ package com.startips.xmusic.ui.splash
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -10,7 +9,6 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -28,6 +26,7 @@ import com.startips.xmusic.ui.view.DitherNoiseShader
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -41,6 +40,8 @@ internal object SplashTimingPolicy {
   const val TAP_SKIP_GUARD_MS = 220L
   const val MAX_TIMEOUT_MS = 3800L
 
+  private val OVERSHOOT_END_RAW = (1.0 - exp(-6.2) * cos(1.65 * PI)).toFloat()
+
   fun computeRemainingHoldMs(
     elapsedMs: Long,
     reducedMotion: Boolean,
@@ -52,21 +53,40 @@ internal object SplashTimingPolicy {
   }
 
   /**
-   * Smooth S-start + long silky deceleration curve for water emergence (0 -> 1).
+   * Smooth S-start + long silky deceleration curve (0 -> 1).
    */
   fun emergenceEase(t: Float): Float {
     val u = t.coerceIn(0f, 1f)
-    // Cubic Bezier approximation with gentle buoyancy liftoff and weightless settle:
-    // Blend smoothstep startup into an emphasized quartic deceleration.
     val smooth = u * u * (3f - 2f * u)
     val decel = 1f - (1f - u).pow(3.4f)
     val blend = (u * 2.2f).coerceIn(0f, 1f)
     return smooth * (1f - blend) + decel * blend
   }
+
+  /**
+   * Material 3 Expressive underdamped spring curve (0 -> ~1.055 -> 1.0).
+   */
+  fun springOvershoot(t: Float): Float {
+    val u = t.coerceIn(0f, 1f)
+    if (u <= 0f) return 0f
+    if (u >= 1f) return 1f
+    val raw = (1.0 - exp(-6.2 * u) * cos(1.65 * PI * u)).toFloat()
+    return raw / OVERSHOOT_END_RAW
+  }
+
+  /**
+   * Polar radius for an N-lobe Material 3 Expressive scallop ("cookie") shape.
+   */
+  fun morphScallopRadius(
+    baseRadius: Float,
+    angleRad: Float,
+    lobeDepth: Float,
+    lobes: Int = 8,
+  ): Float = baseRadius * (1f + lobeDepth * cos(lobes * angleRad))
 }
 
 /**
- * Coordinates the cold-start-only native splash overlay cleanly across MainActivity and JS readiness.
+ * Coordinates the cold-start-only native splash overlay cleanly across MainActivity and Compose readiness.
  */
 object XmusicSplashController {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -99,6 +119,7 @@ object XmusicSplashController {
     val view = XmusicSplashView(
       context = activity,
       palette = palette,
+      reducedMotion = isReducedMotion(activity),
       onTapSkip = { requestUserSkip() },
     )
     decor.addView(
@@ -208,37 +229,38 @@ object XmusicSplashController {
 }
 
 /**
- * Hardware-accelerated "Sonic Horizon" water-emergence cold-start splash view.
+ * Hardware-accelerated Material 3 Expressive "Harmonic Morph" cold-start splash view.
  *
- * Renders a serene Material 3 Expressive acoustic horizon where the layered three-tone
- * Xmusic vector emblem rises cleanly from beneath a live undulating water surface,
- * casting perspective ripples and a real-time shimmering water reflection.
+ * Choreography:
+ * 1. Tonal surface backdrop with ultra-soft ambient washes and anti-banding dither noise.
+ * 2. Expanding wavy acoustic pulse rings echoing Xmusic's signature WavyProgressBar.
+ * 3. Morphing 8-lobe M3E scallop ("cookie") badge container entering with spring overshoot.
+ * 4. Staggered 3-layer Xmusic brand vector emblem with subtle post-settle diagonal sheen.
+ * 5. Minimalist "Xmusic" wordmark and 3-bar breathing acoustic pill beneath the badge.
  */
 private class XmusicSplashView(
   context: Context,
   private val palette: SplashPalette,
+  private val reducedMotion: Boolean,
   private val onTapSkip: () -> Unit,
 ) : View(context) {
 
   companion object {
-    private const val EXIT_DURATION_MS = 360f
-    private const val FAST_EXIT_DURATION_MS = 220f
+    private const val EXIT_DURATION_MS = 340f
+    private const val FAST_EXIT_DURATION_MS = 200f
     private const val REDUCED_EXIT_DURATION_MS = 120f
     private const val WORDMARK_TEXT = "Xmusic"
 
-    // Exact raw bounding metrics of ic_launcher_foreground vector paths
     private const val RAW_CENTER_X = 53.68f
     private const val RAW_CENTER_Y = 54.16f
     private const val RAW_WIDTH = 54.46f
     private const val RAW_HEIGHT = 58.55f
 
-    private const val WAVE_SEGMENTS = 36
-    private const val REFLECTION_STRIPS = 30
-    private const val REFLECTION_SCALE_Y = 0.62f
-
-    private val RIPPLE_STARTS_MS = floatArrayOf(320f, 660f, 1060f)
-    private const val RIPPLE_DURATION_MS = 1650f
+    private const val SCALLOP_SEGMENTS = 96
+    private const val RING_SEGMENTS = 84
     private const val TWO_PI = (PI * 2.0).toFloat()
+    private val PULSE_STARTS_MS = floatArrayOf(260f, 580f)
+    private const val PULSE_DURATION_MS = 1450f
 
     private fun withAlpha(color: Int, alphaFraction: Float): Int {
       val a = (255f * alphaFraction.coerceIn(0f, 1f)).roundToInt()
@@ -259,14 +281,6 @@ private class XmusicSplashView(
       return 1f - inv * inv * inv
     }
 
-    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
-      val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
-      return t * t * (3f - 2f * t)
-    }
-
-    /**
-     * Exact three-layer Xmusic brand paths matching ic_launcher_foreground.xml.
-     */
     private fun buildRawEmblemPaths(): Triple<Path, Path, Path> {
       val leftBar = Path().apply {
         moveTo(28.20f, 33.22f)
@@ -309,85 +323,67 @@ private class XmusicSplashView(
   }
 
   private val density = resources.displayMetrics.density
-
   private fun spToPx(sp: Float): Float =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
 
-  // Three-layer brand colors derived faithfully for both default Xmusic emerald and custom M3 seeds
+  // Three-layer brand colors
   private val emblemLeftColor: Int
   private val emblemRightColor: Int
   private val emblemOverlapColor: Int
 
-  // Background, fluid orbs, horizon & water paints (all pre-allocated for zero-GC onDraw)
-  private val skyPaint = Paint(Paint.DITHER_FLAG)
-  private val orbPaints = Array(2) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG) }
-  private val orbShaders = arrayOfNulls<RadialGradient>(2)
-  private val horizonGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-  private var horizonGlowShader: RadialGradient? = null
-  private val heroGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-  private var heroGlowShader: RadialGradient? = null
+  // Pre-allocated paints, shaders, matrices & paths (zero per-frame GC)
+  private val bgPaint = Paint(Paint.DITHER_FLAG).apply { color = palette.backgroundColor }
+  private val washPaints = Array(2) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG) }
+  private val washShaders = arrayOfNulls<RadialGradient>(2)
   private val shaderMatrix = Matrix()
   private val noisePaint = Paint(Paint.DITHER_FLAG)
 
-  private val backWaterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
-    style = Paint.Style.FILL
-  }
-  private val waterFillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
-    style = Paint.Style.FILL
-  }
-  private val meniscusGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  private val pulseRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeCap = Paint.Cap.ROUND
-    strokeWidth = 5.5f * density
+    strokeJoin = Paint.Join.ROUND
   }
-  private val meniscusLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    strokeCap = Paint.Cap.ROUND
-    strokeWidth = 1.35f * density
-  }
-  private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-  }
-  private val rippleRect = RectF()
+  private val pulseRingPath = Path()
 
-  // Reusable water clip & stroke paths
-  private val backWaterPath = Path()
-  private val frontWaterFillPath = Path()
-  private val aboveWaterClipPath = Path()
-  private val waterLinePath = Path()
-  private val waveYs = FloatArray(WAVE_SEGMENTS + 1)
+  private val scallopFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+    color = palette.primaryContainerColor
+  }
+  private val scallopRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeWidth = 1.4f * density
+    color = withAlpha(palette.primaryColor, if (palette.isDark) 0.24f else 0.18f)
+  }
+  private val scallopPath = Path()
 
-  // Three-layer vector emblem paths (transformed on size change to exact emblem pixel scale)
   private val rawEmblemPaths = buildRawEmblemPaths()
   private val scaledLeftPath = Path()
   private val scaledRightPath = Path()
   private val scaledOverlapPath = Path()
+  private val emblemUnionPath = Path()
   private val emblemLeftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val emblemRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val emblemOverlapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private var sheenShader: LinearGradient? = null
-  private val emblemUnionPath = Path()
 
-  // Cached emblem bitmaps for zero-GC submerged refraction & multi-strip shimmering reflection
-  private var emblemBitmap: Bitmap? = null
-  private var emblemFlippedBitmap: Bitmap? = null
-  private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-  private val srcRect = Rect()
-  private val dstRectF = RectF()
-
-  // Minimalist brand wordmark
   private val wordmarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = palette.onSurfaceColor
     textAlign = Paint.Align.CENTER
     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
   }
+  private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val barRect = RectF()
+  private val barColors = intArrayOf(palette.primaryColor, palette.secondaryColor, palette.tertiaryColor)
 
-  // Layout metrics updated in onSizeChanged
+  // Layout metrics
+  private var badgeCenterX = 0f
+  private var badgeCenterY = 0f
+  private var badgeRadius = 0f
   private var emblemW = 0f
   private var emblemH = 0f
-  private var waterBaseY = 0f
-  private var hoverGapPx = 0f
+  private var wordmarkY = 0f
+  private var sonicPillY = 0f
   private var isLandscape = false
 
   private val startUptimeMs = SystemClock.uptimeMillis()
@@ -401,7 +397,7 @@ private class XmusicSplashView(
     isClickable = true
     isFocusable = true
     noisePaint.shader = DitherNoiseShader.get()
-    noisePaint.alpha = 204
+    noisePaint.alpha = 180
 
     if (!palette.isCustomSeed) {
       if (palette.isDark) {
@@ -415,13 +411,13 @@ private class XmusicSplashView(
       }
     } else {
       if (palette.isDark) {
-        emblemLeftColor = blendColor(palette.primaryColor, Color.WHITE, 0.18f)
-        emblemRightColor = blendColor(palette.primaryColor, Color.BLACK, 0.24f)
-        emblemOverlapColor = blendColor(palette.primaryColor, Color.BLACK, 0.52f)
+        emblemLeftColor = blendColor(palette.primaryColor, Color.WHITE, 0.16f)
+        emblemRightColor = blendColor(palette.primaryColor, Color.BLACK, 0.22f)
+        emblemOverlapColor = blendColor(palette.primaryColor, Color.BLACK, 0.48f)
       } else {
-        emblemLeftColor = blendColor(palette.primaryColor, Color.WHITE, 0.24f)
-        emblemRightColor = blendColor(palette.primaryColor, Color.BLACK, 0.16f)
-        emblemOverlapColor = blendColor(palette.primaryColor, Color.BLACK, 0.42f)
+        emblemLeftColor = blendColor(palette.primaryColor, Color.WHITE, 0.14f)
+        emblemRightColor = blendColor(palette.primaryColor, Color.BLACK, 0.18f)
+        emblemOverlapColor = blendColor(palette.primaryColor, Color.BLACK, 0.44f)
       }
     }
 
@@ -429,46 +425,17 @@ private class XmusicSplashView(
     emblemRightPaint.color = emblemRightColor
     emblemOverlapPaint.color = emblemOverlapColor
 
-    buildOrbShader(0, palette.primaryColor, if (palette.isDark) 0.16f else 0.12f)
-    buildOrbShader(1, palette.tertiaryColor, if (palette.isDark) 0.13f else 0.09f)
-    buildHorizonGlowShader()
-    buildHeroGlowShader()
+    buildWashShader(0, palette.primaryColor, if (palette.isDark) 0.13f else 0.08f)
+    buildWashShader(1, palette.tertiaryColor, if (palette.isDark) 0.10f else 0.06f)
   }
 
-  private fun buildOrbShader(idx: Int, baseColor: Int, peakAlpha: Float) {
-    val stops = floatArrayOf(0f, 0.36f, 0.72f, 1f)
-    val falloff = floatArrayOf(1f, 0.58f, 0.18f, 0f)
+  private fun buildWashShader(idx: Int, baseColor: Int, peakAlpha: Float) {
+    val stops = floatArrayOf(0f, 0.45f, 0.78f, 1f)
+    val falloff = floatArrayOf(1f, 0.50f, 0.15f, 0f)
     val colors = IntArray(4) { s -> withAlpha(baseColor, peakAlpha * falloff[s]) }
     val grad = RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP)
-    orbShaders[idx] = grad
-    orbPaints[idx].shader = grad
-  }
-
-  private fun buildHorizonGlowShader() {
-    val stops = floatArrayOf(0f, 0.42f, 0.78f, 1f)
-    val peak = if (palette.isDark) 0.28f else 0.18f
-    val colors = intArrayOf(
-      withAlpha(palette.primaryColor, peak),
-      withAlpha(palette.secondaryColor, peak * 0.48f),
-      withAlpha(palette.tertiaryColor, peak * 0.12f),
-      Color.TRANSPARENT,
-    )
-    val grad = RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP)
-    horizonGlowShader = grad
-    horizonGlowPaint.shader = grad
-  }
-
-  private fun buildHeroGlowShader() {
-    val stops = floatArrayOf(0f, 0.48f, 1f)
-    val peak = if (palette.isDark) 0.22f else 0.12f
-    val colors = intArrayOf(
-      withAlpha(emblemLeftColor, peak),
-      withAlpha(palette.primaryColor, peak * 0.32f),
-      Color.TRANSPARENT,
-    )
-    val grad = RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP)
-    heroGlowShader = grad
-    heroGlowPaint.shader = grad
+    washShaders[idx] = grad
+    washPaints[idx].shader = grad
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -480,104 +447,24 @@ private class XmusicSplashView(
     isLandscape = wf > hf
     val minDim = min(wf, hf)
 
-    waterBaseY = hf * (if (isLandscape) 0.56f else 0.54f)
-    emblemH = if (isLandscape) {
-      (minDim * 0.22f).coerceIn(74f * density, 90f * density)
+    badgeCenterX = wf * 0.5f
+    badgeCenterY = hf * (if (isLandscape) 0.43f else 0.45f)
+
+    val badgeDiameter = if (isLandscape) {
+      (minDim * 0.28f).coerceIn(92f * density, 116f * density)
     } else {
-      (minDim * 0.265f).coerceIn(92f * density, 114f * density)
+      (minDim * 0.34f).coerceIn(118f * density, 148f * density)
     }
+    badgeRadius = badgeDiameter * 0.5f
+
+    emblemH = badgeRadius * 1.08f
     emblemW = emblemH * (RAW_WIDTH / RAW_HEIGHT)
-    hoverGapPx = (if (isLandscape) 10f else 15f) * density
-    wordmarkPaint.textSize = spToPx(if (isLandscape) 20f else 23.5f)
 
-    // Sky vertical backdrop gradient
-    val zenithColor = if (palette.isDark) {
-      blendColor(palette.backgroundColor, Color.BLACK, 0.22f)
-    } else {
-      blendColor(palette.backgroundColor, Color.WHITE, 0.35f)
-    }
-    val horizonSkyColor = if (palette.isDark) {
-      blendColor(palette.backgroundColor, palette.secondaryColor, 0.10f)
-    } else {
-      blendColor(palette.backgroundColor, palette.primaryColor, 0.06f)
-    }
-    skyPaint.shader = LinearGradient(
-      0f,
-      0f,
-      0f,
-      waterBaseY,
-      intArrayOf(zenithColor, palette.backgroundColor, horizonSkyColor),
-      floatArrayOf(0f, 0.62f, 1f),
-      Shader.TileMode.CLAMP,
-    )
+    wordmarkPaint.textSize = spToPx(if (isLandscape) 20f else 24f)
+    wordmarkY = badgeCenterY + badgeRadius + (if (isLandscape) 34f else 44f) * density
+    sonicPillY = wordmarkY + (if (isLandscape) 16f else 20f) * density
 
-    // Deep water basin vertical gradient
-    val waterTopColor = if (palette.isDark) {
-      blendColor(palette.backgroundColor, palette.secondaryColor, 0.19f)
-    } else {
-      blendColor(palette.backgroundColor, palette.primaryColor, 0.13f)
-    }
-    val waterMidColor = if (palette.isDark) {
-      blendColor(palette.backgroundColor, palette.secondaryColor, 0.08f)
-    } else {
-      blendColor(palette.backgroundColor, palette.secondaryColor, 0.07f)
-    }
-    val waterBottomColor = if (palette.isDark) {
-      blendColor(palette.backgroundColor, Color.BLACK, 0.36f)
-    } else {
-      blendColor(palette.backgroundColor, palette.backgroundColor, 0f)
-    }
-    waterFillPaint.shader = LinearGradient(
-      0f,
-      waterBaseY - 6f * density,
-      0f,
-      hf,
-      intArrayOf(waterTopColor, waterMidColor, waterBottomColor),
-      floatArrayOf(0f, 0.32f, 1f),
-      Shader.TileMode.CLAMP,
-    )
-
-    backWaterPaint.color = withAlpha(
-      if (palette.isDark) palette.primaryColor else palette.secondaryColor,
-      if (palette.isDark) 0.11f else 0.075f,
-    )
-
-    // Meniscus highlight gradients centered beneath the hero emblem
-    val meniscusColor = if (palette.isDark) {
-      blendColor(palette.primaryColor, Color.WHITE, 0.45f)
-    } else {
-      blendColor(palette.primaryColor, Color.WHITE, 0.25f)
-    }
-    meniscusLinePaint.shader = LinearGradient(
-      0f,
-      0f,
-      wf,
-      0f,
-      intArrayOf(
-        Color.TRANSPARENT,
-        withAlpha(meniscusColor, if (palette.isDark) 0.16f else 0.14f),
-        withAlpha(meniscusColor, if (palette.isDark) 0.72f else 0.56f),
-        withAlpha(meniscusColor, if (palette.isDark) 0.16f else 0.14f),
-        Color.TRANSPARENT,
-      ),
-      floatArrayOf(0.02f, 0.24f, 0.50f, 0.76f, 0.98f),
-      Shader.TileMode.CLAMP,
-    )
-    meniscusGlowPaint.shader = LinearGradient(
-      0f,
-      0f,
-      wf,
-      0f,
-      intArrayOf(
-        Color.TRANSPARENT,
-        withAlpha(palette.primaryColor, if (palette.isDark) 0.22f else 0.14f),
-        Color.TRANSPARENT,
-      ),
-      floatArrayOf(0.14f, 0.50f, 0.86f),
-      Shader.TileMode.CLAMP,
-    )
-
-    // Build scaled vector paths centered at (0, 0)
+    // Transform brand vector paths centered at (0, 0)
     val scale = emblemH / RAW_HEIGHT
     val m = Matrix().apply {
       postTranslate(-RAW_CENTER_X, -RAW_CENTER_Y)
@@ -594,7 +481,6 @@ private class XmusicSplashView(
     emblemUnionPath.addPath(scaledLeftPath)
     emblemUnionPath.addPath(scaledRightPath)
 
-    // Soft diagonal sheen shader for post-emergence specular sweep
     sheenShader = LinearGradient(
       -emblemW * 0.5f,
       -emblemH * 0.5f,
@@ -602,50 +488,13 @@ private class XmusicSplashView(
       emblemH * 0.5f,
       intArrayOf(
         Color.TRANSPARENT,
-        withAlpha(Color.WHITE, if (palette.isDark) 0.26f else 0.34f),
+        withAlpha(Color.WHITE, if (palette.isDark) 0.24f else 0.34f),
         Color.TRANSPARENT,
       ),
       floatArrayOf(0.32f, 0.50f, 0.68f),
       Shader.TileMode.CLAMP,
     )
     sheenPaint.shader = sheenShader
-
-    rebuildEmblemBitmaps()
-  }
-
-  private fun rebuildEmblemBitmaps() {
-    recycleEmblemBitmaps()
-    val bw = max(1, (emblemW + 4f * density).roundToInt())
-    val bh = max(1, (emblemH + 4f * density).roundToInt())
-
-    val upright = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-    val c1 = Canvas(upright)
-    c1.translate(bw * 0.5f, bh * 0.5f)
-    c1.drawPath(scaledLeftPath, emblemLeftPaint)
-    c1.drawPath(scaledRightPath, emblemRightPaint)
-    c1.drawPath(scaledOverlapPath, emblemOverlapPaint)
-    emblemBitmap = upright
-
-    val flipped = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-    val c2 = Canvas(flipped)
-    c2.translate(bw * 0.5f, bh * 0.5f)
-    c2.scale(1f, -1f)
-    c2.drawPath(scaledLeftPath, emblemLeftPaint)
-    c2.drawPath(scaledRightPath, emblemRightPaint)
-    c2.drawPath(scaledOverlapPath, emblemOverlapPaint)
-    emblemFlippedBitmap = flipped
-  }
-
-  private fun recycleEmblemBitmaps() {
-    emblemBitmap?.recycle()
-    emblemBitmap = null
-    emblemFlippedBitmap?.recycle()
-    emblemFlippedBitmap = null
-  }
-
-  override fun onDetachedFromWindow() {
-    recycleEmblemBitmaps()
-    super.onDetachedFromWindow()
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -657,9 +506,7 @@ private class XmusicSplashView(
     return true
   }
 
-  override fun performClick(): Boolean {
-    return super.performClick()
-  }
+  override fun performClick(): Boolean = super.performClick()
 
   fun startExitTransition(reduced: Boolean, fast: Boolean, onEnd: () -> Unit) {
     if (isExiting) return
@@ -674,59 +521,39 @@ private class XmusicSplashView(
     invalidate()
   }
 
-  private fun sampleWaterY(baseY: Float, u: Float, tSec: Float, ampPx: Float, phaseShift: Float): Float {
-    val w1 = sin(u * TWO_PI * 1.30f - tSec * 1.40f + phaseShift)
-    val w2 = sin(u * TWO_PI * 2.55f + tSec * 1.85f + phaseShift * 1.65f) * 0.38f
-    val d = (u - 0.5f) * 3.1f
-    val centerWeight = 0.52f + 0.48f * exp(-(d * d))
-    return baseY + (w1 + w2) * ampPx * centerWeight
+  private fun drawAmbientWash(canvas: Canvas, idx: Int, cx: Float, cy: Float, radius: Float, alphaScale: Float) {
+    val shader = washShaders[idx] ?: return
+    val paint = washPaints[idx]
+    shaderMatrix.reset()
+    shaderMatrix.setScale(radius, radius)
+    shaderMatrix.postTranslate(cx, cy)
+    shader.setLocalMatrix(shaderMatrix)
+    paint.alpha = (255f * alphaScale.coerceIn(0f, 1f)).roundToInt()
+    canvas.drawCircle(cx, cy, radius, paint)
   }
 
-  private fun updateWaterPaths(w: Float, h: Float, baseY: Float, tSec: Float, ampPx: Float) {
-    val stepX = w / WAVE_SEGMENTS
-
-    // Back gentle wave layer (subtle parallax depth)
-    backWaterPath.reset()
-    val backBaseY = baseY - 3.0f * density
-    val backAmp = ampPx * 0.72f
-    for (i in 0..WAVE_SEGMENTS) {
-      val u = i.toFloat() / WAVE_SEGMENTS
-      val x = i * stepX
-      val y = sampleWaterY(backBaseY, u, tSec * 0.82f, backAmp, 1.95f)
-      if (i == 0) backWaterPath.moveTo(x, y) else backWaterPath.lineTo(x, y)
+  private fun buildScallopPath(radius: Float, lobeDepth: Float) {
+    scallopPath.reset()
+    for (i in 0..SCALLOP_SEGMENTS) {
+      val theta = (i.toFloat() / SCALLOP_SEGMENTS) * TWO_PI
+      val r = SplashTimingPolicy.morphScallopRadius(radius, theta, lobeDepth, lobes = 8)
+      val x = r * cos(theta)
+      val y = r * sin(theta)
+      if (i == 0) scallopPath.moveTo(x, y) else scallopPath.lineTo(x, y)
     }
-    backWaterPath.lineTo(w, h)
-    backWaterPath.lineTo(0f, h)
-    backWaterPath.close()
+    scallopPath.close()
+  }
 
-    // Front primary acoustic water surface
-    waterLinePath.reset()
-    frontWaterFillPath.reset()
-    aboveWaterClipPath.reset()
-    for (i in 0..WAVE_SEGMENTS) {
-      val u = i.toFloat() / WAVE_SEGMENTS
-      val x = i * stepX
-      val y = sampleWaterY(baseY, u, tSec, ampPx, 0f)
-      waveYs[i] = y
-      if (i == 0) {
-        waterLinePath.moveTo(x, y)
-        frontWaterFillPath.moveTo(x, y)
-        aboveWaterClipPath.moveTo(0f, 0f)
-        aboveWaterClipPath.lineTo(w, 0f)
-      } else {
-        waterLinePath.lineTo(x, y)
-        frontWaterFillPath.lineTo(x, y)
-      }
+  private fun buildWavyRingPath(cx: Float, cy: Float, radius: Float, amp: Float, phase: Float) {
+    pulseRingPath.reset()
+    for (i in 0..RING_SEGMENTS) {
+      val theta = (i.toFloat() / RING_SEGMENTS) * TWO_PI
+      val r = radius + amp * sin(6f * theta + phase)
+      val x = cx + r * cos(theta)
+      val y = cy + r * sin(theta)
+      if (i == 0) pulseRingPath.moveTo(x, y) else pulseRingPath.lineTo(x, y)
     }
-    frontWaterFillPath.lineTo(w, h)
-    frontWaterFillPath.lineTo(0f, h)
-    frontWaterFillPath.close()
-
-    // Above-water clip polygon bounded cleanly at the bottom by the live wave contour
-    for (i in WAVE_SEGMENTS downTo 0) {
-      aboveWaterClipPath.lineTo(i * stepX, waveYs[i])
-    }
-    aboveWaterClipPath.close()
+    pulseRingPath.close()
   }
 
   override fun onDraw(canvas: Canvas) {
@@ -735,17 +562,21 @@ private class XmusicSplashView(
     if (w <= 0f || h <= 0f) return
 
     val now = SystemClock.uptimeMillis()
-    val elapsedMs = (now - startUptimeMs).toFloat()
+    val elapsedMs = if (reducedMotion) 1400f else (now - startUptimeMs).toFloat()
     val tSec = elapsedMs / 1000f
 
-    var exitScale = 1f
-    var exitWaterDrop = 0f
+    var exitBadgeScale = 1f
+    var exitEmblemScale = 1f
+    var exitLiftPx = 0f
     if (isExiting) {
       val ep = ((now - exitStartMs) / exitDurationMs).coerceIn(0f, 1f)
       val eased = easeOutCubic(ep)
       alpha = 1f - eased
-      exitScale = 1f + 0.032f * eased
-      exitWaterDrop = 14f * density * eased
+      if (!reducedMotion) {
+        exitBadgeScale = 1f + 0.22f * eased
+        exitEmblemScale = 1f + 0.06f * eased
+        exitLiftPx = -8f * density * eased
+      }
       if (ep >= 1f) {
         if (!exitEndDispatched) {
           exitEndDispatched = true
@@ -759,328 +590,169 @@ private class XmusicSplashView(
       alpha = 1f
     }
 
-    val cx = w * 0.5f
-    val currentWaterY = waterBaseY + exitWaterDrop
-
-    // Scene awaken & emergence animation curves
-    val sceneAwaken = easeOutCubic((elapsedMs / 360f).coerceIn(0f, 1f))
-    val emergeRaw = ((elapsedMs - 170f) / 1180f).coerceIn(0f, 1f)
-    val emergeP = SplashTimingPolicy.emergenceEase(emergeRaw)
-    val floatWeight = smoothstep(0.68f, 1.0f, emergeRaw)
-    val gentleFloatPx = -2.0f * density * sin((tSec - 1.15f) * 2.1f) * floatWeight
-
-    val startCy = currentWaterY + emblemH * 0.58f
-    val restCy = currentWaterY - hoverGapPx - emblemH * 0.5f
-    val currentCy = startCy + (restCy - startCy) * emergeP + gentleFloatPx
-    val emblemTop = currentCy - emblemH * 0.5f
-    val emblemBottom = currentCy + emblemH * 0.5f
-
-    // Wave amplitude swells gently as the logo breaches the water surface, then settles calm
-    val breachBell = exp(-((elapsedMs - 640f) / 340f).let { it * it })
-    val waveAmpPx = (1.85f + 2.35f * breachBell) * density
-    updateWaterPaths(w, h, currentWaterY, tSec, waveAmpPx)
-
-    // 1. Sky dome + soft drifting fluid mesh orbs
-    canvas.drawRect(0f, 0f, w, h, skyPaint)
+    // 1. Clean Tonal Surface Backdrop + Ambient Washes + Anti-Banding Noise
+    canvas.drawRect(0f, 0f, w, h, bgPaint)
+    val awaken = if (reducedMotion) 1f else easeOutCubic((elapsedMs / 360f).coerceIn(0f, 1f))
     val maxDim = max(w, h)
-    drawOrb(
+    drawAmbientWash(
       canvas,
       0,
-      w,
-      h,
-      w * (0.24f + 0.035f * sin(tSec * 0.85f)),
-      currentWaterY * (0.42f + 0.04f * sin(tSec * 0.65f + 0.9f)),
+      w * 0.22f,
+      h * 0.26f,
       maxDim * 0.56f,
-      sceneAwaken,
+      awaken,
     )
-    drawOrb(
+    drawAmbientWash(
       canvas,
       1,
-      w,
-      h,
-      w * (0.78f - 0.035f * sin(tSec * 0.72f + 1.5f)),
-      h * (0.74f - 0.03f * sin(tSec * 0.78f + 2.2f)),
-      maxDim * 0.58f,
-      sceneAwaken,
+      w * 0.80f,
+      h * 0.72f,
+      maxDim * 0.54f,
+      awaken,
     )
+    canvas.drawRect(0f, 0f, w, h, noisePaint)
+
+    val cy = badgeCenterY + exitLiftPx
+
+    // 2. Expanding Acoustic Wavy Pulse Rings (skipped in reduced motion)
+    if (!reducedMotion) {
+      for (i in PULSE_STARTS_MS.indices) {
+        val localMs = elapsedMs - PULSE_STARTS_MS[i]
+        if (localMs > 0f && localMs < PULSE_DURATION_MS) {
+          val p = (localMs / PULSE_DURATION_MS).coerceIn(0f, 1f)
+          val eased = easeOutCubic(p)
+          val ringR = badgeRadius * (1.02f + 1.15f * eased)
+          val ringAmp = (2.8f - 1.6f * p) * density
+          val ringAlpha = (1f - p).pow(2.1f) * (if (palette.isDark) 0.36f else 0.26f)
+          pulseRingPaint.color = withAlpha(
+            if (i == 0) palette.primaryColor else palette.tertiaryColor,
+            ringAlpha,
+          )
+          pulseRingPaint.strokeWidth = (2.2f - 1.0f * p) * density
+          buildWavyRingPath(badgeCenterX, cy, ringR, ringAmp, tSec * 1.4f + i * 1.2f)
+          canvas.drawPath(pulseRingPath, pulseRingPaint)
+        }
+      }
+    }
+
+    // 3. Morphing 8-Lobe M3E Scallop ("Cookie") Badge Container
+    val badgeT = if (reducedMotion) 1f else (elapsedMs / 540f).coerceIn(0f, 1f)
+    val badgeSpring = SplashTimingPolicy.springOvershoot(badgeT)
+    val badgeScale = (0.52f + 0.48f * badgeSpring) * exitBadgeScale
+    val lobeDepth = 0.068f * badgeSpring.coerceAtLeast(0f)
+    val introRot = if (reducedMotion) 0f else -18f + 24f * easeOutCubic((elapsedMs / 700f).coerceIn(0f, 1f))
+    val driftRot = if (reducedMotion) 0f else (tSec * 10f)
+    val totalBadgeRot = introRot + driftRot
+
+    buildScallopPath(badgeRadius, lobeDepth)
+    canvas.save()
+    canvas.translate(badgeCenterX, cy)
+    canvas.scale(badgeScale, badgeScale)
+    canvas.rotate(totalBadgeRot)
+    scallopFillPaint.alpha = (255f * easeOutCubic((elapsedMs / 240f).coerceIn(0f, 1f))).roundToInt()
+    canvas.drawPath(scallopPath, scallopFillPaint)
+    canvas.drawPath(scallopPath, scallopRimPaint)
+    canvas.restore()
+
+    // 4. Staggered 3-Layer Xmusic Vector Emblem
+    val leftT = if (reducedMotion) 1f else ((elapsedMs - 110f) / 450f).coerceIn(0f, 1f)
+    val rightT = if (reducedMotion) 1f else ((elapsedMs - 190f) / 470f).coerceIn(0f, 1f)
+    val overlapT = if (reducedMotion) 1f else ((elapsedMs - 290f) / 410f).coerceIn(0f, 1f)
+
+    val leftSpring = SplashTimingPolicy.springOvershoot(leftT)
+    val rightSpring = SplashTimingPolicy.springOvershoot(rightT)
+    val overlapSpring = SplashTimingPolicy.springOvershoot(overlapT)
 
     canvas.save()
-    canvas.scale(exitScale, exitScale, cx, currentWaterY - emblemH * 0.25f)
+    canvas.translate(badgeCenterX, cy)
+    canvas.scale(exitEmblemScale, exitEmblemScale)
 
-    // 2. Horizon aura & luminous backlight behind rising emblem
-    val auraAlpha = sceneAwaken * (0.45f + 0.55f * smoothstep(0.05f, 0.85f, emergeP))
-    drawEllipticalShader(
-      canvas,
-      horizonGlowShader,
-      horizonGlowPaint,
-      cx,
-      currentWaterY,
-      w * 0.66f,
-      emblemH * 0.58f,
-      auraAlpha,
-    )
-    val heroGlowAlpha = smoothstep(0.18f, 0.95f, emergeP)
-    if (heroGlowAlpha > 0.01f) {
-      drawEllipticalShader(
-        canvas,
-        heroGlowShader,
-        heroGlowPaint,
-        cx,
-        min(currentCy, currentWaterY - emblemH * 0.1f),
-        emblemW * 1.38f,
-        emblemH * 1.24f,
-        heroGlowAlpha,
-      )
-    }
-
-    // 3. Water basin (back parallax wave + deep main water gradient)
-    val waterRevealAlpha = (255f * sceneAwaken).roundToInt().coerceIn(0, 255)
-    backWaterPaint.alpha = (
-      (if (palette.isDark) 0.11f else 0.075f) * 255f * sceneAwaken
-      ).roundToInt().coerceIn(0, 255)
-    canvas.drawPath(backWaterPath, backWaterPaint)
-    waterFillPaint.alpha = waterRevealAlpha
-    canvas.drawPath(frontWaterFillPath, waterFillPaint)
-
-    // 4. Submerged portion of emblem visible faintly through translucent water while rising
-    val bmp = emblemBitmap
-    if (bmp != null && emblemBottom > currentWaterY - 4f * density) {
-      val submergedFraction = ((emblemBottom - currentWaterY) / emblemH).coerceIn(0f, 1f)
-      val subAlpha = (if (palette.isDark) 0.24f else 0.17f) * sceneAwaken * smoothstep(0f, 0.25f, submergedFraction)
-      if (subAlpha > 0.006f) {
-        canvas.save()
-        canvas.clipPath(frontWaterFillPath)
-        val refractShift = sin(tSec * 4.2f) * 1.3f * density * submergedFraction
-        val halfBw = bmp.width * 0.5f
-        val halfBh = bmp.height * 0.5f
-        bitmapPaint.alpha = (subAlpha * 255f).roundToInt().coerceIn(0, 255)
-        dstRectF.set(
-          cx - halfBw + refractShift,
-          currentCy - halfBh,
-          cx + halfBw + refractShift,
-          currentCy + halfBh,
-        )
-        canvas.drawBitmap(bmp, null, dstRectF, bitmapPaint)
-        canvas.restore()
-      }
-    }
-
-    // 5. Real-time multi-strip shimmering water reflection below the waterline
-    val flippedBmp = emblemFlippedBitmap
-    if (flippedBmp != null && emblemTop < currentWaterY) {
-      drawWaterReflection(
-        canvas = canvas,
-        flippedBmp = flippedBmp,
-        cx = cx,
-        waterY = currentWaterY,
-        emblemTop = emblemTop,
-        emblemBottom = emblemBottom,
-        tSec = tSec,
-        breachBoost = breachBell,
-        reveal = sceneAwaken,
-      )
-    }
-
-    // 6. Perspective elliptical water ripples sweeping wide across the lake surface
-    drawPerspectiveRipples(canvas, cx, currentWaterY, w, elapsedMs)
-
-    // 7. Luminous meniscus highlight right along the dynamic water crest
-    val meniscusAlpha = (sceneAwaken * (0.55f + 0.45f * breachBell)).coerceIn(0f, 1f)
-    meniscusGlowPaint.alpha = (meniscusAlpha * 255f).roundToInt().coerceIn(0, 255)
-    meniscusLinePaint.alpha = (meniscusAlpha * 255f).roundToInt().coerceIn(0, 255)
-    canvas.drawPath(waterLinePath, meniscusGlowPaint)
-    canvas.drawPath(waterLinePath, meniscusLinePaint)
-
-    // 8. Above-water crisp vector Hero Emblem (cleanly clipped by the undulating waterline)
-    if (emblemTop < currentWaterY + 4f * density) {
+    // Left diagonal bar
+    if (leftT > 0f) {
       canvas.save()
-      canvas.clipPath(aboveWaterClipPath)
-      canvas.translate(cx, currentCy)
-
-      // Subtle depth scale as emblem breaks free into the air (0.96 -> 1.00)
-      val emergeScale = 0.955f + 0.045f * emergeP
-      canvas.scale(emergeScale, emergeScale)
-
+      val s = 0.72f + 0.28f * leftSpring
+      val offset = (1f - easeOutCubic(leftT)) * 6f * density
+      canvas.translate(-offset, -offset)
+      canvas.scale(s, s)
+      emblemLeftPaint.alpha = (255f * easeOutCubic((leftT * 1.6f).coerceIn(0f, 1f))).roundToInt()
       canvas.drawPath(scaledLeftPath, emblemLeftPaint)
-      canvas.drawPath(scaledRightPath, emblemRightPaint)
-      canvas.drawPath(scaledOverlapPath, emblemOverlapPaint)
-
-      // Whisper-subtle specular light sheen gliding once across the newly emerged emblem
-      val sheenP = ((elapsedMs - 920f) / 680f).coerceIn(0f, 1f)
-      if (sheenP > 0.001f && sheenP < 0.999f && sheenShader != null) {
-        canvas.save()
-        canvas.clipPath(emblemUnionPath)
-        val travel = (-1.15f + 2.30f * easeOutCubic(sheenP)) * emblemW
-        shaderMatrix.setTranslate(travel, travel * 0.45f)
-        sheenShader!!.setLocalMatrix(shaderMatrix)
-        val sheenEnvelope = sin(sheenP * PI.toFloat())
-        sheenPaint.alpha = (sheenEnvelope * 255f).roundToInt().coerceIn(0, 255)
-        canvas.drawRect(-emblemW * 0.6f, -emblemH * 0.6f, emblemW * 0.6f, emblemH * 0.6f, sheenPaint)
-        canvas.restore()
-      }
-
       canvas.restore()
     }
 
-    // 9. Minimalist architectural wordmark ("Xmusic") below reflection
-    val wordP = easeOutCubic(((elapsedMs - 880f) / 580f).coerceIn(0f, 1f))
-    if (wordP > 0.005f) {
-      val reflectionFoot = currentWaterY + hoverGapPx * REFLECTION_SCALE_Y + emblemH * REFLECTION_SCALE_Y
-      val rawWordY = reflectionFoot + (if (isLandscape) 24f else 46f) * density
-      val maxSafeWordY = h - (if (isLandscape) 30f else 68f) * density
-      val wordBaseY = min(rawWordY, maxSafeWordY)
-      val yDrift = (10f * density) * (1f - wordP)
-      wordmarkPaint.letterSpacing = 0.14f + 0.09f * wordP
-      val maxAlpha = if (palette.isDark) 0.92f else 0.86f
-      wordmarkPaint.alpha = (255f * maxAlpha * wordP).roundToInt().coerceIn(0, 255)
-      val fm = wordmarkPaint.fontMetrics
-      val baseline = wordBaseY + yDrift - (fm.ascent + fm.descent) * 0.5f
-      canvas.drawText(WORDMARK_TEXT, cx, baseline, wordmarkPaint)
+    // Right musical note
+    if (rightT > 0f) {
+      canvas.save()
+      val s = 0.74f + 0.26f * rightSpring
+      val offsetY = (1f - easeOutCubic(rightT)) * 8f * density
+      canvas.translate(0f, offsetY)
+      canvas.scale(s, s)
+      emblemRightPaint.alpha = (255f * easeOutCubic((rightT * 1.6f).coerceIn(0f, 1f))).roundToInt()
+      canvas.drawPath(scaledRightPath, emblemRightPaint)
+      canvas.restore()
     }
 
-    canvas.restore() // exitScale
-
-    // Full-screen IGN micro-dither prevents gradient banding on dark OLED panels
-    if (noisePaint.shader != null) {
-      canvas.drawRect(0f, 0f, w, h, noisePaint)
+    // Center overlap diamond
+    if (overlapT > 0f) {
+      canvas.save()
+      val s = 0.55f + 0.45f * overlapSpring
+      canvas.scale(s, s)
+      emblemOverlapPaint.alpha = (255f * easeOutCubic((overlapT * 1.8f).coerceIn(0f, 1f))).roundToInt()
+      canvas.drawPath(scaledOverlapPath, emblemOverlapPaint)
+      canvas.restore()
     }
 
-    if (isAttachedToWindow) {
+    // Subtle diagonal specular sheen sweep post-settle
+    if (!reducedMotion) {
+      val sheenT = ((elapsedMs - 720f) / 560f).coerceIn(0f, 1f)
+      if (sheenT > 0f && sheenT < 1f && sheenShader != null) {
+        canvas.save()
+        canvas.clipPath(emblemUnionPath)
+        val sweep = (-1.15f + 2.30f * easeOutCubic(sheenT)) * emblemW
+        shaderMatrix.reset()
+        shaderMatrix.setTranslate(sweep, sweep * 0.4f)
+        sheenShader?.setLocalMatrix(shaderMatrix)
+        sheenPaint.alpha = (255f * sin(sheenT * PI).toFloat()).roundToInt()
+        canvas.drawRect(-emblemW * 0.65f, -emblemH * 0.65f, emblemW * 0.65f, emblemH * 0.65f, sheenPaint)
+        canvas.restore()
+      }
+    }
+    canvas.restore()
+
+    // 5. Minimalist Brand Wordmark + 3-Bar M3E Sonic Pill
+    val wmT = if (reducedMotion) 1f else ((elapsedMs - 400f) / 500f).coerceIn(0f, 1f)
+    if (wmT > 0f) {
+      val wmEased = easeOutCubic(wmT)
+      val dy = (1f - wmEased) * 14f * density + exitLiftPx * 0.5f
+      wordmarkPaint.alpha = (255f * wmEased).roundToInt()
+      canvas.drawText(WORDMARK_TEXT, badgeCenterX, wordmarkY + dy, wordmarkPaint)
+    }
+
+    val pillT = if (reducedMotion) 1f else ((elapsedMs - 560f) / 480f).coerceIn(0f, 1f)
+    if (pillT > 0f) {
+      val pillAlpha = easeOutCubic(pillT)
+      val barW = 4.2f * density
+      val barGap = 5.2f * density
+      val totalW = barW * 3f + barGap * 2f
+      val startX = badgeCenterX - totalW * 0.5f
+      val baseY = sonicPillY + exitLiftPx * 0.4f
+      val radius = barW * 0.5f
+
+      for (i in 0 until 3) {
+        val wave = if (reducedMotion) {
+          if (i == 1) 1f else 0.55f
+        } else {
+          0.45f + 0.55f * (0.5f + 0.5f * sin(tSec * 4.2f + i * 1.15f))
+        }
+        val barH = (5f + 9f * wave) * density
+        val left = startX + i * (barW + barGap)
+        barRect.set(left, baseY - barH * 0.5f, left + barW, baseY + barH * 0.5f)
+        barPaint.color = withAlpha(barColors[i], pillAlpha * 0.88f)
+        canvas.drawRoundRect(barRect, radius, radius, barPaint)
+      }
+    }
+
+    if (!reducedMotion || isExiting) {
       postInvalidateOnAnimation()
     }
-  }
-
-  private fun drawWaterReflection(
-    canvas: Canvas,
-    flippedBmp: Bitmap,
-    cx: Float,
-    waterY: Float,
-    emblemTop: Float,
-    emblemBottom: Float,
-    tSec: Float,
-    breachBoost: Float,
-    reveal: Float,
-  ) {
-    val bmpW = flippedBmp.width
-    val bmpH = flippedBmp.height
-    if (bmpW <= 0 || bmpH <= 0) return
-
-    // Mirror vertical mapping: reflection of emblemBottom sits closest to waterY
-    val padHalfY = (bmpH - emblemH) * 0.5f
-    val refTop = waterY + (waterY - (emblemBottom + padHalfY)) * REFLECTION_SCALE_Y
-    val refBottom = waterY + (waterY - (emblemTop - padHalfY)) * REFLECTION_SCALE_Y
-    val refHeight = refBottom - refTop
-    if (refHeight <= 1f) return
-
-    val baseRefAlpha = (if (palette.isDark) 0.34f else 0.24f) * reveal
-    val maxRippleDx = (2.1f + 2.2f * breachBoost) * density
-    val stripSrcH = bmpH.toFloat() / REFLECTION_STRIPS
-    val stripDstH = refHeight / REFLECTION_STRIPS
-    val maxFadeDepth = emblemH * REFLECTION_SCALE_Y * 1.18f
-
-    canvas.save()
-    canvas.clipPath(frontWaterFillPath)
-    for (i in 0 until REFLECTION_STRIPS) {
-      val dstTop = refTop + i * stripDstH
-      val dstBottom = dstTop + stripDstH + 0.6f
-      if (dstBottom < waterY - 2f * density) continue
-
-      val stripCenterY = (dstTop + dstBottom) * 0.5f
-      val depthBelowWater = max(0f, stripCenterY - waterY)
-      val depthNorm = (depthBelowWater / maxFadeDepth).coerceIn(0f, 1f)
-      val alpha = baseRefAlpha * (1f - depthNorm).pow(1.65f)
-      if (alpha < 0.005f) continue
-
-      val waveDx = sin(tSec * 3.5f - i * 0.52f) * maxRippleDx * (0.28f + 0.72f * depthNorm)
-      val srcTop = (i * stripSrcH).roundToInt().coerceIn(0, bmpH - 1)
-      val srcBottom = ((i + 1) * stripSrcH).roundToInt().coerceIn(srcTop + 1, bmpH)
-      srcRect.set(0, srcTop, bmpW, srcBottom)
-
-      val halfW = bmpW * 0.5f * (1f + 0.035f * depthNorm)
-      dstRectF.set(
-        cx - halfW + waveDx,
-        dstTop,
-        cx + halfW + waveDx,
-        dstBottom,
-      )
-      bitmapPaint.alpha = (alpha * 255f).roundToInt().coerceIn(0, 255)
-      canvas.drawBitmap(flippedBmp, srcRect, dstRectF, bitmapPaint)
-    }
-    canvas.restore()
-  }
-
-  private fun drawPerspectiveRipples(
-    canvas: Canvas,
-    cx: Float,
-    waterY: Float,
-    screenW: Float,
-    elapsedMs: Float,
-  ) {
-    val startRx = emblemW * 0.34f
-    val maxRx = min(screenW * 0.44f, 220f * density)
-    val rippleColor = if (palette.isDark) {
-      blendColor(palette.primaryColor, Color.WHITE, 0.32f)
-    } else {
-      palette.primaryColor
-    }
-    val peakAlpha = if (palette.isDark) 0.42f else 0.30f
-
-    canvas.save()
-    canvas.clipPath(frontWaterFillPath)
-    for (startMs in RIPPLE_STARTS_MS) {
-      val localMs = elapsedMs - startMs
-      if (localMs <= 0f || localMs >= RIPPLE_DURATION_MS) continue
-      val p = (localMs / RIPPLE_DURATION_MS).coerceIn(0f, 1f)
-      val eased = easeOutCubic(p)
-      val rx = startRx + (maxRx - startRx) * eased
-      val ry = rx * 0.165f
-      val fade = (1f - p).pow(2.0f) * smoothstep(0f, 0.08f, p)
-      val alpha = peakAlpha * fade
-      if (alpha < 0.005f) continue
-
-      ripplePaint.strokeWidth = (1.65f - 1.05f * p) * density
-      ripplePaint.color = withAlpha(rippleColor, alpha)
-      val centerY = waterY + 2.5f * density + 5.0f * density * eased
-      rippleRect.set(cx - rx, centerY - ry, cx + rx, centerY + ry)
-      canvas.drawOval(rippleRect, ripplePaint)
-    }
-    canvas.restore()
-  }
-
-  private fun drawOrb(
-    canvas: Canvas,
-    idx: Int,
-    w: Float,
-    h: Float,
-    cx: Float,
-    cy: Float,
-    radius: Float,
-    alphaScale: Float,
-  ) {
-    val shader = orbShaders[idx] ?: return
-    if (radius <= 1f || alphaScale <= 0.005f) return
-    shaderMatrix.setScale(radius, radius)
-    shaderMatrix.postTranslate(cx, cy)
-    shader.setLocalMatrix(shaderMatrix)
-    orbPaints[idx].alpha = (255f * alphaScale).roundToInt().coerceIn(0, 255)
-    canvas.drawRect(0f, 0f, w, h, orbPaints[idx])
-  }
-
-  private fun drawEllipticalShader(
-    canvas: Canvas,
-    shader: RadialGradient?,
-    paint: Paint,
-    cx: Float,
-    cy: Float,
-    rx: Float,
-    ry: Float,
-    alphaScale: Float,
-  ) {
-    if (shader == null || rx <= 1f || ry <= 1f || alphaScale <= 0.005f) return
-    shaderMatrix.setScale(rx, ry)
-    shaderMatrix.postTranslate(cx, cy)
-    shader.setLocalMatrix(shaderMatrix)
-    paint.alpha = (255f * alphaScale).roundToInt().coerceIn(0, 255)
-    canvas.drawRect(cx - rx, cy - ry, cx + rx, cy + ry, paint)
   }
 }

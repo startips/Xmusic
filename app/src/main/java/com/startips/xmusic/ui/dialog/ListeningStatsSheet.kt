@@ -107,9 +107,12 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicRadius
@@ -184,29 +187,14 @@ fun ListeningStatsSheet(
       ),
       verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-      // Clean Header: Title + Streak Tonal Pill on left, 2 circular tonal icon buttons on right
+      // Clean Header: Title + Streak Tonal Pill on left, 2 circular expressive icon buttons on right
       item(key = "header") {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(
-              text = stringResource(R.string.stats_modal_title),
-              color = scheme.onSurface,
-              fontSize = 18.5.sp,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (snapshot.streakDays > 0) {
+        XmusicSheetHeader(
+          title = stringResource(R.string.stats_modal_title),
+          onClose = { sheetScope.dismiss() },
+          modifier = Modifier.padding(bottom = 12.dp),
+          titleBadge = if (snapshot.streakDays > 0) {
+            {
               Row(
                 modifier = Modifier
                   .clip(RoundedCornerShape(XmusicRadius.full))
@@ -232,42 +220,20 @@ fun ListeningStatsSheet(
                 )
               }
             }
-          }
-
-          IconButton(
-            onClick = {
-              haptics.perform(HapticType.LIGHT)
-              showPosterPreview = true
-            },
-            modifier = Modifier
-              .size(36.dp)
-              .clip(CircleShape)
-              .background(scheme.primaryContainer)
-              .testTag("stats_share_poster_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Share,
+          } else null,
+          actions = {
+            ExpressiveIconButton(
+              onClick = { showPosterPreview = true },
+              size = 36.dp,
+              backgroundColor = scheme.primaryContainer,
+              contentColor = scheme.onPrimaryContainer,
+              icon = Icons.Rounded.Share,
+              iconSize = 18.dp,
               contentDescription = stringResource(R.string.stats_poster_share_btn),
-              tint = scheme.onPrimaryContainer,
-              modifier = Modifier.size(18.dp),
+              modifier = Modifier.testTag("stats_share_poster_btn"),
             )
-          }
-
-          IconButton(
-            onClick = { sheetScope.dismiss() },
-            modifier = Modifier
-              .size(36.dp)
-              .clip(CircleShape)
-              .background(scheme.surfaceContainerHigh),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Close,
-              contentDescription = null,
-              tint = scheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
+          },
+        )
       }
 
       if (contentReady) {
@@ -1354,11 +1320,7 @@ private fun StatsPosterPreviewSheet(
                 )
               }
               else -> {
-                CircularProgressIndicator(
-                  color = scheme.primary,
-                  modifier = Modifier.size(28.dp),
-                  strokeWidth = 2.5.dp,
-                )
+                XmusicLoadingIndicator(size = 44.dp, contained = true)
               }
             }
           }

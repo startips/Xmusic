@@ -69,6 +69,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
@@ -134,48 +135,13 @@ fun RuntimeLogSheet(
         .padding(horizontal = XmusicSpacing.md),
     ) {
       // Header
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = stringResource(R.string.runtime_log_title),
-            color = scheme.onSurface,
-            fontSize = 18.5.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Spacer(Modifier.height(2.dp))
-          Text(
-            text = "${AppLogRepository.formatByteSize(fileSizeBytes)} / 5 MB · ${entries.size}",
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            fontWeight = XmusicSecondaryWeight,
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-        IconButton(
-          onClick = { sheetScope.dismiss() },
-          modifier = Modifier
-            .size(36.dp)
-            .clip(CircleShape)
-            .background(scheme.surfaceContainerHigh),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = null,
-            tint = scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
+      XmusicSheetHeader(
+        title = stringResource(R.string.runtime_log_title),
+        subtitle = "${AppLogRepository.formatByteSize(fileSizeBytes)} / 5 MB · ${entries.size}",
+        subtitleTnum = true,
+        onClose = { sheetScope.dismiss() },
+        modifier = Modifier.padding(bottom = 10.dp),
+      )
 
       // Logging switches
       SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {

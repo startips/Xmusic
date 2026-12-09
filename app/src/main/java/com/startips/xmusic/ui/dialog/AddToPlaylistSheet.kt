@@ -50,6 +50,7 @@ import com.startips.xmusic.R
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -166,41 +167,32 @@ fun AddToPlaylistSheet(
   }
 
   if (showCreateDialog) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { showCreateDialog = false },
-      title = { Text(stringResource(R.string.list_create)) },
-      text = {
-        XmusicFilledTextField(
-          value = newName,
-          onValueChange = { newName = it },
-          singleLine = true,
-          placeholder = { Text(stringResource(R.string.list_create_input_placeholder)) },
-          modifier = Modifier
-            .fillMaxWidth()
-            .semantics { testTagsAsResourceId = true }
-            .testTag("add_playlist_name_input"),
-        )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            val clean = newName.trim()
-            if (clean.isNotEmpty()) {
-              showCreateDialog = false
-              onCreatePlaylistAndSelect(clean)
-            }
-          },
-          modifier = Modifier.testTag("add_playlist_name_confirm"),
-        ) {
-          Text(stringResource(R.string.common_confirm))
+      title = stringResource(R.string.list_create),
+      icon = Icons.Rounded.Add,
+      confirmText = stringResource(R.string.common_confirm),
+      confirmTestTag = "add_playlist_name_confirm",
+      onConfirm = {
+        val clean = newName.trim()
+        if (clean.isNotEmpty()) {
+          showCreateDialog = false
+          onCreatePlaylistAndSelect(clean)
         }
       },
-      dismissButton = {
-        TextButton(onClick = { showCreateDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      XmusicFilledTextField(
+        value = newName,
+        onValueChange = { newName = it },
+        singleLine = true,
+        placeholder = { Text(stringResource(R.string.list_create_input_placeholder)) },
+        modifier = Modifier
+          .fillMaxWidth()
+          .semantics { testTagsAsResourceId = true }
+          .testTag("add_playlist_name_input"),
+      )
+    }
   }
 }
 

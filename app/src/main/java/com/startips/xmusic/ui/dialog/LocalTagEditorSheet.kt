@@ -53,6 +53,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -330,11 +331,7 @@ fun LocalTagEditorSheet(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.Center,
         ) {
-          CircularProgressIndicator(
-            color = scheme.primary,
-            modifier = Modifier.size(20.dp),
-            strokeWidth = 2.dp,
-          )
+          XmusicLoadingIndicator(size = 24.dp, contained = false)
         }
       }
     }

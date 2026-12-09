@@ -1,10 +1,15 @@
 package com.startips.xmusic.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +51,14 @@ private val XmusicPlatformTextStyle = PlatformTextStyle(includeFontPadding = fal
 private val XmusicLineHeightStyle = LineHeightStyle(
   alignment = LineHeightStyle.Alignment.Center,
   trim = LineHeightStyle.Trim.None,
+)
+
+private val XmusicShapes = Shapes(
+  extraSmall = RoundedCornerShape(XmusicRadius.xs),
+  small = RoundedCornerShape(XmusicRadius.sm),
+  medium = RoundedCornerShape(XmusicRadius.md),
+  large = RoundedCornerShape(XmusicRadius.lg),
+  extraLarge = RoundedCornerShape(XmusicRadius.xl),
 )
 
 private val XmusicTypography = Typography(
@@ -152,6 +165,13 @@ fun XmusicTheme(
     ThemeMode.SYSTEM -> systemDark
   }
 
+  val context = LocalContext.current
+  val view = LocalView.current
+
+  val useSystemDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+    settings.themeSeedId == XmusicThemeSeeds.DYNAMIC_SEED_ID &&
+    settings.customSeedColor.isNullOrBlank()
+
   val baseSeed = remember(settings.themeSeedId, settings.customSeedColor) {
     if (!settings.customSeedColor.isNullOrBlank()) {
       XmusicColorEngine.parseColor(settings.customSeedColor)
@@ -159,19 +179,32 @@ fun XmusicTheme(
       XmusicThemeSeeds.findById(settings.themeSeedId).seed
     }
   }
-  val effectiveSeed = if (settings.dynamicCoverColor && coverSeedColor != null) coverSeedColor else baseSeed
-  val palette = remember(effectiveSeed, isDark) {
-    XmusicColorEngine.buildPalette(effectiveSeed, isDark)
+  val hasCoverOverride = settings.dynamicCoverColor && coverSeedColor != null
+  val effectiveSeed = if (hasCoverOverride) coverSeedColor!! else baseSeed
+  val palette = remember(useSystemDynamic, hasCoverOverride, effectiveSeed, isDark, context) {
+    if (useSystemDynamic && !hasCoverOverride && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val dynScheme = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+      XmusicPalette(
+        colorScheme = dynScheme,
+        extra = XmusicColorEngine.buildExtraFromScheme(dynScheme, isDark, dynScheme.primary),
+      )
+    } else {
+      XmusicColorEngine.buildPalette(effectiveSeed, isDark)
+    }
   }
 
-  val context = LocalContext.current
-  val view = LocalView.current
-
-  LaunchedEffect(settings.themeMode, baseSeed) {
-    SplashThemeStore.save(
-      context,
-      XmusicColorEngine.toSplashThemeSnapshot(settings.themeMode.settingValue, baseSeed),
-    )
+  LaunchedEffect(settings.themeMode, baseSeed, useSystemDynamic) {
+    val snapshot = if (useSystemDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      XmusicColorEngine.toSplashThemeSnapshotFromSchemes(
+        themeMode = settings.themeMode.settingValue,
+        isCustomSeed = true,
+        light = dynamicLightColorScheme(context),
+        dark = dynamicDarkColorScheme(context),
+      )
+    } else {
+      XmusicColorEngine.toSplashThemeSnapshot(settings.themeMode.settingValue, baseSeed)
+    }
+    SplashThemeStore.save(context, snapshot)
   }
 
   LaunchedEffect(isDark, view) {
@@ -218,6 +251,7 @@ fun XmusicTheme(
   ) {
     MaterialTheme(
       colorScheme = palette.colorScheme,
+      shapes = XmusicShapes,
       typography = XmusicTypography,
     ) {
       CompositionLocalProvider(LocalTextStyle provides XmusicTypography.bodyLarge, content = content)

@@ -25,6 +25,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +52,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -60,6 +62,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -156,6 +159,8 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
 import com.startips.xmusic.ui.screen.detail.PlayDetailOverlay
 import com.startips.xmusic.ui.screen.home.LeaderboardScreen
@@ -163,7 +168,12 @@ import com.startips.xmusic.ui.screen.home.MyLibraryScreen
 import com.startips.xmusic.ui.screen.home.SearchScreen
 import com.startips.xmusic.ui.screen.home.SongListScreen
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
-import com.startips.xmusic.ui.theme.SyncDialogSystemBars
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
+import com.startips.xmusic.ui.theme.XmusicColorEngine
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
@@ -344,30 +354,12 @@ internal fun SettingsSheetContent(
     verticalArrangement = Arrangement.spacedBy(2.dp),
   ) {
     item(key = "header") {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(bottom = sectionGap),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = stringResource(R.string.nav_setting),
-          color = scheme.onSurface,
-          fontSize = 19.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        ExpressiveButton(
-          text = stringResource(R.string.close),
-          onClick = onClose,
-          variant = ExpressiveButtonVariant.Tonal,
-          size = ExpressiveButtonSize.Sm,
-          icon = Icons.Rounded.Close,
-          modifier = Modifier.testTag("settings_close"),
-        )
-      }
+      XmusicSheetHeader(
+        title = stringResource(R.string.nav_setting),
+        onClose = onClose,
+        closeTestTag = "settings_close",
+        modifier = Modifier.padding(bottom = sectionGap),
+      )
     }
 
     // Custom Music Source (UserApi)
@@ -456,11 +448,7 @@ internal fun SettingsSheetContent(
                 modifier = Modifier.testTag("btn_import_local_source"),
               )
               if (importing) {
-                CircularProgressIndicator(
-                  color = scheme.primary,
-                  modifier = Modifier.size(18.dp),
-                  strokeWidth = 2.dp,
-                )
+                XmusicLoadingIndicator(size = 22.dp, contained = false)
               }
             }
 
@@ -654,6 +642,16 @@ internal fun SettingsSheetContent(
     }
 
     item(key = "theme_seed") {
+      val extra = LocalXmusicExtraColors.current
+      val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+      val dynamicPreview = remember(supportsDynamic, extra.isDark, context) {
+        if (supportsDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          val ds = if (extra.isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+          Triple(ds.primary, ds.primaryContainer, ds.tertiary)
+        } else {
+          null
+        }
+      }
       SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
@@ -665,44 +663,52 @@ internal fun SettingsSheetContent(
               overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(XmusicSpacing.xs))
-            Row(
+            LazyRow(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(XmusicSpacing.xs),
             ) {
+              if (dynamicPreview != null) {
+                item(key = "seed_dynamic") {
+                  val selected = !settings.dynamicCoverColor && settings.themeSeedId == XmusicThemeSeeds.DYNAMIC_SEED_ID
+                  TriToneSwatchItem(
+                    label = stringResource(R.string.setting_basic_theme_seed_dynamic),
+                    topColor = dynamicPreview.first,
+                    bottomLeftColor = dynamicPreview.second,
+                    bottomRightColor = dynamicPreview.third,
+                    selected = selected,
+                    testTag = "seed_dynamic",
+                    onClick = {
+                      haptics.perform(HapticType.TICK)
+                      AppGraph.settingsRepository.update {
+                        it.copy(
+                          themeSeedId = XmusicThemeSeeds.DYNAMIC_SEED_ID,
+                          customSeedColor = null,
+                          dynamicCoverColor = false,
+                        )
+                      }
+                    },
+                  )
+                }
+              }
               XmusicThemeSeeds.options.forEach { option ->
-                val selected = !settings.dynamicCoverColor && settings.themeSeedId == option.id
-                Column(
-                  modifier = Modifier
-                    .weight(1f)
-                    .testTag("seed_${option.id}")
-                    .clip(RoundedCornerShape(XmusicRadius.sm))
-                    .clickable {
+                item(key = "seed_${option.id}") {
+                  val selected = !settings.dynamicCoverColor && settings.themeSeedId == option.id
+                  val previewPalette = remember(option.seed, extra.isDark) {
+                    XmusicColorEngine.buildPalette(option.seed, extra.isDark).colorScheme
+                  }
+                  TriToneSwatchItem(
+                    label = stringResource(option.nameRes),
+                    topColor = previewPalette.primary,
+                    bottomLeftColor = previewPalette.primaryContainer,
+                    bottomRightColor = previewPalette.tertiary,
+                    selected = selected,
+                    testTag = "seed_${option.id}",
+                    onClick = {
                       haptics.perform(HapticType.TICK)
                       AppGraph.settingsRepository.update {
                         it.copy(themeSeedId = option.id, customSeedColor = null, dynamicCoverColor = false)
                       }
-                    }
-                    .padding(vertical = 6.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  Box(
-                    modifier = Modifier
-                      .size(28.dp)
-                      .clip(CircleShape)
-                      .background(option.seed)
-                      .then(
-                        if (selected) Modifier.border(2.5.dp, scheme.onSurface, CircleShape)
-                        else Modifier,
-                      ),
-                  )
-                  Spacer(Modifier.height(4.dp))
-                  Text(
-                    text = stringResource(option.nameRes),
-                    color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    },
                   )
                 }
               }
@@ -1574,5 +1580,116 @@ internal fun SettingsSheetContent(
       }
     }
     }
+  }
+}
+
+@Composable
+private fun TriToneSwatchItem(
+  label: String,
+  topColor: androidx.compose.ui.graphics.Color,
+  bottomLeftColor: androidx.compose.ui.graphics.Color,
+  bottomRightColor: androidx.compose.ui.graphics.Color,
+  selected: Boolean,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = when {
+      pressed -> 0.91f
+      selected -> 1.06f
+      else -> 1f
+    },
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "swatchScale",
+  )
+
+  Column(
+    modifier = Modifier
+      .width(56.dp)
+      .testTag(testTag)
+      .clip(RoundedCornerShape(XmusicRadius.sm))
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onClick,
+      )
+      .padding(vertical = 6.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Box(
+      modifier = Modifier
+        .size(34.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .clip(CircleShape)
+        .then(
+          if (selected) Modifier.border(2.dp, scheme.primary, CircleShape)
+          else Modifier,
+        ),
+      contentAlignment = Alignment.Center,
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val diameter = size.minDimension
+        val arcSize = Size(diameter, diameter)
+        val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+        // Top half: primary
+        drawArc(
+          color = topColor,
+          startAngle = 180f,
+          sweepAngle = 180f,
+          useCenter = true,
+          topLeft = topLeft,
+          size = arcSize,
+        )
+        // Bottom-left quadrant: primaryContainer
+        drawArc(
+          color = bottomLeftColor,
+          startAngle = 90f,
+          sweepAngle = 90f,
+          useCenter = true,
+          topLeft = topLeft,
+          size = arcSize,
+        )
+        // Bottom-right quadrant: tertiary
+        drawArc(
+          color = bottomRightColor,
+          startAngle = 0f,
+          sweepAngle = 90f,
+          useCenter = true,
+          topLeft = topLeft,
+          size = arcSize,
+        )
+      }
+      if (selected) {
+        Box(
+          modifier = Modifier
+            .size(18.dp)
+            .clip(CircleShape)
+            .background(scheme.primary),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Check,
+            contentDescription = null,
+            tint = scheme.onPrimary,
+            modifier = Modifier.size(12.dp),
+          )
+        }
+      }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+      text = label,
+      color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+      fontSize = 11.5.sp,
+      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }

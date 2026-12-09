@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.QualityBadge
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
 import com.startips.xmusic.ui.theme.LocalShowAlbumName
 import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
@@ -248,22 +249,19 @@ fun TrackListItem(
     }
 
     if (!selectionMode) {
-      IconButton(
+      ExpressiveIconButton(
         onClick = {
           haptics.perform(HapticType.HEART)
           onToggleFavorite()
         },
-        modifier = Modifier
-          .size(38.dp)
-          .testTag("track_fav_$index"),
-      ) {
-        Icon(
-          imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-          contentDescription = null,
-          tint = if (isFavorite) scheme.primary else subColor.copy(alpha = 0.72f),
-          modifier = Modifier.size(18.dp),
-        )
-      }
+        active = isFavorite,
+        size = 34.dp,
+        backgroundColor = if (isFavorite) scheme.primaryContainer.copy(alpha = 0.45f) else androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (isFavorite) scheme.primary else subColor.copy(alpha = 0.72f),
+        icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+        iconSize = 18.dp,
+        modifier = Modifier.testTag("track_fav_$index"),
+      )
       if (onMoreClick != null) {
         IconButton(
           onClick = onMoreClick,

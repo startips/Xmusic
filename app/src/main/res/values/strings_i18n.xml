@@ -397,6 +397,7 @@
   <string name="setting_basic_theme_seed_coral" formatted="false">Coral</string>
   <string name="setting_basic_theme_seed_amber" formatted="false">Amber</string>
   <string name="setting_basic_theme_seed_slate" formatted="false">Slate</string>
+  <string name="setting_basic_theme_seed_dynamic" formatted="false">Wallpaper</string>
   <string name="setting_basic_theme_dynamic_bg" formatted="false">Use dynamic backgrounds</string>
   <string name="setting_dislike_list_input_tip" formatted="false">song_name@artist_name\nsong_name\n@artist_name</string>
   <string name="setting_dislike_list_tips" formatted="false">1. One line per entry. If there is an \"@\" symbol in the name of the song or artist, it needs to be replaced with \"#\"\n2. Specify a song by a certain artist: song_name@artist_name\n3. Specify a song: song_name\n4. Specify an artist: @artist_name</string>

@@ -49,6 +49,7 @@ enum class ExpressiveButtonVariant {
   Tonal,
   Secondary,
   Surface,
+  Destructive,
 }
 
 enum class ExpressiveButtonSize(
@@ -90,6 +91,7 @@ fun ExpressiveButton(
     ExpressiveButtonVariant.Secondary -> scheme.secondaryContainer to scheme.onSecondaryContainer
     ExpressiveButtonVariant.Surface -> scheme.surfaceContainerHighest to scheme.onSurface
     ExpressiveButtonVariant.Tonal -> scheme.primaryContainer to scheme.onPrimaryContainer
+    ExpressiveButtonVariant.Destructive -> scheme.error to scheme.onError
   }
 
   val restLeft = minOf(leftRadius ?: size.maxRestingRadius, size.maxRestingRadius)
@@ -166,7 +168,7 @@ fun ExpressiveButton(
         text = text,
         color = fgColor,
         fontSize = size.textSize,
-        fontWeight = if (variant == ExpressiveButtonVariant.Filled) FontWeight.SemiBold else FontWeight.Medium,
+        fontWeight = if (variant == ExpressiveButtonVariant.Filled || variant == ExpressiveButtonVariant.Destructive) FontWeight.SemiBold else FontWeight.Medium,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )

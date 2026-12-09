@@ -61,10 +61,14 @@ import com.startips.xmusic.data.sync.XmusicSyncClient
 import com.startips.xmusic.data.sync.XmusicSyncDevice
 import com.startips.xmusic.data.sync.XmusicSyncRevisionInfo
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
+import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicDialog
+import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -179,24 +183,10 @@ fun BackupSyncSheet(
       verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
     ) {
       item(key = "header") {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = stringResource(R.string.setting_backup),
-            color = scheme.onSurface,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-          )
-          IconButton(onClick = { sheetScope.dismiss() }) {
-            Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
-          }
-        }
+        XmusicSheetHeader(
+          title = stringResource(R.string.setting_backup),
+          onClose = { sheetScope.dismiss() },
+        )
       }
 
       if (contentReady) {
@@ -674,251 +664,223 @@ fun BackupSyncSheet(
   }
 
   if (showSnapshotDialog) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { showSnapshotDialog = false },
-      modifier = Modifier.semantics { testTagsAsResourceId = true },
-      title = { Text(stringResource(R.string.settings_webdav_pick_snapshot)) },
-      text = {
-        if (davSnapshots.isEmpty()) {
-          Text(stringResource(R.string.setting_webdav_empty_snapshots))
-        } else {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            davSnapshots.take(8).forEach { snap ->
-              Surface(
-                shape = RoundedCornerShape(XmusicRadius.sm),
-                color = scheme.surfaceContainerHigh,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clickable {
-                    showSnapshotDialog = false
-                    pendingRestoreSnapshot = snap
-                  },
-              ) {
-                Text(
-                  text = snap.name,
-                  fontSize = 13.sp,
-                  fontWeight = FontWeight.Medium,
-                  modifier = Modifier.padding(10.dp),
-                )
-              }
+      title = stringResource(R.string.settings_webdav_pick_snapshot),
+      confirmText = stringResource(R.string.common_cancel),
+      onConfirm = { showSnapshotDialog = false },
+    ) {
+      if (davSnapshots.isEmpty()) {
+        Text(stringResource(R.string.setting_webdav_empty_snapshots))
+      } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          davSnapshots.take(8).forEach { snap ->
+            Surface(
+              shape = RoundedCornerShape(XmusicRadius.sm),
+              color = scheme.surfaceContainerHighest,
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                  showSnapshotDialog = false
+                  pendingRestoreSnapshot = snap
+                },
+            ) {
+              Text(
+                text = snap.name,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(10.dp),
+              )
             }
           }
         }
-      },
-      confirmButton = {
-        TextButton(onClick = { showSnapshotDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      }
+    }
   }
 
   val restoreTarget = pendingRestoreSnapshot
   if (restoreTarget != null) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { pendingRestoreSnapshot = null },
-      modifier = Modifier.semantics { testTagsAsResourceId = true },
-      title = { Text(stringResource(R.string.setting_webdav_restore_btn)) },
-      text = {
-        Text(
-          stringResource(R.string.setting_webdav_restore_confirm)
-            .replace("{name}", restoreTarget.name),
-        )
-      },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            pendingRestoreSnapshot = null
-            AppGraph.appScope.launch(Dispatchers.Main) {
-              busy = true
-              try {
-                AppGraph.webDavRepository.restoreSnapshot(restoreTarget)
-                  .onSuccess { statusMsg = resources.getString(R.string.setting_webdav_restore_ok) }
-                  .onFailure {
-                    statusMsg = resources.getString(R.string.setting_webdav_action_fail)
-                      .replace("{msg}", it.message ?: "Error")
-                  }
-              } catch (ce: CancellationException) {
-                throw ce
-              } finally {
-                busy = false
+      title = stringResource(R.string.setting_webdav_restore_btn),
+      confirmText = stringResource(R.string.common_confirm),
+      onConfirm = {
+        pendingRestoreSnapshot = null
+        AppGraph.appScope.launch(Dispatchers.Main) {
+          busy = true
+          try {
+            AppGraph.webDavRepository.restoreSnapshot(restoreTarget)
+              .onSuccess { statusMsg = resources.getString(R.string.setting_webdav_restore_ok) }
+              .onFailure {
+                statusMsg = resources.getString(R.string.setting_webdav_action_fail)
+                  .replace("{msg}", it.message ?: "Error")
               }
-            }
-          },
-        ) {
-          Text(stringResource(R.string.common_confirm))
+          } catch (ce: CancellationException) {
+            throw ce
+          } finally {
+            busy = false
+          }
         }
       },
-      dismissButton = {
-        TextButton(onClick = { pendingRestoreSnapshot = null }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      Text(
+        stringResource(R.string.setting_webdav_restore_confirm)
+          .replace("{name}", restoreTarget.name),
+      )
+    }
   }
 
   if (showUnpairDialog) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { showUnpairDialog = false },
-      title = { Text(stringResource(R.string.settings_cloud_sync_unpair_btn)) },
-      text = { Text(stringResource(R.string.settings_cloud_sync_unpair_confirm)) },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            showUnpairDialog = false
-            AppGraph.xmusicSyncClient.unpair()
-          },
-        ) {
-          Text(stringResource(R.string.common_confirm))
-        }
+      title = stringResource(R.string.settings_cloud_sync_unpair_btn),
+      confirmText = stringResource(R.string.common_confirm),
+      isDestructive = true,
+      onConfirm = {
+        showUnpairDialog = false
+        AppGraph.xmusicSyncClient.unpair()
       },
-      dismissButton = {
-        TextButton(onClick = { showUnpairDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      Text(stringResource(R.string.settings_cloud_sync_unpair_confirm))
+    }
   }
 
   if (showDevicesDialog) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { showDevicesDialog = false },
-      title = { Text(stringResource(R.string.settings_cloud_sync_devices_title)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          syncDevices.forEach { dev ->
+      title = stringResource(R.string.settings_cloud_sync_devices_title),
+      confirmText = stringResource(R.string.common_cancel),
+      onConfirm = { showDevicesDialog = false },
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        syncDevices.forEach { dev ->
+          Surface(
+            shape = RoundedCornerShape(XmusicRadius.sm),
+            color = scheme.surfaceContainerHighest,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = dev.name + if (dev.online) " · ●" else "",
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = dev.id,
+                  fontSize = 11.sp,
+                  color = scheme.onSurfaceVariant,
+                )
+              }
+              ExpressiveButton(
+                text = stringResource(R.string.settings_cloud_sync_revoke_btn),
+                variant = ExpressiveButtonVariant.Destructive,
+                size = ExpressiveButtonSize.Sm,
+                onClick = {
+                  AppGraph.appScope.launch(Dispatchers.Main) {
+                    AppGraph.xmusicSyncClient.revokeDevice(dev.id)
+                    AppGraph.xmusicSyncClient.listDevices().onSuccess { syncDevices = it }
+                  }
+                },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showHistoryDialog) {
+    XmusicDialog(
+      onDismissRequest = { showHistoryDialog = false },
+      title = stringResource(R.string.settings_cloud_sync_history_title),
+      confirmText = stringResource(R.string.common_cancel),
+      onConfirm = { showHistoryDialog = false },
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ExpressiveButtonGroup(
+          options = listOf(
+            ExpressiveGroupOption(
+              XmusicSyncClient.MODULE_PLAYLISTS,
+              stringResource(R.string.settings_cloud_sync_mod_playlists),
+            ),
+            ExpressiveGroupOption(
+              XmusicSyncClient.MODULE_SETTINGS,
+              stringResource(R.string.settings_cloud_sync_mod_settings),
+            ),
+          ),
+          selectedId = historyModule,
+          onSelect = { modKey ->
+            historyModule = modKey
+            AppGraph.appScope.launch(Dispatchers.Main) {
+              AppGraph.xmusicSyncClient.fetchModuleHistory(modKey).onSuccess { historyList = it }
+            }
+          },
+          containerColor = scheme.surfaceContainerHighest,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (historyList.isEmpty()) {
+          Text(stringResource(R.string.settings_cloud_sync_history_empty))
+        } else {
+          val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+          historyList.take(8).forEach { item ->
             Surface(
               shape = RoundedCornerShape(XmusicRadius.sm),
-              color = scheme.surfaceContainerHigh,
+              color = scheme.surfaceContainerHighest,
               modifier = Modifier.fillMaxWidth(),
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = dev.name + if (dev.online) " · ●" else "",
-                    fontSize = 13.sp,
+                    text = "r${item.revision} · ${fmt.format(Date(item.createdAt))}",
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = dev.id,
+                    text = "${item.deviceId} (${item.sizeBytes} B)",
                     fontSize = 11.sp,
                     color = scheme.onSurfaceVariant,
                   )
                 }
-                TextButton(
+                ExpressiveButton(
+                  text = stringResource(R.string.settings_cloud_sync_rollback_btn),
+                  variant = ExpressiveButtonVariant.Tonal,
+                  size = ExpressiveButtonSize.Sm,
                   onClick = {
+                    showHistoryDialog = false
                     AppGraph.appScope.launch(Dispatchers.Main) {
-                      AppGraph.xmusicSyncClient.revokeDevice(dev.id)
-                      AppGraph.xmusicSyncClient.listDevices().onSuccess { syncDevices = it }
+                      busy = true
+                      try {
+                        AppGraph.xmusicSyncClient.rollbackModule(historyModule, item.revision)
+                          .onSuccess { newRev ->
+                            statusMsg = resources.getString(R.string.settings_cloud_sync_rollback_ok, newRev)
+                          }
+                          .onFailure {
+                            statusMsg = resources.getString(R.string.settings_sync_failed, it.message ?: "Error")
+                          }
+                      } finally {
+                        busy = false
+                      }
                     }
                   },
-                ) {
-                  Text(stringResource(R.string.settings_cloud_sync_revoke_btn), color = scheme.error)
-                }
-              }
-            }
-          }
-        }
-      },
-      confirmButton = {
-        TextButton(onClick = { showDevicesDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
-  }
-
-  if (showHistoryDialog) {
-    AlertDialog(
-      onDismissRequest = { showHistoryDialog = false },
-      title = { Text(stringResource(R.string.settings_cloud_sync_history_title)) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(
-              XmusicSyncClient.MODULE_PLAYLISTS to R.string.settings_cloud_sync_mod_playlists,
-              XmusicSyncClient.MODULE_SETTINGS to R.string.settings_cloud_sync_mod_settings,
-            ).forEach { (modKey, labelRes) ->
-              TextButton(
-                onClick = {
-                  historyModule = modKey
-                  AppGraph.appScope.launch(Dispatchers.Main) {
-                    AppGraph.xmusicSyncClient.fetchModuleHistory(modKey).onSuccess { historyList = it }
-                  }
-                },
-              ) {
-                Text(
-                  text = stringResource(labelRes),
-                  fontWeight = if (historyModule == modKey) FontWeight.Bold else FontWeight.Normal,
                 )
               }
             }
           }
-          if (historyList.isEmpty()) {
-            Text(stringResource(R.string.settings_cloud_sync_history_empty))
-          } else {
-            val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
-            historyList.take(8).forEach { item ->
-              Surface(
-                shape = RoundedCornerShape(XmusicRadius.sm),
-                color = scheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = "r${item.revision} · ${fmt.format(Date(item.createdAt))}",
-                      fontSize = 12.5.sp,
-                      fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                      text = "${item.deviceId} (${item.sizeBytes} B)",
-                      fontSize = 11.sp,
-                      color = scheme.onSurfaceVariant,
-                    )
-                  }
-                  TextButton(
-                    onClick = {
-                      showHistoryDialog = false
-                      AppGraph.appScope.launch(Dispatchers.Main) {
-                        busy = true
-                        try {
-                          AppGraph.xmusicSyncClient.rollbackModule(historyModule, item.revision)
-                            .onSuccess { newRev ->
-                              statusMsg = resources.getString(R.string.settings_cloud_sync_rollback_ok, newRev)
-                            }
-                            .onFailure {
-                              statusMsg = resources.getString(R.string.settings_sync_failed, it.message ?: "Error")
-                            }
-                        } finally {
-                          busy = false
-                        }
-                      }
-                    },
-                  ) {
-                    Text(stringResource(R.string.settings_cloud_sync_rollback_btn))
-                  }
-                }
-              }
-            }
-          }
         }
-      },
-      confirmButton = {
-        TextButton(onClick = { showHistoryDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+      }
+    }
   }
 }

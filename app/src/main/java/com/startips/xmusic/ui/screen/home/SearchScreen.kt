@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -81,8 +82,10 @@ import com.startips.xmusic.ui.components.list.sourceDisplayNameRes
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
+import com.startips.xmusic.ui.components.m3e.ExpressiveChip
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.XmusicRadius
@@ -260,30 +263,22 @@ fun SearchScreen(
         }
       }
 
-      Box(
-        modifier = Modifier
-          .height(HomeHeaderMetrics.PrimaryRowHeight)
-          .clip(CircleShape)
-          .background(if (searchMode == SearchMode.SONGLIST) scheme.secondaryContainer else scheme.surfaceContainer)
-          .clickable {
-            val nextMode = if (searchMode == SearchMode.MUSIC) SearchMode.SONGLIST else SearchMode.MUSIC
-            vm.selectMode(nextMode)
-            if (submittedQuery.isBlank() && query.isNotBlank()) {
-              submit(query, 1)
-            }
+      ExpressiveChip(
+        label = stringResource(if (searchMode == SearchMode.MUSIC) R.string.search_type_music else R.string.search_type_songlist),
+        selected = searchMode == SearchMode.SONGLIST,
+        leadingIcon = if (searchMode == SearchMode.MUSIC) Icons.Rounded.MusicNote else Icons.Rounded.Album,
+        height = HomeHeaderMetrics.PrimaryRowHeight,
+        horizontalPadding = 12.dp,
+        fontSize = 13.5.sp,
+        onClick = {
+          val nextMode = if (searchMode == SearchMode.MUSIC) SearchMode.SONGLIST else SearchMode.MUSIC
+          vm.selectMode(nextMode)
+          if (submittedQuery.isBlank() && query.isNotBlank()) {
+            submit(query, 1)
           }
-          .testTag("search_mode_toggle")
-          .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = stringResource(if (searchMode == SearchMode.MUSIC) R.string.search_type_music else R.string.search_type_songlist),
-          color = if (searchMode == SearchMode.SONGLIST) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-          fontSize = 13.5.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-        )
-      }
+        },
+        modifier = Modifier.testTag("search_mode_toggle"),
+      )
     }
 
     Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
@@ -360,26 +355,19 @@ fun SearchScreen(
                   .padding(bottom = 6.dp),
               ) {
                 searchHistory.forEachIndexed { idx, word ->
-                  Box(
-                    modifier = Modifier
-                      .clip(RoundedCornerShape(XmusicRadius.full))
-                      .background(scheme.surfaceContainerHigh)
-                      .clickable {
-                        vm.onQueryChange(word)
-                        submit(word, 1)
-                      }
-                      .testTag("search_history_$idx")
-                      .padding(horizontal = 11.dp, vertical = 6.dp),
-                  ) {
-                    Text(
-                      text = word,
-                      color = scheme.onSurface,
-                      fontSize = 13.5.sp,
-                      fontWeight = FontWeight.Medium,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
+                  ExpressiveChip(
+                    label = word,
+                    selected = false,
+                    height = 32.dp,
+                    horizontalPadding = 11.dp,
+                    unselectedContainerColor = scheme.surfaceContainerHigh,
+                    unselectedContentColor = scheme.onSurface,
+                    onClick = {
+                      vm.onQueryChange(word)
+                      submit(word, 1)
+                    },
+                    modifier = Modifier.testTag("search_history_$idx"),
+                  )
                 }
               }
             }
@@ -401,26 +389,19 @@ fun SearchScreen(
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 hotWords.take(18).forEachIndexed { idx, word ->
-                  Box(
-                    modifier = Modifier
-                      .clip(RoundedCornerShape(XmusicRadius.full))
-                      .background(scheme.surfaceContainer)
-                      .clickable {
-                        vm.onQueryChange(word)
-                        submit(word, 1)
-                      }
-                      .testTag("search_hot_word_$idx")
-                      .padding(horizontal = 11.dp, vertical = 6.dp),
-                  ) {
-                    Text(
-                      text = word,
-                      color = scheme.onSurface,
-                      fontSize = 13.5.sp,
-                      fontWeight = FontWeight.Medium,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
+                  ExpressiveChip(
+                    label = word,
+                    selected = false,
+                    height = 32.dp,
+                    horizontalPadding = 11.dp,
+                    unselectedContainerColor = scheme.surfaceContainer,
+                    unselectedContentColor = scheme.onSurface,
+                    onClick = {
+                      vm.onQueryChange(word)
+                      submit(word, 1)
+                    },
+                    modifier = Modifier.testTag("search_hot_word_$idx"),
+                  )
                 }
               }
             }
@@ -430,7 +411,7 @@ fun SearchScreen(
 
       isLoading && activeListEmpty -> {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-          CircularProgressIndicator(color = scheme.primary)
+          XmusicLoadingIndicator(size = 48.dp, contained = true)
         }
       }
 

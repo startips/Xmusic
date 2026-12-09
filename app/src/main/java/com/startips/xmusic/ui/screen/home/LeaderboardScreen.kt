@@ -52,6 +52,8 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.XmusicPullToRefreshBox
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -161,7 +163,7 @@ fun LeaderboardScreen(
       Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
     }
 
-    PullToRefreshBox(
+    XmusicPullToRefreshBox(
       isRefreshing = isRefreshing,
       onRefresh = { vm.refresh() },
       modifier = Modifier
@@ -171,7 +173,7 @@ fun LeaderboardScreen(
       when {
         isLoading && tracks.isEmpty() -> {
           Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = scheme.primary)
+            XmusicLoadingIndicator(size = 48.dp, contained = true)
           }
         }
 

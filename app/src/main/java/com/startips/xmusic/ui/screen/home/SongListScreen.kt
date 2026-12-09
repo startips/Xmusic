@@ -93,12 +93,16 @@ import com.startips.xmusic.ui.components.list.TrackListItem
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
+import com.startips.xmusic.ui.components.m3e.ExpressiveChip
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.XmusicPullToRefreshBox
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
@@ -382,7 +386,7 @@ fun SongListScreen(
 
     Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
 
-    PullToRefreshBox(
+    XmusicPullToRefreshBox(
       isRefreshing = isRefreshing,
       onRefresh = { vm.refresh() },
       modifier = Modifier
@@ -392,7 +396,7 @@ fun SongListScreen(
       when {
         isLoading && playlists.isEmpty() -> {
           Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = scheme.primary)
+            XmusicLoadingIndicator(size = 48.dp, contained = true)
           }
         }
 
@@ -516,78 +520,67 @@ fun SongListScreen(
   }
 
   if (showOpenUrlDialog) {
-    AlertDialog(
+    XmusicDialog(
       onDismissRequest = { showOpenUrlDialog = false },
-      modifier = Modifier
-        .semantics { testTagsAsResourceId = true }
-        .testTag("songlist_import_url_dialog"),
-      title = { Text(stringResource(R.string.songlist_open)) },
-      text = {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          SourceSelectorRow(
-            sources = AppGraph.musicSdkRegistry.orderedSources,
-            selectedSource = openUrlSource,
-            onSelect = { openUrlSource = it },
-            contentPadding = PaddingValues(0.dp),
-            modifier = Modifier.fillMaxWidth(),
-          )
-          XmusicFilledTextField(
-            value = openUrlInput,
-            onValueChange = { value ->
-              openUrlInput = value
-              val detected = BackupRepository.detectSourceFromPlaylistInput(value, openUrlSource)
-              if (detected != openUrlSource) {
-                openUrlSource = detected
-              }
-            },
-            placeholder = { Text(stringResource(R.string.songlist_open_input_placeholder), fontSize = 13.sp) },
-            singleLine = true,
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("songlist_import_url_input"),
-          )
-          Text(
-            text = stringResource(R.string.songlist_open_input_tip),
-            color = scheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+      title = stringResource(R.string.songlist_open),
+      icon = Icons.Rounded.Link,
+      confirmText = stringResource(R.string.common_confirm),
+      confirmTestTag = "songlist_import_url_confirm",
+      onConfirm = {
+        val clean = openUrlInput.trim()
+        if (clean.isNotEmpty()) {
+          val src = BackupRepository.detectSourceFromPlaylistInput(clean, openUrlSource)
+          showOpenUrlDialog = false
+          vm.openPlaylistDetail(
+            SongListItem(
+              id = clean,
+              source = src,
+              name = clean,
+              author = "",
+              img = null,
+              playCount = null,
+              desc = null,
+            ),
           )
         }
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            val clean = openUrlInput.trim()
-            if (clean.isNotEmpty()) {
-              val src = BackupRepository.detectSourceFromPlaylistInput(clean, openUrlSource)
-              showOpenUrlDialog = false
-              vm.openPlaylistDetail(
-                SongListItem(
-                  id = clean,
-                  source = src,
-                  name = clean,
-                  author = "",
-                  img = null,
-                  playCount = null,
-                  desc = null,
-                ),
-              )
+      dismissText = stringResource(R.string.common_cancel),
+      modifier = Modifier.testTag("songlist_import_url_dialog"),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        SourceSelectorRow(
+          sources = AppGraph.musicSdkRegistry.orderedSources,
+          selectedSource = openUrlSource,
+          onSelect = { openUrlSource = it },
+          contentPadding = PaddingValues(0.dp),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        XmusicFilledTextField(
+          value = openUrlInput,
+          onValueChange = { value ->
+            openUrlInput = value
+            val detected = BackupRepository.detectSourceFromPlaylistInput(value, openUrlSource)
+            if (detected != openUrlSource) {
+              openUrlSource = detected
             }
           },
-          modifier = Modifier.testTag("songlist_import_url_confirm"),
-        ) {
-          Text(stringResource(R.string.common_confirm))
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showOpenUrlDialog = false }) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-    )
+          placeholder = { Text(stringResource(R.string.songlist_open_input_placeholder), fontSize = 13.sp) },
+          singleLine = true,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("songlist_import_url_input"),
+        )
+        Text(
+          text = stringResource(R.string.songlist_open_input_tip),
+          color = scheme.onSurfaceVariant,
+          fontSize = 12.sp,
+          lineHeight = 17.sp,
+        )
+      }
+    }
   }
 
   val activeSheetPlaylist = uiState.openedPlaylist
@@ -780,7 +773,7 @@ internal fun SongListDetailSheet(
               .height(220.dp),
             contentAlignment = Alignment.Center,
           ) {
-            CircularProgressIndicator(color = scheme.primary)
+            XmusicLoadingIndicator(size = 48.dp, contained = true)
           }
         }
 
@@ -857,24 +850,9 @@ internal fun TagChip(
   selected: Boolean,
   onClick: () -> Unit,
 ) {
-  val scheme = MaterialTheme.colorScheme
-  Box(
-    modifier = Modifier
-      .height(HomeHeaderMetrics.ChipHeight)
-      .clip(RoundedCornerShape(XmusicRadius.full))
-      .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainer)
-      .clickable(onClick = onClick)
-      .padding(horizontal = 12.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = label,
-      color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-      fontSize = 13.5.sp,
-      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-      letterSpacing = 0.sp,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
+  ExpressiveChip(
+    label = label,
+    selected = selected,
+    onClick = onClick,
+  )
 }
