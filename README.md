@@ -31,9 +31,9 @@
   - 原生 Kotlin 实现多音源聚合搜索、歌单广场、排行榜、歌曲评论与逐字歌词解析。
   - 内置 QuickJS 沙箱引擎，支持在线链接、剪贴板与本地脚本导入自定义音源并统一管理。
 - **曲库管理与数据自主**
-  - 基于 SQLite WAL 存储引擎，支持自建歌单、批量多选与排序、曲目下载、本地音频扫描与标签编辑。
-  - 支持逐字歌词、金句歌词海报与纯本机听歌统计报表。
-  - 支持本地 JSON 备份导入/导出、WebDAV 云同步备份及远端同步服务。
+  - 基于 SQLite WAL 存储引擎，支持自建歌单、拖拽排序、批量多选、专属「稍后播放」队列、曲目下载、本地音频扫描与标签编辑。
+  - 支持逐字歌词、金句歌词海报、听歌足迹 Top 20 报表及 5 MB 本地运行日志管理。
+  - 支持本地 JSON 备份导入/导出、WebDAV 云端快照备份，以及内置 **Xmusic Cloud Sync** 多设备实时云同步。
 - **系统生态与主题细节**
   - 适配浅色 / 深色 / 跟随系统主题及简体中文 / English 实时切换。
   - 支持 Material You 桌面微件、媒体通知栏与小米澎湃 OS 超级岛封面及快捷控播。
@@ -51,7 +51,7 @@
 
 ## 本地构建（纯 Gradle）
 
-核心技术栈：Kotlin `2.2`（JVM 17）+ Jetpack Compose M3E + AndroidX Media3 `ExoPlayer 1.8` + Coil 3 + Glide + OkHttp 4 + QuickJS + SQLite WAL + AGSL `RuntimeShader`。无需安装 Node.js 或 npm。
+核心技术栈：Kotlin `2.2`（JVM 17）+ Jetpack Compose M3E + AndroidX Media3 `ExoPlayer 1.8` + Coil 3 + OkHttp 4 + QuickJS + SQLite WAL + AGSL `RuntimeShader`。无需安装 Node.js 或 npm。
 
 ```bash
 # 运行全部单元测试
@@ -64,7 +64,7 @@
 ./gradlew assembleRelease
 ```
 
-如需多端同步本地歌单，可兼容独立部署的 [lx-music-sync-server](https://github.com/lyswhut/lx-music-sync-server#readme)。
+如需多设备实时同步歌单、听歌统计、设置与 EQ 方案，可使用本仓库内置的轻量自建服务端 [Xmusic Cloud Sync](./sync-server/README.md)（Go + SQLite + Docker 一键部署，支持三方无冲突合并、多设备听歌统计汇总、Web 管理台与历史快照回滚）。
 
 ---
 

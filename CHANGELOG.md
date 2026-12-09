@@ -1,10 +1,35 @@
-# lx-music-mobile change log
+# Xmusic Change Log
 
 All notable changes to this project will be documented in this file.
 
 Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
+
+## [4.0.0](https://github.com/startips/Xmusic/compare/v3.2.1...v4.0.0) - 2026-12-09
+
+### 架构重塑
+
+- 全量采用 **100% Kotlin + Jetpack Compose（Material 3 Expressive）** 原生重写，彻底移除 React Native / Node.js 运行时，统一 Coil 3 图像管线与分层架构（`com.startips.xmusic`）
+- 配合 R8 压缩与 Baseline Profile，单 `arm64-v8a` 安装包精简至约 5 MB，支持从 v3.x 数据无损平滑升级
+
+### 新增
+
+- **Xmusic Cloud Sync 多设备云同步**：内置轻量 Go + SQLite 自建同步服务端（`sync-server/`）与客户端深度集成，支持歌单、听歌统计（多设备分片汇总不重复累加）、应用设置、自定义 EQ、不喜欢规则及自定义音源分模块同步，支持服务端三方无冲突合并、前台 WebSocket 实时推送、已连设备管理与历史快照一键回滚
+- **专属「稍后播放」队列**：支持高优先级插播队列与「接下来播放」独立分区管理
+- **听歌足迹与日志面板升级**：重设计听歌足迹与常听 Top 20，新增海报保存/分享前预览，恢复 5 MB 本地运行日志查看与导出
+- **交互与管理增强**：歌单/曲目/音源标签拖拽排序、列表弹性上拉加载更多、首页方向感知转场、红心长按快捷操作与浏览筛选持久化
+
+### 优化
+
+- 重设计全宽渐隐播放详情页（竖屏/横屏双布局），打磨融合式进度条实时频谱、柔和 Mini 歌词动效与下一曲无感预加载
+- 统一五音源（`wy`/`kw`/`tx`/`kg`/`mg`）封面、音质面板与跨源换源体验，支持播放进度持久恢复
+- 对齐小米澎湃 OS 超级岛封面与红心收藏状态，优化多语言切换与全局底部弹窗动效细节
+
+### 修复
+
+- 修复底部弹窗刚打开时快速向上惯性滑动误关闭及嵌套滚动回弹抖动问题
+- 修复多设备同步同名/同源歌单重复、音质标签不一致、自定义源本地代理兼容及多项播放与歌词边界问题
 
 ## [3.2.1](https://github.com/startips/Xmusic/compare/v3.2.0...v3.2.1) - 2026-12-06
 
