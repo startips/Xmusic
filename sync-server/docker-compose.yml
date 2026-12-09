@@ -1,0 +1,15 @@
+services:
+  xmusic-sync:
+    build: .
+    container_name: xmusic-sync
+    restart: unless-stopped
+    ports:
+      # Bind to localhost only; expose externally via Cloudflare Tunnel (cloudflared).
+      - "127.0.0.1:${SYNC_PORT:-8787}:8787"
+    env_file:
+      - .env
+    environment:
+      - SYNC_LISTEN_ADDR=0.0.0.0:8787
+      - SYNC_DATA_DIR=/data
+    volumes:
+      - ./data:/data

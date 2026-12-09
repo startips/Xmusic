@@ -263,9 +263,15 @@ class MainActivity : AppCompatActivity() {
     super.onConfigurationChanged(newConfig)
   }
 
+  override fun onStart() {
+    super.onStart()
+    runCatching { AppGraph.xmusicSyncClient.onAppForeground() }
+  }
+
   override fun onStop() {
     runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
     runCatching { AppGraph.listeningStatsRepository.flushSync() }
+    runCatching { AppGraph.xmusicSyncClient.onAppBackground() }
     super.onStop()
   }
 

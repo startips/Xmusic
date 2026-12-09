@@ -25,3 +25,12 @@ android/
 # Python test runner bytecode
 __pycache__/
 *.py[cod]
+
+# Xmusic sync server local secrets & runtime data
+sync-server/.env
+sync-server/.env.*
+!sync-server/.env.example
+sync-server/data/
+sync-server/*.db
+sync-server/*.db-wal
+sync-server/*.db-shm

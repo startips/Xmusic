@@ -19,6 +19,7 @@ import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SearchHistoryRepository
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.sync.LxSyncClient
+import com.startips.xmusic.data.sync.XmusicSyncClient
 import com.startips.xmusic.data.update.AppUpdateRepository
 import com.startips.xmusic.data.script.UserApiRepository
 import com.startips.xmusic.playback.lyric.DesktopLyricOverlay
@@ -89,6 +90,8 @@ object AppGraph {
     private set
   lateinit var lxSyncClient: LxSyncClient
     private set
+  lateinit var xmusicSyncClient: XmusicSyncClient
+    private set
   lateinit var desktopLyricOverlay: DesktopLyricOverlay
     private set
   lateinit var appUpdateRepository: AppUpdateRepository
@@ -152,6 +155,32 @@ object AppGraph {
       )
       webDavRepository = WebDavRepository(storageEngine, backupRepository, appScope, appLogRepository)
       lxSyncClient = LxSyncClient(storageEngine, playlistRepository, permissionHelper, appScope, appLogRepository)
+      xmusicSyncClient = XmusicSyncClient(
+        storageEngine = storageEngine,
+        playlistRepository = playlistRepository,
+        settingsRepository = settingsRepository,
+        audioEffectsRepository = audioEffectsRepository,
+        listeningStatsRepository = listeningStatsRepository,
+        userApiRepository = userApiRepository,
+        permissionHelper = permissionHelper,
+        scope = appScope,
+        appLogRepository = appLogRepository,
+      )
+      playlistRepository.onLocalPlaylistMutated = {
+        xmusicSyncClient.markDirty(XmusicSyncClient.MODULE_PLAYLISTS)
+      }
+      settingsRepository.onLocalSettingsMutated = {
+        xmusicSyncClient.markDirty(XmusicSyncClient.MODULE_SETTINGS)
+      }
+      audioEffectsRepository.onLocalProfilesMutated = {
+        xmusicSyncClient.markDirty(XmusicSyncClient.MODULE_EQ_PROFILES)
+      }
+      listeningStatsRepository.onLocalStatsMutated = {
+        xmusicSyncClient.markDirty(XmusicSyncClient.MODULE_LISTENING_STATS)
+      }
+      userApiRepository.onLocalApisMutated = {
+        xmusicSyncClient.markDirty(XmusicSyncClient.MODULE_USER_APIS)
+      }
       desktopLyricOverlay = DesktopLyricOverlay(ctx)
       appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper, appScope)
       playbackManager = PlaybackManager(

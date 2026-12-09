@@ -112,10 +112,49 @@ class ListeningStatsRepository(
 ) {
   companion object {
     const val KEY_STATS = "@xmusic_listening_stats_v1"
+    const val KEY_LOCAL_STATS_SHARD = "@xmusic_listening_stats_local_v1"
     private const val MAX_TRACK_ENTRIES = 500
     private const val MAX_RECENT_HISTORY = 120
     private const val MAX_DAILY_KEYS = 365
     private val DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE
+
+    internal fun deepCopyRawStats(src: RawStatsData): RawStatsData {
+      return RawStatsData(
+        totalSeconds = src.totalSeconds,
+        totalPlays = src.totalPlays,
+        dailySeconds = LinkedHashMap(src.dailySeconds),
+        hourlySeconds = src.hourlySeconds.copyOf(),
+        tracks = LinkedHashMap(src.tracks),
+        recentHistory = ArrayList(src.recentHistory),
+      )
+    }
+
+    internal fun foldStatsInto(target: RawStatsData, delta: RawStatsData) {
+      target.totalPlays += delta.totalPlays
+      target.totalSeconds += delta.totalSeconds
+      for ((k, v) in delta.dailySeconds) {
+        target.dailySeconds[k] = (target.dailySeconds[k] ?: 0L) + v
+      }
+      for (h in 0 until 24) {
+        target.hourlySeconds[h] += delta.hourlySeconds[h]
+      }
+      for ((id, entry) in delta.tracks) {
+        val prev = target.tracks[id]
+        target.tracks[id] = if (prev == null) entry else prev.copy(
+          playCount = prev.playCount + entry.playCount,
+          totalSeconds = prev.totalSeconds + entry.totalSeconds,
+          lastPlayedAt = max(prev.lastPlayedAt, entry.lastPlayedAt),
+          trackJson = entry.trackJson ?: prev.trackJson,
+        )
+      }
+      for (recent in delta.recentHistory.asReversed()) {
+        target.recentHistory.removeAll { it.id == recent.id }
+        target.recentHistory.add(0, recent)
+      }
+      if (target.recentHistory.size > MAX_RECENT_HISTORY) {
+        target.recentHistory.subList(MAX_RECENT_HISTORY, target.recentHistory.size).clear()
+      }
+    }
 
     internal data class RawStatsData(
       var totalSeconds: Long = 0L,
@@ -319,98 +358,125 @@ class ListeningStatsRepository(
   private val lock = Any()
   private var hydrated = false
   private var rawData: RawStatsData = RawStatsData()
+  private var localShard: RawStatsData = RawStatsData()
   private val _snapshot = MutableStateFlow(ListeningStatsSnapshot())
   val snapshot: StateFlow<ListeningStatsSnapshot> = _snapshot.asStateFlow()
+
+  @Volatile
+  var onLocalStatsMutated: (() -> Unit)? = null
 
   private var pendingWrites = 0
 
   init {
     scope.launch(storageEngine.ioWriteDispatcher) {
-      val loaded = parseStatsJson(runCatching { storageEngine.getItem(KEY_STATS) }.getOrNull())
+      val loadedRawStr = runCatching { storageEngine.getItem(KEY_STATS) }.getOrNull()
+      val loadedShardStr = runCatching { storageEngine.getItem(KEY_LOCAL_STATS_SHARD) }.getOrNull()
+      val loaded = parseStatsJson(loadedRawStr)
+      val needMigrateShard = loadedShardStr.isNullOrBlank()
+      val loadedShard = if (needMigrateShard) deepCopyRawStats(loaded) else parseStatsJson(loadedShardStr)
+      var shardToPersist: String? = null
       synchronized(lock) {
         if (!hydrated) {
           if (rawData.totalPlays > 0 || rawData.totalSeconds > 0L) {
-            loaded.totalPlays += rawData.totalPlays
-            loaded.totalSeconds += rawData.totalSeconds
-            for ((k, v) in rawData.dailySeconds) {
-              loaded.dailySeconds[k] = (loaded.dailySeconds[k] ?: 0L) + v
-            }
-            for (h in 0 until 24) {
-              loaded.hourlySeconds[h] += rawData.hourlySeconds[h]
-            }
-            for ((id, entry) in rawData.tracks) {
-              val prev = loaded.tracks[id]
-              loaded.tracks[id] = if (prev == null) entry else prev.copy(
-                playCount = prev.playCount + entry.playCount,
-                totalSeconds = prev.totalSeconds + entry.totalSeconds,
-                lastPlayedAt = max(prev.lastPlayedAt, entry.lastPlayedAt),
-                trackJson = entry.trackJson ?: prev.trackJson,
-              )
-            }
-            for (recent in rawData.recentHistory.asReversed()) {
-              loaded.recentHistory.removeAll { it.id == recent.id }
-              loaded.recentHistory.add(0, recent)
-            }
-            if (loaded.recentHistory.size > MAX_RECENT_HISTORY) {
-              loaded.recentHistory.subList(MAX_RECENT_HISTORY, loaded.recentHistory.size).clear()
-            }
+            foldStatsInto(loaded, rawData)
+          }
+          if (localShard.totalPlays > 0 || localShard.totalSeconds > 0L) {
+            foldStatsInto(loadedShard, localShard)
           }
           rawData = loaded
+          localShard = loadedShard
           hydrated = true
-          pruneTracksLocked()
+          pruneTracksLocked(rawData)
+          pruneTracksLocked(localShard)
           _snapshot.value = buildSnapshot(rawData)
+          if (needMigrateShard && (localShard.totalPlays > 0 || localShard.totalSeconds > 0L)) {
+            shardToPersist = serializeStatsJson(localShard)
+          }
         }
       }
+      if (shardToPersist != null) {
+        runCatching { storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardToPersist!!) }
+      }
+    }
+  }
+
+  private fun applyPlayStartedLocked(target: RawStatsData, track: MusicTrack, now: Long) {
+    target.totalPlays += 1
+    val existing = target.tracks[track.id]
+    val trackJsonStr = track.toStorageJson().toString()
+    val updated = if (existing == null) {
+      StatTrackEntry(
+        id = track.id,
+        name = track.name,
+        singer = track.singer,
+        source = track.source,
+        img = track.img,
+        playCount = 1,
+        totalSeconds = 0L,
+        lastPlayedAt = now,
+        trackJson = trackJsonStr,
+      )
+    } else {
+      existing.copy(
+        name = track.name.ifBlank { existing.name },
+        singer = track.singer.ifBlank { existing.singer },
+        img = track.img ?: existing.img,
+        playCount = existing.playCount + 1,
+        lastPlayedAt = now,
+        trackJson = trackJsonStr,
+      )
+    }
+    target.tracks[track.id] = updated
+    target.recentHistory.removeAll { it.id == track.id }
+    target.recentHistory.add(
+      0,
+      RecentPlayEntry(
+        id = track.id,
+        name = track.name,
+        singer = track.singer,
+        source = track.source,
+        img = track.img,
+        playedAt = now,
+      ),
+    )
+    if (target.recentHistory.size > MAX_RECENT_HISTORY) {
+      target.recentHistory.subList(MAX_RECENT_HISTORY, target.recentHistory.size).clear()
+    }
+    pruneTracksLocked(target)
+  }
+
+  private fun applyListeningSecondsLocked(
+    target: RawStatsData,
+    track: MusicTrack,
+    addSec: Long,
+    todayKey: String,
+    hour: Int,
+    now: Long,
+  ) {
+    target.totalSeconds += addSec
+    target.dailySeconds[todayKey] = (target.dailySeconds[todayKey] ?: 0L) + addSec
+    if (target.dailySeconds.size > MAX_DAILY_KEYS) {
+      val oldest = target.dailySeconds.keys.sorted().firstOrNull()
+      if (oldest != null) target.dailySeconds.remove(oldest)
+    }
+    target.hourlySeconds[hour] = target.hourlySeconds[hour] + addSec
+    val prevTrack = target.tracks[track.id]
+    if (prevTrack != null) {
+      target.tracks[track.id] = prevTrack.copy(
+        totalSeconds = prevTrack.totalSeconds + addSec,
+        lastPlayedAt = now,
+      )
     }
   }
 
   fun recordTrackPlayStarted(track: MusicTrack) {
     val now = System.currentTimeMillis()
     synchronized(lock) {
-      rawData.totalPlays += 1
-      val existing = rawData.tracks[track.id]
-      val trackJsonStr = track.toStorageJson().toString()
-      val updated = if (existing == null) {
-        StatTrackEntry(
-          id = track.id,
-          name = track.name,
-          singer = track.singer,
-          source = track.source,
-          img = track.img,
-          playCount = 1,
-          totalSeconds = 0L,
-          lastPlayedAt = now,
-          trackJson = trackJsonStr,
-        )
-      } else {
-        existing.copy(
-          name = track.name.ifBlank { existing.name },
-          singer = track.singer.ifBlank { existing.singer },
-          img = track.img ?: existing.img,
-          playCount = existing.playCount + 1,
-          lastPlayedAt = now,
-          trackJson = trackJsonStr,
-        )
-      }
-      rawData.tracks[track.id] = updated
-      rawData.recentHistory.removeAll { it.id == track.id }
-      rawData.recentHistory.add(
-        0,
-        RecentPlayEntry(
-          id = track.id,
-          name = track.name,
-          singer = track.singer,
-          source = track.source,
-          img = track.img,
-          playedAt = now,
-        ),
-      )
-      if (rawData.recentHistory.size > MAX_RECENT_HISTORY) {
-        rawData.recentHistory.subList(MAX_RECENT_HISTORY, rawData.recentHistory.size).clear()
-      }
-      pruneTracksLocked()
+      applyPlayStartedLocked(rawData, track, now)
+      applyPlayStartedLocked(localShard, track, now)
       publishAndFlushLocked(forceFlush = true)
     }
+    onLocalStatsMutated?.invoke()
   }
 
   fun recordListeningSeconds(track: MusicTrack, deltaSeconds: Double) {
@@ -419,28 +485,17 @@ class ListeningStatsRepository(
     val todayKey = LocalDate.now().format(DATE_FMT)
     val hour = LocalTime.now().hour.coerceIn(0, 23)
     val now = System.currentTimeMillis()
+    var flushed = false
     synchronized(lock) {
-      val nextRawTotal = rawData.totalSeconds + addSec
-      val updatedDaily = (rawData.dailySeconds[todayKey] ?: 0L) + addSec
-      rawData.dailySeconds[todayKey] = updatedDaily
-      if (rawData.dailySeconds.size > MAX_DAILY_KEYS) {
-        val oldest = rawData.dailySeconds.keys.sorted().firstOrNull()
-        if (oldest != null) rawData.dailySeconds.remove(oldest)
-      }
-      rawData.hourlySeconds[hour] = rawData.hourlySeconds[hour] + addSec
-      val prevTrack = rawData.tracks[track.id]
-      if (prevTrack != null) {
-        rawData.tracks[track.id] = prevTrack.copy(
-          totalSeconds = prevTrack.totalSeconds + addSec,
-          lastPlayedAt = now,
-        )
-      }
-      rawData = rawData.copy(totalSeconds = nextRawTotal)
+      applyListeningSecondsLocked(rawData, track, addSec, todayKey, hour, now)
+      applyListeningSecondsLocked(localShard, track, addSec, todayKey, hour, now)
       pendingWrites++
       val flushNow = pendingWrites >= 5
       if (flushNow) pendingWrites = 0
+      flushed = flushNow
       publishAndFlushLocked(forceFlush = flushNow)
     }
+    if (flushed) onLocalStatsMutated?.invoke()
   }
 
   fun resolveRecentTrack(entry: RecentPlayEntry): MusicTrack? {
@@ -479,31 +534,55 @@ class ListeningStatsRepository(
     return tracks.size
   }
 
+  fun exportLocalShardJson(): JSONObject {
+    val raw = synchronized(lock) { serializeStatsJson(localShard) }
+    return JSONObject(raw)
+  }
+
+  fun applySyncedAggregatedStats(aggregatedObj: JSONObject) {
+    val parsed = parseStatsJson(aggregatedObj.toString())
+    val serialized = synchronized(lock) {
+      rawData = parsed
+      hydrated = true
+      pruneTracksLocked(rawData)
+      _snapshot.value = buildSnapshot(rawData)
+      serializeStatsJson(rawData)
+    }
+    runCatching { storageEngine.setItem(KEY_STATS, serialized) }
+  }
+
   fun reloadFromStorage() {
-    synchronized(lock) {
-      rawData = parseStatsJson(storageEngine.getItem(KEY_STATS))
+    val shardJson = synchronized(lock) {
+      val loaded = parseStatsJson(storageEngine.getItem(KEY_STATS))
+      rawData = loaded
+      localShard = deepCopyRawStats(loaded)
       hydrated = true
       pendingWrites = 0
       _snapshot.value = buildSnapshot(rawData)
+      serializeStatsJson(localShard)
     }
+    runCatching { storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardJson) }
   }
 
   fun flushSync() {
-    val payload = synchronized(lock) {
+    val (payload, shardPayload) = synchronized(lock) {
       if (pendingWrites <= 0) return
       pendingWrites = 0
-      serializeStatsJson(rawData)
+      serializeStatsJson(rawData) to serializeStatsJson(localShard)
     }
-    runCatching { storageEngine.setItem(KEY_STATS, payload) }
+    runCatching {
+      storageEngine.setItem(KEY_STATS, payload)
+      storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardPayload)
+    }
   }
 
-  private fun pruneTracksLocked() {
-    if (rawData.tracks.size <= MAX_TRACK_ENTRIES) return
-    val keepKeys = rawData.tracks.values
+  private fun pruneTracksLocked(target: RawStatsData = rawData) {
+    if (target.tracks.size <= MAX_TRACK_ENTRIES) return
+    val keepKeys = target.tracks.values
       .sortedWith(compareByDescending<StatTrackEntry> { it.playCount }.thenByDescending { it.lastPlayedAt })
       .take(MAX_TRACK_ENTRIES)
       .mapTo(HashSet()) { it.id }
-    rawData.tracks.keys.retainAll(keepKeys)
+    target.tracks.keys.retainAll(keepKeys)
   }
 
   private fun publishAndFlushLocked(forceFlush: Boolean) {
@@ -511,8 +590,10 @@ class ListeningStatsRepository(
     _snapshot.value = snap
     if (forceFlush) {
       val payload = serializeStatsJson(rawData)
+      val shardPayload = serializeStatsJson(localShard)
       scope.launch(storageEngine.ioWriteDispatcher) {
         storageEngine.setItem(KEY_STATS, payload)
+        storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardPayload)
       }
     }
   }

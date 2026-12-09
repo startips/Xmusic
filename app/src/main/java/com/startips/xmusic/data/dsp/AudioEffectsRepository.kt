@@ -129,6 +129,9 @@ class AudioEffectsRepository(
   private val _state = MutableStateFlow(buildInitialStateFromSettings())
   val state: StateFlow<AudioEffectsState> = _state.asStateFlow()
 
+  @Volatile
+  var onLocalProfilesMutated: (() -> Unit)? = null
+
   init {
     pushToNativeDsp(_state.value)
     scope.launch(storageEngine.ioWriteDispatcher) {
@@ -307,6 +310,7 @@ class AudioEffectsRepository(
     }
     settingsRepository.update { it.copy(eqPreset = profile.id) }
     persistProfiles(nextList)
+    onLocalProfilesMutated?.invoke()
     return profile
   }
 
@@ -331,6 +335,24 @@ class AudioEffectsRepository(
       settingsRepository.update { it.copy(eqPreset = "custom") }
     }
     persistProfiles(nextList)
+    onLocalProfilesMutated?.invoke()
+  }
+
+  fun exportSyncableProfilesJson(): JSONObject {
+    val serialized = serializeProfilesJson(null, _state.value.customProfiles)
+    return JSONObject().apply {
+      put("customProfiles", JSONObject(serialized).optJSONArray("customProfiles") ?: JSONArray())
+    }
+  }
+
+  fun applySyncedProfilesJson(remoteObj: JSONObject) {
+    val parsed = parseProfilesJson(remoteObj.toString())
+    synchronized(writeLock) {
+      profilesMutated = true
+      val existingRaw = storageEngine.getItem(KEY_PROFILES)
+      storageEngine.setItem(KEY_PROFILES, serializeProfilesJson(existingRaw, parsed))
+      _state.update { it.copy(customProfiles = parsed) }
+    }
   }
 
   fun reloadFromStorage() {

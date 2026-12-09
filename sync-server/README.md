@@ -1,0 +1,47 @@
+# Xmusic Cloud Sync Server
+
+Lightweight self-hosted multi-device sync server for Xmusic (Go + SQLite WAL + WebSocket), designed to run on ARM64/AMD64 Linux behind Cloudflare Tunnel (`cloudflared`) with zero exposed public ports.
+
+## Features
+
+- **6 Independent Sync Modules**: `playlists`, `listening_stats`, `settings`, `eq_profiles`, `dislike_rules`, `user_apis`
+- **Conflict-Free Multi-Device Merging**:
+  - `playlists`, `settings`, `eq_profiles`, `dislike_rules`, `user_apis`: server-side 3-way merge using revision snapshots
+  - `listening_stats`: per-device shard storage + automatic global aggregation (zero double-counting)
+- **Real-Time Foreground Push**: WebSocket notifications with 30s heartbeat (Cloudflare Tunnel friendly)
+- **Built-in Admin Console**: `/admin` for generating 5-minute one-time pair codes, managing/revoking devices, and rolling back module snapshots
+- **Ultra-Low Footprint**: single static binary, SQLite WAL, ~15-25 MB RAM
+
+## Quick Deployment (Docker Compose + Cloudflare Tunnel)
+
+1. Copy `.env.example` to `.env` and generate a strong master key:
+   ```bash
+   cd sync-server
+   cp .env.example .env
+   # Generate a random key and put it into SYNC_MASTER_KEY in .env
+   openssl rand -base64 24
+   ```
+
+2. Build and start the container (listens on `127.0.0.1:8787` only):
+   ```bash
+   docker compose up -d --build
+   curl -s http://127.0.0.1:8787/health
+   ```
+
+3. Expose via Cloudflare Tunnel (`cloudflared`):
+   - In Cloudflare Zero Trust → Networks → Tunnels → Public Hostname:
+     - **Hostname**: `sync.example.com` (your own domain)
+     - **Service**: `HTTP` → `127.0.0.1:8787`
+   - **Important**: Do **not** place a Cloudflare Access login gate on `/api/v1/*` (it would redirect Xmusic API requests to an HTML login page). All `/api/v1/*` endpoints are protected by per-device Bearer tokens and rate-limited pairing. You may optionally protect `/admin` with Cloudflare Access in addition to `SYNC_MASTER_KEY`.
+
+4. Pair your Xmusic devices:
+   - Open `https://sync.example.com/admin`, sign in with `SYNC_MASTER_KEY`, and click **Generate Pair Code** (or enter `SYNC_MASTER_KEY` directly during initial pairing in Xmusic).
+   - In Xmusic: **Settings → Backup & Sync → Xmusic Cloud Sync**, enter `https://sync.example.com` and your pair code / master key, then tap **Pair & Sync**.
+
+## Backup & Restore
+
+All persistent data lives in `./data/sync.db` (SQLite WAL). To back up safely while running:
+
+```bash
+cp -a ./data ./data-backup-$(date +%Y%m%d)
+```

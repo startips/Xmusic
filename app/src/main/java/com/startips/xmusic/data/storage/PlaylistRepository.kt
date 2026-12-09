@@ -193,6 +193,12 @@ class PlaylistRepository(
   private val locallyMutatedLists = HashSet<String>()
   private var userListsMutated = false
 
+  @Volatile
+  var onLocalPlaylistMutated: (() -> Unit)? = null
+
+  private fun isSyncablePlaylist(listId: String): Boolean =
+    listId != LIST_ID_LOCAL && listId != LIST_ID_DOWNLOAD
+
   private val _favoriteTracks = MutableStateFlow<List<MusicTrack>>(emptyList())
   val favoriteTracks: StateFlow<List<MusicTrack>> = _favoriteTracks.asStateFlow()
 
@@ -407,6 +413,7 @@ class PlaylistRepository(
         }
       }
     }
+    onLocalPlaylistMutated?.invoke()
   }
 
   fun createUserPlaylist(
@@ -453,6 +460,7 @@ class PlaylistRepository(
         }
       }
     }
+    onLocalPlaylistMutated?.invoke()
     return info
   }
 
@@ -472,6 +480,7 @@ class PlaylistRepository(
         storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
       }
     }
+    onLocalPlaylistMutated?.invoke()
   }
 
   fun deleteUserPlaylist(listId: String) {
@@ -494,6 +503,7 @@ class PlaylistRepository(
         storageEngine.clearPlaylistTracks(listOf(listId))
       }
     }
+    onLocalPlaylistMutated?.invoke()
   }
 
   fun moveUserPlaylist(listId: String, moveUp: Boolean) {
@@ -515,6 +525,7 @@ class PlaylistRepository(
         storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
       }
     }
+    onLocalPlaylistMutated?.invoke()
   }
 
   fun reorderUserPlaylists(orderedIds: List<String>) {
@@ -531,6 +542,7 @@ class PlaylistRepository(
         storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(updatedLists))
       }
     }
+    onLocalPlaylistMutated?.invoke()
   }
 
   fun updateOnlinePlaylistTracks(
@@ -559,6 +571,7 @@ class PlaylistRepository(
         storageEngine.overwritePlaylistTracks(listId, arr.toString())
       }
     }
+    onLocalPlaylistMutated?.invoke()
   }
 
   fun addTracksToPlaylist(
@@ -584,6 +597,7 @@ class PlaylistRepository(
         storageEngine.addPlaylistTracks(listId, arr.toString(), atTop = atTop)
       }
     }
+    if (isSyncablePlaylist(listId)) onLocalPlaylistMutated?.invoke()
     return toInsert.size
   }
 
@@ -601,6 +615,7 @@ class PlaylistRepository(
         storageEngine.overwritePlaylistTracks(listId, arr.toString())
       }
     }
+    if (isSyncablePlaylist(listId)) onLocalPlaylistMutated?.invoke()
   }
 
   fun removeTracksFromPlaylist(listId: String, trackIds: Collection<String>) {
@@ -619,6 +634,7 @@ class PlaylistRepository(
         storageEngine.removePlaylistTracks(listId, idSet.toList())
       }
     }
+    if (isSyncablePlaylist(listId)) onLocalPlaylistMutated?.invoke()
   }
 
   fun moveTracksBetweenPlaylists(
@@ -679,6 +695,7 @@ class PlaylistRepository(
         storageEngine.updatePlaylistTracks(arr.toString())
       }
     }
+    if (updates.any { isSyncablePlaylist(it.first) }) onLocalPlaylistMutated?.invoke()
   }
 
   fun updateTrackCover(trackId: String, img: String) {
@@ -746,6 +763,7 @@ class PlaylistRepository(
         storageEngine.reorderPlaylistTracks(listId, orderedIds)
       }
     }
+    if (isSyncablePlaylist(listId)) onLocalPlaylistMutated?.invoke()
   }
 
   fun reorderPlaylistTracks(listId: String, orderedTrackIds: List<String>) {
@@ -763,6 +781,7 @@ class PlaylistRepository(
         storageEngine.reorderPlaylistTracks(listId, orderedIds)
       }
     }
+    if (isSyncablePlaylist(listId)) onLocalPlaylistMutated?.invoke()
   }
 
   fun sortPlaylist(
@@ -784,6 +803,7 @@ class PlaylistRepository(
         storageEngine.reorderPlaylistTracks(listId, orderedIds)
       }
     }
+    if (isSyncablePlaylist(listId)) onLocalPlaylistMutated?.invoke()
   }
 
   private fun publishFlowsLocked() {

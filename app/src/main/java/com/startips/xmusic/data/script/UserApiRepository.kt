@@ -114,6 +114,9 @@ class UserApiRepository(
   private val _apis = MutableStateFlow<List<UserApiInfo>>(emptyList())
   val apis: StateFlow<List<UserApiInfo>> = _apis.asStateFlow()
 
+  @Volatile
+  var onLocalApisMutated: (() -> Unit)? = null
+
   private val _status = MutableStateFlow<UserApiStatus>(UserApiStatus.Idle)
   val status: StateFlow<UserApiStatus> = _status.asStateFlow()
 
@@ -209,6 +212,7 @@ class UserApiRepository(
       )
     }
     activateApi(info.id)
+    onLocalApisMutated?.invoke()
     info
   }
 
@@ -275,6 +279,71 @@ class UserApiRepository(
         settingsRepository.update { it.copy(apiSource = "") }
         _status.value = UserApiStatus.Idle
       }
+    }
+    onLocalApisMutated?.invoke()
+  }
+
+  fun exportSyncPayloadJson(): JSONObject {
+    val list = _apis.value
+    val arr = JSONArray()
+    val now = System.currentTimeMillis()
+    for (info in list) {
+      val script = storageEngine.getItem("$KEY_USER_API_LIST${info.id}").orEmpty()
+      if (script.isBlank()) continue
+      arr.put(JSONObject().apply {
+        put("id", info.id)
+        put("name", info.name)
+        put("description", info.description)
+        put("version", info.version)
+        put("author", info.author)
+        put("homepage", info.homepage)
+        put("allowShowUpdateAlert", info.allowShowUpdateAlert)
+        put("script", script)
+        put("updatedAt", now)
+      })
+    }
+    return JSONObject().put("apis", arr)
+  }
+
+  fun applySyncedApisJson(remoteObj: JSONObject) {
+    val arr = remoteObj.optJSONArray("apis") ?: return
+    val newList = ArrayList<UserApiInfo>(arr.length())
+    val kvPairs = ArrayList<Pair<String, String>>(arr.length() + 1)
+    for (i in 0 until arr.length()) {
+      val o = arr.optJSONObject(i) ?: continue
+      val id = o.optString("id", "").trim()
+      val script = o.optString("script", "")
+      if (id.isEmpty() || script.isBlank()) continue
+      val info = UserApiInfo(
+        id = id,
+        name = o.optString("name", id),
+        description = o.optString("description", ""),
+        version = o.optString("version", ""),
+        author = o.optString("author", ""),
+        homepage = o.optString("homepage", ""),
+        allowShowUpdateAlert = o.optBoolean("allowShowUpdateAlert", true),
+      )
+      newList.add(info)
+      kvPairs.add("$KEY_USER_API_LIST$id" to script)
+    }
+    val oldIds = _apis.value.mapTo(HashSet()) { it.id }
+    val newIds = newList.mapTo(HashSet()) { it.id }
+    val removedIds = oldIds - newIds
+
+    kvPairs.add(0, KEY_USER_API_LIST to serializeApiList(newList))
+    storageEngine.multiSet(kvPairs)
+    for (rmId in removedIds) {
+      storageEngine.removeItem("$KEY_USER_API_LIST$rmId")
+    }
+    synchronized(apisLock) {
+      apisMutated = true
+      _apis.value = newList
+    }
+    val desiredActive = settingsRepository.settings.value.apiSource
+    if (desiredActive.isNotBlank() && desiredActive in newIds) {
+      activateApi(desiredActive)
+    } else if (activeApiId.isBlank() && newList.isNotEmpty()) {
+      activateApi(newList.first().id)
     }
   }
 

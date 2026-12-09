@@ -344,6 +344,59 @@ class SettingsRepository(
       obj.put("common.isEnableSyncLog", settings.enableSyncLog)
       return obj.toString()
     }
+
+    val LOCAL_ONLY_SETTING_KEYS: Set<String> = setOf(
+      "desktopLyric.enable",
+      "desktopLyric.isLock",
+      "player.cacheSize",
+      "common.isEnableUserApiLog",
+      "common.isEnableSyncLog",
+    )
+
+    internal fun exportSyncableSettingsJson(rawJson: String?, includeApiSource: Boolean): JSONObject {
+      val src = try {
+        if (rawJson.isNullOrBlank()) JSONObject() else JSONObject(rawJson)
+      } catch (_: Exception) {
+        JSONObject()
+      }
+      val out = JSONObject()
+      val keys = src.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        if (k in LOCAL_ONLY_SETTING_KEYS) continue
+        if (!includeApiSource && k == "common.apiSource") continue
+        out.put(k, src.get(k))
+      }
+      return out
+    }
+
+    internal fun mergeRemoteSettingsPreservingLocal(
+      currentRawJson: String?,
+      remoteObj: JSONObject,
+      includeApiSource: Boolean,
+    ): String {
+      val current = try {
+        if (currentRawJson.isNullOrBlank()) JSONObject() else JSONObject(currentRawJson)
+      } catch (_: Exception) {
+        JSONObject()
+      }
+      val merged = JSONObject()
+      val rKeys = remoteObj.keys()
+      while (rKeys.hasNext()) {
+        val k = rKeys.next()
+        if (k in LOCAL_ONLY_SETTING_KEYS) continue
+        if (!includeApiSource && k == "common.apiSource") continue
+        merged.put(k, remoteObj.get(k))
+      }
+      for (localKey in LOCAL_ONLY_SETTING_KEYS) {
+        if (current.has(localKey)) merged.put(localKey, current.get(localKey))
+      }
+      if (!includeApiSource && current.has("common.apiSource")) {
+        merged.put("common.apiSource", current.get("common.apiSource"))
+      }
+      if (!merged.has("version")) merged.put("version", "2.1")
+      return merged.toString()
+    }
   }
 
   private val stateLock = Any()
@@ -351,6 +404,9 @@ class SettingsRepository(
   private var localMutated = false
   private val _settings = MutableStateFlow(loadFastBootCache())
   val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+  @Volatile
+  var onLocalSettingsMutated: (() -> Unit)? = null
 
   init {
     scope.launch(storageEngine.ioWriteDispatcher) {
@@ -403,6 +459,7 @@ class SettingsRepository(
         saveFastBootCache(merged)
       }
     }
+    onLocalSettingsMutated?.invoke()
   }
 
   fun applyRestoredSettingsSync(rawJson: String) {

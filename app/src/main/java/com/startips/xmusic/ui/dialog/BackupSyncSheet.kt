@@ -57,6 +57,9 @@ import androidx.compose.ui.unit.sp
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.data.backup.WebDavSnapshot
+import com.startips.xmusic.data.sync.XmusicSyncClient
+import com.startips.xmusic.data.sync.XmusicSyncDevice
+import com.startips.xmusic.data.sync.XmusicSyncRevisionInfo
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
@@ -84,20 +87,27 @@ fun BackupSyncSheet(
 
   val davConfig by AppGraph.webDavRepository.config.collectAsState()
   val davSnapshots by AppGraph.webDavRepository.snapshots.collectAsState()
-  val syncState by AppGraph.lxSyncClient.state.collectAsState()
+  val syncState by AppGraph.xmusicSyncClient.state.collectAsState()
 
   var davUrl by remember(davConfig.url) { mutableStateOf(davConfig.url) }
   var davUser by remember(davConfig.username) { mutableStateOf(davConfig.username) }
   var davPass by remember(davConfig.password) { mutableStateOf(davConfig.password) }
   var davDir by remember(davConfig.remoteDir) { mutableStateOf(davConfig.remoteDir) }
 
-  var syncHost by remember(syncState.host) { mutableStateOf(syncState.host) }
+  var syncHost by remember(syncState.serverUrl) { mutableStateOf(syncState.serverUrl) }
   var syncCode by remember { mutableStateOf("") }
+  var syncDeviceName by remember(syncState.deviceName) { mutableStateOf(syncState.deviceName) }
 
   var statusMsg by remember { mutableStateOf<String?>(null) }
   var busy by remember { mutableStateOf(false) }
   var showSnapshotDialog by remember { mutableStateOf(false) }
   var pendingRestoreSnapshot by remember { mutableStateOf<WebDavSnapshot?>(null) }
+  var showUnpairDialog by remember { mutableStateOf(false) }
+  var showDevicesDialog by remember { mutableStateOf(false) }
+  var syncDevices by remember { mutableStateOf<List<XmusicSyncDevice>>(emptyList()) }
+  var showHistoryDialog by remember { mutableStateOf(false) }
+  var historyModule by remember { mutableStateOf(XmusicSyncClient.MODULE_PLAYLISTS) }
+  var historyList by remember { mutableStateOf<List<XmusicSyncRevisionInfo>>(emptyList()) }
   var contentReady by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
@@ -442,7 +452,7 @@ fun BackupSyncSheet(
         }
       }
 
-      // 3. LX Music Sync Client v4
+      // 3. Xmusic Cloud Sync (Self-hosted Multi-Device Sync)
       item {
         Surface(
           shape = RoundedCornerShape(XmusicRadius.md),
@@ -459,45 +469,109 @@ fun BackupSyncSheet(
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
               Text(
-                text = stringResource(R.string.setting_sync),
+                text = stringResource(R.string.settings_cloud_sync_title),
                 color = scheme.onSurface,
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.SemiBold,
               )
               Text(
-                text = if (syncState.isConnected) {
-                  stringResource(R.string.settings_sync_connected)
-                } else if (syncState.isConnecting) {
-                  stringResource(R.string.settings_sync_connecting)
-                } else {
-                  stringResource(R.string.sync_status_disabled)
+                text = when {
+                  syncState.isSyncing -> stringResource(R.string.settings_cloud_sync_syncing)
+                  syncState.isConnected -> stringResource(R.string.settings_sync_connected)
+                  syncState.isConnecting -> stringResource(R.string.settings_sync_connecting)
+                  syncState.isPaired -> stringResource(R.string.settings_cloud_sync_paired_offline)
+                  else -> stringResource(R.string.sync_status_disabled)
                 },
-                color = if (syncState.isConnected) scheme.primary else scheme.onSurfaceVariant,
+                color = if (syncState.isConnected || syncState.isSyncing) scheme.primary else scheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.testTag("sync_status_badge"),
               )
             }
-            XmusicFilledTextField(
-              value = syncHost,
-              onValueChange = { syncHost = it },
-              label = { Text(stringResource(R.string.setting_sync_host_label)) },
-              placeholder = { Text(stringResource(R.string.setting_sync_host_value_tip)) },
-              singleLine = true,
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("sync_host_input"),
-            )
-            XmusicFilledTextField(
-              value = syncCode,
-              onValueChange = { syncCode = it },
-              label = { Text(stringResource(R.string.setting_sync_code_label)) },
-              placeholder = { Text(stringResource(R.string.setting_sync_code_input_tip)) },
-              singleLine = true,
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("sync_code_input"),
-            )
+
+            if (!syncState.isPaired) {
+              XmusicFilledTextField(
+                value = syncHost,
+                onValueChange = { syncHost = it },
+                label = { Text(stringResource(R.string.setting_sync_host_label)) },
+                placeholder = { Text(stringResource(R.string.settings_cloud_sync_url_placeholder)) },
+                singleLine = true,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("sync_host_input"),
+              )
+              XmusicFilledTextField(
+                value = syncCode,
+                onValueChange = { syncCode = it },
+                label = { Text(stringResource(R.string.settings_cloud_sync_secret_label)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("sync_code_input"),
+              )
+              XmusicFilledTextField(
+                value = syncDeviceName,
+                onValueChange = { syncDeviceName = it },
+                label = { Text(stringResource(R.string.settings_cloud_sync_device_name_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            } else {
+              Text(
+                text = "${syncState.serverUrl} · ${syncState.deviceName}",
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (syncState.lastSyncAt > 0L) {
+                val formatted = remember(syncState.lastSyncAt) {
+                  SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(syncState.lastSyncAt))
+                }
+                Text(
+                  text = stringResource(R.string.settings_cloud_sync_last_sync, formatted),
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 11.5.sp,
+                )
+              }
+              Text(
+                text = stringResource(R.string.settings_cloud_sync_modules_title),
+                color = scheme.onSurface,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp),
+              )
+              val moduleLabels = listOf(
+                XmusicSyncClient.MODULE_PLAYLISTS to R.string.settings_cloud_sync_mod_playlists,
+                XmusicSyncClient.MODULE_LISTENING_STATS to R.string.settings_cloud_sync_mod_stats,
+                XmusicSyncClient.MODULE_SETTINGS to R.string.settings_cloud_sync_mod_settings,
+                XmusicSyncClient.MODULE_EQ_PROFILES to R.string.settings_cloud_sync_mod_eq,
+                XmusicSyncClient.MODULE_DISLIKE_RULES to R.string.settings_cloud_sync_mod_dislike,
+                XmusicSyncClient.MODULE_USER_APIS to R.string.settings_cloud_sync_mod_user_apis,
+              )
+              moduleLabels.forEach { (modKey, labelRes) ->
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    text = stringResource(labelRes),
+                    color = scheme.onSurface,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                  )
+                  ExpressiveSwitch(
+                    checked = modKey in syncState.enabledModules,
+                    onCheckedChange = { enabled ->
+                      AppGraph.xmusicSyncClient.setModuleEnabled(modKey, enabled)
+                    },
+                  )
+                }
+              }
+            }
+
             if (syncState.lastError != null) {
               Text(
                 text = syncState.lastError.orEmpty(),
@@ -505,35 +579,90 @@ fun BackupSyncSheet(
                 fontSize = 12.sp,
               )
             }
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              if (!syncState.isConnected) {
-                ExpressiveButton(
-                  text = stringResource(R.string.settings_sync_connect),
-                  icon = Icons.Rounded.Sync,
-                  variant = ExpressiveButtonVariant.Filled,
-                  size = ExpressiveButtonSize.Sm,
-                  enabled = !syncState.isConnecting && syncHost.isNotBlank(),
-                  onClick = { AppGraph.lxSyncClient.connect(syncHost, syncCode) },
-                  modifier = Modifier.fillMaxWidth().testTag("sync_connect_btn"),
-                )
-              } else {
+
+            if (!syncState.isPaired) {
+              ExpressiveButton(
+                text = stringResource(R.string.settings_sync_connect),
+                icon = Icons.Rounded.Sync,
+                variant = ExpressiveButtonVariant.Filled,
+                size = ExpressiveButtonSize.Sm,
+                enabled = !syncState.isConnecting && syncHost.isNotBlank() && syncCode.isNotBlank(),
+                onClick = {
+                  AppGraph.xmusicSyncClient.pair(syncHost, syncCode, syncDeviceName)
+                  syncCode = ""
+                },
+                modifier = Modifier.fillMaxWidth().testTag("sync_connect_btn"),
+              )
+            } else {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
                 ExpressiveButton(
                   text = stringResource(R.string.settings_sync_now),
                   icon = Icons.Rounded.Sync,
                   variant = ExpressiveButtonVariant.Filled,
                   size = ExpressiveButtonSize.Sm,
-                  onClick = { AppGraph.lxSyncClient.requestSyncNow() },
+                  enabled = !syncState.isSyncing,
+                  onClick = { AppGraph.xmusicSyncClient.syncNow() },
                   modifier = Modifier.weight(1f).testTag("sync_now_btn"),
                 )
                 ExpressiveButton(
-                  text = stringResource(R.string.settings_sync_disconnect),
+                  text = stringResource(R.string.settings_cloud_sync_unpair_btn),
                   variant = ExpressiveButtonVariant.Tonal,
                   size = ExpressiveButtonSize.Sm,
-                  onClick = { AppGraph.lxSyncClient.disconnect() },
+                  onClick = { showUnpairDialog = true },
                   modifier = Modifier.weight(1f).testTag("sync_disconnect_btn"),
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                ExpressiveButton(
+                  text = stringResource(R.string.settings_cloud_sync_devices_btn),
+                  variant = ExpressiveButtonVariant.Tonal,
+                  size = ExpressiveButtonSize.Sm,
+                  enabled = !busy,
+                  onClick = {
+                    AppGraph.appScope.launch(Dispatchers.Main) {
+                      busy = true
+                      try {
+                        AppGraph.xmusicSyncClient.listDevices()
+                          .onSuccess {
+                            syncDevices = it
+                            showDevicesDialog = true
+                          }
+                          .onFailure { statusMsg = resources.getString(R.string.settings_sync_failed, it.message ?: "Error") }
+                      } finally {
+                        busy = false
+                      }
+                    }
+                  },
+                  modifier = Modifier.weight(1f),
+                )
+                ExpressiveButton(
+                  text = stringResource(R.string.settings_cloud_sync_history_btn),
+                  variant = ExpressiveButtonVariant.Tonal,
+                  size = ExpressiveButtonSize.Sm,
+                  enabled = !busy,
+                  onClick = {
+                    AppGraph.appScope.launch(Dispatchers.Main) {
+                      busy = true
+                      try {
+                        historyModule = XmusicSyncClient.MODULE_PLAYLISTS
+                        AppGraph.xmusicSyncClient.fetchModuleHistory(historyModule)
+                          .onSuccess {
+                            historyList = it
+                            showHistoryDialog = true
+                          }
+                          .onFailure { statusMsg = resources.getString(R.string.settings_sync_failed, it.message ?: "Error") }
+                      } finally {
+                        busy = false
+                      }
+                    }
+                  },
+                  modifier = Modifier.weight(1f),
                 )
               }
             }
@@ -622,6 +751,171 @@ fun BackupSyncSheet(
       },
       dismissButton = {
         TextButton(onClick = { pendingRestoreSnapshot = null }) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
+
+  if (showUnpairDialog) {
+    AlertDialog(
+      onDismissRequest = { showUnpairDialog = false },
+      title = { Text(stringResource(R.string.settings_cloud_sync_unpair_btn)) },
+      text = { Text(stringResource(R.string.settings_cloud_sync_unpair_confirm)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            showUnpairDialog = false
+            AppGraph.xmusicSyncClient.unpair()
+          },
+        ) {
+          Text(stringResource(R.string.common_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showUnpairDialog = false }) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
+
+  if (showDevicesDialog) {
+    AlertDialog(
+      onDismissRequest = { showDevicesDialog = false },
+      title = { Text(stringResource(R.string.settings_cloud_sync_devices_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          syncDevices.forEach { dev ->
+            Surface(
+              shape = RoundedCornerShape(XmusicRadius.sm),
+              color = scheme.surfaceContainerHigh,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = dev.name + if (dev.online) " · ●" else "",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = dev.id,
+                    fontSize = 11.sp,
+                    color = scheme.onSurfaceVariant,
+                  )
+                }
+                TextButton(
+                  onClick = {
+                    AppGraph.appScope.launch(Dispatchers.Main) {
+                      AppGraph.xmusicSyncClient.revokeDevice(dev.id)
+                      AppGraph.xmusicSyncClient.listDevices().onSuccess { syncDevices = it }
+                    }
+                  },
+                ) {
+                  Text(stringResource(R.string.settings_cloud_sync_revoke_btn), color = scheme.error)
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showDevicesDialog = false }) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
+
+  if (showHistoryDialog) {
+    AlertDialog(
+      onDismissRequest = { showHistoryDialog = false },
+      title = { Text(stringResource(R.string.settings_cloud_sync_history_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+              XmusicSyncClient.MODULE_PLAYLISTS to R.string.settings_cloud_sync_mod_playlists,
+              XmusicSyncClient.MODULE_SETTINGS to R.string.settings_cloud_sync_mod_settings,
+            ).forEach { (modKey, labelRes) ->
+              TextButton(
+                onClick = {
+                  historyModule = modKey
+                  AppGraph.appScope.launch(Dispatchers.Main) {
+                    AppGraph.xmusicSyncClient.fetchModuleHistory(modKey).onSuccess { historyList = it }
+                  }
+                },
+              ) {
+                Text(
+                  text = stringResource(labelRes),
+                  fontWeight = if (historyModule == modKey) FontWeight.Bold else FontWeight.Normal,
+                )
+              }
+            }
+          }
+          if (historyList.isEmpty()) {
+            Text(stringResource(R.string.settings_cloud_sync_history_empty))
+          } else {
+            val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+            historyList.take(8).forEach { item ->
+              Surface(
+                shape = RoundedCornerShape(XmusicRadius.sm),
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "r${item.revision} · ${fmt.format(Date(item.createdAt))}",
+                      fontSize = 12.5.sp,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                      text = "${item.deviceId} (${item.sizeBytes} B)",
+                      fontSize = 11.sp,
+                      color = scheme.onSurfaceVariant,
+                    )
+                  }
+                  TextButton(
+                    onClick = {
+                      showHistoryDialog = false
+                      AppGraph.appScope.launch(Dispatchers.Main) {
+                        busy = true
+                        try {
+                          AppGraph.xmusicSyncClient.rollbackModule(historyModule, item.revision)
+                            .onSuccess { newRev ->
+                              statusMsg = resources.getString(R.string.settings_cloud_sync_rollback_ok, newRev)
+                            }
+                            .onFailure {
+                              statusMsg = resources.getString(R.string.settings_sync_failed, it.message ?: "Error")
+                            }
+                        } finally {
+                          busy = false
+                        }
+                      }
+                    },
+                  ) {
+                    Text(stringResource(R.string.settings_cloud_sync_rollback_btn))
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showHistoryDialog = false }) {
           Text(stringResource(R.string.common_cancel))
         }
       },
