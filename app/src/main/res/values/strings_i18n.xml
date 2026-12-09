@@ -646,7 +646,10 @@
   <string name="stats_recent_empty" formatted="false">No recent plays yet. Start listening to see your timeline!</string>
   <string name="stats_poster_title" formatted="false">Footprint Poster</string>
   <string name="stats_poster_share_btn" formatted="false">Share Poster</string>
-  <string name="stats_poster_top_songs" formatted="false">Top 3 Tracks</string>
+  <string name="stats_poster_top_songs" formatted="false">Top 5 Tracks</string>
+  <string name="stats_poster_footer" formatted="false">Xmusic · On-Device Listening Report</string>
+  <string name="stats_plays_short_label" formatted="false">Plays</string>
+  <string name="stats_peak_label" formatted="false">Peak {value}</string>
   <string name="version_channel_dev_badge" formatted="false">DEV</string>
   <string name="version_tip_dev_ahead" formatted="false">Your installed dev build is newer than the latest stable release; updates will appear when the next stable version is published.</string>
   <string name="quality_popup_title" formatted="false">Audio Quality</string>
@@ -673,11 +676,20 @@
   <string name="quality_fake_lossless_tip" formatted="false">Target {target}, but source delivered {detail} ({actual})</string>
   <string name="quality_toggle_source_tip" formatted="false">Auto-switched source to {source}</string>
   <string name="quality_unsupported_track" formatted="false">Unavailable for this track</string>
-  <string name="quality_unsupported_source" formatted="false">Unsupported by current source</string>
+  <string name="quality_unsupported_source" formatted="false">Not declared by source · falls back to best available</string>
   <string name="quality_decoding_pending" formatted="false">Reading decoder audio format...</string>
   <string name="play_detail_setting_visualizer" formatted="false">Audio Visualizer</string>
   <string name="play_detail_setting_visualizer_off" formatted="false">Off</string>
   <string name="play_detail_setting_visualizer_ambient" formatted="false">Ambient</string>
   <string name="play_detail_setting_visualizer_bars" formatted="false">Bars</string>
   <string name="play_detail_setting_visualizer_ribbon" formatted="false">Dots</string>
+  <string name="runtime_log_title" formatted="false">Runtime Logs</string>
+  <string name="runtime_log_filter_all" formatted="false">All</string>
+  <string name="runtime_log_filter_error" formatted="false">Errors</string>
+  <string name="runtime_log_filter_playback" formatted="false">Playback</string>
+  <string name="runtime_log_filter_source" formatted="false">Source</string>
+  <string name="runtime_log_filter_sync" formatted="false">Sync</string>
+  <string name="runtime_log_copy_btn" formatted="false">Copy</string>
+  <string name="runtime_log_export_btn" formatted="false">Export</string>
+  <string name="runtime_log_copied_tip" formatted="false">Logs copied to clipboard</string>
 </resources>

@@ -1,6 +1,9 @@
 package com.startips.xmusic.data.script
 
 import androidx.compose.runtime.Immutable
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SdkHttp
 import com.startips.xmusic.data.storage.SettingsRepository
@@ -68,6 +71,7 @@ class UserApiRepository(
   private val settingsRepository: SettingsRepository,
   private val quickJsEngine: QuickJsEngine,
   private val scope: CoroutineScope,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   companion object {
     const val KEY_USER_API_LIST = "@user_api__"
@@ -374,11 +378,20 @@ class UserApiRepository(
       is UserApiEvent.InitFailed -> {
         if (event.loadToken != activeLoadToken) return
         val currentName = _apis.value.firstOrNull { it.id == activeApiId }?.name ?: "UserApi"
+        appLogRepository?.log(LogLevel.ERROR, LogCategory.USER_API, currentName, "Init failed: ${event.errorMessage}")
         val failed = UserApiStatus.Failed(activeApiId, currentName, event.errorMessage)
         _status.value = failed
         initWaiter?.complete(failed)
       }
-      is UserApiEvent.Log -> Unit
+      is UserApiEvent.Log -> {
+        val level = when (event.type.lowercase()) {
+          "error" -> LogLevel.ERROR
+          "warn" -> LogLevel.WARN
+          else -> LogLevel.INFO
+        }
+        val currentName = _apis.value.firstOrNull { it.id == activeApiId }?.name ?: "UserApi"
+        appLogRepository?.log(level, LogCategory.USER_API, currentName, event.log)
+      }
     }
   }
 
@@ -393,6 +406,7 @@ class UserApiRepository(
     val currentName = _apis.value.firstOrNull { it.id == activeApiId }?.name ?: "UserApi"
     if (!ok) {
       val err = obj.optString("errorMessage", "Init failed")
+      appLogRepository?.log(LogLevel.ERROR, LogCategory.USER_API, currentName, "Script init error: $err")
       val failed = UserApiStatus.Failed(activeApiId, currentName, err)
       _status.value = failed
       initWaiter?.complete(failed)
@@ -436,6 +450,7 @@ class UserApiRepository(
       deferred.complete(result)
     } else {
       val msg = obj.optString("errorMessage", "获取链接失败")
+      appLogRepository?.log(LogLevel.WARN, LogCategory.USER_API, "Response", "Request $reqKey failed: $msg")
       deferred.completeExceptionally(IllegalStateException(msg))
     }
   }

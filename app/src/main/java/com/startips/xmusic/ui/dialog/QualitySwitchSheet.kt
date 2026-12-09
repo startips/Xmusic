@@ -86,6 +86,62 @@ internal enum class QualityMismatchReason {
   DOWNGRADED,
 }
 
+internal enum class QualityCardNotice {
+  NONE,
+  FAKE_LOSSLESS,
+  DOWNGRADED,
+  SOURCE_UNDECLARED,
+}
+
+internal data class QualityOptionRowState(
+  val isSupported: Boolean,
+  val showSourceUndeclaredTip: Boolean,
+  val showTrackUnsupportedTip: Boolean,
+)
+
+internal fun resolveQualityCardNotice(
+  effective: EffectivePlaybackQuality,
+  isLocal: Boolean,
+  preferredQuality: String,
+  apiQualities: Set<String>?,
+): QualityCardNotice {
+  if (isLocal) return QualityCardNotice.NONE
+  if (effective.mismatchReason == QualityMismatchReason.FAKE_LOSSLESS) {
+    return QualityCardNotice.FAKE_LOSSLESS
+  }
+  if (effective.mismatchReason == QualityMismatchReason.DOWNGRADED) {
+    return QualityCardNotice.DOWNGRADED
+  }
+  val reachedPreferred = effective.isActualFromDecoder &&
+    effective.actualTier != null &&
+    effective.actualTier.rank >= effective.preferredTier.rank
+  if (reachedPreferred) return QualityCardNotice.NONE
+  val sourceLacksPreferred = apiQualities != null && apiQualities.isNotEmpty() && preferredQuality !in apiQualities
+  return if (sourceLacksPreferred) QualityCardNotice.SOURCE_UNDECLARED else QualityCardNotice.NONE
+}
+
+internal fun resolveQualityOptionRowState(
+  isLocal: Boolean,
+  isActualPlaying: Boolean,
+  trackHasQuality: Boolean,
+  apiHasQuality: Boolean,
+): QualityOptionRowState {
+  if (isLocal || isActualPlaying) {
+    return QualityOptionRowState(
+      isSupported = true,
+      showSourceUndeclaredTip = false,
+      showTrackUnsupportedTip = false,
+    )
+  }
+  val showSourceUndeclared = !apiHasQuality
+  val showTrackUnsupported = apiHasQuality && !trackHasQuality
+  return QualityOptionRowState(
+    isSupported = apiHasQuality && trackHasQuality,
+    showSourceUndeclaredTip = showSourceUndeclared,
+    showTrackUnsupportedTip = showTrackUnsupported,
+  )
+}
+
 internal data class EffectivePlaybackQuality(
   val badgeLabel: String,
   val actualTier: AudioQualityTier?,
@@ -375,22 +431,28 @@ fun QualitySwitchSheet(
                 lineHeight = 16.sp,
               )
             } else {
-              val sourceLacksPreferred = apiQualities != null && apiQualities.isNotEmpty() && preferredQuality !in apiQualities
+              val cardNotice = resolveQualityCardNotice(
+                effective = effective,
+                isLocal = false,
+                preferredQuality = preferredQuality,
+                apiQualities = apiQualities,
+              )
               val targetBadge = effective.preferredTier.badge
               val actualBadge = effective.badgeLabel
               val fmtCodec = state.audioFormat?.codec?.uppercase(Locale.ROOT).orEmpty()
-              val downgradeNote = when {
-                effective.mismatchReason == QualityMismatchReason.FAKE_LOSSLESS ->
+              val downgradeNote = when (cardNotice) {
+                QualityCardNotice.FAKE_LOSSLESS ->
                   stringResource(R.string.quality_fake_lossless_tip)
                     .replace("{target}", targetBadge)
                     .replace("{detail}", fmtCodec.ifBlank { actualBadge })
                     .replace("{actual}", actualBadge)
-                effective.mismatchReason == QualityMismatchReason.DOWNGRADED ->
+                QualityCardNotice.DOWNGRADED ->
                   stringResource(R.string.quality_downgrade_tip)
                     .replace("{target}", targetBadge)
                     .replace("{actual}", actualBadge)
-                sourceLacksPreferred -> stringResource(R.string.quality_unsupported_source)
-                else -> null
+                QualityCardNotice.SOURCE_UNDECLARED ->
+                  stringResource(R.string.quality_unsupported_source)
+                QualityCardNotice.NONE -> null
               }
               if (downgradeNote != null) {
                 Text(
@@ -420,10 +482,16 @@ fun QualitySwitchSheet(
             opt.id in trackQualityMap ||
             (opt.id == "flac" && "ape" in trackQualityMap)
           val apiHasQuality = apiQualities == null || apiQualities.isEmpty() || opt.id in apiQualities
-          val supported = isLocal || (trackHasQuality && apiHasQuality)
           val sizeLabel = trackQualityMap[opt.id]?.size?.takeIf { it.isNotBlank() }
           val isActualPlaying = !isLocal && effective.actualTier?.id == opt.id
           val isPreferred = effective.preferredTier.id == opt.id
+          val rowState = resolveQualityOptionRowState(
+            isLocal = isLocal,
+            isActualPlaying = isActualPlaying,
+            trackHasQuality = trackHasQuality,
+            apiHasQuality = apiHasQuality,
+          )
+          val supported = rowState.isSupported
 
           SegmentedCardItem(index = idx, count = QUALITY_OPTIONS.size, modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -490,8 +558,8 @@ fun QualitySwitchSheet(
                 }
                 Text(
                   text = when {
-                    !isLocal && !apiHasQuality -> stringResource(R.string.quality_unsupported_source)
-                    !isLocal && !trackHasQuality -> stringResource(R.string.quality_unsupported_track)
+                    rowState.showSourceUndeclaredTip -> stringResource(R.string.quality_unsupported_source)
+                    rowState.showTrackUnsupportedTip -> stringResource(R.string.quality_unsupported_track)
                     else -> stringResource(opt.descRes)
                   },
                   color = scheme.onSurfaceVariant,

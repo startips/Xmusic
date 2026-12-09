@@ -67,6 +67,8 @@ data class AppSettings(
   val sourceOrder: List<String> = SettingsRepository.ALL_SOURCE_IDS,
   val songListTagOrderBySource: Map<String, List<String>> = emptyMap(),
   val builtinTileOrder: List<String> = SettingsRepository.DEFAULT_BUILTIN_TILE_ORDER,
+  val enableUserApiLog: Boolean = false,
+  val enableSyncLog: Boolean = false,
 )
 
 /**
@@ -264,6 +266,8 @@ class SettingsRepository(
         sourceOrder = normalizeSourceOrder(parseStringList(obj.optJSONArray("browse.sourceOrder"))),
         songListTagOrderBySource = parseStringListMap(obj.optJSONObject("browse.songListTagOrderBySource")),
         builtinTileOrder = normalizeBuiltinTileOrder(parseStringList(obj.optJSONArray("library.builtinTileOrder"))),
+        enableUserApiLog = obj.optBoolean("common.isEnableUserApiLog", false),
+        enableSyncLog = obj.optBoolean("common.isEnableSyncLog", false),
       )
     }
 
@@ -336,6 +340,8 @@ class SettingsRepository(
       obj.put("library.builtinTileOrder", JSONArray().apply {
         normalizeBuiltinTileOrder(settings.builtinTileOrder).forEach { put(it) }
       })
+      obj.put("common.isEnableUserApiLog", settings.enableUserApiLog)
+      obj.put("common.isEnableSyncLog", settings.enableSyncLog)
       return obj.toString()
     }
   }

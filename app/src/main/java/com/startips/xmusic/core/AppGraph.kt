@@ -6,6 +6,9 @@ import com.startips.xmusic.data.backup.WebDavRepository
 import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.dsp.AudioEffectsRepository
 import com.startips.xmusic.data.local.LocalMusicRepository
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
 import com.startips.xmusic.playback.PlaybackManager
@@ -43,6 +46,8 @@ object AppGraph {
   lateinit var storageEngine: XmusicStorageEngine
     private set
   lateinit var settingsRepository: SettingsRepository
+    private set
+  lateinit var appLogRepository: AppLogRepository
     private set
   lateinit var playlistRepository: PlaylistRepository
     private set
@@ -98,10 +103,14 @@ object AppGraph {
       appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
       storageEngine = XmusicStorageEngine.getInstance(ctx)
       settingsRepository = SettingsRepository(storageEngine, appScope)
+      appLogRepository = AppLogRepository(ctx, settingsRepository, appScope).apply {
+        installCrashHandler()
+        log(LogLevel.INFO, LogCategory.APP, "App", "Xmusic initialized")
+      }
       playlistRepository = PlaylistRepository(storageEngine, appScope)
       searchHistoryRepository = SearchHistoryRepository(storageEngine, appScope)
       quickJsEngine = QuickJsEngine(ctx)
-      userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope)
+      userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope, appLogRepository)
       musicSdkRegistry = MusicSdkRegistry()
       browseCacheRepository = BrowseCacheRepository(storageEngine, musicSdkRegistry, appScope)
       downloadHelper = NativeDownloadHelper()
@@ -141,8 +150,8 @@ object AppGraph {
         audioEffectsRepository = audioEffectsRepository,
         listeningStatsRepository = listeningStatsRepository,
       )
-      webDavRepository = WebDavRepository(storageEngine, backupRepository, appScope)
-      lxSyncClient = LxSyncClient(storageEngine, playlistRepository, permissionHelper, appScope)
+      webDavRepository = WebDavRepository(storageEngine, backupRepository, appScope, appLogRepository)
+      lxSyncClient = LxSyncClient(storageEngine, playlistRepository, permissionHelper, appScope, appLogRepository)
       desktopLyricOverlay = DesktopLyricOverlay(ctx)
       appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper, appScope)
       playbackManager = PlaybackManager(
@@ -156,6 +165,7 @@ object AppGraph {
         trackDownloadManager = trackDownloadManager,
         listeningStatsRepository = listeningStatsRepository,
         desktopLyricOverlay = desktopLyricOverlay,
+        appLogRepository = appLogRepository,
       )
       initialized = true
     }

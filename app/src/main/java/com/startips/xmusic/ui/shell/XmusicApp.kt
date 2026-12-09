@@ -171,6 +171,7 @@ import com.startips.xmusic.ui.dialog.EqualizerSheet
 import com.startips.xmusic.ui.dialog.ListeningStatsSheet
 import com.startips.xmusic.ui.dialog.LocalTagEditorSheet
 import com.startips.xmusic.ui.dialog.LyricPosterSheet
+import com.startips.xmusic.ui.dialog.RuntimeLogSheet
 import com.startips.xmusic.ui.dialog.SettingsSheetContent
 import com.startips.xmusic.ui.dialog.SleepTimerSheet
 import com.startips.xmusic.ui.dialog.TrackActionSheet
@@ -246,6 +247,7 @@ fun XmusicApp() {
   var showStatsSheet by rememberSaveable { mutableStateOf(false) }
   var showBackupSyncSheet by rememberSaveable { mutableStateOf(false) }
   var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+  var showRuntimeLogSheet by rememberSaveable { mutableStateOf(false) }
 
   XmusicTheme(
     settings = settings,
@@ -486,6 +488,9 @@ fun XmusicApp() {
             onOpenUpdate = {
               showUpdateSheet = true
             },
+            onOpenRuntimeLog = {
+              showRuntimeLogSheet = true
+            },
             onClose = { sheetScope.dismiss() },
           )
         }
@@ -624,6 +629,13 @@ fun XmusicApp() {
 
       if (showUpdateSheet) {
         UpdateSheet(onDismiss = { showUpdateSheet = false })
+      }
+
+      if (showRuntimeLogSheet) {
+        RuntimeLogSheet(
+          settings = settings,
+          onDismiss = { showRuntimeLogSheet = false },
+        )
       }
     }
   }

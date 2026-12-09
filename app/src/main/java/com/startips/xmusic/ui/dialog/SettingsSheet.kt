@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -92,6 +93,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
@@ -170,6 +172,7 @@ import com.startips.xmusic.ui.theme.XmusicTheme
 import com.startips.xmusic.ui.theme.XmusicThemeSeeds
 import com.startips.xmusic.core.util.BatteryOptimizationUtil
 import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
 import com.startips.xmusic.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
@@ -189,6 +192,7 @@ internal fun SettingsSheetContent(
   onOpenEqualizer: () -> Unit,
   onOpenBackupSync: () -> Unit,
   onOpenUpdate: () -> Unit,
+  onOpenRuntimeLog: () -> Unit = {},
   onClose: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -210,6 +214,8 @@ internal fun SettingsSheetContent(
   var batteryUnrestricted by remember { mutableStateOf(false) }
   var overlayGranted by remember { mutableStateOf(false) }
   var contentReady by remember { mutableStateOf(false) }
+  val logFileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsState()
+  val logEntries by AppGraph.appLogRepository.entries.collectAsState()
   val lifecycleOwner = LocalLifecycleOwner.current
 
   fun refreshPermissions() {
@@ -1359,7 +1365,7 @@ internal fun SettingsSheetContent(
           .fillMaxWidth()
           .testTag("settings_m4_permissions_update_section"),
       ) {
-        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1397,7 +1403,7 @@ internal fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1441,7 +1447,7 @@ internal fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1484,7 +1490,7 @@ internal fun SettingsSheetContent(
           }
         }
 
-        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -1520,6 +1526,48 @@ internal fun SettingsSheetContent(
               size = ExpressiveButtonSize.Sm,
               onClick = onOpenUpdate,
               modifier = Modifier.testTag("settings_open_update_btn"),
+            )
+          }
+        }
+
+        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable {
+                haptics.perform(HapticType.TICK)
+                onOpenRuntimeLog()
+              }
+              .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm)
+              .testTag("settings_runtime_log_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Rounded.Description, contentDescription = null, tint = scheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = stringResource(R.string.runtime_log_title),
+                color = scheme.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "${AppLogRepository.formatByteSize(logFileSizeBytes)} / 5 MB · ${logEntries.size}",
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.5.sp,
+                fontWeight = XmusicSecondaryWeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            ExpressiveButton(
+              text = stringResource(R.string.setting_other_log_btn_show),
+              variant = ExpressiveButtonVariant.Tonal,
+              size = ExpressiveButtonSize.Sm,
+              onClick = onOpenRuntimeLog,
+              modifier = Modifier.testTag("settings_open_runtime_log_btn"),
             )
           }
         }

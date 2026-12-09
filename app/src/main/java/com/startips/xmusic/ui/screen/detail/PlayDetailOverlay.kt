@@ -5,11 +5,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -100,6 +107,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -161,9 +169,18 @@ import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.ui.view.SpectrumView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private data class MiniLyricState(
+  val trackId: String?,
+  val lyricIndex: Int,
+  val primary: String,
+  val secondary: String?,
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -726,10 +743,19 @@ fun PlayDetailOverlay(
                   trans ?: roma ?: nextPreview
                 }
 
-                Column(
+                val miniLyricState = MiniLyricState(
+                  trackId = track?.id,
+                  lyricIndex = state.activeLyricIndex,
+                  primary = primaryText,
+                  secondary = secondaryText,
+                )
+                val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+
+                Box(
                   modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
+                    .clipToBounds()
                     .clickable(
                       interactionSource = remember { MutableInteractionSource() },
                       indication = null,
@@ -738,29 +764,63 @@ fun PlayDetailOverlay(
                     }
                     .padding(horizontal = XmusicSpacing.lg)
                     .testTag("play_detail_mini_lyric"),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.Center,
+                  contentAlignment = Alignment.Center,
                 ) {
-                  Text(
-                    text = primaryText,
-                    color = scheme.onSurface.copy(alpha = 0.76f),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  if (!secondaryText.isNullOrBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                      text = secondaryText,
-                      color = scheme.onSurfaceVariant.copy(alpha = 0.52f),
-                      fontSize = 13.5.sp,
-                      fontWeight = XmusicSecondaryWeight,
-                      textAlign = TextAlign.Center,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
+                  AnimatedContent(
+                    targetState = miniLyricState,
+                    contentKey = { Triple(it.trackId, it.primary, it.secondary) },
+                    transitionSpec = {
+                      if (reducedMotion) {
+                        (fadeIn(tween(150)) togetherWith fadeOut(tween(110)))
+                          .using(SizeTransform(clip = true))
+                      } else {
+                        val backward = targetState.trackId == initialState.trackId &&
+                          targetState.lyricIndex >= 0 &&
+                          initialState.lyricIndex >= 0 &&
+                          targetState.lyricIndex < initialState.lyricIndex
+                        val dir = if (backward) -1 else 1
+                        (
+                          slideInVertically(
+                            animationSpec = tween(280, easing = FastOutSlowInEasing),
+                          ) { (it * 0.35f * dir).roundToInt() } +
+                            fadeIn(tween(240, delayMillis = 40))
+                          ) togetherWith (
+                          slideOutVertically(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                          ) { -(it * 0.35f * dir).roundToInt() } +
+                            fadeOut(tween(180))
+                          ) using SizeTransform(clip = true)
+                      }
+                    },
+                    label = "miniLyricTransition",
+                  ) { lyr ->
+                    Column(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.Center,
+                    ) {
+                      Text(
+                        text = lyr.primary,
+                        color = scheme.onSurface.copy(alpha = 0.76f),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      if (!lyr.secondary.isNullOrBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                          text = lyr.secondary,
+                          color = scheme.onSurfaceVariant.copy(alpha = 0.52f),
+                          fontSize = 13.5.sp,
+                          fontWeight = XmusicSecondaryWeight,
+                          textAlign = TextAlign.Center,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                    }
                   }
                 }
               }

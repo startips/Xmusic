@@ -646,7 +646,10 @@
   <string name="stats_recent_empty" formatted="false">暂无最近播放记录，先去听几首歌曲吧~</string>
   <string name="stats_poster_title" formatted="false">足迹总结海报</string>
   <string name="stats_poster_share_btn" formatted="false">分享海报</string>
-  <string name="stats_poster_top_songs" formatted="false">代表单曲 Top 3</string>
+  <string name="stats_poster_top_songs" formatted="false">代表单曲 Top 5</string>
+  <string name="stats_poster_footer" formatted="false">Xmusic · 本地音乐足迹</string>
+  <string name="stats_plays_short_label" formatted="false">累计完播</string>
+  <string name="stats_peak_label" formatted="false">单日峰值 {value}</string>
   <string name="version_channel_dev_badge" formatted="false">开发版</string>
   <string name="version_tip_dev_ahead" formatted="false">当前安装的开发版高于最新稳定版，将在下一正式版发布时自动提示更新</string>
   <string name="quality_popup_title" formatted="false">音质与解码</string>
@@ -673,11 +676,20 @@
   <string name="quality_fake_lossless_tip" formatted="false">已设为优先 {target}，当前音源实发 {detail}（{actual}）</string>
   <string name="quality_toggle_source_tip" formatted="false">已自动换源至「{source}」播放</string>
   <string name="quality_unsupported_track" formatted="false">本曲暂不支持</string>
-  <string name="quality_unsupported_source" formatted="false">当前音源不支持</string>
+  <string name="quality_unsupported_source" formatted="false">当前音源未声明 · 将自动回退最高可用音质</string>
   <string name="quality_decoding_pending" formatted="false">正在读取解码器音频参数...</string>
   <string name="play_detail_setting_visualizer" formatted="false">音频频谱动效</string>
   <string name="play_detail_setting_visualizer_off" formatted="false">关闭</string>
   <string name="play_detail_setting_visualizer_ambient" formatted="false">光晕</string>
   <string name="play_detail_setting_visualizer_bars" formatted="false">胶囊</string>
   <string name="play_detail_setting_visualizer_ribbon" formatted="false">点阵</string>
+  <string name="runtime_log_title" formatted="false">运行日志</string>
+  <string name="runtime_log_filter_all" formatted="false">全部</string>
+  <string name="runtime_log_filter_error" formatted="false">错误</string>
+  <string name="runtime_log_filter_playback" formatted="false">播放</string>
+  <string name="runtime_log_filter_source" formatted="false">自定义源</string>
+  <string name="runtime_log_filter_sync" formatted="false">同步</string>
+  <string name="runtime_log_copy_btn" formatted="false">复制</string>
+  <string name="runtime_log_export_btn" formatted="false">导出</string>
+  <string name="runtime_log_copied_tip" formatted="false">日志已复制到剪贴板</string>
 </resources>

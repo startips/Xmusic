@@ -15,6 +15,9 @@ import androidx.media3.common.util.UnstableApi
 import com.startips.xmusic.playback.artwork.CoverArtworkRepository
 import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.local.LocalAudioTagEditor
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.stats.ListeningStatsRepository
@@ -110,6 +113,7 @@ class PlaybackManager(
   private val trackDownloadManager: TrackDownloadManager,
   private val listeningStatsRepository: ListeningStatsRepository,
   private val desktopLyricOverlay: DesktopLyricOverlay,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   companion object {
     const val KEY_PLAY_SESSION = "@play_info_v4"
@@ -941,6 +945,13 @@ class PlaybackManager(
       } catch (ce: CancellationException) {
         throw ce
       } catch (e: Exception) {
+        appLogRepository?.log(
+          LogLevel.ERROR,
+          LogCategory.PLAYBACK,
+          "Playback",
+          "Failed to resolve/play [${track.source}] ${track.name}: ${e.message}",
+          e,
+        )
         if (_state.value.currentTrack?.id == track.id) {
           _state.update {
             it.copy(
@@ -1000,6 +1011,12 @@ class PlaybackManager(
           track = alt,
           preferredQuality = preferredQuality,
           forceRefresh = forceRefresh,
+        )
+        appLogRepository?.log(
+          LogLevel.WARN,
+          LogCategory.PLAYBACK,
+          "Fallback",
+          "Switched [${track.source}] ${track.name} -> [${alt.source}] (${altResolved.actualQuality})",
         )
         return altResolved to alt
       } catch (_: TimeoutCancellationException) {
@@ -1617,8 +1634,20 @@ class PlaybackManager(
           retriedRefreshForTrackId != track.id
         if (canAutoRefresh) {
           retriedRefreshForTrackId = track!!.id
+          appLogRepository?.log(
+            LogLevel.WARN,
+            LogCategory.PLAYBACK,
+            "Player",
+            "Source error (${event.code}) on ${track.name}, refreshing URL: ${event.message}",
+          )
           replayCurrentTrack(forceRefreshUrl = true)
         } else {
+          appLogRepository?.log(
+            LogLevel.ERROR,
+            LogCategory.PLAYBACK,
+            "Player",
+            "Playback error (${event.code}) on ${track?.name ?: event.trackId}: ${event.message}",
+          )
           _state.update {
             it.copy(
               isPlaying = false,

@@ -2,6 +2,9 @@ package com.startips.xmusic.data.backup
 
 import androidx.compose.runtime.Immutable
 import com.startips.xmusic.core.network.XmusicHttpClients
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.storage.XmusicStorageEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +54,7 @@ class WebDavRepository(
   private val storageEngine: XmusicStorageEngine,
   private val backupRepository: BackupRepository,
   private val scope: CoroutineScope,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   companion object {
     const val KEY_WEBDAV = "@xmusic_webdav_config_v1"
@@ -246,7 +250,10 @@ class WebDavRepository(
       updateConfig { it.copy(lastBackupAt = System.currentTimeMillis()) }
       pruneOldSnapshots(cfg)
       listSnapshots(cfg)
+      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "WebDAV", "Uploaded backup $fileName")
       fileName
+    }.onFailure { e ->
+      appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "WebDAV", "Upload backup failed: ${e.message}", e)
     }
   }
 

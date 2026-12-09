@@ -5,6 +5,9 @@ import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.core.network.XmusicHttpClients
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.storage.XmusicStorageEngine
 import com.startips.xmusic.core.util.DevicePermissionHelper
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +58,7 @@ class LxSyncClient(
   private val playlistRepository: PlaylistRepository,
   private val permissionHelper: DevicePermissionHelper,
   private val scope: CoroutineScope,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   companion object {
     const val HELLO_MSG = "Hello~::^-^::~v4~"
@@ -206,6 +210,7 @@ class LxSyncClient(
   fun connect(rawHost: String, authCode: String) {
     scope.launch {
       _state.update { it.copy(host = rawHost.trim(), isConnecting = true, lastError = null, statusMessage = "Connecting...") }
+      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "LxSync", "Connecting to ${rawHost.trim()}")
       try {
         val baseUrl = normalizeHostBaseUrl(rawHost)
         val keyInfo = withContext(Dispatchers.IO) {
@@ -217,6 +222,7 @@ class LxSyncClient(
         activeKeyInfo = keyInfo
         openSocket(baseUrl, keyInfo)
       } catch (e: Exception) {
+        appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "LxSync", "Connect failed: ${e.message}", e)
         _state.update {
           it.copy(
             isConnecting = false,
