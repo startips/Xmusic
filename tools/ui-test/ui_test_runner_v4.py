@@ -1293,6 +1293,8 @@ class UiTestRunnerV4:
         if profile.id in {"compact_360dp", "flagship_411dp"}:
             t0_st = time.time()
             st_ok = False
+            share_poster_btn = None
+            st_end: List[Node] = []
             _, st_pre = self.dump_nodes(profile, "_V4-09D_pre")
             st_btn = find_by_res_id(st_pre, "library_stats_btn")
             if st_btn:
@@ -1317,9 +1319,10 @@ class UiTestRunnerV4:
                         self.adb.tap(ot.cx, ot.cy)
                         time.sleep(0.4)
                     _, st_end = self.dump_nodes(profile, "_V4-09D_overview")
+                    share_poster_btn = find_by_res_id(st_end, "stats_share_poster_btn")
                     st_ok = (
                         find_by_res_id(st_end, "stats_tab_overview") is not None
-                        and find_by_res_id(st_end, "stats_share_poster_btn") is not None
+                        and share_poster_btn is not None
                     )
             self.capture_and_audit(
                 profile,
@@ -1328,6 +1331,46 @@ class UiTestRunnerV4:
                 st_ok,
                 t0_st,
             )
+
+            # V4-09D2: Footprint Poster Preview Sheet (must preview before saving, no silent gallery write)
+            if st_ok and share_poster_btn is not None:
+                t0_sp = time.time()
+                before_gallery = self.adb.shell(
+                    "ls -1 /sdcard/Pictures/Xmusic 2>/dev/null | wc -l",
+                    check=False,
+                ).strip()
+                spb = find_clickable_ancestor(st_end, share_poster_btn)
+                self.adb.tap(spb.cx, spb.cy)
+                sp_sheet, sp_nodes, _ = self.wait_until(
+                    profile,
+                    "V4-09D2_preview",
+                    lambda ns: find_by_res_id(ns, "stats_poster_preview_sheet"),
+                    timeout_s=5.0,
+                )
+                after_gallery = self.adb.shell(
+                    "ls -1 /sdcard/Pictures/Xmusic 2>/dev/null | wc -l",
+                    check=False,
+                ).strip()
+                no_silent_save = before_gallery == after_gallery
+                sp_ok = (
+                    sp_sheet is not None
+                    and find_by_res_id(sp_nodes, "stats_poster_preview") is not None
+                    and find_by_res_id(sp_nodes, "stats_poster_save_btn") is not None
+                    and find_by_res_id(sp_nodes, "stats_poster_confirm_share_btn") is not None
+                    and no_silent_save
+                )
+                self.capture_and_audit(
+                    profile,
+                    "V4-09D2_stats_poster_preview",
+                    "曲库 - 音乐足迹海报预览与保存/分享分离",
+                    sp_ok,
+                    t0_sp,
+                    notes=[f"gallery_before={before_gallery}, gallery_after={after_gallery}, no_silent_save={no_silent_save}"],
+                )
+                if sp_sheet is not None:
+                    self.adb.key(4)
+                    time.sleep(0.4)
+
             self.adb.key(4)
             time.sleep(0.5)
 

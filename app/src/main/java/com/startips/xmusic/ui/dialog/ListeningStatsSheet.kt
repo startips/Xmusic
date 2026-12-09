@@ -7,9 +7,13 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.widget.Toast
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.graphics.ColorUtils
 import androidx.compose.foundation.Canvas as ComposeCanvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,8 +22,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,13 +35,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -43,10 +53,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,7 +63,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -64,9 +71,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -89,7 +97,6 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
-import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -98,6 +105,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -109,13 +117,10 @@ fun ListeningStatsSheet(
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val context = LocalContext.current
-  val resources = LocalResources.current
-  val scope = rememberCoroutineScope()
   val snapshot by AppGraph.listeningStatsRepository.snapshot.collectAsState()
 
   var selectedTab by remember { mutableStateOf("overview") }
-  var exportingPoster by remember { mutableStateOf(false) }
+  var showPosterPreview by remember { mutableStateOf(false) }
   var trendDays by remember { mutableIntStateOf(7) }
   var selectedArtist by remember { mutableStateOf<String?>(null) }
   var toastMsg by remember { mutableStateOf<String?>(null) }
@@ -194,60 +199,7 @@ fun ListeningStatsSheet(
             icon = Icons.Rounded.Share,
             variant = ExpressiveButtonVariant.Tonal,
             size = ExpressiveButtonSize.Sm,
-            enabled = !exportingPoster,
-            onClick = {
-              if (exportingPoster) return@ExpressiveButton
-              exportingPoster = true
-              val posterTitle = resources.getString(R.string.stats_poster_title)
-              val topHeader = resources.getString(R.string.stats_poster_top_songs)
-              val durText = formatDur(snapshot.totalSeconds)
-              val playsText = resources.getString(R.string.stats_total_plays).replace("{count}", snapshot.totalPlays.toString())
-              val savedMsg = resources.getString(R.string.stats_share_poster_saved)
-              val failedMsg = resources.getString(R.string.lyric_poster_failed)
-              val accentArgb = scheme.primary.toArgb()
-              val surfaceArgb = scheme.surfaceContainerHighest.toArgb()
-              val onSurfaceArgb = scheme.onSurface.toArgb()
-              val snapCopy = snapshot
-              AppGraph.appScope.launch {
-                try {
-                  val file = withContext(Dispatchers.Default) {
-                    val bmp = renderStatsPosterBitmap(
-                      snap = snapCopy,
-                      title = posterTitle,
-                      topHeader = topHeader,
-                      durText = durText,
-                      playsText = playsText,
-                      accentArgb = accentArgb,
-                      surfaceArgb = surfaceArgb,
-                      onSurfaceArgb = onSurfaceArgb,
-                    )
-                    try {
-                      AppGraph.posterShareHelper.saveBitmapToCachePng(bmp)
-                    } finally {
-                      if (!bmp.isRecycled) bmp.recycle()
-                    }
-                  }
-                  val gallerySaved = try {
-                    AppGraph.posterShareHelper.saveImageToGallery(file.absolutePath, "xmusic_stats")
-                    true
-                  } catch (ce: CancellationException) {
-                    throw ce
-                  } catch (_: Exception) {
-                    false
-                  }
-                  AppGraph.posterShareHelper.shareImage(file.absolutePath, posterTitle)
-                  if (gallerySaved) {
-                    Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
-                  }
-                } catch (ce: CancellationException) {
-                  throw ce
-                } catch (_: Exception) {
-                  Toast.makeText(context, failedMsg, Toast.LENGTH_SHORT).show()
-                } finally {
-                  exportingPoster = false
-                }
-              }
-            },
+            onClick = { showPosterPreview = true },
             modifier = Modifier.testTag("stats_share_poster_btn"),
           )
           IconButton(onClick = { sheetScope.dismiss() }) {
@@ -726,6 +678,256 @@ fun ListeningStatsSheet(
       }
     }
   }
+
+  if (showPosterPreview) {
+    StatsPosterPreviewSheet(
+      snapshot = snapshot,
+      durText = formatDur(snapshot.totalSeconds),
+      playsText = stringResource(R.string.stats_total_plays).replace("{count}", snapshot.totalPlays.toString()),
+      onDismiss = { showPosterPreview = false },
+    )
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@Composable
+private fun StatsPosterPreviewSheet(
+  snapshot: ListeningStatsSnapshot,
+  durText: String,
+  playsText: String,
+  onDismiss: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val resources = LocalResources.current
+  val screenHeightDp = LocalConfiguration.current.screenHeightDp
+
+  val posterTitle = resources.getString(R.string.stats_poster_title)
+  val topHeader = resources.getString(R.string.stats_poster_top_songs)
+  val emptyTip = resources.getString(R.string.stats_empty_tip)
+  val savedMsg = resources.getString(R.string.stats_share_poster_saved)
+  val failedMsg = resources.getString(R.string.lyric_poster_failed)
+  val accentArgb = scheme.primary.toArgb()
+  val surfaceArgb = scheme.surfaceContainerHighest.toArgb()
+  val onSurfaceArgb = scheme.onSurface.toArgb()
+
+  var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+  var renderFailed by remember { mutableStateOf(false) }
+  var cachedFile by remember { mutableStateOf<File?>(null) }
+  var busy by remember { mutableStateOf(false) }
+  var feedbackText by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(
+    snapshot,
+    posterTitle,
+    topHeader,
+    durText,
+    playsText,
+    emptyTip,
+    accentArgb,
+    surfaceArgb,
+    onSurfaceArgb,
+  ) {
+    cachedFile = null
+    renderFailed = false
+    try {
+      previewBitmap = withContext(Dispatchers.Default) {
+        renderStatsPosterBitmap(
+          snap = snapshot,
+          title = posterTitle,
+          topHeader = topHeader,
+          durText = durText,
+          playsText = playsText,
+          accentArgb = accentArgb,
+          surfaceArgb = surfaceArgb,
+          onSurfaceArgb = onSurfaceArgb,
+          emptyTip = emptyTip,
+        )
+      }
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Exception) {
+      renderFailed = true
+    }
+  }
+
+  suspend fun ensureCachedFile(bmp: Bitmap): File {
+    val existing = cachedFile
+    if (existing != null && existing.exists()) return existing
+    val created = AppGraph.posterShareHelper.saveBitmapToCachePng(bmp, prefix = "xmusic_stats_poster")
+    cachedFile = created
+    return created
+  }
+
+  val previewHeight = (screenHeightDp * 0.45f).coerceIn(180f, 400f).dp
+
+  XmusicBottomSheet(
+    onDismissRequest = onDismiss,
+  ) { sheetScope ->
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .semantics { testTagsAsResourceId = true }
+        .testTag("stats_poster_preview_sheet")
+        .padding(horizontal = XmusicSpacing.md),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = posterTitle,
+            color = scheme.onSurface,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = "$durText · $playsText",
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        IconButton(
+          onClick = { sheetScope.dismiss() },
+          modifier = Modifier.testTag("stats_poster_close_btn"),
+        ) {
+          Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
+        }
+      }
+
+      Spacer(Modifier.height(XmusicSpacing.sm))
+
+      Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+      ) {
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.lg),
+          color = scheme.surfaceContainerHigh,
+          modifier = Modifier
+            .height(previewHeight)
+            .aspectRatio(3f / 4f)
+            .testTag("stats_poster_preview"),
+        ) {
+          Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+          ) {
+            val bmp = previewBitmap
+            when {
+              bmp != null -> {
+                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                Image(
+                  bitmap = imageBitmap,
+                  contentDescription = posterTitle,
+                  contentScale = ContentScale.Fit,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+              renderFailed -> {
+                Text(
+                  text = failedMsg,
+                  color = scheme.error,
+                  fontSize = 12.5.sp,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.padding(XmusicSpacing.md),
+                )
+              }
+              else -> {
+                CircularProgressIndicator(
+                  color = scheme.primary,
+                  modifier = Modifier.size(28.dp),
+                  strokeWidth = 2.5.dp,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (feedbackText != null) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+          text = feedbackText.orEmpty(),
+          color = scheme.primary,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.testTag("stats_poster_feedback"),
+        )
+      }
+
+      Spacer(Modifier.height(XmusicSpacing.md))
+
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = XmusicSpacing.lg),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        ExpressiveButton(
+          text = stringResource(R.string.lyric_poster_save_btn),
+          icon = Icons.Rounded.Bookmark,
+          variant = ExpressiveButtonVariant.Tonal,
+          size = ExpressiveButtonSize.Md,
+          enabled = !busy && previewBitmap != null,
+          onClick = {
+            val bmp = previewBitmap ?: return@ExpressiveButton
+            if (busy) return@ExpressiveButton
+            busy = true
+            AppGraph.appScope.launch {
+              try {
+                val file = ensureCachedFile(bmp)
+                AppGraph.posterShareHelper.saveImageToGallery(file.absolutePath, "xmusic_stats")
+                feedbackText = savedMsg
+              } catch (ce: CancellationException) {
+                throw ce
+              } catch (_: Exception) {
+                feedbackText = failedMsg
+              } finally {
+                busy = false
+              }
+            }
+          },
+          modifier = Modifier
+            .weight(1f)
+            .testTag("stats_poster_save_btn"),
+        )
+        ExpressiveButton(
+          text = stringResource(R.string.stats_poster_share_btn),
+          icon = Icons.Rounded.Share,
+          variant = ExpressiveButtonVariant.Filled,
+          size = ExpressiveButtonSize.Md,
+          enabled = !busy && previewBitmap != null,
+          onClick = {
+            val bmp = previewBitmap ?: return@ExpressiveButton
+            if (busy) return@ExpressiveButton
+            busy = true
+            AppGraph.appScope.launch {
+              try {
+                val file = ensureCachedFile(bmp)
+                AppGraph.posterShareHelper.shareImage(file.absolutePath, posterTitle)
+              } catch (ce: CancellationException) {
+                throw ce
+              } catch (_: Exception) {
+                feedbackText = failedMsg
+              } finally {
+                busy = false
+              }
+            }
+          },
+          modifier = Modifier
+            .weight(1f)
+            .testTag("stats_poster_confirm_share_btn"),
+        )
+      }
+    }
+  }
 }
 
 @Composable
@@ -779,6 +981,7 @@ private fun renderStatsPosterBitmap(
   accentArgb: Int,
   surfaceArgb: Int,
   onSurfaceArgb: Int,
+  emptyTip: String = "",
 ): Bitmap {
   val w = 1080
   val h = 1440
@@ -798,40 +1001,98 @@ private fun renderStatsPosterBitmap(
   }
   canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-  val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     color = onSurfaceArgb
     textSize = 58f
     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
   }
-  val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  val accentPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     color = accentArgb
     textSize = 72f
     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
   }
-  val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
     color = onSurfaceArgb
     alpha = 180
     textSize = 34f
   }
 
-  canvas.drawText(title, 84f, 160f, titlePaint)
-  canvas.drawText(durText, 84f, 280f, accentPaint)
-  canvas.drawText(playsText, 84f, 345f, subPaint)
+  val headerMaxW = w - 168f
+  canvas.drawText(
+    TextUtils.ellipsize(title, titlePaint, headerMaxW, TextUtils.TruncateAt.END).toString(),
+    84f,
+    160f,
+    titlePaint,
+  )
+  canvas.drawText(
+    TextUtils.ellipsize(durText, accentPaint, headerMaxW, TextUtils.TruncateAt.END).toString(),
+    84f,
+    280f,
+    accentPaint,
+  )
+  canvas.drawText(
+    TextUtils.ellipsize(playsText, subPaint, headerMaxW, TextUtils.TruncateAt.END).toString(),
+    84f,
+    345f,
+    subPaint,
+  )
 
   val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = surfaceArgb
     alpha = 210
   }
   canvas.drawRoundRect(RectF(72f, 430f, w - 72f, 1260f), 40f, 40f, cardPaint)
-  canvas.drawText(topHeader, 112f, 520f, subPaint)
+  val cardMaxW = w - 224f
+  canvas.drawText(
+    TextUtils.ellipsize(topHeader, subPaint, cardMaxW, TextUtils.TruncateAt.END).toString(),
+    112f,
+    520f,
+    subPaint,
+  )
 
-  var y = 620f
-  snap.topTracks.take(5).forEachIndexed { idx, t ->
-    canvas.drawText("${idx + 1}. ${t.name}", 112f, y, titlePaint.apply { textSize = 40f })
-    canvas.drawText("${t.singer} · ${t.playCount}×", 112f, y + 48f, subPaint.apply { textSize = 28f })
-    y += 126f
+  if (snap.topTracks.isEmpty()) {
+    if (emptyTip.isNotBlank()) {
+      val emptyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = onSurfaceArgb
+        alpha = 160
+        textSize = 34f
+      }
+      val layout = StaticLayout.Builder.obtain(
+        emptyTip,
+        0,
+        emptyTip.length,
+        emptyPaint,
+        cardMaxW.toInt(),
+      )
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setLineSpacing(12f, 1f)
+        .setMaxLines(6)
+        .setEllipsize(TextUtils.TruncateAt.END)
+        .build()
+      canvas.save()
+      canvas.translate(112f, 600f)
+      layout.draw(canvas)
+      canvas.restore()
+    }
+  } else {
+    val trackTitlePaint = TextPaint(titlePaint).apply { textSize = 40f }
+    val trackSubPaint = TextPaint(subPaint).apply { textSize = 28f }
+    var y = 620f
+    snap.topTracks.take(5).forEachIndexed { idx, t ->
+      val lineTitle = TextUtils.ellipsize("${idx + 1}. ${t.name}", trackTitlePaint, cardMaxW, TextUtils.TruncateAt.END).toString()
+      val lineSub = TextUtils.ellipsize("${t.singer} · ${t.playCount}×", trackSubPaint, cardMaxW, TextUtils.TruncateAt.END).toString()
+      canvas.drawText(lineTitle, 112f, y, trackTitlePaint)
+      canvas.drawText(lineSub, 112f, y + 48f, trackSubPaint)
+      y += 126f
+    }
   }
 
-  canvas.drawText("Xmusic · On-Device Listening Report", 84f, h - 84f, subPaint.apply { textSize = 28f })
+  val footerPaint = TextPaint(subPaint).apply { textSize = 28f }
+  canvas.drawText(
+    TextUtils.ellipsize("Xmusic · On-Device Listening Report", footerPaint, headerMaxW, TextUtils.TruncateAt.END).toString(),
+    84f,
+    h - 84f,
+    footerPaint,
+  )
   return bmp
 }

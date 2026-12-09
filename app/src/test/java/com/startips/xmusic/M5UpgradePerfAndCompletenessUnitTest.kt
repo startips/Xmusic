@@ -1195,4 +1195,32 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertEquals(0f, passThrough.y)
     assertEquals(0f, state.rawPullPx)
   }
+
+  @Test
+  fun posterShareHelperSanitizeFilePrefixHandlesEdgeCases() {
+    assertEquals(
+      "xmusic_poster",
+      com.startips.xmusic.core.util.PosterShareHelper.sanitizeFilePrefix(null),
+    )
+    assertEquals(
+      "xmusic_poster",
+      com.startips.xmusic.core.util.PosterShareHelper.sanitizeFilePrefix("   "),
+    )
+    assertEquals(
+      "xmusic_stats_poster",
+      com.startips.xmusic.core.util.PosterShareHelper.sanitizeFilePrefix("xmusic_stats_poster"),
+    )
+    assertEquals(
+      "音乐足迹_2026",
+      com.startips.xmusic.core.util.PosterShareHelper.sanitizeFilePrefix("音乐足迹 2026"),
+    )
+    assertEquals(
+      "foo_bar",
+      com.startips.xmusic.core.util.PosterShareHelper.sanitizeFilePrefix("../foo/bar"),
+    )
+    assertEquals(
+      "fallback_name",
+      com.startips.xmusic.core.util.PosterShareHelper.sanitizeFilePrefix("///...", fallback = "fallback_name"),
+    )
+  }
 }

@@ -20,9 +20,22 @@ import java.io.FileOutputStream
 class PosterShareHelper(
   context: Context,
 ) {
+  companion object {
+    private val UNSAFE_PREFIX_CHARS = Regex("[^a-zA-Z0-9_\\-\\u4e00-\\u9fa5]")
+
+    internal fun sanitizeFilePrefix(displayName: String?, fallback: String = "xmusic_poster"): String {
+      if (displayName.isNullOrBlank()) return fallback
+      val cleaned = UNSAFE_PREFIX_CHARS.replace(displayName, "_").trim('_')
+      return cleaned.ifBlank { fallback }
+    }
+  }
+
   private val appContext = context.applicationContext
 
-  suspend fun saveBitmapToCachePng(bitmap: Bitmap): File = withContext(Dispatchers.IO) {
+  suspend fun saveBitmapToCachePng(
+    bitmap: Bitmap,
+    prefix: String = "xmusic_lyric_poster",
+  ): File = withContext(Dispatchers.IO) {
     val dir = File(appContext.cacheDir, "share_posters").apply {
       if (!exists()) mkdirs()
     }
@@ -33,7 +46,8 @@ class PosterShareHelper(
         try { existing[i].delete() } catch (_: Exception) {}
       }
     }
-    val outFile = File(dir, "xmusic_lyric_poster_${System.currentTimeMillis()}.png")
+    val safePrefix = sanitizeFilePrefix(prefix, "xmusic_poster")
+    val outFile = File(dir, "${safePrefix}_${System.currentTimeMillis()}.png")
     FileOutputStream(outFile).use { fos ->
       bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
     }
@@ -63,11 +77,7 @@ class PosterShareHelper(
   suspend fun saveImageToGallery(filePath: String, displayName: String? = null): String = withContext(Dispatchers.IO) {
     val src = File(filePath)
     require(src.exists()) { "Source file not found" }
-    val prefix = if (!displayName.isNullOrBlank()) {
-      displayName.replace(Regex("[^a-zA-Z0-9_\\-\\u4e00-\\u9fa5]"), "_")
-    } else {
-      "xmusic_poster"
-    }
+    val prefix = sanitizeFilePrefix(displayName, "xmusic_poster")
     val safeName = "${prefix}_${System.currentTimeMillis()}.png"
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
