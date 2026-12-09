@@ -22,6 +22,7 @@ import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -33,7 +34,9 @@ import java.util.zip.GZIPInputStream
  * Native OkHttp HTTP executor for QuickJS UserApi scripts, eliminating double-JS-engine
  * RN Bridge hops and enabling immediate native Call cancellation.
  */
-class QuickJsHttpClient {
+class QuickJsHttpClient(
+  private val proxyForTest: Proxy? = null,
+) {
 
   companion object {
     private const val DEFAULT_TIMEOUT_MS = 18_000L
@@ -212,15 +215,32 @@ class QuickJsHttpClient {
           .method(method, requestBody)
           .build()
 
-        val client = XmusicHttpClients.quickJsClient.newBuilder()
+        val clientBuilder = XmusicHttpClients.quickJsClient.newBuilder()
           .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
           .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
           .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
           .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        if (proxyForTest != null) {
+          clientBuilder.proxy(proxyForTest)
+        }
+        val client = clientBuilder
           .addNetworkInterceptor { chain ->
-            val peerAddr = chain.connection()?.socket()?.inetAddress
-            if (!allowLoopbackForTest && peerAddr != null && isDisallowedAddress(peerAddr)) {
-              throw IOException("Blocked local/private network request")
+            if (!allowLoopbackForTest) {
+              val targetUrl = chain.request().url
+              if ((targetUrl.scheme != "http" && targetUrl.scheme != "https") ||
+                isDisallowedHostOrIp(targetUrl.host)
+              ) {
+                throw IOException("Blocked local/private network request")
+              }
+              // Only validate the TCP peer IP on direct connections; local VPN/HTTP proxies
+              // (e.g., 127.0.0.1:7890) legitimately terminate the socket on loopback.
+              val proxyType = chain.connection()?.route()?.proxy?.type() ?: Proxy.Type.DIRECT
+              if (proxyType == Proxy.Type.DIRECT) {
+                val peerAddr = chain.connection()?.socket()?.inetAddress
+                if (peerAddr != null && isDisallowedAddress(peerAddr)) {
+                  throw IOException("Blocked local/private network request")
+                }
+              }
             }
             chain.proceed(chain.request())
           }

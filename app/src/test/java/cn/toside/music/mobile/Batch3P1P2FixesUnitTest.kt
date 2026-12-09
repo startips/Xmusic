@@ -4,14 +4,27 @@ import cn.toside.music.mobile.data.backup.WebDavRepository
 import cn.toside.music.mobile.data.download.TrackDownloadManager
 import cn.toside.music.mobile.data.update.AppUpdateRepository
 import cn.toside.music.mobile.userApi.QuickJsHttpClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 
 class Batch3P1P2FixesUnitTest {
@@ -144,5 +157,68 @@ class Batch3P1P2FixesUnitTest {
       MainActivity.IncomingIntentKind.NONE,
       MainActivity.classifyIncomingUri("content://downloads/99", "image/png", "cover.png"),
     )
+  }
+
+  @Test
+  fun quickJsHttpClient_allowsLocalHttpProxyWhileStillBlockingPrivateRedirects() = runBlocking {
+    val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+    val port = server.localPort
+    val proxyThread = Thread {
+      try {
+        while (!server.isClosed) {
+          val sock = server.accept()
+          try {
+            val reader = BufferedReader(InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII))
+            val requestLine = reader.readLine().orEmpty()
+            while (true) {
+              val headerLine = reader.readLine()
+              if (headerLine.isNullOrEmpty()) break
+            }
+            val resp = if (requestLine.contains("/redirect-private")) {
+              "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:$port/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            } else {
+              val body = """{"ok":true}"""
+              "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+            }
+            sock.getOutputStream().write(resp.toByteArray(StandardCharsets.UTF_8))
+            sock.getOutputStream().flush()
+          } catch (_: Exception) {
+          } finally {
+            try { sock.close() } catch (_: Exception) {}
+          }
+        }
+      } catch (_: Exception) {}
+    }
+    proxyThread.isDaemon = true
+    proxyThread.start()
+
+    val client = QuickJsHttpClient(
+      proxyForTest = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)),
+    )
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    QuickJsHttpClient.allowLoopbackForTest = false
+    try {
+      val okRes = CompletableDeferred<Pair<String?, JSONObject?>>()
+      client.execute("req-proxy-ok", "http://api.example.com/ok", JSONObject().put("method", "GET"), scope) { _, err, resp ->
+        okRes.complete(err to resp)
+      }
+      val (err1, resp1) = okRes.await()
+      assertNull("Local HTTP proxy request to public target must succeed, got: $err1", err1)
+      assertNotNull(resp1)
+      assertEquals(200, resp1!!.getInt("statusCode"))
+      assertTrue(resp1.getJSONObject("body").getBoolean("ok"))
+
+      val redirRes = CompletableDeferred<Pair<String?, JSONObject?>>()
+      client.execute("req-proxy-redir", "http://api.example.com/redirect-private", JSONObject().put("method", "GET"), scope) { _, err, resp ->
+        redirRes.complete(err to resp)
+      }
+      val (err2, resp2) = redirRes.await()
+      assertNull(resp2)
+      assertEquals("Blocked local/private network request", err2)
+    } finally {
+      client.cancelAll()
+      scope.cancel()
+      try { server.close() } catch (_: Exception) {}
+    }
   }
 }
