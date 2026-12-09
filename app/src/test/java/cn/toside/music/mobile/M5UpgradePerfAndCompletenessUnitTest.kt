@@ -623,6 +623,123 @@ class M5UpgradePerfAndCompletenessUnitTest {
   }
 
   @Test
+  fun playLaterQueuePreservesFifoAndOverridesAllPlayModes() {
+    fun track(id: String) = cn.toside.music.mobile.data.musicsdk.common.MusicTrack(
+      id = id,
+      source = "wy",
+      songId = id,
+      name = "Track $id",
+      singer = "Artist",
+      albumName = "Album",
+      interval = "03:00",
+      durationSec = 180.0,
+    )
+
+    val mainQueue = listOf(track("q0"), track("q1"), track("q2"), track("q3"))
+    val later1 = track("l1")
+    val later2 = track("l2")
+
+    var laterQueue = emptyList<cn.toside.music.mobile.data.musicsdk.common.MusicTrack>()
+    laterQueue = cn.toside.music.mobile.data.player.PlaybackManager.appendPlayLaterTrack(laterQueue, later1)
+    laterQueue = cn.toside.music.mobile.data.player.PlaybackManager.appendPlayLaterTrack(laterQueue, later2)
+    laterQueue = cn.toside.music.mobile.data.player.PlaybackManager.appendPlayLaterTrack(laterQueue, later1)
+    assertEquals(listOf("l1", "l2"), laterQueue.map { it.id })
+
+    for (mode in cn.toside.music.mobile.data.player.PlayMode.entries) {
+      for (fromEnd in listOf(true, false)) {
+        val res = cn.toside.music.mobile.data.player.PlaybackManager.resolveNextTrack(
+          queue = mainQueue,
+          currentIndex = 1,
+          currentTrack = mainQueue[1],
+          isPlayingPlayLater = false,
+          playLaterQueue = laterQueue,
+          playMode = mode,
+          fromTrackEnd = fromEnd,
+          plannedRandomIndex = 3,
+        )!!
+        assertEquals("l1", res.track.id)
+        assertEquals(1, res.nextQueueIndex)
+        assertEquals(listOf("l2"), res.nextPlayLaterQueue.map { it.id })
+        assertTrue(res.fromPlayLater)
+      }
+    }
+
+    val afterLater = cn.toside.music.mobile.data.player.PlaybackManager.resolveNextTrack(
+      queue = mainQueue,
+      currentIndex = 1,
+      currentTrack = later2,
+      isPlayingPlayLater = true,
+      playLaterQueue = emptyList(),
+      playMode = cn.toside.music.mobile.data.player.PlayMode.LIST_LOOP,
+      fromTrackEnd = true,
+    )!!
+    assertEquals("q2", afterLater.track.id)
+    assertEquals(2, afterLater.nextQueueIndex)
+    assertFalse(afterLater.fromPlayLater)
+
+    val singleLoopLater = cn.toside.music.mobile.data.player.PlaybackManager.resolveNextTrack(
+      queue = mainQueue,
+      currentIndex = 1,
+      currentTrack = later2,
+      isPlayingPlayLater = true,
+      playLaterQueue = emptyList(),
+      playMode = cn.toside.music.mobile.data.player.PlayMode.SINGLE_LOOP,
+      fromTrackEnd = true,
+    )!!
+    assertEquals("l2", singleLoopLater.track.id)
+    assertEquals(1, singleLoopLater.nextQueueIndex)
+    assertTrue(singleLoopLater.fromPlayLater)
+  }
+
+  @Test
+  fun playSessionSerializationRoundTripsPlayLaterQueueAndRemainsBackwardCompatible() {
+    fun track(id: String) = cn.toside.music.mobile.data.musicsdk.common.MusicTrack(
+      id = id,
+      source = "wy",
+      songId = id,
+      name = "Track $id",
+      singer = "Artist",
+      albumName = "Album",
+      interval = "03:00",
+      durationSec = 180.0,
+    )
+
+    val mainQueue = listOf(track("q0"), track("q1"), track("q2"))
+    val laterQueue = listOf(track("l1"), track("l2"))
+    val activeLater = track("l0")
+    val session = cn.toside.music.mobile.data.player.PlaybackManager.Companion.SavedPlaySession(
+      queue = mainQueue,
+      currentIndex = 1,
+      playMode = cn.toside.music.mobile.data.player.PlayMode.RANDOM,
+      positionSec = 42.0,
+      durationSec = 180.0,
+      activeQuality = "320k",
+      resolvedSource = "wy",
+      playLaterQueue = laterQueue,
+      playingPlayLaterTrack = activeLater,
+    )
+    val raw = cn.toside.music.mobile.data.player.PlaybackManager.serializePlaySession(session)
+    val parsed = cn.toside.music.mobile.data.player.PlaybackManager.parsePlaySession(raw)!!
+    assertEquals(listOf("l1", "l2"), parsed.playLaterQueue.map { it.id })
+    assertEquals("l0", parsed.playingPlayLaterTrack?.id)
+    assertEquals(1, parsed.currentIndex)
+
+    val legacySession = cn.toside.music.mobile.data.player.PlaybackManager.Companion.SavedPlaySession(
+      queue = mainQueue,
+      currentIndex = 2,
+      playMode = cn.toside.music.mobile.data.player.PlayMode.LIST_LOOP,
+      positionSec = 10.0,
+      durationSec = 180.0,
+      activeQuality = null,
+      resolvedSource = null,
+    )
+    val legacyRaw = cn.toside.music.mobile.data.player.PlaybackManager.serializePlaySession(legacySession)
+    val legacyParsed = cn.toside.music.mobile.data.player.PlaybackManager.parsePlaySession(legacyRaw)!!
+    assertTrue(legacyParsed.playLaterQueue.isEmpty())
+    assertEquals(null, legacyParsed.playingPlayLaterTrack)
+  }
+
+  @Test
   fun bottomSheetFlingGuardBlocksInertialBoundaryLeakWhilePreservingDragDismiss() = kotlinx.coroutines.runBlocking {
     val pulledScrolls = mutableListOf<Float>()
     val absorbedFlings = mutableListOf<Float>()

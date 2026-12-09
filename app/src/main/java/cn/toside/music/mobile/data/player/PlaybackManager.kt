@@ -80,6 +80,8 @@ data class PlaybackProgressState(
 data class PlaybackUiState(
   val queue: List<MusicTrack> = emptyList(),
   val currentIndex: Int = -1,
+  val playLaterQueue: List<MusicTrack> = emptyList(),
+  val isPlayingPlayLater: Boolean = false,
   val currentTrack: MusicTrack? = null,
   val playMode: PlayMode = PlayMode.LIST_LOOP,
   val isPlaying: Boolean = false,
@@ -154,6 +156,64 @@ class PlaybackManager(
       }
     }
 
+    internal fun appendPlayLaterTrack(
+      playLaterQueue: List<MusicTrack>,
+      track: MusicTrack,
+    ): List<MusicTrack> {
+      if (playLaterQueue.any { it.id == track.id }) return playLaterQueue
+      return playLaterQueue + track
+    }
+
+    internal data class NextTrackResolution(
+      val track: MusicTrack,
+      val nextQueueIndex: Int,
+      val nextPlayLaterQueue: List<MusicTrack>,
+      val fromPlayLater: Boolean,
+    )
+
+    internal fun resolveNextTrack(
+      queue: List<MusicTrack>,
+      currentIndex: Int,
+      currentTrack: MusicTrack?,
+      isPlayingPlayLater: Boolean,
+      playLaterQueue: List<MusicTrack>,
+      playMode: PlayMode,
+      fromTrackEnd: Boolean,
+      plannedRandomIndex: Int? = null,
+    ): NextTrackResolution? {
+      if (playLaterQueue.isNotEmpty()) {
+        return NextTrackResolution(
+          track = playLaterQueue.first(),
+          nextQueueIndex = currentIndex,
+          nextPlayLaterQueue = playLaterQueue.drop(1),
+          fromPlayLater = true,
+        )
+      }
+      if (playMode == PlayMode.SINGLE_LOOP && fromTrackEnd && isPlayingPlayLater && currentTrack != null) {
+        return NextTrackResolution(
+          track = currentTrack,
+          nextQueueIndex = currentIndex,
+          nextPlayLaterQueue = emptyList(),
+          fromPlayLater = true,
+        )
+      }
+      if (queue.isEmpty()) return null
+      val nextIdx = computeNextQueueIndex(
+        queueSize = queue.size,
+        currentIndex = currentIndex,
+        playMode = playMode,
+        fromTrackEnd = fromTrackEnd,
+        plannedRandomIndex = plannedRandomIndex,
+      ) ?: return null
+      val track = queue.getOrNull(nextIdx) ?: return null
+      return NextTrackResolution(
+        track = track,
+        nextQueueIndex = nextIdx,
+        nextPlayLaterQueue = emptyList(),
+        fromPlayLater = false,
+      )
+    }
+
     internal data class SavedPlaySession(
       val queue: List<MusicTrack>,
       val currentIndex: Int,
@@ -162,6 +222,8 @@ class PlaybackManager(
       val durationSec: Double,
       val activeQuality: String?,
       val resolvedSource: String?,
+      val playLaterQueue: List<MusicTrack> = emptyList(),
+      val playingPlayLaterTrack: MusicTrack? = null,
     )
 
     internal fun serializePlaySession(session: SavedPlaySession): String {
@@ -179,6 +241,10 @@ class PlaybackManager(
       for (t in window) {
         arr.put(t.toStorageJson())
       }
+      val laterArr = JSONArray()
+      for (t in session.playLaterQueue.take(MAX_PERSISTED_QUEUE)) {
+        laterArr.put(t.toStorageJson())
+      }
       return JSONObject().apply {
         put("version", 1)
         put("playMode", session.playMode.name)
@@ -188,6 +254,8 @@ class PlaybackManager(
         if (!session.activeQuality.isNullOrBlank()) put("activeQuality", session.activeQuality)
         if (!session.resolvedSource.isNullOrBlank()) put("resolvedSource", session.resolvedSource)
         put("queue", arr)
+        if (laterArr.length() > 0) put("playLaterQueue", laterArr)
+        session.playingPlayLaterTrack?.let { put("playingPlayLaterTrack", it.toStorageJson()) }
       }.toString()
     }
 
@@ -212,6 +280,15 @@ class PlaybackManager(
       val dur = obj.optDouble("durationSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
       val qual = obj.optString("activeQuality", "").takeIf { it.isNotBlank() }
       val src = obj.optString("resolvedSource", "").takeIf { it.isNotBlank() }
+      val laterQueue = ArrayList<MusicTrack>()
+      val laterArr = obj.optJSONArray("playLaterQueue")
+      if (laterArr != null) {
+        for (i in 0 until laterArr.length()) {
+          val item = laterArr.optJSONObject(i) ?: continue
+          MusicTrack.fromStorageJson(item)?.let(laterQueue::add)
+        }
+      }
+      val playingLater = obj.optJSONObject("playingPlayLaterTrack")?.let(MusicTrack::fromStorageJson)
       return SavedPlaySession(
         queue = queue,
         currentIndex = idx,
@@ -220,6 +297,8 @@ class PlaybackManager(
         durationSec = dur,
         activeQuality = qual,
         resolvedSource = src,
+        playLaterQueue = laterQueue,
+        playingPlayLaterTrack = playingLater,
       )
     }
   }
@@ -259,6 +338,7 @@ class PlaybackManager(
     val effectiveTrack: MusicTrack,
     val resolved: ResolvedMusicUrl,
     val isLocal: Boolean,
+    val fromPlayLater: Boolean = false,
   )
 
   private var playJob: Job? = null
@@ -363,7 +443,8 @@ class PlaybackManager(
       try {
         val session = parsePlaySession(runCatching { storageEngine.getItem(KEY_PLAY_SESSION) }.getOrNull()) ?: return@launch
         if (_state.value.currentTrack != null) return@launch
-        val track = session.queue.getOrNull(session.currentIndex) ?: return@launch
+        val track = session.playingPlayLaterTrack ?: session.queue.getOrNull(session.currentIndex) ?: return@launch
+        val restoredFromPlayLater = session.playingPlayLaterTrack != null
         val effectiveDur = session.durationSec.takeIf { it > 0.0 } ?: track.durationSec
         val saveEnabled = settingsRepository.settings.value.savePlayTime
         val restoredPos = if (saveEnabled && session.positionSec > 0.0 && (effectiveDur <= 5.0 || session.positionSec < effectiveDur - 2.0)) {
@@ -383,6 +464,8 @@ class PlaybackManager(
             cur.copy(
               queue = session.queue,
               currentIndex = session.currentIndex,
+              playLaterQueue = session.playLaterQueue,
+              isPlayingPlayLater = restoredFromPlayLater,
               currentTrack = track,
               playMode = session.playMode,
               isPlaying = false,
@@ -415,7 +498,7 @@ class PlaybackManager(
     val st = _state.value
     val prog = _progress.value
     val track = st.currentTrack ?: return
-    if (st.currentIndex !in st.queue.indices) return
+    if (!st.isPlayingPlayLater && st.currentIndex !in st.queue.indices) return
     val livePos = forcePositionSec ?: prog.positionSec
     val posToSave = if (settingsRepository.settings.value.savePlayTime) livePos.coerceAtLeast(0.0) else 0.0
     val session = SavedPlaySession(
@@ -426,6 +509,8 @@ class PlaybackManager(
       durationSec = prog.durationSec.takeIf { it > 0.0 } ?: track.durationSec,
       activeQuality = st.activeQuality,
       resolvedSource = st.resolvedSource,
+      playLaterQueue = st.playLaterQueue,
+      playingPlayLaterTrack = if (st.isPlayingPlayLater) track else null,
     )
     lastPersistedPositionSec = posToSave
     lastPersistAtMs = System.currentTimeMillis()
@@ -480,27 +565,65 @@ class PlaybackManager(
       playTrack(track, listOf(track))
       return
     }
-    if (s.currentTrack.id == track.id) return
-    val currentId = s.currentTrack.id
-    val filtered = s.queue.filterNot { it.id == track.id }.toMutableList()
-    val curIdx = filtered.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
-    val insertIdx = (curIdx + 1).coerceAtMost(filtered.size)
-    filtered.add(insertIdx, track)
-    plannedRandomNextIndex = null
-    _state.update { it.copy(queue = filtered, currentIndex = curIdx) }
+    val updatedLater = appendPlayLaterTrack(s.playLaterQueue, track)
+    _state.update { it.copy(playLaterQueue = updatedLater) }
+    persistPlaybackSnapshot(sync = false)
+    scheduleNextTrackPrefetch()
+  }
+
+  fun playFromPlayLaterIndex(index: Int) {
+    val s = _state.value
+    val target = s.playLaterQueue.getOrNull(index) ?: return
+    val remaining = s.playLaterQueue.toMutableList().apply { removeAt(index) }
+    playTrackInternal(
+      queue = s.queue,
+      index = s.currentIndex,
+      track = target,
+      playLaterQueue = remaining,
+      isPlayingPlayLater = true,
+      forceRefreshUrl = false,
+    )
+  }
+
+  fun removeFromPlayLater(trackId: String) {
+    val s = _state.value
+    val updated = s.playLaterQueue.filterNot { it.id == trackId }
+    if (updated.size == s.playLaterQueue.size) return
+    _state.update { it.copy(playLaterQueue = updated) }
+    persistPlaybackSnapshot(sync = false)
+    scheduleNextTrackPrefetch()
+  }
+
+  fun clearPlayLater() {
+    if (_state.value.playLaterQueue.isEmpty()) return
+    _state.update { it.copy(playLaterQueue = emptyList()) }
+    persistPlaybackSnapshot(sync = false)
     scheduleNextTrackPrefetch()
   }
 
   fun switchTrackSource(originalTrack: MusicTrack, targetTrack: MusicTrack) {
     val s = _state.value
     val cur = s.currentTrack
-    if (cur != null && cur.id == originalTrack.id && s.currentIndex in s.queue.indices) {
-      val updatedQueue = s.queue.toMutableList()
-      updatedQueue[s.currentIndex] = targetTrack
-      playAtIndex(updatedQueue, s.currentIndex, forceRefreshUrl = true)
-    } else {
-      playTrack(targetTrack, listOf(targetTrack))
+    if (cur != null && cur.id == originalTrack.id) {
+      if (s.isPlayingPlayLater) {
+        playTrackInternal(
+          queue = s.queue,
+          index = s.currentIndex,
+          track = targetTrack,
+          playLaterQueue = s.playLaterQueue,
+          isPlayingPlayLater = true,
+          forceRefreshUrl = true,
+        )
+        return
+      }
+      if (s.currentIndex in s.queue.indices) {
+        val updatedQueue = s.queue.toMutableList()
+        updatedQueue[s.currentIndex] = targetTrack
+        playAtIndex(updatedQueue, s.currentIndex, forceRefreshUrl = true)
+        return
+      }
     }
+    playTrack(targetTrack, listOf(targetTrack))
   }
 
   fun switchPlayQuality(targetQuality: String) {
@@ -616,6 +739,27 @@ class PlaybackManager(
     }
   }
 
+  private fun replayCurrentTrack(
+    forceRefreshUrl: Boolean,
+    startTimeSec: Double = 0.0,
+  ) {
+    val st = _state.value
+    val track = st.currentTrack ?: return
+    if (st.isPlayingPlayLater) {
+      playTrackInternal(
+        queue = st.queue,
+        index = st.currentIndex,
+        track = track,
+        playLaterQueue = st.playLaterQueue,
+        isPlayingPlayLater = true,
+        forceRefreshUrl = forceRefreshUrl,
+        startTimeSec = startTimeSec,
+      )
+    } else {
+      playAtIndex(st.queue, st.currentIndex, forceRefreshUrl = forceRefreshUrl, startTimeSec = startTimeSec)
+    }
+  }
+
   private fun playAtIndex(
     queue: List<MusicTrack>,
     index: Int,
@@ -623,6 +767,26 @@ class PlaybackManager(
     startTimeSec: Double = 0.0,
   ) {
     val track = queue.getOrNull(index) ?: return
+    playTrackInternal(
+      queue = queue,
+      index = index,
+      track = track,
+      playLaterQueue = _state.value.playLaterQueue,
+      isPlayingPlayLater = false,
+      forceRefreshUrl = forceRefreshUrl,
+      startTimeSec = startTimeSec,
+    )
+  }
+
+  private fun playTrackInternal(
+    queue: List<MusicTrack>,
+    index: Int,
+    track: MusicTrack,
+    playLaterQueue: List<MusicTrack>,
+    isPlayingPlayLater: Boolean,
+    forceRefreshUrl: Boolean,
+    startTimeSec: Double = 0.0,
+  ) {
     val initialPos = startTimeSec.coerceAtLeast(0.0)
     pendingRestoreTrackId = null
     pendingRestorePositionSec = 0.0
@@ -641,6 +805,8 @@ class PlaybackManager(
       it.copy(
         queue = queue,
         currentIndex = index,
+        playLaterQueue = playLaterQueue,
+        isPlayingPlayLater = isPlayingPlayLater,
         currentTrack = track,
         isLoadingUrl = true,
         isSwitchingQuality = false,
@@ -972,7 +1138,10 @@ class PlaybackManager(
             val updatedQueue = state.queue.map { qItem ->
               if (qItem.id == track.id && qItem.img.isNullOrBlank()) qItem.copy(img = img) else qItem
             }
-            state.copy(currentTrack = updatedCur, queue = updatedQueue)
+            val updatedLater = state.playLaterQueue.map { lItem ->
+              if (lItem.id == track.id && lItem.img.isNullOrBlank()) lItem.copy(img = img) else lItem
+            }
+            state.copy(currentTrack = updatedCur, queue = updatedQueue, playLaterQueue = updatedLater)
           } else {
             state
           }
@@ -1031,11 +1200,11 @@ class PlaybackManager(
     val current = _state.value
     val track = current.currentTrack ?: return
     if (pendingRestoreTrackId == track.id && !current.isPlaying) {
-      playAtIndex(current.queue, current.currentIndex, forceRefreshUrl = false, startTimeSec = pendingRestorePositionSec)
+      replayCurrentTrack(forceRefreshUrl = false, startTimeSec = pendingRestorePositionSec)
       return
     }
     if (current.errorMessage != null && !current.isPlaying) {
-      playAtIndex(current.queue, current.currentIndex, forceRefreshUrl = true)
+      replayCurrentTrack(forceRefreshUrl = true)
       return
     }
     scope.launch(Dispatchers.Main) {
@@ -1056,7 +1225,7 @@ class PlaybackManager(
         val resumePos = prog.positionSec.takeIf {
           it > 0.0 && (prog.durationSec <= 5.0 || it < prog.durationSec - 2.0)
         } ?: 0.0
-        playAtIndex(current.queue, current.currentIndex, forceRefreshUrl = false, startTimeSec = resumePos)
+        replayCurrentTrack(forceRefreshUrl = false, startTimeSec = resumePos)
       } else {
         ctrl.play()
       }
@@ -1065,16 +1234,25 @@ class PlaybackManager(
 
   fun playNext(fromTrackEnd: Boolean = false) {
     val s = _state.value
-    if (s.queue.isEmpty()) return
-    val nextIdx = computeNextQueueIndex(
-      queueSize = s.queue.size,
+    val resolution = resolveNextTrack(
+      queue = s.queue,
       currentIndex = s.currentIndex,
+      currentTrack = s.currentTrack,
+      isPlayingPlayLater = s.isPlayingPlayLater,
+      playLaterQueue = s.playLaterQueue,
       playMode = s.playMode,
       fromTrackEnd = fromTrackEnd,
       plannedRandomIndex = plannedRandomNextIndex,
     ) ?: return
     plannedRandomNextIndex = null
-    playAtIndex(s.queue, nextIdx, forceRefreshUrl = false)
+    playTrackInternal(
+      queue = s.queue,
+      index = resolution.nextQueueIndex,
+      track = resolution.track,
+      playLaterQueue = resolution.nextPlayLaterQueue,
+      isPlayingPlayLater = resolution.fromPlayLater,
+      forceRefreshUrl = false,
+    )
   }
 
   private fun cancelNextTrackPrefetchAndClearQueue() {
@@ -1096,40 +1274,54 @@ class PlaybackManager(
 
     val st = _state.value
     val anchorTrack = st.currentTrack
-    if (anchorTrack == null || st.queue.isEmpty() || (st.sleepTimerWaitTrackEnd && st.sleepTimerRemainingSec == 0)) {
+    if (anchorTrack == null || (st.queue.isEmpty() && st.playLaterQueue.isEmpty()) || (st.sleepTimerWaitTrackEnd && st.sleepTimerRemainingSec == 0)) {
       return
     }
-    if (st.playMode == PlayMode.SINGLE_LOOP) {
-      // Single-loop replays the current track from SimpleCache on playback-track-ended
-      return
-    }
-    if (st.playMode == PlayMode.RANDOM) {
-      val currentPlanned = plannedRandomNextIndex
-      if (currentPlanned == null || currentPlanned !in st.queue.indices || currentPlanned == st.currentIndex) {
-        plannedRandomNextIndex = computeNextQueueIndex(
-          queueSize = st.queue.size,
-          currentIndex = st.currentIndex,
-          playMode = PlayMode.RANDOM,
-          fromTrackEnd = true,
-          plannedRandomIndex = null,
-        )
-      }
-    } else {
+    val nextFromPlayLater = st.playLaterQueue.firstOrNull()
+    val nextIdx: Int
+    val nextTrack: MusicTrack
+    val isFromPlayLater: Boolean
+    if (nextFromPlayLater != null) {
       plannedRandomNextIndex = null
-    }
+      nextIdx = st.currentIndex
+      nextTrack = nextFromPlayLater
+      isFromPlayLater = true
+    } else {
+      if (st.queue.isEmpty()) return
+      if (st.playMode == PlayMode.SINGLE_LOOP) {
+        // Single-loop replays the current track from SimpleCache on playback-track-ended
+        return
+      }
+      if (st.playMode == PlayMode.RANDOM) {
+        val currentPlanned = plannedRandomNextIndex
+        if (currentPlanned == null || currentPlanned !in st.queue.indices || currentPlanned == st.currentIndex) {
+          plannedRandomNextIndex = computeNextQueueIndex(
+            queueSize = st.queue.size,
+            currentIndex = st.currentIndex,
+            playMode = PlayMode.RANDOM,
+            fromTrackEnd = true,
+            plannedRandomIndex = null,
+          )
+        }
+      } else {
+        plannedRandomNextIndex = null
+      }
 
-    val nextIdx = computeNextQueueIndex(
-      queueSize = st.queue.size,
-      currentIndex = st.currentIndex,
-      playMode = st.playMode,
-      fromTrackEnd = true,
-      plannedRandomIndex = plannedRandomNextIndex,
-    )
-    if (nextIdx == null) {
-      scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
-      return
+      val computed = computeNextQueueIndex(
+        queueSize = st.queue.size,
+        currentIndex = st.currentIndex,
+        playMode = st.playMode,
+        fromTrackEnd = true,
+        plannedRandomIndex = plannedRandomNextIndex,
+      )
+      if (computed == null) {
+        scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
+        return
+      }
+      nextIdx = computed
+      nextTrack = st.queue.getOrNull(computed) ?: return
+      isFromPlayLater = false
     }
-    val nextTrack = st.queue.getOrNull(nextIdx) ?: return
     if (nextTrack.id == anchorTrack.id) {
       scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
       return
@@ -1162,6 +1354,7 @@ class PlaybackManager(
           effectiveTrack = effectiveTrack,
           resolved = resolved,
           isLocal = localPlayable != null,
+          fromPlayLater = isFromPlayLater,
         )
         if (localPlayable == null) {
           PlayerMediaCache.prefetchNextTrack(
@@ -1175,6 +1368,8 @@ class PlaybackManager(
         withContext(Dispatchers.Main) {
           val live = _state.value
           if (live.currentTrack?.id != anchorTrackId) return@withContext
+          if (isFromPlayLater && live.playLaterQueue.firstOrNull()?.id != nextTrack.id) return@withContext
+          if (!isFromPlayLater && live.playLaterQueue.isNotEmpty()) return@withContext
           if (live.sleepTimerWaitTrackEnd && live.sleepTimerRemainingSec == 0) {
             binder?.controller?.clearNextTrack()
             return@withContext
@@ -1201,12 +1396,28 @@ class PlaybackManager(
   private fun handleAutoAdvanced(nextTrackId: String) {
     val st = _state.value
     val prepared = preparedNextTrack?.takeIf { it.track.id == nextTrackId }
-    val nextIdx = when {
-      prepared != null && prepared.index in st.queue.indices && st.queue[prepared.index].id == nextTrackId -> prepared.index
-      else -> st.queue.indexOfFirst { it.id == nextTrackId }
+    val matchingLaterIdx = st.playLaterQueue.indexOfFirst { it.id == nextTrackId }
+    val fromPlayLater = when {
+      prepared != null -> prepared.fromPlayLater && matchingLaterIdx >= 0
+      else -> matchingLaterIdx == 0
     }
-    if (nextIdx !in st.queue.indices) return
-    val track = st.queue[nextIdx]
+    val nextIdx: Int
+    val track: MusicTrack
+    val nextPlayLaterQueue: List<MusicTrack>
+    if (fromPlayLater) {
+      track = st.playLaterQueue[matchingLaterIdx]
+      nextIdx = st.currentIndex
+      nextPlayLaterQueue = st.playLaterQueue.toMutableList().apply { removeAt(matchingLaterIdx) }
+    } else {
+      val resolvedIdx = when {
+        prepared != null && !prepared.fromPlayLater && prepared.index in st.queue.indices && st.queue[prepared.index].id == nextTrackId -> prepared.index
+        else -> st.queue.indexOfFirst { it.id == nextTrackId }
+      }
+      if (resolvedIdx !in st.queue.indices) return
+      nextIdx = resolvedIdx
+      track = st.queue[resolvedIdx]
+      nextPlayLaterQueue = st.playLaterQueue
+    }
 
     lyricJob?.cancel()
     paletteJob?.cancel()
@@ -1232,6 +1443,8 @@ class PlaybackManager(
     _state.update {
       it.copy(
         currentIndex = nextIdx,
+        playLaterQueue = nextPlayLaterQueue,
+        isPlayingPlayLater = fromPlayLater,
         currentTrack = if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) track.copy(img = artUrl) else track,
         isLoadingUrl = false,
         isSwitchingQuality = false,
@@ -1284,6 +1497,10 @@ class PlaybackManager(
   fun playPrevious() {
     val s = _state.value
     if (s.queue.isEmpty()) return
+    if (s.isPlayingPlayLater && s.currentIndex in s.queue.indices) {
+      playAtIndex(s.queue, s.currentIndex, forceRefreshUrl = false)
+      return
+    }
     val prevIdx = if (s.currentIndex <= 0) s.queue.lastIndex else s.currentIndex - 1
     playAtIndex(s.queue, prevIdx, forceRefreshUrl = false)
   }
@@ -1406,7 +1623,7 @@ class PlaybackManager(
           retriedRefreshForTrackId != track.id
         if (canAutoRefresh) {
           retriedRefreshForTrackId = track!!.id
-          playAtIndex(s.queue, s.currentIndex, forceRefreshUrl = true)
+          replayCurrentTrack(forceRefreshUrl = true)
         } else {
           _state.update {
             it.copy(
@@ -1493,9 +1710,9 @@ class PlaybackManager(
         scope.launch(Dispatchers.Main) { binder?.controller?.stop() }
       }
     } else if (st.errorMessage != null) {
-      playAtIndex(st.queue, st.currentIndex, forceRefreshUrl = true)
+      replayCurrentTrack(forceRefreshUrl = true)
     } else if (pendingRestoreTrackId == cur.id) {
-      playAtIndex(st.queue, st.currentIndex, forceRefreshUrl = false, startTimeSec = pendingRestorePositionSec)
+      replayCurrentTrack(forceRefreshUrl = false, startTimeSec = pendingRestorePositionSec)
     } else {
       scope.launch(Dispatchers.Main) {
         val ctrl = binder?.controller
@@ -1506,7 +1723,7 @@ class PlaybackManager(
           val resumePos = prog.positionSec.takeIf {
             it > 0.0 && (prog.durationSec <= 5.0 || it < prog.durationSec - 2.0)
           } ?: 0.0
-          playAtIndex(st.queue, st.currentIndex, forceRefreshUrl = false, startTimeSec = resumePos)
+          replayCurrentTrack(forceRefreshUrl = false, startTimeSec = resumePos)
         }
       }
     }

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Edit
@@ -78,7 +79,9 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -186,6 +189,9 @@ fun PlayDetailOverlay(
   onToggleFavorite: () -> Unit,
   onAddToPlaylist: () -> Unit = {},
   onPlayQueueIndex: (Int) -> Unit,
+  onPlayLaterIndex: (Int) -> Unit = {},
+  onRemovePlayLater: (String) -> Unit = {},
+  onClearPlayLater: () -> Unit = {},
   onSelectQuality: (String) -> Unit = {},
   onOpenComments: () -> Unit,
   onOpenSleepTimer: () -> Unit,
@@ -1228,6 +1234,19 @@ fun PlayDetailOverlay(
       XmusicBottomSheet(
         onDismissRequest = { showQueueSheet = false },
       ) { sheetScope ->
+        val queueListState = rememberLazyListState()
+        val hasActivePlayLater = state.isPlayingPlayLater && state.currentTrack != null
+        val hasPlayLater = state.playLaterQueue.isNotEmpty()
+        val mainQueueStartOffset = (if (hasActivePlayLater) 1 else 0) +
+          (if (hasPlayLater) 1 + state.playLaterQueue.size + 1 else 0)
+        val totalCount = state.playLaterQueue.size + state.queue.size
+
+        LaunchedEffect(showQueueSheet) {
+          if (!hasPlayLater && !hasActivePlayLater && state.currentIndex in state.queue.indices) {
+            queueListState.scrollToItem((state.currentIndex - 1).coerceAtLeast(0))
+          }
+        }
+
         Column(
           modifier = Modifier
             .fillMaxWidth()
@@ -1235,27 +1254,193 @@ fun PlayDetailOverlay(
             .testTag("play_detail_queue_sheet")
             .padding(horizontal = XmusicSpacing.md),
         ) {
-          Text(
-            text = "${stringResource(R.string.queue_title)} (${state.queue.size})",
-            color = scheme.onSurface,
-            fontSize = 18.5.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = XmusicSpacing.xs),
-          )
-          LazyColumn(
+          Row(
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 160.dp, max = 380.dp),
+              .padding(bottom = XmusicSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = "${stringResource(R.string.queue_title)} ($totalCount)",
+              color = scheme.onSurface,
+              fontSize = 18.5.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            if (state.currentIndex in state.queue.indices) {
+              Text(
+                text = stringResource(R.string.queue_locate_current),
+                color = scheme.primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                  .clip(RoundedCornerShape(XmusicRadius.full))
+                  .background(scheme.primaryContainer.copy(alpha = 0.55f))
+                  .clickable {
+                    val target = (mainQueueStartOffset + state.currentIndex - 1).coerceAtLeast(0)
+                    scope.launch { queueListState.animateScrollToItem(target) }
+                  }
+                  .testTag("queue_locate_current_btn")
+                  .padding(horizontal = 10.dp, vertical = 5.dp),
+              )
+            }
+          }
+          LazyColumn(
+            state = queueListState,
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 180.dp, max = 420.dp),
             contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
           ) {
+            if (hasActivePlayLater) {
+              val activeLaterTrack = state.currentTrack!!
+              item(key = "active_play_later_${activeLaterTrack.id}") {
+                TrackListItem(
+                  track = activeLaterTrack,
+                  index = 0,
+                  isPlayingTrack = true,
+                  isFavorite = activeLaterTrack.id in favoriteIds,
+                  onClick = { sheetScope.dismiss() },
+                  onToggleFavorite = { onToggleTrackFavorite(activeLaterTrack) },
+                  showCover = true,
+                )
+              }
+            }
+            if (hasPlayLater) {
+              item(key = "play_later_header") {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    text = stringResource(R.string.queue_play_later_section)
+                      .replace("{num}", state.playLaterQueue.size.toString()),
+                    color = scheme.primary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Text(
+                    text = stringResource(R.string.queue_clear_later),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(XmusicRadius.sm))
+                      .clickable { onClearPlayLater() }
+                      .testTag("queue_clear_later_btn")
+                      .padding(horizontal = 8.dp, vertical = 3.dp),
+                  )
+                }
+              }
+              itemsIndexed(
+                items = state.playLaterQueue,
+                key = { idx, t -> "later_${t.id}_$idx" },
+              ) { idx, laterTrack ->
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(XmusicRadius.sm))
+                    .clickable {
+                      onPlayLaterIndex(idx)
+                      sheetScope.dismiss()
+                    }
+                    .testTag("queue_later_item_$idx")
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(42.dp)
+                      .clip(RoundedCornerShape(10.dp))
+                      .background(scheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.MusicNote,
+                      contentDescription = null,
+                      tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                      modifier = Modifier.size(18.dp),
+                    )
+                    if (!laterTrack.img.isNullOrBlank()) {
+                      AsyncImage(
+                        model = laterTrack.img,
+                        contentDescription = laterTrack.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                      )
+                    }
+                  }
+                  Spacer(Modifier.width(10.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = laterTrack.name,
+                      color = scheme.onSurface,
+                      fontSize = 14.5.sp,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    val sub = buildString {
+                      append(laterTrack.singer)
+                      if (laterTrack.albumName.isNotBlank()) {
+                        append(" · ")
+                        append(laterTrack.albumName)
+                      }
+                    }
+                    Text(
+                      text = sub,
+                      color = scheme.onSurfaceVariant,
+                      fontSize = 12.sp,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  IconButton(
+                    onClick = { onRemovePlayLater(laterTrack.id) },
+                    modifier = Modifier
+                      .size(34.dp)
+                      .testTag("queue_later_remove_$idx"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Close,
+                      contentDescription = null,
+                      tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                }
+              }
+              item(key = "main_queue_header") {
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 4.dp),
+                ) {
+                  HorizontalDivider(
+                    color = scheme.outlineVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(bottom = 8.dp),
+                  )
+                  Text(
+                    text = "${stringResource(R.string.queue_empty_list)} (${state.queue.size})",
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                  )
+                }
+              }
+            }
             itemsIndexed(
               items = state.queue,
-              key = { idx, t -> "${t.id}_$idx" },
+              key = { idx, t -> "q_${t.id}_$idx" },
             ) { idx, qTrack ->
               TrackListItem(
                 track = qTrack,
                 index = idx,
-                isPlayingTrack = idx == state.currentIndex,
+                isPlayingTrack = !state.isPlayingPlayLater && idx == state.currentIndex,
                 isFavorite = qTrack.id in favoriteIds,
                 onClick = {
                   onPlayQueueIndex(idx)

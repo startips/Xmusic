@@ -439,6 +439,9 @@ fun XmusicApp() {
             }
           },
           onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
+          onPlayLaterIndex = { idx -> AppGraph.playbackManager.playFromPlayLaterIndex(idx) },
+          onRemovePlayLater = { trackId -> AppGraph.playbackManager.removeFromPlayLater(trackId) },
+          onClearPlayLater = { AppGraph.playbackManager.clearPlayLater() },
           onSelectQuality = { q -> AppGraph.playbackManager.switchPlayQuality(q) },
           onOpenComments = { commentsTrack = playbackState.currentTrack },
           onOpenSleepTimer = { showSleepTimerSheet = true },
@@ -495,7 +498,10 @@ fun XmusicApp() {
           isFavorite = activeActionTrack.id in favoriteIds,
           isDownloaded = activeActionTrack.id in downloadedIds,
           activePlaylistId = if (!showPlayDetail && activeTab == HomeTab.LOVE) selectedListId else null,
-          onPlayNext = { t -> AppGraph.playbackManager.enqueueNext(t) },
+          onPlayNext = { t ->
+            AppGraph.playbackManager.enqueueNext(t)
+            Toast.makeText(appContext, resources.getString(R.string.queue_added_next), Toast.LENGTH_SHORT).show()
+          },
           onToggleFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
           onOpenComments = { t ->
             actionTrack = null
