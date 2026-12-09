@@ -1,0 +1,454 @@
+package com.startips.xmusic.ui.dialog
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.startips.xmusic.R
+import com.startips.xmusic.core.AppGraph
+import com.startips.xmusic.data.dsp.AudioEffectsRepository
+import com.startips.xmusic.ui.components.m3e.ExpressiveButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
+import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
+import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
+import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
+import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.theme.SyncDialogSystemBars
+import com.startips.xmusic.ui.theme.XmusicRadius
+import com.startips.xmusic.ui.theme.XmusicSpacing
+import java.util.Locale
+
+private val FREQ_LABELS = listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz")
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@Composable
+fun EqualizerSheet(
+  onDismiss: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val repo = AppGraph.audioEffectsRepository
+  val eqState by repo.state.collectAsState()
+  val presetListState = rememberLazyListState()
+
+  var showSaveDialog by remember { mutableStateOf(false) }
+  var profileNameInput by remember { mutableStateOf("") }
+
+  LaunchedEffect(eqState.customProfiles.firstOrNull()?.id) {
+    if (eqState.customProfiles.isNotEmpty()) {
+      presetListState.animateScrollToItem(0)
+    }
+  }
+
+  XmusicBottomSheet(
+    onDismissRequest = onDismiss,
+  ) { sheetScope ->
+    LazyColumn(
+      modifier = Modifier
+        .fillMaxWidth()
+        .semantics { testTagsAsResourceId = true }
+        .testTag("equalizer_sheet"),
+      contentPadding = PaddingValues(
+        start = XmusicSpacing.md,
+        end = XmusicSpacing.md,
+        bottom = XmusicSpacing.xl,
+      ),
+      verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
+    ) {
+      item {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = stringResource(R.string.eq_title),
+            color = scheme.onSurface,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          ExpressiveButton(
+            text = stringResource(R.string.eq_save_btn),
+            icon = Icons.Rounded.Save,
+            variant = ExpressiveButtonVariant.Tonal,
+            size = ExpressiveButtonSize.Sm,
+            onClick = {
+              profileNameInput = ""
+              showSaveDialog = true
+            },
+            modifier = Modifier.testTag("eq_save_profile_btn"),
+          )
+          Spacer(Modifier.width(4.dp))
+          IconButton(onClick = { sheetScope.dismiss() }) {
+            Icon(Icons.Rounded.Close, contentDescription = null, tint = scheme.onSurfaceVariant)
+          }
+        }
+      }
+
+      // Master Enable + Volume Norm
+      item {
+        SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+                Text(
+                  text = stringResource(R.string.eq_enable_label),
+                  color = scheme.onSurface,
+                  fontSize = 14.5.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = stringResource(R.string.eq_enable_desc),
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 12.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              ExpressiveSwitch(
+                checked = eqState.enabled,
+                onCheckedChange = { repo.setEnabled(it) },
+                modifier = Modifier.testTag("eq_enable_switch"),
+              )
+            }
+          }
+          SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.sm),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+                Text(
+                  text = stringResource(R.string.eq_volume_norm_label),
+                  color = scheme.onSurface,
+                  fontSize = 14.sp,
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = stringResource(R.string.eq_volume_norm_desc),
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 11.5.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              ExpressiveSwitch(
+                checked = eqState.volumeNorm,
+                onCheckedChange = { repo.setVolumeNorm(it) },
+                modifier = Modifier.testTag("eq_norm_switch"),
+              )
+            }
+          }
+        }
+      }
+
+      // Preset Chips (Builtin + Custom)
+      item {
+        val presetNames = mapOf(
+          "flat" to stringResource(R.string.eq_preset_flat),
+          "pop" to stringResource(R.string.eq_preset_pop),
+          "rock" to stringResource(R.string.eq_preset_rock),
+          "classical" to stringResource(R.string.eq_preset_classical),
+          "jazz" to stringResource(R.string.eq_preset_jazz),
+          "vocal" to stringResource(R.string.eq_preset_vocal),
+          "bass" to stringResource(R.string.eq_preset_bass),
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Text(
+            text = stringResource(R.string.eq_presets),
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(bottom = 6.dp),
+          )
+          LazyRow(
+            state = presetListState,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            items(eqState.customProfiles, key = { it.id }) { custom ->
+              val selected = eqState.presetId == custom.id
+              FilterChip(
+                selected = selected,
+                onClick = { repo.selectPreset(custom.id) },
+                label = {
+                  Text(
+                    text = custom.name,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  )
+                },
+                trailingIcon = {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = null,
+                    modifier = Modifier
+                      .size(16.dp)
+                      .clickable { repo.deleteCustomProfile(custom.id) }
+                      .testTag("eq_delete_${custom.id}"),
+                  )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = scheme.secondaryContainer,
+                  selectedLabelColor = scheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.testTag("eq_custom_${custom.id}"),
+              )
+            }
+            items(AudioEffectsRepository.BUILTIN_PRESETS.keys.toList(), key = { it }) { pid ->
+              val selected = eqState.presetId == pid
+              FilterChip(
+                selected = selected,
+                onClick = { repo.selectPreset(pid) },
+                label = {
+                  Text(
+                    text = presetNames[pid] ?: pid,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = scheme.primaryContainer,
+                  selectedLabelColor = scheme.onPrimaryContainer,
+                ),
+                modifier = Modifier.testTag("eq_preset_$pid"),
+              )
+            }
+          }
+        }
+      }
+
+      // 5-Band Parametric Sliders
+      item {
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.md),
+          color = scheme.surfaceContainerHigh,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(XmusicSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.eq_bands_title),
+              color = scheme.onSurface,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+            eqState.bands.forEachIndexed { idx, mb ->
+              val db = mb / 100f
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = FREQ_LABELS.getOrElse(idx) { "" },
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.width(52.dp),
+                )
+                Slider(
+                  value = mb.toFloat(),
+                  onValueChange = { repo.updateBand(idx, it.toInt()) },
+                  valueRange = -1500f..1500f,
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("eq_band_slider_$idx"),
+                )
+                Text(
+                  text = String.format(Locale.US, "%+.1fdB", db),
+                  color = scheme.primary,
+                  fontSize = 11.5.sp,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.width(54.dp),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Dynamic Enhancement: Bass Boost + Loudness Gain
+      item {
+        Surface(
+          shape = RoundedCornerShape(XmusicRadius.md),
+          color = scheme.surfaceContainerHigh,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(XmusicSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.eq_enhance_title),
+              color = scheme.onSurface,
+              fontSize = 14.5.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.eq_bass_boost),
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(72.dp),
+              )
+              Slider(
+                value = eqState.bassBoost.toFloat(),
+                onValueChange = { repo.updateBassBoost(it.toInt()) },
+                valueRange = 0f..1000f,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("eq_bass_slider"),
+              )
+              Text(
+                text = "${eqState.bassBoost / 10}%",
+                color = scheme.primary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(42.dp),
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.eq_loudness_gain),
+                color = scheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(72.dp),
+              )
+              Slider(
+                value = eqState.loudnessGain.toFloat(),
+                onValueChange = { repo.updateLoudnessGain(it.toInt()) },
+                valueRange = 0f..1200f,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("eq_loudness_slider"),
+              )
+              Text(
+                text = String.format(Locale.US, "+%.1fdB", eqState.loudnessGain / 100f),
+                color = scheme.primary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(50.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showSaveDialog) {
+    AlertDialog(
+      onDismissRequest = { showSaveDialog = false },
+      modifier = Modifier.semantics { testTagsAsResourceId = true },
+      title = { Text(stringResource(R.string.eq_save_modal_title)) },
+      text = {
+        XmusicFilledTextField(
+          value = profileNameInput,
+          onValueChange = { profileNameInput = it },
+          singleLine = true,
+          placeholder = { Text(stringResource(R.string.eq_save_placeholder)) },
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("eq_save_name_input"),
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            if (repo.saveCustomProfile(profileNameInput) != null) {
+              showSaveDialog = false
+            }
+          },
+          modifier = Modifier.testTag("eq_save_confirm_btn"),
+        ) {
+          Text(stringResource(R.string.common_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showSaveDialog = false }) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
+}

@@ -6,8 +6,8 @@
 
 ## 1. 视觉定位与整体氛围（Visual Identity & Atmosphere）
 
-- **技术基线**：Android-first 纯原生 **Kotlin + Jetpack Compose + Material 3 Expressive（Compose v4）** 架构，搭配自研单种子动态主题引擎（[XmusicTheme.kt](app/src/main/java/cn/toside/music/mobile/ui/theme/XmusicTheme.kt)、[XmusicColorEngine.kt](app/src/main/java/cn/toside/music/mobile/ui/theme/XmusicColorEngine.kt)）。
-  - 动效基于 Compose Spring 动画（`XmusicMotion`）与原生自定义渲染视图（[FluidBackdrop.kt](app/src/main/java/cn/toside/music/mobile/ui/components/m3e/FluidBackdrop.kt)、[WavyProgressBar.kt](app/src/main/java/cn/toside/music/mobile/ui/components/player/WavyProgressBar.kt)、[SpectrumView.kt](app/src/main/java/cn/toside/music/mobile/view/SpectrumView.kt)）。
+- **技术基线**：Android-first 纯原生 **Kotlin + Jetpack Compose + Material 3 Expressive（Compose v4）** 架构，搭配自研单种子动态主题引擎（[XmusicTheme.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicTheme.kt)、[XmusicColorEngine.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicColorEngine.kt)）。
+  - 动效基于 Compose Spring 动画（`XmusicMotion`）与原生自定义渲染视图（[FluidBackdrop.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/FluidBackdrop.kt)、[WavyProgressBar.kt](app/src/main/java/com/startips/xmusic/ui/components/player/WavyProgressBar.kt)、[SpectrumView.kt](app/src/main/java/com/startips/xmusic/ui/view/SpectrumView.kt)）。
 - **整体调性**：**触感化（Tactile）、弹簧物理驱动（Spring-Driven）、色调分层（Tonal-Layered）、专辑封面联动（Cover-Reactive）** 的移动端音乐播放器体验。
   - **信息密度**：日常均衡密度（5/10）——列表清晰易扫视，弹窗/均衡器/统计面板结构克制。
   - **动态表达**：富有弹性的微交互（7/10）——按下形变圆角、连接式胶囊控件、弹性导航指示器与波形进度条。
@@ -81,7 +81,7 @@ Xmusic 采用 **单种子动态色阶引擎**（`buildM3ThemeColors(primaryColor
 
 ## 3. 排版、字重与多 DP 字体缩放规范（Typography, Weight & Adaptive DP Scaling）
 
-> 核心实现：[XmusicTheme.kt](app/src/main/java/cn/toside/music/mobile/ui/theme/XmusicTheme.kt)（`XmusicTypography`、`XmusicSecondaryWeight`、`computeAdaptiveFontBoost`）。
+> 核心实现：[XmusicTheme.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicTheme.kt)（`XmusicTypography`、`XmusicSecondaryWeight`、`computeAdaptiveFontBoost`）。
 
 本规范针对中文（CJK）界面与主流国产旗舰可变字体（如小米 HyperOS `MiSans`）以及标准 `Noto Sans CJK` 完成了多机型实机校准，旨在消除“发虚偏细”与“大字裁切”两个极端。
 

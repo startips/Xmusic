@@ -17,7 +17,7 @@ val activeAbis = (project.findProperty("xmusicAbis")?.toString()?.split(",")?.ma
     ?: listOf("arm64-v8a"))
 
 android {
-    namespace = "cn.toside.music.mobile"
+    namespace = "com.startips.xmusic"
     compileSdk = 36
 
     defaultConfig {

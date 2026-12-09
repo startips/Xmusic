@@ -1,0 +1,277 @@
+package com.startips.xmusic
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.startips.xmusic.core.AppGraph
+import com.startips.xmusic.core.LocaleManager
+import com.startips.xmusic.data.local.LocalAudioTagEditor
+import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.musicsdk.common.formatPlayTime
+import com.startips.xmusic.ui.splash.XmusicSplashController
+import com.startips.xmusic.ui.shell.XmusicApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+
+class MainActivity : AppCompatActivity() {
+
+  internal enum class IncomingIntentKind {
+    AUDIO,
+    SCRIPT_JS,
+    BACKUP_OR_LIST,
+    DEEPLINK_LXMUSIC,
+    NONE,
+  }
+
+  companion object {
+    private const val MAX_SCRIPT_BYTES = 2 * 1024 * 1024
+    private const val MAX_BACKUP_BYTES = 24 * 1024 * 1024
+    private val AUDIO_EXTS = setOf("mp3", "flac", "m4a", "ogg", "wav", "aac", "opus", "ape")
+
+    internal fun classifyIncomingUri(
+      uriString: String?,
+      mimeType: String?,
+      displayName: String?,
+    ): IncomingIntentKind {
+      val rawUri = uriString?.trim().orEmpty()
+      if (rawUri.isEmpty()) return IncomingIntentKind.NONE
+      if (rawUri.startsWith("xmusic://", ignoreCase = true) || rawUri.startsWith("lxmusic://", ignoreCase = true)) {
+        return IncomingIntentKind.DEEPLINK_LXMUSIC
+      }
+      val mime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+      val name = (displayName?.takeIf { it.isNotBlank() } ?: rawUri.substringBefore('?').substringAfterLast('/'))
+        .lowercase(Locale.ROOT)
+      val ext = name.substringAfterLast('.', "")
+      if (mime.startsWith("audio/") || mime == "application/ogg" || mime == "application/x-ogg" || ext in AUDIO_EXTS) {
+        return IncomingIntentKind.AUDIO
+      }
+      if ("javascript" in mime || ext == "js") {
+        return IncomingIntentKind.SCRIPT_JS
+      }
+      if (mime == "application/json" || ext == "json" || ext == "lxmc") {
+        return IncomingIntentKind.BACKUP_OR_LIST
+      }
+      return IncomingIntentKind.NONE
+    }
+
+    private fun readCappedStream(stream: InputStream, maxBytes: Int): ByteArray {
+      val out = ByteArrayOutputStream(8192)
+      val buf = ByteArray(16 * 1024)
+      var total = 0
+      while (true) {
+        val read = stream.read(buf)
+        if (read < 0) break
+        if (read == 0) continue
+        total += read
+        if (total > maxBytes) {
+          throw IOException("File exceeds limit ($maxBytes bytes)")
+        }
+        out.write(buf, 0, read)
+      }
+      return out.toByteArray()
+    }
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    val splashScreen = installSplashScreen()
+    splashScreen.setOnExitAnimationListener { provider ->
+      provider.remove()
+    }
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+
+    AppGraph.init(applicationContext)
+    LocaleManager.applyLanguage(AppGraph.settingsRepository.settings.value.langId, fromStartup = true)
+    volumeControlStream = AudioManager.STREAM_MUSIC
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      window?.let { win ->
+        val lp = win.attributes
+        lp.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else {
+          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        win.attributes = lp
+      }
+    }
+
+    XmusicSplashController.attachIfColdStart(this, savedInstanceState)
+
+    if (savedInstanceState == null) {
+      handleIncomingIntent(intent)
+    }
+
+    setContent {
+      LaunchedEffect(Unit) {
+        XmusicSplashController.requestHide()
+      }
+      XmusicApp()
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingIntent(intent)
+  }
+
+  private fun queryDisplayName(uri: Uri): String? {
+    if (uri.scheme != "content") return uri.lastPathSegment
+    return runCatching {
+      contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+      }
+    }.getOrNull() ?: uri.lastPathSegment
+  }
+
+  private fun handleIncomingIntent(incoming: Intent?) {
+    if (incoming == null || incoming.action != Intent.ACTION_VIEW) return
+    val uri = incoming.data ?: return
+    val mimeType = incoming.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+    val displayName = queryDisplayName(uri)
+    val kind = classifyIncomingUri(uri.toString(), mimeType, displayName)
+    if (kind == IncomingIntentKind.NONE) return
+
+    AppGraph.appScope.launch(Dispatchers.IO) {
+      try {
+        when (kind) {
+          IncomingIntentKind.AUDIO -> handleExternalAudio(uri, displayName)
+          IncomingIntentKind.SCRIPT_JS -> handleExternalScript(uri)
+          IncomingIntentKind.BACKUP_OR_LIST -> handleExternalBackupOrList(uri, displayName)
+          IncomingIntentKind.DEEPLINK_LXMUSIC -> handleLxMusicDeepLink(uri)
+          IncomingIntentKind.NONE -> Unit
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        showToast(e.message ?: getString(R.string.list_import_tip__failed))
+      }
+    }
+  }
+
+  private suspend fun handleExternalAudio(uri: Uri, displayName: String?) {
+    val uriStr = uri.toString()
+    val meta = LocalAudioTagEditor.readMetadata(applicationContext, uriStr)
+    val fallbackName = (displayName ?: uri.lastPathSegment ?: "Local Audio").substringBeforeLast('.')
+    val ext = LocalAudioTagEditor.extractExtension(displayName ?: uriStr)
+    val trackName = meta.title.ifBlank { fallbackName }
+    val trackSinger = meta.artist.ifBlank { getString(R.string.list_name_local) }
+    val durSec = meta.durationSec.coerceAtLeast(0.0)
+    val songKey = "intent_${uriStr.hashCode()}"
+    val track = MusicTrack(
+      id = "local_$songKey",
+      songId = songKey,
+      source = "local",
+      name = trackName,
+      singer = trackSinger,
+      albumName = meta.album,
+      interval = if (durSec > 0.0) formatPlayTime(durSec) else "",
+      durationSec = durSec,
+      localFilePath = uriStr,
+      localExt = ext,
+      localLyric = meta.lyric.ifBlank { null },
+    )
+    withContext(Dispatchers.Main) {
+      AppGraph.playbackManager.playTrack(track, listOf(track))
+    }
+  }
+
+  private suspend fun handleExternalScript(uri: Uri) {
+    val bytes = contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_SCRIPT_BYTES) }
+      ?: error("Cannot open script file")
+    val scriptText = String(bytes, StandardCharsets.UTF_8)
+    val info = AppGraph.userApiRepository.importFromScript(scriptText)
+    showToast(getString(R.string.user_api_import_and_enabled_tip).replace("{name}", info.name))
+  }
+
+  private suspend fun handleExternalBackupOrList(uri: Uri, displayName: String?) {
+    val lowerName = displayName?.lowercase(Locale.ROOT).orEmpty()
+    if (lowerName.endsWith(".lxmc")) {
+      val (pl, count) = AppGraph.backupRepository.importSinglePlaylistFromUri(uri)
+      showToast("${pl.name} ($count)")
+      return
+    }
+    val bytes = contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_BACKUP_BYTES) }
+      ?: error("Cannot open backup file")
+    val raw = String(bytes, StandardCharsets.UTF_8)
+    val restoredFull = runCatching { AppGraph.backupRepository.restoreAllBackupJson(raw) }.isSuccess
+    if (restoredFull) {
+      showToast(getString(R.string.settings_backup_full_restored))
+    } else {
+      val (pl, count) = AppGraph.backupRepository.importSinglePlaylistFromUri(uri)
+      showToast("${pl.name} ($count)")
+    }
+  }
+
+  private suspend fun handleLxMusicDeepLink(uri: Uri) {
+    val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+    val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+    if (host == "script" || path.contains("script")) {
+      val scriptUrl = uri.getQueryParameter("url")?.trim().orEmpty()
+      if (scriptUrl.startsWith("http://") || scriptUrl.startsWith("https://")) {
+        val info = AppGraph.userApiRepository.importFromUrl(scriptUrl)
+        showToast(getString(R.string.user_api_import_and_enabled_tip).replace("{name}", info.name))
+        return
+      }
+    }
+    if (host == "music" && path.contains("play")) {
+      val source = uri.getQueryParameter("source")?.trim().orEmpty()
+      val name = uri.getQueryParameter("name")?.trim().orEmpty()
+      val singer = uri.getQueryParameter("singer")?.trim().orEmpty()
+      val query = "$name $singer".trim()
+      if (query.isNotEmpty()) {
+        val sdk = AppGraph.musicSdkRegistry.get(source) ?: AppGraph.wySdk
+        val res = sdk.searchMusic(query, page = 1, limit = 10)
+        val first = res.list.firstOrNull()
+        if (first != null) {
+          withContext(Dispatchers.Main) {
+            AppGraph.playbackManager.playTrack(first, res.list)
+          }
+          return
+        }
+      }
+    }
+  }
+
+  private suspend fun showToast(message: String) {
+    if (message.isBlank()) return
+    withContext(Dispatchers.Main) {
+      Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+    }
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+  }
+
+  override fun onStop() {
+    runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
+    runCatching { AppGraph.listeningStatsRepository.flushSync() }
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
+    XmusicSplashController.onActivityDestroyed(this)
+    super.onDestroy()
+  }
+}

@@ -1,0 +1,1220 @@
+package com.startips.xmusic.ui.shell
+
+import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Leaderboard
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.startips.xmusic.R
+import com.startips.xmusic.core.AppGraph
+import com.startips.xmusic.core.AppLanguage
+import com.startips.xmusic.core.LocaleManager
+import com.startips.xmusic.data.download.DownloadTaskItem
+import com.startips.xmusic.data.local.LocalScanState
+import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.musicsdk.common.SongListItem
+import com.startips.xmusic.data.musicsdk.common.formatPlayTime
+import com.startips.xmusic.playback.PlaybackProgressState
+import com.startips.xmusic.playback.PlaybackUiState
+import com.startips.xmusic.data.storage.AppSettings
+import com.startips.xmusic.data.storage.CacheManagerRepository
+import com.startips.xmusic.data.storage.CacheStats
+import com.startips.xmusic.data.storage.ThemeMode
+import com.startips.xmusic.data.storage.PlaylistRepository
+import com.startips.xmusic.data.storage.SettingsRepository
+import com.startips.xmusic.data.storage.UserPlaylistInfo
+import com.startips.xmusic.data.script.UserApiInfo
+import com.startips.xmusic.data.script.UserApiStatus
+import com.startips.xmusic.ui.components.m3e.ExpressiveButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
+import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
+import com.startips.xmusic.ui.components.m3e.FluidBackdrop
+import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
+import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
+import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
+import com.startips.xmusic.ui.dialog.AddToPlaylistSheet
+import com.startips.xmusic.ui.dialog.BackupSyncSheet
+import com.startips.xmusic.ui.dialog.CommentsSheet
+import com.startips.xmusic.ui.dialog.EqualizerSheet
+import com.startips.xmusic.ui.dialog.ListeningStatsSheet
+import com.startips.xmusic.ui.dialog.LocalTagEditorSheet
+import com.startips.xmusic.ui.dialog.LyricPosterSheet
+import com.startips.xmusic.ui.dialog.SettingsSheetContent
+import com.startips.xmusic.ui.dialog.SleepTimerSheet
+import com.startips.xmusic.ui.dialog.TrackActionSheet
+import com.startips.xmusic.ui.dialog.UpdateSheet
+import com.startips.xmusic.ui.screen.detail.PlayDetailOverlay
+import com.startips.xmusic.ui.screen.home.LeaderboardScreen
+import com.startips.xmusic.ui.screen.home.MyLibraryScreen
+import com.startips.xmusic.ui.screen.home.SearchScreen
+import com.startips.xmusic.ui.screen.home.SongListScreen
+import com.startips.xmusic.ui.theme.HomeHeaderMetrics
+import com.startips.xmusic.ui.theme.LocalXmusicHaptics
+import com.startips.xmusic.ui.theme.SyncDialogSystemBars
+import com.startips.xmusic.ui.theme.XmusicMotion
+import com.startips.xmusic.ui.theme.XmusicRadius
+import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
+import com.startips.xmusic.ui.theme.XmusicSpacing
+import com.startips.xmusic.ui.theme.XmusicTheme
+import com.startips.xmusic.ui.theme.XmusicThemeSeeds
+import com.startips.xmusic.core.util.BatteryOptimizationUtil
+import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.core.util.PowerSaveMonitor
+import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
+import com.startips.xmusic.widget.XmusicCardWidgetProvider
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private data class PlaylistPickRequest(
+  val tracks: List<MusicTrack>,
+  val moveFromListId: String?,
+)
+
+enum class HomeTab(
+  val tag: String,
+  @param:StringRes val labelRes: Int,
+  val icon: ImageVector,
+) {
+  SEARCH("nav_search", R.string.nav_search, Icons.Rounded.Search),
+  SONGLIST("nav_songlist", R.string.nav_songlist, Icons.Rounded.Album),
+  TOP("nav_top", R.string.nav_top, Icons.Rounded.Leaderboard),
+  LOVE("nav_love", R.string.nav_love, Icons.Rounded.Favorite),
+}
+
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun XmusicApp() {
+  val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
+  val playbackState by AppGraph.playbackManager.state.collectAsStateWithLifecycle()
+  val favoriteIds by AppGraph.playlistRepository.favoriteIds.collectAsStateWithLifecycle()
+  val downloadedIds by AppGraph.playlistRepository.downloadedTrackIds.collectAsStateWithLifecycle()
+  val userPlaylists by AppGraph.playlistRepository.userPlaylists.collectAsStateWithLifecycle()
+  val selectedListId by AppGraph.playlistRepository.selectedListId.collectAsStateWithLifecycle()
+  val activeLibraryTracks by AppGraph.playlistRepository.activeTracks.collectAsStateWithLifecycle()
+  val playlistCounts by AppGraph.playlistRepository.playlistCounts.collectAsStateWithLifecycle()
+  val playlistCovers by AppGraph.playlistRepository.playlistCovers.collectAsStateWithLifecycle()
+  val downloadTasks by AppGraph.trackDownloadManager.tasks.collectAsStateWithLifecycle()
+  val localScanState by AppGraph.localMusicRepository.scanState.collectAsStateWithLifecycle()
+  val cacheStats by AppGraph.cacheManagerRepository.stats.collectAsStateWithLifecycle()
+  val userApis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
+  val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
+  val searchHistory by AppGraph.searchHistoryRepository.history.collectAsStateWithLifecycle()
+
+  var activeTab by rememberSaveable { mutableStateOf(HomeTab.SEARCH) }
+  var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+  var showPlayDetail by rememberSaveable { mutableStateOf(false) }
+  var actionTrack by remember { mutableStateOf<MusicTrack?>(null) }
+  var commentsTrack by remember { mutableStateOf<MusicTrack?>(null) }
+  var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
+  var pendingPlaylistRequest by remember { mutableStateOf<PlaylistPickRequest?>(null) }
+  var tagEditorTrack by remember { mutableStateOf<MusicTrack?>(null) }
+  var showEqualizerSheet by rememberSaveable { mutableStateOf(false) }
+  var showLyricPosterSheet by rememberSaveable { mutableStateOf(false) }
+  var showStatsSheet by rememberSaveable { mutableStateOf(false) }
+  var showBackupSyncSheet by rememberSaveable { mutableStateOf(false) }
+  var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
+
+  XmusicTheme(
+    settings = settings,
+    coverSeedColor = playbackState.coverSeedColor,
+  ) {
+    val scheme = MaterialTheme.colorScheme
+    val appContext = LocalContext.current
+    val resources = LocalResources.current
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(scheme.background)
+        .semantics { testTagsAsResourceId = true },
+    ) {
+      val isHorizontal = maxWidth >= 600.dp && (maxWidth / maxHeight) > 1.15f
+
+      val homeTabSlot = remember {
+        movableContentOf<Modifier, Boolean> { contentMod, horizontal ->
+          HomeTabContent(
+            activeTab = activeTab,
+            isHorizontal = horizontal,
+            playbackState = playbackState,
+            selectedListId = selectedListId,
+            activeLibraryTracks = activeLibraryTracks,
+            userPlaylists = userPlaylists,
+            playlistCounts = playlistCounts,
+            playlistCovers = playlistCovers,
+            favoriteIds = favoriteIds,
+            downloadedIds = downloadedIds,
+            downloadTasks = downloadTasks,
+            localScanState = localScanState,
+            searchHistory = searchHistory,
+            builtinTileOrder = settings.builtinTileOrder,
+            onOpenTrackActions = { track -> actionTrack = track },
+            onBatchAddToPlaylist = { list ->
+              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = null)
+            },
+            onBatchMoveToPlaylist = { list ->
+              pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
+            },
+            onOpenStats = { showStatsSheet = true },
+            modifier = contentMod,
+          )
+        }
+      }
+
+      FluidBackdrop(
+        enabled = settings.dynamicBg,
+        playing = playbackState.isPlaying,
+        occluded = showSettingsSheet || showPlayDetail,
+        coverPaletteColors = if (settings.dynamicCoverColor) playbackState.coverPaletteColors else null,
+        modifier = Modifier.fillMaxSize(),
+      )
+
+      if (isHorizontal) {
+        Row(modifier = Modifier.fillMaxSize()) {
+          val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
+          NavigationRail(
+            containerColor = scheme.surfaceContainerLow,
+            modifier = Modifier
+              .fillMaxHeight()
+              .padding(top = safeInsets.calculateTopPadding()),
+          ) {
+            Spacer(Modifier.height(XmusicSpacing.md))
+            HomeTab.entries.forEach { tab ->
+              NavigationRailItem(
+                selected = activeTab == tab,
+                onClick = { activeTab = tab },
+                icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
+                label = {
+                  Text(
+                    text = stringResource(tab.labelRes),
+                    fontSize = 12.sp,
+                    fontWeight = if (activeTab == tab) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
+                modifier = Modifier.testTag(tab.tag),
+              )
+            }
+          }
+          Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            HomeTopBar(
+              activeTab = activeTab,
+              isHorizontal = true,
+              onOpenSettings = { showSettingsSheet = true },
+            )
+            homeTabSlot(Modifier.weight(1f).fillMaxWidth(), true)
+            FloatingPlayerBar(
+              state = playbackState,
+              isFavorite = playbackState.currentTrack?.id in favoriteIds,
+              isHorizontal = true,
+              visualizerMode = settings.visualizerMode,
+              dynamicCoverColor = settings.dynamicCoverColor,
+              occluded = showPlayDetail || showSettingsSheet,
+              onOpenDetail = { showPlayDetail = true },
+              onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
+              onNext = { AppGraph.playbackManager.playNext() },
+              onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+              onAddToPlaylist = {
+                playbackState.currentTrack?.let { t ->
+                  pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+                }
+              },
+            )
+          }
+        }
+      } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+          HomeTopBar(
+            activeTab = activeTab,
+            isHorizontal = false,
+            onOpenSettings = { showSettingsSheet = true },
+          )
+          homeTabSlot(Modifier.weight(1f).fillMaxWidth(), false)
+          FloatingPlayerBar(
+            state = playbackState,
+            isFavorite = playbackState.currentTrack?.id in favoriteIds,
+            isHorizontal = false,
+            visualizerMode = settings.visualizerMode,
+            dynamicCoverColor = settings.dynamicCoverColor,
+            occluded = showPlayDetail || showSettingsSheet,
+            onOpenDetail = { showPlayDetail = true },
+            onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
+            onNext = { AppGraph.playbackManager.playNext() },
+            onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+            onAddToPlaylist = {
+              playbackState.currentTrack?.let { t ->
+                pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+              }
+            },
+          )
+          BottomNavBar(
+            activeTab = activeTab,
+            onSelectTab = { activeTab = it },
+          )
+        }
+      }
+
+      val overlayReducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+      AnimatedVisibility(
+        visible = showPlayDetail,
+        enter = if (overlayReducedMotion) {
+          fadeIn(tween(150))
+        } else {
+          slideInVertically(
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            initialOffsetY = { (it * 0.45f).roundToInt() },
+          ) + fadeIn(
+            animationSpec = tween(durationMillis = 220, delayMillis = 30),
+          ) + scaleIn(
+            initialScale = 0.97f,
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+          )
+        },
+        exit = if (overlayReducedMotion) {
+          fadeOut(tween(120))
+        } else {
+          slideOutVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetY = { (it * 0.35f).roundToInt() },
+          ) + fadeOut(
+            animationSpec = tween(durationMillis = 170),
+          )
+        },
+      ) {
+        PlayDetailOverlay(
+          state = playbackState,
+          dynamicBg = settings.dynamicBg,
+          dynamicCoverColor = settings.dynamicCoverColor,
+          showTranslation = settings.showLyricTranslation,
+          showRoma = settings.showLyricRoma,
+          visualizerMode = settings.visualizerMode,
+          preferredQuality = settings.playQuality,
+          userApiStatus = userApiStatus,
+          isFavorite = playbackState.currentTrack?.id in favoriteIds,
+          isDownloaded = playbackState.currentTrack?.id in downloadedIds,
+          favoriteIds = favoriteIds,
+          onToggleTrackFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
+          onDismiss = { showPlayDetail = false },
+          onTogglePlayPause = { AppGraph.playbackManager.togglePlayPause() },
+          onPrev = { AppGraph.playbackManager.playPrevious() },
+          onNext = { AppGraph.playbackManager.playNext() },
+          onSeekTo = { sec -> AppGraph.playbackManager.seekTo(sec) },
+          onCyclePlayMode = { AppGraph.playbackManager.cyclePlayMode() },
+          onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+          onAddToPlaylist = {
+            playbackState.currentTrack?.let { t ->
+              pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+            }
+          },
+          onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
+          onPlayLaterIndex = { idx -> AppGraph.playbackManager.playFromPlayLaterIndex(idx) },
+          onRemovePlayLater = { trackId -> AppGraph.playbackManager.removeFromPlayLater(trackId) },
+          onClearPlayLater = { AppGraph.playbackManager.clearPlayLater() },
+          onSelectQuality = { q -> AppGraph.playbackManager.switchPlayQuality(q) },
+          onOpenComments = { commentsTrack = playbackState.currentTrack },
+          onOpenSleepTimer = { showSleepTimerSheet = true },
+          onOpenEqualizer = { showEqualizerSheet = true },
+          onOpenLyricPoster = { showLyricPosterSheet = true },
+          onCycleVisualizerMode = {
+            val order = listOf("off", "ambient", "bars", "ribbon")
+            val nextIdx = (order.indexOf(settings.visualizerMode) + 1) % order.size
+            AppGraph.settingsRepository.update { it.copy(visualizerMode = order[nextIdx]) }
+          },
+          onSelectVisualizerMode = { mode ->
+            AppGraph.settingsRepository.update { it.copy(visualizerMode = mode) }
+          },
+          onToggleShowTranslation = { enabled ->
+            AppGraph.settingsRepository.update { it.copy(showLyricTranslation = enabled) }
+          },
+          onToggleShowRoma = { enabled ->
+            AppGraph.settingsRepository.update { it.copy(showLyricRoma = enabled) }
+          },
+          onDownloadTrack = { t -> AppGraph.trackDownloadManager.enqueueDownload(t) },
+          onSwitchTrackSource = { orig, alt -> AppGraph.playbackManager.switchTrackSource(orig, alt) },
+          onEditTrackTags = { t -> tagEditorTrack = t },
+          onOpenSettings = { showSettingsSheet = true },
+        )
+      }
+
+      if (showSettingsSheet) {
+        XmusicBottomSheet(
+          onDismissRequest = { showSettingsSheet = false },
+        ) { sheetScope ->
+          SettingsSheetContent(
+            settings = settings,
+            apis = userApis,
+            apiStatus = userApiStatus,
+            cacheStats = cacheStats,
+            onOpenEqualizer = {
+              showEqualizerSheet = true
+            },
+            onOpenBackupSync = {
+              showBackupSyncSheet = true
+            },
+            onOpenUpdate = {
+              showUpdateSheet = true
+            },
+            onClose = { sheetScope.dismiss() },
+          )
+        }
+      }
+
+      val activeActionTrack = actionTrack
+      if (activeActionTrack != null) {
+        TrackActionSheet(
+          track = activeActionTrack,
+          isFavorite = activeActionTrack.id in favoriteIds,
+          isDownloaded = activeActionTrack.id in downloadedIds,
+          activePlaylistId = if (!showPlayDetail && activeTab == HomeTab.LOVE) selectedListId else null,
+          onPlayNext = { t ->
+            AppGraph.playbackManager.enqueueNext(t)
+            Toast.makeText(appContext, resources.getString(R.string.queue_added_next), Toast.LENGTH_SHORT).show()
+          },
+          onToggleFavorite = { t -> AppGraph.playlistRepository.toggleFavorite(t) },
+          onOpenComments = { t ->
+            actionTrack = null
+            commentsTrack = t
+          },
+          onSwitchSource = { orig, alt -> AppGraph.playbackManager.switchTrackSource(orig, alt) },
+          onAddToPlaylist = { t ->
+            actionTrack = null
+            pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+          },
+          onDownload = { t -> AppGraph.trackDownloadManager.enqueueDownload(t) },
+          onEditTags = { t ->
+            actionTrack = null
+            tagEditorTrack = t
+          },
+          onMoveTrackOrder = { t, delta ->
+            AppGraph.playlistRepository.moveTrackOrder(selectedListId, t.id, delta)
+          },
+          onRemoveFromPlaylist = { t ->
+            AppGraph.playlistRepository.removeTracksFromPlaylist(selectedListId, listOf(t.id))
+          },
+          onDismiss = { actionTrack = null },
+        )
+      }
+
+      val activeCommentsTrack = commentsTrack
+      if (activeCommentsTrack != null) {
+        CommentsSheet(
+          track = activeCommentsTrack,
+          onDismiss = { commentsTrack = null },
+        )
+      }
+
+      if (showSleepTimerSheet) {
+        SleepTimerSheet(
+          remainingSec = playbackState.sleepTimerRemainingSec,
+          selectedPresetMinutes = playbackState.sleepTimerTotalMinutes,
+          waitTrackEnd = playbackState.sleepTimerWaitTrackEnd,
+          onStartTimer = { mins, waitEnd -> AppGraph.playbackManager.startSleepTimer(mins, waitEnd) },
+          onToggleWaitTrackEnd = { AppGraph.playbackManager.setSleepTimerWaitTrackEnd(it) },
+          onCancelTimer = { AppGraph.playbackManager.cancelSleepTimer() },
+          onDismiss = { showSleepTimerSheet = false },
+        )
+      }
+
+      val playlistReq = pendingPlaylistRequest
+      if (playlistReq != null) {
+        AddToPlaylistSheet(
+          trackCount = playlistReq.tracks.size,
+          isMoveMode = playlistReq.moveFromListId != null,
+          excludePlaylistId = playlistReq.moveFromListId,
+          userPlaylists = userPlaylists,
+          playlistCounts = playlistCounts,
+          onCreatePlaylistAndSelect = { name ->
+            val created = AppGraph.playlistRepository.createUserPlaylist(name)
+            val fromId = playlistReq.moveFromListId
+            if (fromId != null) {
+              AppGraph.playlistRepository.moveTracksBetweenPlaylists(fromId, created.id, playlistReq.tracks)
+            } else {
+              AppGraph.playlistRepository.addTracksToPlaylist(created.id, playlistReq.tracks, atTop = true)
+            }
+            val msgRes = if (fromId != null) R.string.library_moved_to_playlist_toast else R.string.library_added_to_playlist_toast
+            Toast.makeText(appContext, resources.getString(msgRes, created.name), Toast.LENGTH_SHORT).show()
+            pendingPlaylistRequest = null
+          },
+          onSelectPlaylist = { targetId ->
+            val fromId = playlistReq.moveFromListId
+            if (fromId != null) {
+              AppGraph.playlistRepository.moveTracksBetweenPlaylists(fromId, targetId, playlistReq.tracks)
+            } else {
+              AppGraph.playlistRepository.addTracksToPlaylist(targetId, playlistReq.tracks, atTop = true)
+            }
+            val targetName = when (targetId) {
+              PlaylistRepository.LIST_ID_LOVE -> resources.getString(R.string.list_name_love)
+              PlaylistRepository.LIST_ID_DEFAULT -> resources.getString(R.string.list_name_default)
+              else -> userPlaylists.firstOrNull { it.id == targetId }?.name.orEmpty()
+            }
+            if (targetName.isNotBlank()) {
+              val msgRes = if (fromId != null) R.string.library_moved_to_playlist_toast else R.string.library_added_to_playlist_toast
+              Toast.makeText(appContext, resources.getString(msgRes, targetName), Toast.LENGTH_SHORT).show()
+            }
+            pendingPlaylistRequest = null
+          },
+          onDismiss = { pendingPlaylistRequest = null },
+        )
+      }
+
+      val activeTagTrack = tagEditorTrack
+      if (activeTagTrack != null) {
+        LocalTagEditorSheet(
+          track = activeTagTrack,
+          onSaved = {},
+          onDismiss = { tagEditorTrack = null },
+        )
+      }
+
+      if (showEqualizerSheet) {
+        EqualizerSheet(onDismiss = { showEqualizerSheet = false })
+      }
+
+      if (showLyricPosterSheet) {
+        LyricPosterSheet(
+          track = playbackState.currentTrack,
+          lyrics = playbackState.lyrics,
+          activeIndex = playbackState.activeLyricIndex,
+          onDismiss = { showLyricPosterSheet = false },
+        )
+      }
+
+      if (showStatsSheet) {
+        ListeningStatsSheet(
+          onPlayTracks = { track, queue -> AppGraph.playbackManager.playTrack(track, queue) },
+          onDismiss = { showStatsSheet = false },
+        )
+      }
+
+      if (showBackupSyncSheet) {
+        BackupSyncSheet(onDismiss = { showBackupSyncSheet = false })
+      }
+
+      if (showUpdateSheet) {
+        UpdateSheet(onDismiss = { showUpdateSheet = false })
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomeTabContent(
+  activeTab: HomeTab,
+  isHorizontal: Boolean,
+  playbackState: PlaybackUiState,
+  selectedListId: String,
+  activeLibraryTracks: List<MusicTrack>,
+  userPlaylists: List<UserPlaylistInfo>,
+  playlistCounts: Map<String, Int>,
+  playlistCovers: Map<String, String?>,
+  favoriteIds: Set<String>,
+  downloadedIds: Set<String>,
+  downloadTasks: List<DownloadTaskItem>,
+  localScanState: LocalScanState,
+  searchHistory: List<String>,
+  builtinTileOrder: List<String>,
+  onOpenTrackActions: (MusicTrack) -> Unit,
+  onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
+  onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
+  onOpenStats: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val scope = rememberCoroutineScope()
+  val currentId = playbackState.currentTrack?.id
+  val playAction = { track: MusicTrack, list: List<MusicTrack> ->
+    AppGraph.playbackManager.playTrack(track, list)
+  }
+  val favAction = { track: MusicTrack ->
+    AppGraph.playlistRepository.toggleFavorite(track)
+    Unit
+  }
+  val collectedSourceListKeys = remember(userPlaylists) {
+    userPlaylists.mapNotNull { pl ->
+      val s = pl.source
+      val sid = pl.sourceListId
+      if (!s.isNullOrBlank() && !sid.isNullOrBlank()) "$s|$sid" else null
+    }.toSet()
+  }
+  val collectPlaylistAction: (SongListItem, List<MusicTrack>) -> Unit = { item, list ->
+    val key = "${item.source}|${item.id}"
+    if (key !in collectedSourceListKeys) {
+      AppGraph.playlistRepository.createUserPlaylist(
+        name = item.name,
+        source = item.source,
+        sourceListId = item.id,
+        initialTracks = list,
+      )
+    }
+  }
+
+  val context = LocalContext.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+
+  AnimatedContent(
+    targetState = activeTab,
+    modifier = modifier.clipToBounds(),
+    transitionSpec = {
+      if (reducedMotion) {
+        (fadeIn(tween(160)) togetherWith fadeOut(tween(120)))
+          .using(SizeTransform(clip = false))
+      } else {
+        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+        val enter = if (isHorizontal) {
+          slideInVertically(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            initialOffsetY = { (it * HomeHeaderMetrics.TAB_VERTICAL_ENTER_FRACTION * dir).roundToInt() },
+          ) + fadeIn(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_FADE_IN_MS,
+              delayMillis = HomeHeaderMetrics.TAB_FADE_DELAY_MS,
+            ),
+          ) + scaleIn(
+            initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+          )
+        } else {
+          slideInHorizontally(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            initialOffsetX = { (it * HomeHeaderMetrics.TAB_ENTER_OFFSET_FRACTION * dir).roundToInt() },
+          ) + fadeIn(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_FADE_IN_MS,
+              delayMillis = HomeHeaderMetrics.TAB_FADE_DELAY_MS,
+            ),
+          ) + scaleIn(
+            initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
+              easing = FastOutSlowInEasing,
+            ),
+          )
+        }
+        val exit = if (isHorizontal) {
+          slideOutVertically(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_EXIT_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            targetOffsetY = { -(it * HomeHeaderMetrics.TAB_VERTICAL_EXIT_FRACTION * dir).roundToInt() },
+          ) + fadeOut(
+            animationSpec = tween(durationMillis = HomeHeaderMetrics.TAB_FADE_OUT_MS),
+          )
+        } else {
+          slideOutHorizontally(
+            animationSpec = tween(
+              durationMillis = HomeHeaderMetrics.TAB_EXIT_MS,
+              easing = FastOutSlowInEasing,
+            ),
+            targetOffsetX = { -(it * HomeHeaderMetrics.TAB_EXIT_OFFSET_FRACTION * dir).roundToInt() },
+          ) + fadeOut(
+            animationSpec = tween(durationMillis = HomeHeaderMetrics.TAB_FADE_OUT_MS),
+          )
+        }
+        (enter togetherWith exit).using(SizeTransform(clip = false))
+      }
+    },
+    label = "homeTabContent",
+  ) { tab ->
+    when (tab) {
+      HomeTab.SEARCH -> SearchScreen(
+        currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        searchHistory = searchHistory,
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
+        collectedSourceListKeys = collectedSourceListKeys,
+        onCollectPlaylist = collectPlaylistAction,
+      )
+      HomeTab.SONGLIST -> SongListScreen(
+        currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
+        collectedSourceListKeys = collectedSourceListKeys,
+        onCollectPlaylist = collectPlaylistAction,
+      )
+      HomeTab.TOP -> LeaderboardScreen(
+        currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
+      )
+      HomeTab.LOVE -> MyLibraryScreen(
+        selectedListId = selectedListId,
+        tracks = activeLibraryTracks,
+        userPlaylists = userPlaylists,
+        playlistCounts = playlistCounts,
+        playlistCovers = playlistCovers,
+        isHorizontal = isHorizontal,
+        builtinTileOrder = builtinTileOrder,
+        currentTrackId = currentId,
+        favoriteIds = favoriteIds,
+        downloadedIds = downloadedIds,
+        downloadTasks = downloadTasks,
+        localScanState = localScanState,
+        onSelectPlaylist = { AppGraph.playlistRepository.selectPlaylist(it) },
+        onCreatePlaylist = { name ->
+          val created = AppGraph.playlistRepository.createUserPlaylist(name)
+          AppGraph.playlistRepository.selectPlaylist(created.id)
+        },
+        onRenamePlaylist = { id, newName -> AppGraph.playlistRepository.renameUserPlaylist(id, newName) },
+        onDeletePlaylist = { id -> AppGraph.playlistRepository.deleteUserPlaylist(id) },
+        onReorderPlaylists = { ids -> AppGraph.playlistRepository.reorderUserPlaylists(ids) },
+        onReorderBuiltinTiles = { ids ->
+          AppGraph.settingsRepository.update {
+            it.copy(builtinTileOrder = SettingsRepository.normalizeBuiltinTileOrder(ids))
+          }
+        },
+        onReorderTracks = { listId, ids -> AppGraph.playlistRepository.reorderPlaylistTracks(listId, ids) },
+        onSortPlaylist = { id, field, order -> AppGraph.playlistRepository.sortPlaylist(id, field, order) },
+        onRemoveTracks = { id, ids -> AppGraph.playlistRepository.removeTracksFromPlaylist(id, ids) },
+        onBatchAddToPlaylist = onBatchAddToPlaylist,
+        onBatchMoveToPlaylist = onBatchMoveToPlaylist,
+        onBatchDownload = { list -> AppGraph.trackDownloadManager.enqueueBatch(list) },
+        onRetryDownload = { taskId -> AppGraph.trackDownloadManager.retryDownload(taskId) },
+        onCancelDownload = { taskId -> AppGraph.trackDownloadManager.cancelDownload(taskId) },
+        onDismissDownloadTask = { taskId -> AppGraph.trackDownloadManager.dismissTask(taskId) },
+        onScanLocal = { scope.launch { AppGraph.localMusicRepository.scanLocalAudio() } },
+        onScanFolderUri = { uri -> scope.launch { AppGraph.localMusicRepository.scanTreeUri(uri) } },
+        onPlayTrack = playAction,
+        onToggleFavorite = favAction,
+        onOpenTrackActions = onOpenTrackActions,
+        onOpenStats = onOpenStats,
+      )
+    }
+  }
+}
+
+@Composable
+private fun HomeTopBar(
+  activeTab: HomeTab,
+  isHorizontal: Boolean,
+  onOpenSettings: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(top = statusBarTop)
+      .height(52.dp)
+      .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    AnimatedContent(
+      targetState = activeTab,
+      transitionSpec = {
+        if (reducedMotion) {
+          (fadeIn(tween(150)) togetherWith fadeOut(tween(110)))
+            .using(SizeTransform(clip = false))
+        } else {
+          val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+          if (isHorizontal) {
+            val dy = with(density) { 14.dp.roundToPx() } * dir
+            (
+              slideInVertically(tween(220, easing = FastOutSlowInEasing)) { dy } +
+                fadeIn(tween(180, delayMillis = 30))
+              ) togetherWith (
+              slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { -dy } +
+                fadeOut(tween(110))
+              )
+          } else {
+            val dx = with(density) { 20.dp.roundToPx() } * dir
+            (
+              slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { dx } +
+                fadeIn(tween(180, delayMillis = 30))
+              ) togetherWith (
+              slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -dx } +
+                fadeOut(tween(110))
+              )
+          }.using(SizeTransform(clip = false))
+        }
+      },
+      label = "headerTitle",
+      modifier = Modifier.weight(1f).padding(end = XmusicSpacing.xs),
+    ) { tab ->
+      Text(
+        text = stringResource(tab.labelRes),
+        color = scheme.onSurface,
+        style = MaterialTheme.typography.headlineMedium,
+        fontSize = 23.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      ExpressiveIconButton(
+        onClick = onOpenSettings,
+        size = 40.dp,
+        backgroundColor = scheme.surfaceContainer,
+        contentColor = scheme.onSurfaceVariant,
+        icon = Icons.Rounded.Settings,
+        iconSize = 19.dp,
+        contentDescription = stringResource(R.string.nav_setting),
+        modifier = Modifier.testTag("btn_settings"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun FloatingPlayerBar(
+  state: PlaybackUiState,
+  isFavorite: Boolean,
+  isHorizontal: Boolean,
+  visualizerMode: String,
+  dynamicCoverColor: Boolean,
+  occluded: Boolean,
+  onOpenDetail: () -> Unit,
+  onTogglePlay: () -> Unit,
+  onNext: () -> Unit,
+  onToggleFavorite: () -> Unit,
+  onAddToPlaylist: () -> Unit = {},
+) {
+  val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
+  val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  val bottomMargin = if (isHorizontal) 14.dp + navBottom else 8.dp
+  val track = state.currentTrack
+  val paletteInts = remember(dynamicCoverColor, state.coverPaletteColors) {
+    if (dynamicCoverColor) state.coverPaletteColors?.map { it.toArgb() } else null
+  }
+
+  Surface(
+    shape = RoundedCornerShape(22.dp),
+    color = scheme.surfaceContainerHighest,
+    shadowElevation = 0.dp,
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 10.dp)
+      .padding(top = 4.dp, bottom = bottomMargin)
+      .clickable(enabled = track != null, onClick = onOpenDetail)
+      .testTag("player_bar"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 7.dp, horizontal = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        modifier = Modifier
+          .size(44.dp)
+          .clip(RoundedCornerShape(14.dp))
+          .background(scheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.MusicNote,
+          contentDescription = null,
+          tint = scheme.onPrimaryContainer,
+        )
+        if (!track?.img.isNullOrBlank()) {
+          AsyncImage(
+            model = track?.img,
+            contentDescription = track?.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+          )
+        }
+      }
+
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .padding(horizontal = 10.dp),
+      ) {
+        Text(
+          text = track?.name ?: "Xmusic",
+          color = scheme.onSurface,
+          fontSize = 15.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        val subText = when {
+          state.isLoadingUrl -> stringResource(R.string.player__getting_url)
+          state.errorMessage != null -> state.errorMessage
+          track != null -> {
+            val line = state.lyrics.getOrNull(state.activeLyricIndex)?.text
+            if (state.isPlaying && !line.isNullOrBlank()) line else track.singer
+          }
+          else -> stringResource(R.string.widget_card_idle_artist)
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = subText,
+            color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            fontWeight = XmusicSecondaryWeight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          if (track != null) {
+            MiniPlayerTimeLabel(progressFlow = AppGraph.playbackManager.progress)
+          }
+        }
+        if (track != null) {
+          Spacer(Modifier.height(3.dp))
+          MiniPlayerWavyProgress(
+            progressFlow = AppGraph.playbackManager.progress,
+            playing = state.isPlaying && !occluded,
+            visualizerMode = visualizerMode,
+            coverPaletteColors = paletteInts,
+          )
+        }
+      }
+
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (track != null) {
+          ExpressiveIconButton(
+            onClick = {
+              haptics.perform(HapticType.HEART)
+              onToggleFavorite()
+            },
+            onLongClick = onAddToPlaylist,
+            active = isFavorite,
+            size = 36.dp,
+            backgroundColor = scheme.surfaceContainerHighest,
+            contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
+            icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            iconSize = 17.dp,
+            modifier = Modifier.testTag("player_bar_fav"),
+          )
+        }
+        ExpressiveIconButton(
+          onClick = onTogglePlay,
+          active = state.isPlaying,
+          size = 38.dp,
+          backgroundColor = scheme.primary,
+          contentColor = scheme.onPrimary,
+          icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+          iconSize = 20.dp,
+          contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
+          modifier = Modifier.testTag("player_bar_toggle"),
+        )
+        ExpressiveIconButton(
+          onClick = onNext,
+          size = 36.dp,
+          backgroundColor = scheme.surfaceContainerHighest,
+          contentColor = scheme.onSurfaceVariant,
+          icon = Icons.Rounded.SkipNext,
+          iconSize = 19.dp,
+          contentDescription = stringResource(R.string.widget_action_next),
+          modifier = Modifier.testTag("player_bar_next"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MiniPlayerTimeLabel(
+  progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val progress by progressFlow.collectAsStateWithLifecycle()
+  val duration = progress.durationSec.coerceAtLeast(0.0)
+  if (duration > 0.0) {
+    Text(
+      text = "${formatPlayTime(progress.positionSec)} / ${formatPlayTime(duration)}",
+      color = scheme.onSurfaceVariant,
+      fontSize = 11.sp,
+      fontWeight = XmusicSecondaryWeight,
+      style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+      maxLines = 1,
+      modifier = Modifier.padding(start = 6.dp),
+    )
+  }
+}
+
+@Composable
+private fun MiniPlayerWavyProgress(
+  progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+  playing: Boolean,
+  visualizerMode: String,
+  coverPaletteColors: List<Int>?,
+) {
+  val progress by progressFlow.collectAsStateWithLifecycle()
+  val duration = progress.durationSec.coerceAtLeast(0.0)
+  val progressFrac = if (duration > 0.0) (progress.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  val bufferedFrac = if (duration > 0.0) (progress.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+  MiniWavyProgressBar(
+    progress = progressFrac,
+    buffered = bufferedFrac,
+    playing = playing,
+    visualizerMode = visualizerMode,
+    coverPaletteColors = coverPaletteColors,
+    modifier = Modifier.fillMaxWidth(),
+  )
+}
+
+@Composable
+private fun BottomNavBar(
+  activeTab: HomeTab,
+  onSelectTab: (HomeTab) -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
+  val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  val density = LocalDensity.current
+  val pillWidth = 58.dp
+  val pillHeight = 30.dp
+
+  var rowWidthPx by remember { mutableStateOf(0) }
+  val slotWidthDp = with(density) {
+    if (rowWidthPx > 0) (rowWidthPx / HomeTab.entries.size.toFloat()).toDp() else 80.dp
+  }
+  val activeIndex = HomeTab.entries.indexOf(activeTab).coerceAtLeast(0)
+  val targetOffsetDp = slotWidthDp * activeIndex + (slotWidthDp - pillWidth) / 2f
+  val animatedOffset by animateDpAsState(
+    targetValue = targetOffsetDp,
+    animationSpec = spring(
+      dampingRatio = 0.68f,
+      stiffness = Spring.StiffnessMediumLow,
+    ),
+    label = "navPillX",
+  )
+
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .background(scheme.surfaceContainerLow)
+      .padding(horizontal = 8.dp)
+      .padding(top = 10.dp, bottom = 8.dp + navBottom),
+  ) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .onSizeChanged { rowWidthPx = it.width },
+    ) {
+      if (rowWidthPx > 0) {
+        Box(
+          modifier = Modifier
+            .offset { IntOffset(animatedOffset.roundToPx(), 0) }
+            .size(width = pillWidth, height = pillHeight)
+            .clip(CircleShape)
+            .background(scheme.secondaryContainer),
+        )
+      }
+
+      Row(modifier = Modifier.fillMaxWidth()) {
+        HomeTab.entries.forEach { tab ->
+          val active = tab == activeTab
+          val interactionSource = remember(tab) { MutableInteractionSource() }
+          val pressed by interactionSource.collectIsPressedAsState()
+          val pressScale by animateFloatAsState(
+            targetValue = if (pressed) 0.91f else 1f,
+            animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+            label = "navTabScale",
+          )
+
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .testTag(tab.tag)
+              .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+              }
+              .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+              ) {
+                if (!active) {
+                  haptics.perform(HapticType.TICK)
+                  onSelectTab(tab)
+                }
+              },
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Box(
+              modifier = Modifier
+                .size(width = pillWidth, height = pillHeight)
+                .padding(bottom = 3.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = tab.icon,
+                contentDescription = stringResource(tab.labelRes),
+                tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            Text(
+              text = stringResource(tab.labelRes),
+              color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
+              fontSize = 12.sp,
+              fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}

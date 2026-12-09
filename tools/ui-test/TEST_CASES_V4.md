@@ -2,7 +2,7 @@
 
 ## 1. 测试环境
 - **设备环境**：远程 Redroid Android 15 (API 35, `arm64-v8a`)
-- **被测包名**：`com.startips.xmusic` (`cn.toside.music.mobile.MainActivity`)
+- **被测包名**：`com.startips.xmusic` (`com.startips.xmusic.MainActivity`)
 - **在线测试源**：通过环境变量 `XMUSIC_TEST_SOURCE_URL` 或参数 `--source-url <URL>` 提供
 - **架构覆盖**：纯 Kotlin + Jetpack Compose M3E (`compose-v4`)，使用 Compose `semantics { testTagsAsResourceId = true }` 暴露 `resource-id`（`testTag`）供 UIAutomator 精准定位。
 - **界面语言覆盖**：覆盖 **英文（`en_us`）** 与 **简体中文（`zh_cn`）** 双语界面，在 `SettingsSheet` 内实时切换 `English` / `简体中文` 验证排版换行、窄屏截断、弹窗与歌单标签本地化。

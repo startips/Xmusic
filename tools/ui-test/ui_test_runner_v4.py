@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 PKG = "com.startips.xmusic"
-ACTIVITY = "com.startips.xmusic/cn.toside.music.mobile.MainActivity"
+ACTIVITY = "com.startips.xmusic/com.startips.xmusic.MainActivity"
 DEFAULT_SOURCE_URL = os.environ.get("XMUSIC_TEST_SOURCE_URL", "")
 TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
 BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
@@ -205,7 +205,7 @@ class AdbClient:
         for idx, line in enumerate(lines):
             if "FATAL EXCEPTION" in line or f"ANR in {PKG}" in line:
                 ctx = "\n".join(lines[idx : idx + 6])
-                if PKG in ctx or "toside" in ctx:
+                if PKG in ctx:
                     app_fatals.append(ctx)
         return app_fatals
 
@@ -2043,17 +2043,17 @@ class UiTestRunnerV4:
             # Dispatch widget toggle favorite (twice to restore state) and play/pause toggle
             # XmusicPlaybackService has android:exported="false", so invoke via su 0 on Redroid
             self.adb.shell(
-                f"su 0 am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
+                f"su 0 am startservice -n {PKG}/com.startips.xmusic.playback.XmusicPlaybackService -a xmusic_toggle_favorite",
                 check=False,
             )
             time.sleep(0.3)
             self.adb.shell(
-                f"su 0 am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_toggle_favorite",
+                f"su 0 am startservice -n {PKG}/com.startips.xmusic.playback.XmusicPlaybackService -a xmusic_toggle_favorite",
                 check=False,
             )
             time.sleep(0.3)
             self.adb.shell(
-                f"su 0 am startservice -n {PKG}/cn.toside.music.mobile.player.XmusicPlaybackService -a xmusic_widget_play_pause",
+                f"su 0 am startservice -n {PKG}/com.startips.xmusic.playback.XmusicPlaybackService -a xmusic_widget_play_pause",
                 check=False,
             )
             time.sleep(0.6)
