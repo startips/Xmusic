@@ -94,6 +94,9 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveIconButton
+import cn.toside.music.mobile.ui.components.m3e.PullUpLoadMoreBox
+import cn.toside.music.mobile.ui.components.m3e.PullUpLoadMoreFooter
+import cn.toside.music.mobile.ui.components.m3e.rememberPullUpLoadMoreState
 import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.components.m3e.XmusicFilledTextField
 import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
@@ -133,8 +136,22 @@ fun SongListScreen(
   val playlists = uiState.playlists
   val hasMore = uiState.hasMore
   val isLoading = uiState.isLoading
+  val isLoadingMore = uiState.isLoadingMore
   val isRefreshing = uiState.isRefreshing
   val errorMsg = uiState.errorMsg
+  val loadMoreError = uiState.loadMoreError
+
+  val pullUpState = rememberPullUpLoadMoreState(
+    hasMore = hasMore,
+    isLoadingMore = isLoadingMore,
+    loadMoreError = loadMoreError,
+    hasItems = playlists.isNotEmpty(),
+    enabled = !isRefreshing && !isLoading,
+    onLoadMore = { vm.loadMore() },
+  )
+  LaunchedEffect(selectedSource, selectedTagId) {
+    pullUpState.reset()
+  }
 
   val platformSources = remember(settings.sourceOrder) {
     settings.sourceOrder.filterNot { it == "all" }
@@ -394,19 +411,23 @@ fun SongListScreen(
         }
 
         else -> {
-          LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 148.dp),
-            contentPadding = PaddingValues(
-              start = XmusicSpacing.md,
-              end = XmusicSpacing.md,
-              bottom = XmusicSpacing.md,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-              .fillMaxSize()
-              .testTag("songlist_grid"),
+          PullUpLoadMoreBox(
+            state = pullUpState,
+            modifier = Modifier.fillMaxSize(),
           ) {
+            LazyVerticalGrid(
+              columns = GridCells.Adaptive(minSize = 148.dp),
+              contentPadding = PaddingValues(
+                start = XmusicSpacing.md,
+                end = XmusicSpacing.md,
+                bottom = XmusicSpacing.md,
+              ),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalArrangement = Arrangement.spacedBy(14.dp),
+              modifier = Modifier
+                .fillMaxSize()
+                .testTag("songlist_grid"),
+            ) {
             itemsIndexed(
               items = playlists,
               key = { idx, item -> "${item.id}_$idx" },
@@ -478,30 +499,15 @@ fun SongListScreen(
               }
             }
 
-            if (hasMore) {
-              item(span = { GridItemSpan(maxLineSpan) }, key = "load_more_playlists") {
-                Box(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = XmusicSpacing.xs),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  if (isLoading) {
-                    CircularProgressIndicator(
-                      color = scheme.primary,
-                      modifier = Modifier.size(24.dp),
-                      strokeWidth = 2.5.dp,
-                    )
-                  } else {
-                    ExpressiveButton(
-                      text = stringResource(R.string.load_more),
-                      onClick = { vm.loadMore() },
-                      variant = ExpressiveButtonVariant.Surface,
-                      size = ExpressiveButtonSize.Sm,
-                    )
-                  }
-                }
+            if (playlists.isNotEmpty()) {
+              item(span = { GridItemSpan(maxLineSpan) }, key = "pull_load_more_playlists") {
+                PullUpLoadMoreFooter(
+                  state = pullUpState,
+                  onRetry = { vm.loadMore() },
+                  footerTestTag = "songlist_pull_load_more_footer",
+                )
               }
+            }
             }
           }
         }
@@ -591,6 +597,10 @@ fun SongListScreen(
       detailResult = uiState.detailResult,
       detailLoading = uiState.detailLoading,
       detailError = uiState.detailError,
+      detailHasMore = uiState.detailHasMore,
+      detailLoadingMore = uiState.detailLoadingMore,
+      detailLoadMoreError = uiState.detailLoadMoreError,
+      onLoadMoreDetail = { vm.loadMorePlaylistDetail() },
       currentTrackId = currentTrackId,
       favoriteIds = favoriteIds,
       onPlayTrack = onPlayTrack,
@@ -615,6 +625,10 @@ internal fun SongListDetailSheet(
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
+  detailHasMore: Boolean = false,
+  detailLoadingMore: Boolean = false,
+  detailLoadMoreError: String? = null,
+  onLoadMoreDetail: (() -> Unit)? = null,
   isAlreadyCollected: Boolean = false,
   onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
   onDismiss: () -> Unit,
@@ -783,27 +797,51 @@ internal fun SongListDetailSheet(
 
         else -> {
           val tracks = detailResult?.list.orEmpty()
-          LazyColumn(
+          val detailPullUpState = rememberPullUpLoadMoreState(
+            hasMore = detailHasMore && onLoadMoreDetail != null,
+            isLoadingMore = detailLoadingMore,
+            loadMoreError = detailLoadMoreError,
+            hasItems = tracks.isNotEmpty(),
+            enabled = !detailLoading,
+            onLoadMore = { onLoadMoreDetail?.invoke() },
+          )
+          PullUpLoadMoreBox(
+            state = detailPullUpState,
             modifier = Modifier
               .fillMaxWidth()
               .heightIn(min = 160.dp, max = 420.dp),
-            contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
           ) {
-            itemsIndexed(
-              items = tracks,
-              key = { idx, t -> "${t.id}_$idx" },
-              contentType = { _, _ -> "track" },
-            ) { index, track ->
-              TrackListItem(
-                track = track,
-                index = index,
-                isPlayingTrack = track.id == currentTrackId,
-                isFavorite = track.id in favoriteIds,
-                onClick = { onPlayTrack(track, tracks) },
-                onToggleFavorite = { onToggleFavorite(track) },
-                showCover = false,
-                onMoreClick = { onOpenTrackActions(track) },
-              )
+            LazyColumn(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("songlist_detail_list"),
+              contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
+            ) {
+              itemsIndexed(
+                items = tracks,
+                key = { idx, t -> "${t.id}_$idx" },
+                contentType = { _, _ -> "track" },
+              ) { index, track ->
+                TrackListItem(
+                  track = track,
+                  index = index,
+                  isPlayingTrack = track.id == currentTrackId,
+                  isFavorite = track.id in favoriteIds,
+                  onClick = { onPlayTrack(track, tracks) },
+                  onToggleFavorite = { onToggleFavorite(track) },
+                  showCover = false,
+                  onMoreClick = { onOpenTrackActions(track) },
+                )
+              }
+              if (tracks.isNotEmpty()) {
+                item(key = "pull_load_more_detail") {
+                  PullUpLoadMoreFooter(
+                    state = detailPullUpState,
+                    onRetry = { onLoadMoreDetail?.invoke() },
+                    footerTestTag = "songlist_detail_pull_load_more_footer",
+                  )
+                }
+              }
             }
           }
         }

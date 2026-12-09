@@ -26,12 +26,17 @@ data class SongListUiState(
   val page: Int = 1,
   val hasMore: Boolean = false,
   val isLoading: Boolean = false,
+  val isLoadingMore: Boolean = false,
   val isRefreshing: Boolean = false,
   val errorMsg: String? = null,
+  val loadMoreError: String? = null,
   val openedPlaylist: SongListItem? = null,
   val detailResult: SongListDetailResult? = null,
+  val detailHasMore: Boolean = false,
   val detailLoading: Boolean = false,
+  val detailLoadingMore: Boolean = false,
   val detailError: String? = null,
+  val detailLoadMoreError: String? = null,
 )
 
 class SongListViewModel internal constructor(
@@ -105,7 +110,7 @@ class SongListViewModel internal constructor(
 
   fun loadMore() {
     val cur = _uiState.value
-    if (cur.isLoading || !cur.hasMore) return
+    if (cur.isLoading || cur.isLoadingMore || cur.isRefreshing || !cur.hasMore) return
     loadPlaylists(cur.selectedTagId, targetPage = cur.page + 1, targetSource = cur.selectedSource, forceRefresh = false)
   }
 
@@ -173,7 +178,13 @@ class SongListViewModel internal constructor(
   ) {
     val cache = runCatching { browseCacheProvider() }.getOrNull() ?: return
     cache.setLastSongListTag(targetSource, tagId)
-    _uiState.update { it.copy(selectedTagId = tagId, errorMsg = null) }
+    _uiState.update {
+      it.copy(
+        selectedTagId = tagId,
+        errorMsg = if (targetPage == 1) null else it.errorMsg,
+        loadMoreError = null,
+      )
+    }
 
     listJob?.cancel()
     if (targetPage == 1 && !forceRefresh) {
@@ -185,7 +196,9 @@ class SongListViewModel internal constructor(
             page = memHit.value.loadedPage,
             hasMore = memHit.value.hasMore,
             isLoading = false,
+            isLoadingMore = false,
             isRefreshing = false,
+            loadMoreError = null,
           )
         }
         if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) return
@@ -209,7 +222,8 @@ class SongListViewModel internal constructor(
     _uiState.update {
       it.copy(
         isRefreshing = if (forceRefresh) true else it.isRefreshing,
-        isLoading = if (!forceRefresh && targetPage > 1) true else it.isLoading,
+        isLoadingMore = if (!forceRefresh && targetPage > 1) true else false,
+        loadMoreError = null,
       )
     }
 
@@ -260,10 +274,17 @@ class SongListViewModel internal constructor(
                 page = res.loadedPage,
                 hasMore = res.hasMore,
                 isLoading = false,
+                isLoadingMore = false,
                 isRefreshing = false,
+                loadMoreError = null,
               )
             } else {
-              cur.copy(isLoading = false, isRefreshing = false)
+              cur.copy(
+                isLoading = false,
+                isLoadingMore = false,
+                isRefreshing = false,
+                loadMoreError = null,
+              )
             }
           } else cur
         }
@@ -272,16 +293,34 @@ class SongListViewModel internal constructor(
       } catch (e: Exception) {
         _uiState.update { cur ->
           if (cur.selectedSource == targetSource && cur.selectedTagId == tagId) {
-            cur.copy(
-              errorMsg = if (cur.playlists.isEmpty()) e.message ?: "Failed to load playlists" else cur.errorMsg,
-              isLoading = false,
-              isRefreshing = false,
-            )
+            if (targetPage > 1) {
+              cur.copy(
+                loadMoreError = e.message ?: "Failed to load more",
+                isLoadingMore = false,
+              )
+            } else {
+              cur.copy(
+                errorMsg = if (cur.playlists.isEmpty()) e.message ?: "Failed to load playlists" else cur.errorMsg,
+                isLoading = false,
+                isLoadingMore = false,
+                isRefreshing = false,
+              )
+            }
           } else cur
         }
       }
     }
   }
+
+  private fun detailHasMoreFor(detail: SongListDetailResult): Boolean =
+    BrowseCacheRepository.computeDetailHasMore(
+      loadedPage = detail.page,
+      limit = detail.limit,
+      total = detail.total,
+      mergedCount = detail.list.size,
+      lastPageCount = detail.list.size,
+      addedCount = detail.list.size,
+    )
 
   fun openPlaylistDetail(item: SongListItem) {
     val cache = runCatching { browseCacheProvider() }.getOrNull() ?: return
@@ -292,17 +331,20 @@ class SongListViewModel internal constructor(
         it.copy(
           openedPlaylist = item,
           detailResult = memHit.value,
+          detailHasMore = detailHasMoreFor(memHit.value),
           detailLoading = false,
+          detailLoadingMore = false,
           detailError = null,
+          detailLoadMoreError = null,
         )
       }
       if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) return
       detailJob = viewModelScope.launch {
         try {
-          val fresh = cache.fetchSongListDetail(item.source, item.id, forceRefresh = true)
+          val fresh = cache.fetchSongListDetailPage(item.source, item.id, page = 1, forceRefresh = true)
           _uiState.update { cur ->
-            if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source && fresh.list.isNotEmpty()) {
-              cur.copy(detailResult = fresh)
+            if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source && fresh.data.list.isNotEmpty()) {
+              cur.copy(detailResult = fresh.data, detailHasMore = fresh.hasMore)
             } else cur
           }
         } catch (ce: CancellationException) {
@@ -317,8 +359,11 @@ class SongListViewModel internal constructor(
       it.copy(
         openedPlaylist = item,
         detailResult = null,
+        detailHasMore = false,
         detailLoading = true,
+        detailLoadingMore = false,
         detailError = null,
+        detailLoadMoreError = null,
       )
     }
     detailJob = viewModelScope.launch {
@@ -327,24 +372,34 @@ class SongListViewModel internal constructor(
         if (diskHit != null) {
           _uiState.update { cur ->
             if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
-              cur.copy(detailResult = diskHit.data, detailLoading = false)
+              cur.copy(
+                detailResult = diskHit.data,
+                detailHasMore = detailHasMoreFor(diskHit.data),
+                detailLoading = false,
+              )
             } else cur
           }
           if (!diskHit.isStale) return@launch
-          val fresh = runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }.getOrNull()
-          if (fresh != null && fresh.list.isNotEmpty()) {
+          val fresh = runCatching {
+            cache.fetchSongListDetailPage(item.source, item.id, page = 1, forceRefresh = true)
+          }.getOrNull()
+          if (fresh != null && fresh.data.list.isNotEmpty()) {
             _uiState.update { cur ->
               if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
-                cur.copy(detailResult = fresh)
+                cur.copy(detailResult = fresh.data, detailHasMore = fresh.hasMore)
               } else cur
             }
           }
           return@launch
         }
-        val fetched = cache.fetchSongListDetail(item.source, item.id, forceRefresh = false)
+        val fetched = cache.fetchSongListDetailPage(item.source, item.id, page = 1, forceRefresh = false)
         _uiState.update { cur ->
           if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
-            cur.copy(detailResult = fetched, detailLoading = false)
+            cur.copy(
+              detailResult = fetched.data,
+              detailHasMore = fetched.hasMore,
+              detailLoading = false,
+            )
           } else cur
         }
       } catch (ce: CancellationException) {
@@ -361,8 +416,56 @@ class SongListViewModel internal constructor(
     }
   }
 
+  fun loadMorePlaylistDetail() {
+    val cur = _uiState.value
+    val playlist = cur.openedPlaylist ?: return
+    val detail = cur.detailResult ?: return
+    if (cur.detailLoading || cur.detailLoadingMore || !cur.detailHasMore) return
+    val cache = runCatching { browseCacheProvider() }.getOrNull() ?: return
+    val nextPage = detail.page + 1
+    _uiState.update { it.copy(detailLoadingMore = true, detailLoadMoreError = null) }
+    detailJob?.cancel()
+    detailJob = viewModelScope.launch {
+      try {
+        val fetched = cache.fetchSongListDetailPage(
+          source = playlist.source,
+          playlistId = playlist.id,
+          page = nextPage,
+          forceRefresh = false,
+        )
+        _uiState.update { state ->
+          if (state.openedPlaylist?.id == playlist.id && state.openedPlaylist.source == playlist.source) {
+            state.copy(
+              detailResult = fetched.data,
+              detailHasMore = fetched.hasMore,
+              detailLoadingMore = false,
+              detailLoadMoreError = null,
+            )
+          } else state
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        _uiState.update { state ->
+          if (state.openedPlaylist?.id == playlist.id && state.openedPlaylist.source == playlist.source) {
+            state.copy(
+              detailLoadingMore = false,
+              detailLoadMoreError = e.message ?: "Failed to load more",
+            )
+          } else state
+        }
+      }
+    }
+  }
+
   fun dismissPlaylistDetail() {
     detailJob?.cancel()
-    _uiState.update { it.copy(openedPlaylist = null) }
+    _uiState.update {
+      it.copy(
+        openedPlaylist = null,
+        detailLoadingMore = false,
+        detailLoadMoreError = null,
+      )
+    }
   }
 }

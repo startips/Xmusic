@@ -921,4 +921,169 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertEquals("wy_30", snap.topTracks.first().id)
     assertEquals("wy_11", snap.topTracks.last().id)
   }
+
+  @Test
+  fun pullUpLoadMoreElasticMathNestedScrollAndDetailPaginationWorkCorrectly() = kotlinx.coroutines.runBlocking {
+    // 1. Elastic pull damping curve
+    assertEquals(0f, cn.toside.music.mobile.ui.components.m3e.computeElasticPullOffset(-10f, 84f))
+    assertEquals(0f, cn.toside.music.mobile.ui.components.m3e.computeElasticPullOffset(0f, 84f))
+    val p40 = cn.toside.music.mobile.ui.components.m3e.computeElasticPullOffset(40f, 84f)
+    val p82 = cn.toside.music.mobile.ui.components.m3e.computeElasticPullOffset(82f, 84f)
+    val p200 = cn.toside.music.mobile.ui.components.m3e.computeElasticPullOffset(200f, 84f)
+    assertTrue("Expected strictly monotonic curve: $p40 < $p82 < $p200", p40 > 0f && p40 < p82 && p82 < p200)
+    assertTrue("Expected trigger crossed around 82px: $p82", p82 >= 48f)
+    assertTrue("Expected asymptotic ceiling < maxPullPx: $p200", p200 < 84f)
+
+    // 2. Detail pagination hasMore + mergeUniqueTracks
+    assertTrue(
+      cn.toside.music.mobile.data.storage.BrowseCacheRepository.computeDetailHasMore(
+        loadedPage = 1,
+        limit = 100,
+        total = 250,
+        mergedCount = 100,
+        lastPageCount = 100,
+        addedCount = 100,
+      ),
+    )
+    assertFalse(
+      cn.toside.music.mobile.data.storage.BrowseCacheRepository.computeDetailHasMore(
+        loadedPage = 3,
+        limit = 100,
+        total = 250,
+        mergedCount = 250,
+        lastPageCount = 50,
+        addedCount = 50,
+      ),
+    )
+    // TX single-page mismatch (total=105, limit=10000, returned 100) must NOT show hasMore
+    assertFalse(
+      cn.toside.music.mobile.data.storage.BrowseCacheRepository.computeDetailHasMore(
+        loadedPage = 1,
+        limit = 10000,
+        total = 105,
+        mergedCount = 100,
+        lastPageCount = 100,
+        addedCount = 100,
+      ),
+    )
+    // Duplicate page-2 loop guard (addedCount == 0) must return false
+    assertFalse(
+      cn.toside.music.mobile.data.storage.BrowseCacheRepository.computeDetailHasMore(
+        loadedPage = 2,
+        limit = 100,
+        total = 300,
+        mergedCount = 100,
+        lastPageCount = 100,
+        addedCount = 0,
+      ),
+    )
+    fun mkTrack(id: Int) = cn.toside.music.mobile.data.musicsdk.common.MusicTrack(
+      id = "kw_$id",
+      source = "kw",
+      songId = "$id",
+      name = "Track $id",
+      singer = "Artist",
+      albumName = "Album",
+    )
+    val (merged, added) = cn.toside.music.mobile.data.storage.BrowseCacheRepository.mergeUniqueTracks(
+      listOf(mkTrack(1), mkTrack(2)),
+      listOf(mkTrack(2), mkTrack(3), mkTrack(4)),
+    )
+    assertEquals(2, added)
+    assertEquals(listOf("kw_1", "kw_2", "kw_3", "kw_4"), merged.map { it.id })
+
+    // 3. PullUpLoadMoreState nested scroll behavior
+    var loadMoreCalls = 0
+    var thresholdHaptics = 0
+    val state = cn.toside.music.mobile.ui.components.m3e.PullUpLoadMoreState(
+      triggerThresholdPx = 48f,
+      maxPullPx = 84f,
+      scope = this,
+      onLoadMore = { loadMoreCalls++ },
+      onThresholdCrossed = { thresholdHaptics++ },
+      reducedMotion = true,
+    )
+    state.syncParams(
+      hasMore = true,
+      isLoadingMore = false,
+      loadMoreError = null,
+      hasItems = true,
+      enabled = true,
+      reducedMotion = true,
+      onLoadMore = { loadMoreCalls++ },
+      onThresholdCrossed = { thresholdHaptics++ },
+    )
+    val conn = state.nestedScrollConnection
+
+    // Inertial fling (SideEffect) at bottom must be ignored
+    val sideEffectConsumed = conn.onPostScroll(
+      consumed = androidx.compose.ui.geometry.Offset.Zero,
+      available = androidx.compose.ui.geometry.Offset(0f, -120f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.SideEffect,
+    )
+    assertEquals(0f, sideEffectConsumed.y)
+    assertEquals(0f, state.rawPullPx)
+
+    // UserInput upward drag below threshold -> release must NOT trigger loadMore
+    val subConsumed = conn.onPostScroll(
+      consumed = androidx.compose.ui.geometry.Offset.Zero,
+      available = androidx.compose.ui.geometry.Offset(0f, -40f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+    )
+    assertEquals(-40f, subConsumed.y)
+    assertFalse(state.isReadyToLoad)
+    conn.onPreFling(androidx.compose.ui.unit.Velocity(0f, -200f))
+    assertEquals(0, loadMoreCalls)
+    assertEquals(0f, state.rawPullPx)
+
+    // UserInput upward drag past threshold -> haptic once, unwind partially, re-cross, release triggers loadMore once
+    conn.onPostScroll(
+      consumed = androidx.compose.ui.geometry.Offset.Zero,
+      available = androidx.compose.ui.geometry.Offset(0f, -100f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+    )
+    assertTrue(state.isReadyToLoad)
+    assertEquals(1, thresholdHaptics)
+
+    // Dragging down while pulled up unwinds rawPullPx in onPreScroll
+    val unwindConsumed = conn.onPreScroll(
+      available = androidx.compose.ui.geometry.Offset(0f, 30f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+    )
+    assertEquals(30f, unwindConsumed.y)
+    assertEquals(70f, state.rawPullPx)
+    assertFalse(state.isReadyToLoad)
+
+    // Pull up again past threshold
+    conn.onPreScroll(
+      available = androidx.compose.ui.geometry.Offset(0f, -30f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+    )
+    assertTrue(state.isReadyToLoad)
+    assertEquals(2, thresholdHaptics)
+
+    // Release triggers onLoadMore once and resets rawPullPx
+    conn.onPreFling(androidx.compose.ui.unit.Velocity(0f, -50f))
+    assertEquals(1, loadMoreCalls)
+    assertEquals(0f, state.rawPullPx)
+
+    // When !hasMore and no error, upward drag passes through (0f consumed)
+    state.syncParams(
+      hasMore = false,
+      isLoadingMore = false,
+      loadMoreError = null,
+      hasItems = true,
+      enabled = true,
+      reducedMotion = true,
+      onLoadMore = { loadMoreCalls++ },
+      onThresholdCrossed = { thresholdHaptics++ },
+    )
+    val passThrough = conn.onPostScroll(
+      consumed = androidx.compose.ui.geometry.Offset.Zero,
+      available = androidx.compose.ui.geometry.Offset(0f, -100f),
+      source = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput,
+    )
+    assertEquals(0f, passThrough.y)
+    assertEquals(0f, state.rawPullPx)
+  }
 }

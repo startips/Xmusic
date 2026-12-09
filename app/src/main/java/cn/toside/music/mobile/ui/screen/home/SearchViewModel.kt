@@ -36,11 +36,16 @@ data class SearchUiState(
   val page: Int = 1,
   val hasMore: Boolean = false,
   val isLoading: Boolean = false,
+  val isLoadingMore: Boolean = false,
   val errorMsg: String? = null,
+  val loadMoreError: String? = null,
   val openedPlaylist: SongListItem? = null,
   val detailResult: SongListDetailResult? = null,
+  val detailHasMore: Boolean = false,
   val detailLoading: Boolean = false,
+  val detailLoadingMore: Boolean = false,
   val detailError: String? = null,
+  val detailLoadMoreError: String? = null,
 )
 
 class SearchViewModel internal constructor(
@@ -103,7 +108,9 @@ class SearchViewModel internal constructor(
         page = 1,
         hasMore = false,
         isLoading = false,
+        isLoadingMore = false,
         errorMsg = null,
+        loadMoreError = null,
       )
     }
   }
@@ -118,6 +125,8 @@ class SearchViewModel internal constructor(
       it.copy(
         selectedSource = src,
         hotWords = peeked ?: it.hotWords,
+        isLoadingMore = false,
+        loadMoreError = null,
       )
     }
     loadHotWords(src)
@@ -134,7 +143,7 @@ class SearchViewModel internal constructor(
         it.copy(searchMode = if (mode == SearchMode.SONGLIST) "songlist" else "music")
       }
     }
-    _uiState.update { it.copy(searchMode = mode) }
+    _uiState.update { it.copy(searchMode = mode, isLoadingMore = false, loadMoreError = null) }
     if (cur.submittedQuery.isNotBlank()) {
       performSearch(cur.submittedQuery, targetPage = 1, targetSource = cur.selectedSource, targetMode = mode)
     }
@@ -150,7 +159,7 @@ class SearchViewModel internal constructor(
 
   fun loadNextPage() {
     val cur = _uiState.value
-    if (cur.isLoading || !cur.hasMore || cur.submittedQuery.isBlank()) return
+    if (cur.isLoading || cur.isLoadingMore || !cur.hasMore || cur.submittedQuery.isBlank()) return
     performSearch(cur.submittedQuery, cur.page + 1, cur.selectedSource, cur.searchMode)
   }
 
@@ -210,15 +219,17 @@ class SearchViewModel internal constructor(
         playlistResults = if (targetPage == 1) emptyList() else cur.playlistResults,
         page = if (targetPage == 1) 1 else cur.page,
         hasMore = if (targetPage == 1) false else cur.hasMore,
-        isLoading = true,
-        errorMsg = null,
+        isLoading = if (targetPage == 1) true else cur.isLoading,
+        isLoadingMore = targetPage > 1,
+        errorMsg = if (targetPage == 1) null else cur.errorMsg,
+        loadMoreError = null,
       )
     }
     if (targetPage == 1) {
       runCatching { searchHistoryProvider()?.add(clean) }
     }
     val registry = runCatching { sdkRegistryProvider() }.getOrNull() ?: run {
-      _uiState.update { it.copy(isLoading = false) }
+      _uiState.update { it.copy(isLoading = false, isLoadingMore = false) }
       return
     }
 
@@ -233,11 +244,18 @@ class SearchViewModel internal constructor(
           }
           _uiState.update { cur ->
             if (reqSeq == searchRequestSeq && clean == cur.submittedQuery && targetSource == cur.selectedSource && targetMode == cur.searchMode) {
+              val (mergedTracks, addedCount) = if (targetPage == 1) {
+                BrowseCacheRepository.mergeUniqueTracks(emptyList(), res.list)
+              } else {
+                BrowseCacheRepository.mergeUniqueTracks(cur.results, res.list)
+              }
               cur.copy(
-                results = if (targetPage == 1) res.list else cur.results + res.list,
+                results = mergedTracks,
                 page = targetPage,
-                hasMore = targetPage < res.allPage && res.list.isNotEmpty(),
+                hasMore = targetPage < res.allPage && res.list.isNotEmpty() && (targetPage == 1 || addedCount > 0),
                 isLoading = false,
+                isLoadingMore = false,
+                loadMoreError = null,
               )
             } else {
               cur
@@ -274,11 +292,29 @@ class SearchViewModel internal constructor(
           }
           _uiState.update { cur ->
             if (reqSeq == searchRequestSeq && clean == cur.submittedQuery && targetSource == cur.selectedSource && targetMode == cur.searchMode) {
+              val (mergedPlaylists, addedCount) = if (targetPage == 1) {
+                val seen = HashSet<String>(merged.first.size)
+                val list = merged.first.filter { seen.add("${it.source}|${it.id}") }
+                list to list.size
+              } else {
+                val seen = HashSet<String>(cur.playlistResults.size + merged.first.size)
+                val combined = ArrayList<SongListItem>(cur.playlistResults.size + merged.first.size)
+                for (item in cur.playlistResults) {
+                  if (seen.add("${item.source}|${item.id}")) combined.add(item)
+                }
+                val base = combined.size
+                for (item in merged.first) {
+                  if (seen.add("${item.source}|${item.id}")) combined.add(item)
+                }
+                combined to (combined.size - base)
+              }
               cur.copy(
-                playlistResults = if (targetPage == 1) merged.first else cur.playlistResults + merged.first,
+                playlistResults = mergedPlaylists,
                 page = targetPage,
-                hasMore = merged.second,
+                hasMore = merged.second && (targetPage == 1 || addedCount > 0),
                 isLoading = false,
+                isLoadingMore = false,
+                loadMoreError = null,
               )
             } else {
               cur
@@ -290,7 +326,19 @@ class SearchViewModel internal constructor(
       } catch (e: Exception) {
         _uiState.update { cur ->
           if (reqSeq == searchRequestSeq && clean == cur.submittedQuery && targetSource == cur.selectedSource && targetMode == cur.searchMode) {
-            cur.copy(errorMsg = e.message ?: "Search failed", isLoading = false)
+            if (targetPage > 1) {
+              cur.copy(
+                loadMoreError = e.message ?: "Failed to load more",
+                isLoading = false,
+                isLoadingMore = false,
+              )
+            } else {
+              cur.copy(
+                errorMsg = e.message ?: "Search failed",
+                isLoading = false,
+                isLoadingMore = false,
+              )
+            }
           } else {
             cur
           }
@@ -298,6 +346,16 @@ class SearchViewModel internal constructor(
       }
     }
   }
+
+  private fun detailHasMoreFor(detail: SongListDetailResult): Boolean =
+    BrowseCacheRepository.computeDetailHasMore(
+      loadedPage = detail.page,
+      limit = detail.limit,
+      total = detail.total,
+      mergedCount = detail.list.size,
+      lastPageCount = detail.list.size,
+      addedCount = detail.list.size,
+    )
 
   fun openPlaylistDetail(item: SongListItem) {
     val cache = runCatching { browseCacheProvider() }.getOrNull() ?: return
@@ -308,17 +366,20 @@ class SearchViewModel internal constructor(
         it.copy(
           openedPlaylist = item,
           detailResult = memHit.value,
+          detailHasMore = detailHasMoreFor(memHit.value),
           detailLoading = false,
+          detailLoadingMore = false,
           detailError = null,
+          detailLoadMoreError = null,
         )
       }
       if (memHit.isFresh(BrowseCacheRepository.TTL_LIST_MS)) return
       detailJob = viewModelScope.launch {
         try {
-          val fresh = cache.fetchSongListDetail(item.source, item.id, forceRefresh = true)
+          val fresh = cache.fetchSongListDetailPage(item.source, item.id, page = 1, forceRefresh = true)
           _uiState.update { cur ->
-            if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source && fresh.list.isNotEmpty()) {
-              cur.copy(detailResult = fresh)
+            if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source && fresh.data.list.isNotEmpty()) {
+              cur.copy(detailResult = fresh.data, detailHasMore = fresh.hasMore)
             } else cur
           }
         } catch (ce: CancellationException) {
@@ -333,8 +394,11 @@ class SearchViewModel internal constructor(
       it.copy(
         openedPlaylist = item,
         detailResult = null,
+        detailHasMore = false,
         detailLoading = true,
+        detailLoadingMore = false,
         detailError = null,
+        detailLoadMoreError = null,
       )
     }
     detailJob = viewModelScope.launch {
@@ -343,24 +407,34 @@ class SearchViewModel internal constructor(
         if (diskHit != null) {
           _uiState.update { cur ->
             if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
-              cur.copy(detailResult = diskHit.data, detailLoading = false)
+              cur.copy(
+                detailResult = diskHit.data,
+                detailHasMore = detailHasMoreFor(diskHit.data),
+                detailLoading = false,
+              )
             } else cur
           }
           if (!diskHit.isStale) return@launch
-          val fresh = runCatching { cache.fetchSongListDetail(item.source, item.id, forceRefresh = true) }.getOrNull()
-          if (fresh != null && fresh.list.isNotEmpty()) {
+          val fresh = runCatching {
+            cache.fetchSongListDetailPage(item.source, item.id, page = 1, forceRefresh = true)
+          }.getOrNull()
+          if (fresh != null && fresh.data.list.isNotEmpty()) {
             _uiState.update { cur ->
               if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
-                cur.copy(detailResult = fresh)
+                cur.copy(detailResult = fresh.data, detailHasMore = fresh.hasMore)
               } else cur
             }
           }
           return@launch
         }
-        val fetched = cache.fetchSongListDetail(item.source, item.id, forceRefresh = false)
+        val fetched = cache.fetchSongListDetailPage(item.source, item.id, page = 1, forceRefresh = false)
         _uiState.update { cur ->
           if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
-            cur.copy(detailResult = fetched, detailLoading = false)
+            cur.copy(
+              detailResult = fetched.data,
+              detailHasMore = fetched.hasMore,
+              detailLoading = false,
+            )
           } else cur
         }
       } catch (ce: CancellationException) {
@@ -377,8 +451,56 @@ class SearchViewModel internal constructor(
     }
   }
 
+  fun loadMorePlaylistDetail() {
+    val cur = _uiState.value
+    val playlist = cur.openedPlaylist ?: return
+    val detail = cur.detailResult ?: return
+    if (cur.detailLoading || cur.detailLoadingMore || !cur.detailHasMore) return
+    val cache = runCatching { browseCacheProvider() }.getOrNull() ?: return
+    val nextPage = detail.page + 1
+    _uiState.update { it.copy(detailLoadingMore = true, detailLoadMoreError = null) }
+    detailJob?.cancel()
+    detailJob = viewModelScope.launch {
+      try {
+        val fetched = cache.fetchSongListDetailPage(
+          source = playlist.source,
+          playlistId = playlist.id,
+          page = nextPage,
+          forceRefresh = false,
+        )
+        _uiState.update { state ->
+          if (state.openedPlaylist?.id == playlist.id && state.openedPlaylist.source == playlist.source) {
+            state.copy(
+              detailResult = fetched.data,
+              detailHasMore = fetched.hasMore,
+              detailLoadingMore = false,
+              detailLoadMoreError = null,
+            )
+          } else state
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        _uiState.update { state ->
+          if (state.openedPlaylist?.id == playlist.id && state.openedPlaylist.source == playlist.source) {
+            state.copy(
+              detailLoadingMore = false,
+              detailLoadMoreError = e.message ?: "Failed to load more",
+            )
+          } else state
+        }
+      }
+    }
+  }
+
   fun dismissPlaylistDetail() {
     detailJob?.cancel()
-    _uiState.update { it.copy(openedPlaylist = null) }
+    _uiState.update {
+      it.copy(
+        openedPlaylist = null,
+        detailLoadingMore = false,
+        detailLoadMoreError = null,
+      )
+    }
   }
 }

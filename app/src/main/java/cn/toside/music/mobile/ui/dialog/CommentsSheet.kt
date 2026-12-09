@@ -61,6 +61,9 @@ import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonGroup
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveGroupOption
+import cn.toside.music.mobile.ui.components.m3e.PullUpLoadMoreBox
+import cn.toside.music.mobile.ui.components.m3e.PullUpLoadMoreFooter
+import cn.toside.music.mobile.ui.components.m3e.rememberPullUpLoadMoreState
 import cn.toside.music.mobile.ui.components.m3e.XmusicBottomSheet
 import cn.toside.music.mobile.ui.theme.SyncDialogSystemBars
 import cn.toside.music.mobile.ui.theme.XmusicRadius
@@ -86,19 +89,27 @@ fun CommentsSheet(
   var total by remember(track.id) { mutableIntStateOf(0) }
   var page by remember(track.id) { mutableIntStateOf(1) }
   var maxPage by remember(track.id) { mutableIntStateOf(1) }
+  var hasMore by remember(track.id) { mutableStateOf(false) }
   var isLoading by remember(track.id) { mutableStateOf(true) }
+  var isLoadingMore by remember(track.id) { mutableStateOf(false) }
   var errorMsg by remember(track.id) { mutableStateOf<String?>(null) }
+  var loadMoreError by remember(track.id) { mutableStateOf<String?>(null) }
   var loadJob by remember(track.id) { mutableStateOf<Job?>(null) }
   var requestSeq by remember(track.id) { mutableIntStateOf(0) }
 
   fun loadPage(tab: CommentTab, targetPage: Int) {
-    if (targetPage > 1 && isLoading) return
+    if (targetPage > 1 && (isLoading || isLoadingMore)) return
     if (targetPage == 1) {
       loadJob?.cancel()
+      isLoading = true
+      isLoadingMore = false
+      errorMsg = null
+      loadMoreError = null
+    } else {
+      isLoadingMore = true
+      loadMoreError = null
     }
     val seq = ++requestSeq
-    isLoading = true
-    errorMsg = null
     loadJob = scope.launch {
       try {
         val sdk = AppGraph.musicSdkRegistry.get(track.source)
@@ -109,30 +120,64 @@ fun CommentsSheet(
           sdk.getComments(track, page = targetPage, limit = 20)
         }
         if (seq == requestSeq && tab == activeTab) {
-          comments = if (targetPage == 1) res.comments else comments + res.comments
+          val (merged, addedCount) = if (targetPage == 1) {
+            val seen = HashSet<String>(res.comments.size)
+            val unique = res.comments.filter { seen.add(it.id) }
+            unique to unique.size
+          } else {
+            val seen = HashSet<String>(comments.size + res.comments.size)
+            val combined = ArrayList<CommentItem>(comments.size + res.comments.size)
+            for (c in comments) {
+              if (seen.add(c.id)) combined.add(c)
+            }
+            val base = combined.size
+            for (c in res.comments) {
+              if (seen.add(c.id)) combined.add(c)
+            }
+            combined to (combined.size - base)
+          }
+          comments = merged
           total = res.total
           page = targetPage
           maxPage = res.maxPage
+          hasMore = targetPage < res.maxPage && res.comments.isNotEmpty() && (targetPage == 1 || addedCount > 0)
         }
       } catch (ce: CancellationException) {
         throw ce
       } catch (e: Exception) {
         if (seq == requestSeq && tab == activeTab) {
-          errorMsg = e.message ?: "Failed to load comments"
+          if (targetPage == 1) {
+            errorMsg = e.message ?: "Failed to load comments"
+          } else {
+            loadMoreError = e.message ?: "Failed to load more"
+          }
         }
       } finally {
         if (seq == requestSeq && tab == activeTab) {
           isLoading = false
+          isLoadingMore = false
         }
       }
     }
   }
 
+  val pullUpState = rememberPullUpLoadMoreState(
+    hasMore = hasMore,
+    isLoadingMore = isLoadingMore,
+    loadMoreError = loadMoreError,
+    hasItems = comments.isNotEmpty(),
+    enabled = !isLoading,
+    onLoadMore = { loadPage(activeTab, page + 1) },
+  )
+
   LaunchedEffect(track.id, activeTab) {
+    pullUpState.reset()
     comments = emptyList()
     total = 0
     page = 1
     maxPage = 1
+    hasMore = false
+    loadMoreError = null
     loadPage(activeTab, 1)
   }
 
@@ -272,43 +317,33 @@ fun CommentsSheet(
         }
 
         else -> {
-          LazyColumn(
+          PullUpLoadMoreBox(
+            state = pullUpState,
             modifier = Modifier
               .fillMaxWidth()
-              .weight(1f, fill = false)
-              .testTag("comments_list"),
-            contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(XmusicSpacing.sm),
+              .weight(1f, fill = false),
           ) {
-            itemsIndexed(
-              items = comments,
-              key = { idx, item -> "${item.id}_$idx" },
-            ) { _, item ->
-              CommentRowCard(item)
-            }
+            LazyColumn(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("comments_list"),
+              contentPadding = PaddingValues(bottom = XmusicSpacing.lg),
+              verticalArrangement = Arrangement.spacedBy(XmusicSpacing.sm),
+            ) {
+              itemsIndexed(
+                items = comments,
+                key = { idx, item -> "${item.id}_$idx" },
+              ) { _, item ->
+                CommentRowCard(item)
+              }
 
-            if (page < maxPage) {
-              item(key = "comments_load_more") {
-                Box(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = XmusicSpacing.xs),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  if (isLoading) {
-                    CircularProgressIndicator(
-                      color = scheme.primary,
-                      modifier = Modifier.size(22.dp),
-                      strokeWidth = 2.5.dp,
-                    )
-                  } else {
-                    ExpressiveButton(
-                      text = stringResource(R.string.load_more),
-                      onClick = { loadPage(activeTab, page + 1) },
-                      variant = ExpressiveButtonVariant.Tonal,
-                      size = ExpressiveButtonSize.Sm,
-                    )
-                  }
+              if (comments.isNotEmpty()) {
+                item(key = "pull_load_more_comments") {
+                  PullUpLoadMoreFooter(
+                    state = pullUpState,
+                    onRetry = { loadPage(activeTab, page + 1) },
+                    footerTestTag = "comments_pull_load_more_footer",
+                  )
                 }
               }
             }

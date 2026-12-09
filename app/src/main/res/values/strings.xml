@@ -102,4 +102,9 @@
   <string name="library_playlist_refresh">Refresh Playlist</string>
   <string name="library_playlist_refresh_success">Updated \"%1$s\" (%2$d tracks)</string>
   <string name="load_more">Load more</string>
+  <string name="pull_load_more_idle">Pull up to load more</string>
+  <string name="pull_load_more_release">Release to load more</string>
+  <string name="pull_load_more_loading">Loading more…</string>
+  <string name="pull_load_more_failed">Load failed, pull up or tap to retry</string>
+  <string name="pull_load_more_no_more">No more items</string>
 </resources>

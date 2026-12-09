@@ -50,6 +50,9 @@ import cn.toside.music.mobile.ui.components.list.TrackListItem
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButton
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonSize
 import cn.toside.music.mobile.ui.components.m3e.ExpressiveButtonVariant
+import cn.toside.music.mobile.ui.components.m3e.PullUpLoadMoreBox
+import cn.toside.music.mobile.ui.components.m3e.PullUpLoadMoreFooter
+import cn.toside.music.mobile.ui.components.m3e.rememberPullUpLoadMoreState
 import cn.toside.music.mobile.ui.theme.HomeHeaderMetrics
 import cn.toside.music.mobile.ui.theme.XmusicSpacing
 import kotlinx.coroutines.launch
@@ -74,10 +77,23 @@ fun LeaderboardScreen(
   val selectedBoard = uiState.selectedBoard
   val tracks = uiState.tracks
   val isLoading = uiState.isLoading
+  val isLoadingMore = uiState.isLoadingMore
   val isRefreshing = uiState.isRefreshing
   val errorMsg = uiState.errorMsg
+  val loadMoreError = uiState.loadMoreError
   val platformSources = remember(settings.sourceOrder) {
     settings.sourceOrder.filterNot { it == "all" }
+  }
+  val pullUpState = rememberPullUpLoadMoreState(
+    hasMore = uiState.hasMore,
+    isLoadingMore = isLoadingMore,
+    loadMoreError = loadMoreError,
+    hasItems = tracks.isNotEmpty(),
+    enabled = !isRefreshing && !isLoading,
+    onLoadMore = { vm.loadMore() },
+  )
+  LaunchedEffect(selectedSource, selectedBoard?.id) {
+    pullUpState.reset()
   }
 
   Column(modifier = modifier.fillMaxSize()) {
@@ -174,28 +190,42 @@ fun LeaderboardScreen(
         }
 
         else -> {
-          LazyColumn(
-            modifier = Modifier
-              .fillMaxSize()
-              .testTag("leaderboard_list")
-              .padding(horizontal = XmusicSpacing.xs),
-            contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+          PullUpLoadMoreBox(
+            state = pullUpState,
+            modifier = Modifier.fillMaxSize(),
           ) {
-            itemsIndexed(
-              items = tracks,
-              key = { index, t -> "${t.id}_$index" },
-              contentType = { _, _ -> "track" },
-            ) { index, track ->
-              TrackListItem(
-                track = track,
-                index = index,
-                isPlayingTrack = track.id == currentTrackId,
-                isFavorite = track.id in favoriteIds,
-                onClick = { onPlayTrack(track, tracks) },
-                onToggleFavorite = { onToggleFavorite(track) },
-                showCover = false,
-                onMoreClick = { onOpenTrackActions(track) },
-              )
+            LazyColumn(
+              modifier = Modifier
+                .fillMaxSize()
+                .testTag("leaderboard_list")
+                .padding(horizontal = XmusicSpacing.xs),
+              contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+            ) {
+              itemsIndexed(
+                items = tracks,
+                key = { index, t -> "${t.id}_$index" },
+                contentType = { _, _ -> "track" },
+              ) { index, track ->
+                TrackListItem(
+                  track = track,
+                  index = index,
+                  isPlayingTrack = track.id == currentTrackId,
+                  isFavorite = track.id in favoriteIds,
+                  onClick = { onPlayTrack(track, tracks) },
+                  onToggleFavorite = { onToggleFavorite(track) },
+                  showCover = false,
+                  onMoreClick = { onOpenTrackActions(track) },
+                )
+              }
+              if (tracks.isNotEmpty()) {
+                item(key = "pull_load_more_leaderboard") {
+                  PullUpLoadMoreFooter(
+                    state = pullUpState,
+                    onRetry = { vm.loadMore() },
+                    footerTestTag = "leaderboard_pull_load_more_footer",
+                  )
+                }
+              }
             }
           }
         }

@@ -40,6 +40,11 @@ data class CacheLookup<T>(
   val isStale: Boolean,
 )
 
+data class PaginatedDetailResult<T>(
+  val data: T,
+  val hasMore: Boolean,
+)
+
 /**
  * Two-tier (in-memory + disk KV) browse cache for SongList, Leaderboard, and Hot Search,
  * supporting zero-frame instant tab/source switching and Stale-While-Revalidate (SWR).
@@ -54,6 +59,46 @@ class BrowseCacheRepository(
     const val TTL_META_MS = 6L * 60L * 60L * 1000L
     const val TTL_LIST_MS = 30L * 60L * 1000L
     private const val MAX_MEM_ENTRIES = 60
+
+    internal fun computeDetailHasMore(
+      loadedPage: Int,
+      limit: Int,
+      total: Int,
+      mergedCount: Int,
+      lastPageCount: Int,
+      addedCount: Int,
+    ): Boolean {
+      if (lastPageCount <= 0) return false
+      if (loadedPage > 1 && addedCount <= 0) return false
+      if (total <= 0 || mergedCount >= total) return false
+      val effectiveLimit = limit.coerceAtLeast(1)
+      val totalPages = kotlin.math.ceil(total.toDouble() / effectiveLimit).toInt().coerceAtLeast(1)
+      return loadedPage < totalPages
+    }
+
+    internal fun mergeUniqueTracks(
+      existing: List<MusicTrack>,
+      incoming: List<MusicTrack>,
+    ): Pair<List<MusicTrack>, Int> {
+      if (existing.isEmpty()) {
+        val seen = HashSet<String>(incoming.size)
+        val unique = ArrayList<MusicTrack>(incoming.size)
+        for (item in incoming) {
+          if (seen.add(item.id)) unique.add(item)
+        }
+        return unique to unique.size
+      }
+      val seen = HashSet<String>(existing.size + incoming.size)
+      val combined = ArrayList<MusicTrack>(existing.size + incoming.size)
+      for (item in existing) {
+        if (seen.add(item.id)) combined.add(item)
+      }
+      val baseSize = combined.size
+      for (item in incoming) {
+        if (seen.add(item.id)) combined.add(item)
+      }
+      return combined to (combined.size - baseSize)
+    }
 
     internal fun safeKeySegment(raw: String): String {
       val trimmed = raw.trim()
@@ -447,6 +492,7 @@ class BrowseCacheRepository(
     }
     val sdk = musicSdkRegistry.get(source) ?: musicSdkRegistry.wy
     val res = sdk.getSongLists(sortId = sortId, tagId = tagId, page = page)
+    val prevSize = if (page <= 1) 0 else songListCache[mKey]?.value?.list?.size ?: 0
     val mergedList = if (page <= 1) {
       res.list
     } else {
@@ -461,11 +507,12 @@ class BrowseCacheRepository(
       }
       combined
     }
+    val addedCount = mergedList.size - prevSize
     val pageState = CachedSongListPage(
       list = mergedList,
       total = res.total,
       loadedPage = page,
-      hasMore = mergedList.size < res.total && res.list.isNotEmpty(),
+      hasMore = mergedList.size < res.total && res.list.isNotEmpty() && (page <= 1 || addedCount > 0),
     )
     if (mergedList.isNotEmpty()) {
       val entry = CachedEntry(pageState, System.currentTimeMillis())
@@ -475,24 +522,74 @@ class BrowseCacheRepository(
     return pageState
   }
 
+  suspend fun fetchSongListDetailPage(
+    source: String,
+    playlistId: String,
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): PaginatedDetailResult<SongListDetailResult> {
+    val mKey = detailMemKey(source, playlistId)
+    if (page <= 1 && !forceRefresh) {
+      readCachedSongListDetail(source, playlistId)?.takeIf { !it.isStale }?.let { hit ->
+        val d = hit.data
+        return PaginatedDetailResult(
+          data = d,
+          hasMore = computeDetailHasMore(
+            loadedPage = d.page,
+            limit = d.limit,
+            total = d.total,
+            mergedCount = d.list.size,
+            lastPageCount = d.list.size,
+            addedCount = d.list.size,
+          ),
+        )
+      }
+    }
+    val sdk = musicSdkRegistry.get(source) ?: musicSdkRegistry.wy
+    val res = sdk.getSongListDetail(playlistId, page = page)
+    val prev = if (page <= 1) null else songListDetailCache[mKey]?.value
+    val (merged, addedCount) = if (page <= 1) {
+      mergeUniqueTracks(emptyList(), res.list)
+    } else {
+      mergeUniqueTracks(prev?.list.orEmpty(), res.list)
+    }
+    val effectiveLimit = (if (res.limit > 0) res.limit else prev?.limit ?: merged.size).coerceAtLeast(1)
+    val effectiveTotal = maxOf(res.total, prev?.total ?: 0, merged.size)
+    val mergedInfo = if (res.info.name.isBlank() && prev != null) prev.info else res.info
+    val mergedResult = SongListDetailResult(
+      list = merged,
+      page = page.coerceAtLeast(1),
+      limit = effectiveLimit,
+      total = effectiveTotal,
+      source = res.source.ifBlank { source },
+      info = mergedInfo,
+    )
+    if (merged.isNotEmpty()) {
+      val entry = CachedEntry(mergedResult, System.currentTimeMillis())
+      putBounded(songListDetailCache, mKey, entry)
+      saveDiskAsync(songListDetailDiskKey(source, playlistId)) { serializeSongListDetail(entry) }
+    }
+    val hasMore = computeDetailHasMore(
+      loadedPage = mergedResult.page,
+      limit = effectiveLimit,
+      total = effectiveTotal,
+      mergedCount = merged.size,
+      lastPageCount = res.list.size,
+      addedCount = addedCount,
+    )
+    return PaginatedDetailResult(data = mergedResult, hasMore = hasMore)
+  }
+
   suspend fun fetchSongListDetail(
     source: String,
     playlistId: String,
     forceRefresh: Boolean = false,
-  ): SongListDetailResult {
-    val mKey = detailMemKey(source, playlistId)
-    if (!forceRefresh) {
-      readCachedSongListDetail(source, playlistId)?.takeIf { !it.isStale }?.let { return it.data }
-    }
-    val sdk = musicSdkRegistry.get(source) ?: musicSdkRegistry.wy
-    val res = sdk.getSongListDetail(playlistId, page = 1)
-    if (res.list.isNotEmpty()) {
-      val entry = CachedEntry(res, System.currentTimeMillis())
-      putBounded(songListDetailCache, mKey, entry)
-      saveDiskAsync(songListDetailDiskKey(source, playlistId)) { serializeSongListDetail(entry) }
-    }
-    return res
-  }
+  ): SongListDetailResult = fetchSongListDetailPage(
+    source = source,
+    playlistId = playlistId,
+    page = 1,
+    forceRefresh = forceRefresh,
+  ).data
 
   suspend fun fetchLeaderboards(source: String, forceRefresh: Boolean = false): List<LeaderboardItem> {
     if (!forceRefresh) {
@@ -508,24 +605,72 @@ class BrowseCacheRepository(
     return boards
   }
 
+  suspend fun fetchLeaderboardDetailPage(
+    source: String,
+    bangId: String,
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): PaginatedDetailResult<LeaderboardDetailResult> {
+    val mKey = detailMemKey(source, bangId)
+    if (page <= 1 && !forceRefresh) {
+      readCachedLeaderboardDetail(source, bangId)?.takeIf { !it.isStale }?.let { hit ->
+        val d = hit.data
+        return PaginatedDetailResult(
+          data = d,
+          hasMore = computeDetailHasMore(
+            loadedPage = d.page,
+            limit = d.limit,
+            total = d.total,
+            mergedCount = d.list.size,
+            lastPageCount = d.list.size,
+            addedCount = d.list.size,
+          ),
+        )
+      }
+    }
+    val sdk = musicSdkRegistry.get(source) ?: musicSdkRegistry.wy
+    val res = sdk.getLeaderboardDetail(bangId, page = page)
+    val prev = if (page <= 1) null else boardDetailCache[mKey]?.value
+    val (merged, addedCount) = if (page <= 1) {
+      mergeUniqueTracks(emptyList(), res.list)
+    } else {
+      mergeUniqueTracks(prev?.list.orEmpty(), res.list)
+    }
+    val effectiveLimit = (if (res.limit > 0) res.limit else prev?.limit ?: merged.size).coerceAtLeast(1)
+    val effectiveTotal = maxOf(res.total, prev?.total ?: 0, merged.size)
+    val mergedResult = LeaderboardDetailResult(
+      source = res.source.ifBlank { source },
+      list = merged,
+      total = effectiveTotal,
+      page = page.coerceAtLeast(1),
+      limit = effectiveLimit,
+    )
+    if (merged.isNotEmpty()) {
+      val entry = CachedEntry(mergedResult, System.currentTimeMillis())
+      putBounded(boardDetailCache, mKey, entry)
+      saveDiskAsync(boardDetailDiskKey(source, bangId)) { serializeLeaderboardDetail(entry) }
+    }
+    val hasMore = computeDetailHasMore(
+      loadedPage = mergedResult.page,
+      limit = effectiveLimit,
+      total = effectiveTotal,
+      mergedCount = merged.size,
+      lastPageCount = res.list.size,
+      addedCount = addedCount,
+    )
+    return PaginatedDetailResult(data = mergedResult, hasMore = hasMore)
+  }
+
   suspend fun fetchLeaderboardDetail(
     source: String,
     bangId: String,
     forceRefresh: Boolean = false,
-  ): LeaderboardDetailResult {
-    val mKey = detailMemKey(source, bangId)
-    if (!forceRefresh) {
-      readCachedLeaderboardDetail(source, bangId)?.takeIf { !it.isStale }?.let { return it.data }
-    }
-    val sdk = musicSdkRegistry.get(source) ?: musicSdkRegistry.wy
-    val res = sdk.getLeaderboardDetail(bangId, page = 1)
-    if (res.list.isNotEmpty()) {
-      val entry = CachedEntry(res, System.currentTimeMillis())
-      putBounded(boardDetailCache, mKey, entry)
-      saveDiskAsync(boardDetailDiskKey(source, bangId)) { serializeLeaderboardDetail(entry) }
-    }
-    return res
-  }
+  ): LeaderboardDetailResult = fetchLeaderboardDetailPage(
+    source = source,
+    bangId = bangId,
+    page = 1,
+    forceRefresh = forceRefresh,
+  ).data
 
   suspend fun fetchHotSearch(source: String, forceRefresh: Boolean = false): List<String> {
     if (!forceRefresh) {
