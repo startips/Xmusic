@@ -9,8 +9,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -180,6 +182,8 @@ import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.ui.view.SpectrumView
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -318,6 +322,7 @@ fun PlayDetailOverlay(
     }
 
     val timerActive = state.sleepTimerRemainingSec != null
+    val artworkActive = state.isPlaying || state.isLoadingUrl || state.isSwitchingQuality
     val fallbackSource = state.resolvedSource?.takeIf {
       track != null && it.isNotBlank() && it != track.source
     }
@@ -607,7 +612,7 @@ fun PlayDetailOverlay(
           AlbumArtCard(
             imgUrl = track?.img,
             title = track?.name.orEmpty(),
-            isPlaying = state.isPlaying,
+            isPlaying = artworkActive,
             modifier = Modifier.size(coverSize),
           )
           Spacer(Modifier.height(12.dp))
@@ -760,7 +765,7 @@ fun PlayDetailOverlay(
                   FadeArtworkStage(
                     imgUrl = track?.img,
                     title = track?.name.orEmpty(),
-                    isPlaying = state.isPlaying,
+                    isPlaying = artworkActive,
                     modifier = Modifier.fillMaxSize(),
                   )
                 }
@@ -1610,6 +1615,11 @@ private fun PlaySettingActionRow(
   }
 }
 
+internal fun computeFadeArtworkScale(
+  isActive: Boolean,
+  reducedMotion: Boolean,
+): Float = if (isActive && !reducedMotion) 1.035f else 1f
+
 @Composable
 private fun FadeArtworkStage(
   imgUrl: String?,
@@ -1618,16 +1628,21 @@ private fun FadeArtworkStage(
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+  val context = LocalContext.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   var coverLoaded by remember(imgUrl) { mutableStateOf(false) }
   val breathScale by animateFloatAsState(
-    targetValue = if (isPlaying || reducedMotion) 1f else 0.985f,
-    animationSpec = XmusicMotion.spatialDefault(),
+    targetValue = computeFadeArtworkScale(isActive = isPlaying, reducedMotion = reducedMotion),
+    animationSpec = spring(
+      dampingRatio = Spring.DampingRatioNoBouncy,
+      stiffness = Spring.StiffnessLow,
+    ),
     label = "fadeCoverBreath",
   )
 
   Box(
     modifier = modifier
+      .clipToBounds()
       .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
       .drawWithContent {
         drawContent()
@@ -1674,8 +1689,14 @@ private fun FadeArtworkStage(
       }
     }
     if (!imgUrl.isNullOrBlank()) {
+      val imageModel = remember(imgUrl, reducedMotion) {
+        ImageRequest.Builder(context)
+          .data(imgUrl)
+          .crossfade(if (reducedMotion) 0 else 200)
+          .build()
+      }
       AsyncImage(
-        model = imgUrl,
+        model = imageModel,
         contentDescription = title,
         contentScale = ContentScale.Crop,
         onSuccess = { coverLoaded = true },
@@ -1683,8 +1704,9 @@ private fun FadeArtworkStage(
         modifier = Modifier
           .fillMaxSize()
           .graphicsLayer {
-            scaleX = breathScale
-            scaleY = breathScale
+            val safeScale = breathScale.coerceAtLeast(1f)
+            scaleX = safeScale
+            scaleY = safeScale
           },
       )
     }

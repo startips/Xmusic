@@ -2,6 +2,7 @@ package com.startips.xmusic
 
 import androidx.compose.ui.graphics.Color
 import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
+import com.startips.xmusic.ui.screen.detail.computeFadeArtworkScale
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
 import com.startips.xmusic.ui.theme.XmusicColorEngine
 import com.startips.xmusic.ui.theme.XmusicThemeSeeds
@@ -114,5 +115,19 @@ class M3ExpressiveUiUnitTest {
     r = tracker.onPlaybackTick("track_b", 10_500L)
     assertTrue(r.justQualified)
     assertEquals(15L, r.secondsToRecord)
+  }
+
+  @Test
+  fun fadeArtworkScaleNeverShrinksBelowFullWidth() {
+    val paused = computeFadeArtworkScale(isActive = false, reducedMotion = false)
+    val playing = computeFadeArtworkScale(isActive = true, reducedMotion = false)
+    val reducedActive = computeFadeArtworkScale(isActive = true, reducedMotion = true)
+    val reducedPaused = computeFadeArtworkScale(isActive = false, reducedMotion = true)
+
+    assertEquals(1f, paused, 0.0001f)
+    assertEquals(1f, reducedActive, 0.0001f)
+    assertEquals(1f, reducedPaused, 0.0001f)
+    assertTrue("Expected active full-bleed cover scale > 1f, got $playing", playing > 1f)
+    assertTrue("Expected active cover scale bounded <= 1.06f, got $playing", playing <= 1.06f)
   }
 }
