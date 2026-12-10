@@ -6,6 +6,25 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [4.0.1](https://github.com/startips/Xmusic/compare/v4.0.0...v4.0.1) - 2026-12-10
+
+### 新增
+
+- **全新 M3 Expressive 冷启动动画（Harmonic Morph）**：采用 8 瓣扇贝圆润形变 + X♪ 品牌徽标与音浪律动，自动同步当前主题色与明暗模式
+- **莫奈动态壁纸取色（Android 12+）**：主题色板新增「跟随系统壁纸」选项及三色调色预览，实时融入系统 Material You 配色
+- **全应用交互微动效体系**：新增纯 GPU 驱动的交互动效——设置齿轮旋转、红心收藏弹性心跳与星芒迸发、播放/暂停 Canvas 路径形变、上一曲/下一曲方向轻推、底部/侧边导航栏分 Tab 专属动效及迷你播放栏切歌过渡（完整支持省电模式减弱动效）
+- **Material 3 Expressive 组件全面扩展**：统一升级波浪加载指示器、下拉刷新、居中表达性弹窗、底部弹窗顶栏、浮动多选工具栏、胶囊筛选标签、更新红点徽标与 Snackbar 提示
+
+### 优化
+
+- **听歌足迹统计更精准**：调整为单曲累计有效播放 **超过 15 秒** 后才计入听歌足迹统计（暂停/恢复及切换音质期间自动续计，早于 15 秒切歌自动忽略，不再因随手点播产生脏数据）
+- **播放页封面体验升级**：竖屏全宽专辑封面采用无过冲正向呼吸缩放与 200ms 平滑切歌淡入过渡，切歌加载或切换音质期间保持稳定不再闪缩
+
+### 修复
+
+- 修复搜索页、歌单分类标签、我的曲库（竖屏/横屏侧栏、内置宫格、自建歌单与曲目列表）共 7 处拖拽排序时，被拖拽元素在阴影层中临时变为直角方形的问题
+- 修复竖屏播放详情页在暂停或点击上一曲/下一曲时，全宽专辑封面左右两侧出现留白的问题
+
 ## [4.0.0](https://github.com/startips/Xmusic/compare/v3.2.1...v4.0.0) - 2026-12-09
 
 ### 架构重塑
