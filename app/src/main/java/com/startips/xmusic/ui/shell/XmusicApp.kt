@@ -16,10 +16,12 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -117,6 +119,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -133,6 +136,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -160,12 +164,15 @@ import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.data.script.UserApiInfo
 import com.startips.xmusic.data.script.UserApiStatus
+import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
+import com.startips.xmusic.ui.components.m3e.AnimatedPlayPauseIcon
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
@@ -338,9 +345,11 @@ fun XmusicApp() {
                 selected = selected,
                 onClick = { activeTab = tab },
                 icon = {
-                  Icon(
-                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                    contentDescription = stringResource(tab.labelRes),
+                  NavTabAnimatedIcon(
+                    tab = tab,
+                    selected = selected,
+                    tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    iconSize = 22.dp,
                   )
                 },
                 label = {
@@ -973,6 +982,7 @@ private fun HomeTopBar(
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.Rounded.Settings,
           iconSize = 19.dp,
+          iconMotion = ExpressiveIconMotion.SpinGear,
           contentDescription = stringResource(R.string.nav_setting),
           modifier = Modifier.testTag("btn_settings"),
         )
@@ -1021,25 +1031,39 @@ private fun FloatingPlayerBar(
         .padding(vertical = 7.dp, horizontal = 9.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Box(
-        modifier = Modifier
-          .size(44.dp)
-          .clip(RoundedCornerShape(14.dp))
-          .background(scheme.primaryContainer),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.MusicNote,
-          contentDescription = null,
-          tint = scheme.onPrimaryContainer,
-        )
-        if (!track?.img.isNullOrBlank()) {
-          AsyncImage(
-            model = track?.img,
-            contentDescription = track?.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
+      val barReducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+      AnimatedContent(
+        targetState = track?.id,
+        transitionSpec = {
+          if (barReducedMotion) {
+            fadeIn(tween(120)) togetherWith fadeOut(tween(100))
+          } else {
+            (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)))
+              .togetherWith(fadeOut(tween(120)))
+          }
+        },
+        label = "miniCoverMorph",
+      ) { _ ->
+        Box(
+          modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(scheme.primaryContainer),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = scheme.onPrimaryContainer,
           )
+          if (!track?.img.isNullOrBlank()) {
+            AsyncImage(
+              model = track?.img,
+              contentDescription = track?.name,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.matchParentSize(),
+            )
+          }
         }
       }
 
@@ -1048,14 +1072,27 @@ private fun FloatingPlayerBar(
           .weight(1f)
           .padding(horizontal = 10.dp),
       ) {
-        Text(
-          text = track?.name ?: "Xmusic",
-          color = scheme.onSurface,
-          fontSize = 15.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        AnimatedContent(
+          targetState = track?.name ?: "Xmusic",
+          transitionSpec = {
+            if (barReducedMotion) {
+              fadeIn(tween(120)) togetherWith fadeOut(tween(100))
+            } else {
+              (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 4 })
+                .togetherWith(fadeOut(tween(110)) + slideOutVertically(tween(110)) { -it / 4 })
+            }.using(SizeTransform(clip = false))
+          },
+          label = "miniTitleMorph",
+        ) { titleText ->
+          Text(
+            text = titleText,
+            color = scheme.onSurface,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
         val subText = when {
           state.isLoadingUrl -> stringResource(R.string.player__getting_url)
           state.errorMessage != null -> state.errorMessage
@@ -1099,6 +1136,7 @@ private fun FloatingPlayerBar(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         if (track != null) {
+          val favTint = if (isFavorite) scheme.primary else scheme.onSurfaceVariant
           ExpressiveIconButton(
             onClick = {
               haptics.perform(HapticType.HEART)
@@ -1108,11 +1146,16 @@ private fun FloatingPlayerBar(
             active = isFavorite,
             size = 36.dp,
             backgroundColor = scheme.surfaceContainerHighest,
-            contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
-            icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            iconSize = 17.dp,
+            contentColor = favTint,
             modifier = Modifier.testTag("player_bar_fav"),
-          )
+          ) {
+            AnimatedFavoriteIcon(
+              isFavorite = isFavorite,
+              tint = favTint,
+              iconSize = 17.dp,
+              burstColor = scheme.primary,
+            )
+          }
         }
         ExpressiveIconButton(
           onClick = onTogglePlay,
@@ -1120,11 +1163,15 @@ private fun FloatingPlayerBar(
           size = 38.dp,
           backgroundColor = scheme.primary,
           contentColor = scheme.onPrimary,
-          icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-          iconSize = 20.dp,
           contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
           modifier = Modifier.testTag("player_bar_toggle"),
-        )
+        ) {
+          AnimatedPlayPauseIcon(
+            isPlaying = state.isPlaying,
+            tint = scheme.onPrimary,
+            iconSize = 20.dp,
+          )
+        }
         ExpressiveIconButton(
           onClick = onNext,
           size = 36.dp,
@@ -1132,6 +1179,7 @@ private fun FloatingPlayerBar(
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.Rounded.SkipNext,
           iconSize = 19.dp,
+          iconMotion = ExpressiveIconMotion.NudgeRight,
           contentDescription = stringResource(R.string.widget_action_next),
           modifier = Modifier.testTag("player_bar_next"),
         )
@@ -1271,16 +1319,12 @@ private fun BottomNavBar(
                 animationSpec = XmusicMotion.expressiveBounce(),
                 label = "navIconScale",
               )
-              Icon(
-                imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
-                contentDescription = stringResource(tab.labelRes),
+              NavTabAnimatedIcon(
+                tab = tab,
+                selected = active,
                 tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                modifier = Modifier
-                  .size(20.dp)
-                  .graphicsLayer {
-                    scaleX = iconScale
-                    scaleY = iconScale
-                  },
+                iconSize = 20.dp,
+                baseScale = iconScale,
               )
             }
             Text(
@@ -1296,4 +1340,81 @@ private fun BottomNavBar(
       }
     }
   }
+}
+
+@Composable
+private fun NavTabAnimatedIcon(
+  tab: HomeTab,
+  selected: Boolean,
+  tint: Color,
+  iconSize: Dp,
+  baseScale: Float = 1f,
+) {
+  val context = LocalContext.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val density = LocalDensity.current
+  var prevSelected by remember(tab) { mutableStateOf(selected) }
+  val rot = remember(tab) { Animatable(0f) }
+  val scaleXAnim = remember(tab) { Animatable(1f) }
+  val scaleYAnim = remember(tab) { Animatable(1f) }
+  val tyAnim = remember(tab) { Animatable(0f) }
+
+  LaunchedEffect(selected, reducedMotion) {
+    val wasSelected = prevSelected
+    prevSelected = selected
+    if (reducedMotion || !selected || wasSelected) return@LaunchedEffect
+
+    when (tab) {
+      HomeTab.SEARCH -> {
+        rot.animateTo(
+          targetValue = 0f,
+          animationSpec = keyframes {
+            durationMillis = 340
+            0f at 0
+            -14f at 85
+            9f at 195
+            0f at 340
+          },
+        )
+      }
+      HomeTab.SONGLIST -> {
+        rot.snapTo(45f)
+        rot.animateTo(
+          targetValue = 0f,
+          animationSpec = spring(dampingRatio = 0.48f, stiffness = 260f),
+        )
+      }
+      HomeTab.TOP -> {
+        val jumpPx = with(density) { -3.5.dp.toPx() }
+        launch {
+          tyAnim.animateTo(jumpPx, tween(95, easing = FastOutSlowInEasing))
+          tyAnim.animateTo(0f, XmusicMotion.expressiveBounce())
+        }
+        scaleYAnim.animateTo(1.14f, tween(95, easing = FastOutSlowInEasing))
+        scaleYAnim.animateTo(1f, XmusicMotion.expressiveBounce())
+      }
+      HomeTab.LOVE -> {
+        launch {
+          scaleXAnim.animateTo(1.24f, tween(100, easing = FastOutSlowInEasing))
+          scaleXAnim.animateTo(1f, spring(dampingRatio = 0.40f, stiffness = 420f))
+        }
+        scaleYAnim.animateTo(1.24f, tween(100, easing = FastOutSlowInEasing))
+        scaleYAnim.animateTo(1f, spring(dampingRatio = 0.40f, stiffness = 420f))
+      }
+    }
+  }
+
+  Icon(
+    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+    contentDescription = stringResource(tab.labelRes),
+    tint = tint,
+    modifier = Modifier
+      .size(iconSize)
+      .graphicsLayer {
+        rotationZ = rot.value
+        scaleX = baseScale * scaleXAnim.value
+        scaleY = baseScale * scaleYAnim.value
+        translationY = tyAnim.value
+      },
+  )
 }

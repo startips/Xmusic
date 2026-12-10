@@ -1,10 +1,12 @@
 package com.startips.xmusic
 
 import androidx.compose.ui.graphics.Color
+import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
 import com.startips.xmusic.ui.theme.XmusicColorEngine
 import com.startips.xmusic.ui.theme.XmusicThemeSeeds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,5 +66,53 @@ class M3ExpressiveUiUnitTest {
     assertTrue("Peak radius should exceed valley radius", r0 > rValley)
     assertEquals(106.8f, r0, 0.01f)
     assertEquals(93.2f, rValley, 0.01f)
+  }
+
+  @Test
+  fun listeningStatsSessionTrackerRequiresOver15SecondsToQualify() {
+    val tracker = ListeningStatsSessionTracker()
+    tracker.onTrackSessionStarted("track_a")
+
+    // Exact 15,000ms does NOT qualify yet (must exceed 15s)
+    var r = tracker.onPlaybackTick("track_a", 10_000L)
+    assertFalse(r.justQualified)
+    assertEquals(0L, r.secondsToRecord)
+
+    // Pause and resume for another 5,000ms -> total 15,000ms still not > 15s
+    r = tracker.onPlaybackTick("track_a", 5_000L)
+    assertFalse(r.justQualified)
+    assertEquals(0L, r.secondsToRecord)
+
+    // Crossing > 15,000ms (15,200ms) qualifies and flushes the accumulated 15s
+    r = tracker.onPlaybackTick("track_a", 200L)
+    assertTrue(r.justQualified)
+    assertEquals(15L, r.secondsToRecord)
+
+    // Remaining 200ms + 800ms flushes 1s without re-triggering justQualified
+    r = tracker.onPlaybackTick("track_a", 800L)
+    assertFalse(r.justQualified)
+    assertEquals(1L, r.secondsToRecord)
+
+    // Quality switch / URL refresh on same track preserves session without double-counting
+    tracker.onTrackSessionStarted("track_a", preserveIfSameTrack = true)
+    r = tracker.onPlaybackTick("track_a", 1_000L)
+    assertFalse(r.justQualified)
+    assertEquals(1L, r.secondsToRecord)
+
+    // Explicit replay / single-loop starts a fresh session requiring > 15s again
+    tracker.onTrackSessionStarted("track_a", preserveIfSameTrack = false)
+    r = tracker.onPlaybackTick("track_a", 14_000L)
+    assertFalse(r.justQualified)
+    assertEquals(0L, r.secondsToRecord)
+
+    // Skipping to another track before 15s discards accumulated progress completely
+    tracker.onTrackSessionStarted("track_b", preserveIfSameTrack = false)
+    r = tracker.onPlaybackTick("track_b", 5_000L)
+    assertFalse(r.justQualified)
+    assertEquals(0L, r.secondsToRecord)
+
+    r = tracker.onPlaybackTick("track_b", 10_500L)
+    assertTrue(r.justQualified)
+    assertEquals(15L, r.secondsToRecord)
   }
 }

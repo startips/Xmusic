@@ -65,6 +65,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
@@ -574,6 +575,7 @@ fun BackupSyncSheet(
               ExpressiveButton(
                 text = stringResource(R.string.settings_sync_connect),
                 icon = Icons.Rounded.Sync,
+                iconMotion = ExpressiveIconMotion.SpinFull,
                 variant = ExpressiveButtonVariant.Filled,
                 size = ExpressiveButtonSize.Sm,
                 enabled = !syncState.isConnecting && syncHost.isNotBlank() && syncCode.isNotBlank(),
@@ -591,6 +593,7 @@ fun BackupSyncSheet(
                 ExpressiveButton(
                   text = stringResource(R.string.settings_sync_now),
                   icon = Icons.Rounded.Sync,
+                  iconMotion = ExpressiveIconMotion.SpinFull,
                   variant = ExpressiveButtonVariant.Filled,
                   size = ExpressiveButtonSize.Sm,
                   enabled = !syncState.isSyncing,

@@ -21,6 +21,7 @@ import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.stats.ListeningStatsRepository
+import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.script.ResolvedMusicUrl
@@ -314,8 +315,7 @@ class PlaybackManager(
   private val initialSessionRestoreDone = CompletableDeferred<Unit>()
   private var retriedRefreshForTrackId: String? = null
   private var lastWidgetLyric: String? = null
-  private var lastStatsRecordedTrackId: String? = null
-  private var statsAccumulatedMs: Long = 0L
+  private val statsSessionTracker = ListeningStatsSessionTracker()
   private var lastStatsTickMs: Long = 0L
   private var lastThemeAccentKey: Pair<String, Boolean>? = null
   private var lastAppliedCacheMb: Int? = null
@@ -903,10 +903,7 @@ class PlaybackManager(
             isPlayingOverride = true,
           )
           ctrl.setFavoriteState(playlistRepository.isFavorite(track.id))
-          if (!forceRefreshUrl || lastStatsRecordedTrackId != track.id) {
-            lastStatsRecordedTrackId = track.id
-            listeningStatsRepository.recordTrackPlayStarted(track)
-          }
+          statsSessionTracker.onTrackSessionStarted(track.id, preserveIfSameTrack = forceRefreshUrl)
           _state.update {
             val updatedTrack = if (it.currentTrack?.id == track.id && it.currentTrack.img.isNullOrBlank() && !artUrl.isNullOrBlank()) {
               it.currentTrack.copy(img = artUrl)
@@ -1440,8 +1437,7 @@ class PlaybackManager(
     lastWidgetLyric = ""
 
     playlistRepository.recordPlayedTrack(track)
-    lastStatsRecordedTrackId = track.id
-    listeningStatsRepository.recordTrackPlayStarted(track)
+    statsSessionTracker.onTrackSessionStarted(track.id, preserveIfSameTrack = false)
 
     val effectiveSource = when {
       prepared == null -> track.source
@@ -1791,11 +1787,12 @@ class PlaybackManager(
           val currentTrack = _state.value.currentTrack
           if (_state.value.isPlaying && currentTrack != null && lastStatsTickMs > 0L) {
             val elapsed = (nowMs - lastStatsTickMs).coerceIn(0L, 5000L)
-            statsAccumulatedMs += elapsed
-            if (statsAccumulatedMs >= 1000L) {
-              val wholeSec = statsAccumulatedMs / 1000L
-              statsAccumulatedMs %= 1000L
-              listeningStatsRepository.recordListeningSeconds(currentTrack, wholeSec.toDouble())
+            val tickResult = statsSessionTracker.onPlaybackTick(currentTrack.id, elapsed)
+            if (tickResult.justQualified) {
+              listeningStatsRepository.recordTrackPlayStarted(currentTrack)
+            }
+            if (tickResult.secondsToRecord > 0L) {
+              listeningStatsRepository.recordListeningSeconds(currentTrack, tickResult.secondsToRecord.toDouble())
             }
           }
           lastStatsTickMs = nowMs

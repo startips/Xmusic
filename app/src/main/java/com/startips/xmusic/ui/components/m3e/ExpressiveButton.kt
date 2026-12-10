@@ -23,7 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -77,6 +79,7 @@ fun ExpressiveButton(
   variant: ExpressiveButtonVariant = ExpressiveButtonVariant.Tonal,
   size: ExpressiveButtonSize = ExpressiveButtonSize.Md,
   icon: ImageVector? = null,
+  iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
   leftRadius: Dp? = null,
   rightRadius: Dp? = null,
   pressRadius: Dp? = null,
@@ -84,6 +87,8 @@ fun ExpressiveButton(
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  var motionTrigger by remember { mutableIntStateOf(0) }
+  val iconMotionModifier = rememberIconMotionModifier(iconMotion, motionTrigger)
 
   val scheme = MaterialTheme.colorScheme
   val (bgColor, fgColor) = when (variant) {
@@ -138,6 +143,7 @@ fun ExpressiveButton(
         indication = null,
         role = Role.Button,
         onClick = {
+          motionTrigger++
           haptics.perform(HapticType.LIGHT)
           onClick()
         },
@@ -161,7 +167,9 @@ fun ExpressiveButton(
           imageVector = icon,
           contentDescription = null,
           tint = fgColor,
-          modifier = Modifier.size(size.iconSize),
+          modifier = Modifier
+            .size(size.iconSize)
+            .then(iconMotionModifier),
         )
       }
       Text(
@@ -185,16 +193,20 @@ fun ExpressiveIconButton(
   enabled: Boolean = true,
   active: Boolean = false,
   size: Dp = 40.dp,
+  minTouchSize: Dp = 44.dp,
   backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainer,
   contentColor: Color = MaterialTheme.colorScheme.onSurface,
   icon: ImageVector? = null,
   iconSize: Dp = 18.dp,
+  iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
   contentDescription: String? = null,
   content: (@Composable BoxScope.() -> Unit)? = null,
 ) {
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  var motionTrigger by remember { mutableIntStateOf(0) }
+  val iconMotionModifier = rememberIconMotionModifier(iconMotion, motionTrigger)
 
   val circleRadius = size / 2f
   val squircleRadius = max(8, (size.value * 0.36f).roundToInt()).dp
@@ -213,7 +225,7 @@ fun ExpressiveIconButton(
   val shape = RoundedCornerShape(animRadius)
   Box(
     modifier = modifier
-      .size(maxOf(size, 44.dp))
+      .size(maxOf(size, minTouchSize))
       .alpha(if (enabled) 1f else 0.42f)
       .combinedClickable(
         enabled = enabled,
@@ -222,6 +234,7 @@ fun ExpressiveIconButton(
         role = Role.Button,
         onClickLabel = contentDescription,
         onClick = {
+          motionTrigger++
           haptics.perform(HapticType.LIGHT)
           onClick()
         },
@@ -253,7 +266,9 @@ fun ExpressiveIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = contentColor,
-            modifier = Modifier.size(iconSize),
+            modifier = Modifier
+              .size(iconSize)
+              .then(iconMotionModifier),
           )
         }
       }

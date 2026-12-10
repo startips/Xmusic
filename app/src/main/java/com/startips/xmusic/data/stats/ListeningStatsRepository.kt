@@ -103,6 +103,68 @@ data class ListeningStatsSnapshot(
 )
 
 /**
+ * Tracks a single active playback session and qualifies it for listening footprint statistics
+ * only after actual accumulated playback exceeds [MIN_VALID_PLAY_MS] (15 seconds).
+ */
+class ListeningStatsSessionTracker(
+  private val minValidPlayMs: Long = MIN_VALID_PLAY_MS,
+) {
+  companion object {
+    const val MIN_VALID_PLAY_MS: Long = 15_000L
+  }
+
+  data class TickResult(
+    val justQualified: Boolean = false,
+    val secondsToRecord: Long = 0L,
+  )
+
+  private var activeTrackId: String? = null
+  private var accumulatedPlayMs: Long = 0L
+  private var qualified: Boolean = false
+  private var pendingSubSecondMs: Long = 0L
+
+  fun onTrackSessionStarted(trackId: String, preserveIfSameTrack: Boolean = false) {
+    if (preserveIfSameTrack && activeTrackId == trackId) return
+    activeTrackId = trackId
+    accumulatedPlayMs = 0L
+    qualified = false
+    pendingSubSecondMs = 0L
+  }
+
+  fun reset() {
+    activeTrackId = null
+    accumulatedPlayMs = 0L
+    qualified = false
+    pendingSubSecondMs = 0L
+  }
+
+  fun onPlaybackTick(trackId: String, elapsedMs: Long): TickResult {
+    if (elapsedMs <= 0L) return TickResult()
+    if (activeTrackId != trackId) {
+      onTrackSessionStarted(trackId, preserveIfSameTrack = false)
+    }
+    if (!qualified) {
+      accumulatedPlayMs += elapsedMs
+      return if (accumulatedPlayMs > minValidPlayMs) {
+        qualified = true
+        val wholeSec = accumulatedPlayMs / 1000L
+        pendingSubSecondMs = accumulatedPlayMs % 1000L
+        TickResult(justQualified = true, secondsToRecord = wholeSec)
+      } else {
+        TickResult()
+      }
+    }
+    pendingSubSecondMs += elapsedMs
+    if (pendingSubSecondMs >= 1000L) {
+      val wholeSec = pendingSubSecondMs / 1000L
+      pendingSubSecondMs %= 1000L
+      return TickResult(justQualified = false, secondsToRecord = wholeSec)
+    }
+    return TickResult()
+  }
+}
+
+/**
  * 100% on-device listening footprint repository compatible with `@xmusic_listening_stats_v1`.
  */
 class ListeningStatsRepository(

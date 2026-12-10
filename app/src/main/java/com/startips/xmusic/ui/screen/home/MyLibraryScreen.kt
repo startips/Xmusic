@@ -30,6 +30,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,7 +145,9 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
+import com.startips.xmusic.ui.components.m3e.rememberIconMotionModifier
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
@@ -156,6 +160,7 @@ import com.startips.xmusic.ui.components.m3e.xmusicMarquee
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicIcons
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -732,6 +737,7 @@ fun MyLibraryScreen(
             containerColor = scheme.primaryContainer,
             contentColor = scheme.onPrimaryContainer,
             testTag = "library_create_playlist_btn",
+            iconMotion = ExpressiveIconMotion.TwistAdd,
             onClick = openCreateAction,
           )
           LibraryCompactIconPill(
@@ -740,6 +746,7 @@ fun MyLibraryScreen(
             containerColor = scheme.surfaceContainerHigh,
             contentColor = scheme.onSurfaceVariant,
             testTag = "library_import_btn",
+            iconMotion = ExpressiveIconMotion.NudgeDown,
             onClick = { showImportSheet = true },
           )
           LibraryCompactIconPill(
@@ -748,6 +755,7 @@ fun MyLibraryScreen(
             containerColor = scheme.surfaceContainerHigh,
             contentColor = scheme.onSurfaceVariant,
             testTag = "library_stats_btn",
+            iconMotion = ExpressiveIconMotion.Pop,
             onClick = onOpenStats,
           )
         }
@@ -774,6 +782,7 @@ fun MyLibraryScreen(
             val isDragged = dragState.draggingId == spec.id
             val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "bDragScaleLand")
             val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bDragElevLand")
+            val itemShape = RoundedCornerShape(XmusicRadius.sm)
             Row(
               modifier = Modifier
                 .fillMaxWidth()
@@ -783,10 +792,12 @@ fun MyLibraryScreen(
                   translationY = if (isDragged) dragState.dragDeltaY else 0f
                   scaleX = dragScale
                   scaleY = dragScale
+                  shape = itemShape
+                  clip = false
                   shadowElevation = dragElevation.toPx()
                 }
                 .testTag("library_tab_${spec.id}")
-                .clip(RoundedCornerShape(XmusicRadius.sm))
+                .clip(itemShape)
                 .background(
                   when {
                     isDragged -> scheme.surfaceContainerHighest
@@ -871,6 +882,7 @@ fun MyLibraryScreen(
               val isRefreshing = refreshingPlaylistId == pl.id
               val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScaleLand")
               val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElevLand")
+              val itemShape = RoundedCornerShape(XmusicRadius.sm)
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
@@ -880,10 +892,12 @@ fun MyLibraryScreen(
                     translationY = if (isDragged) dragState.dragDeltaY else 0f
                     scaleX = dragScale
                     scaleY = dragScale
+                    shape = itemShape
+                    clip = false
                     shadowElevation = dragElevation.toPx()
                   }
                   .testTag("library_tab_${pl.id}")
-                  .clip(RoundedCornerShape(XmusicRadius.sm))
+                  .clip(itemShape)
                   .background(
                     when {
                       isDragged -> scheme.surfaceContainerHighest
@@ -997,6 +1011,7 @@ fun MyLibraryScreen(
               containerColor = scheme.primaryContainer,
               contentColor = scheme.onPrimaryContainer,
               testTag = "library_create_playlist_btn",
+              iconMotion = ExpressiveIconMotion.TwistAdd,
               onClick = openCreateAction,
             )
             LibraryActionPill(
@@ -1005,6 +1020,7 @@ fun MyLibraryScreen(
               containerColor = scheme.surfaceContainerHigh,
               contentColor = scheme.onSurface,
               testTag = "library_import_btn",
+              iconMotion = ExpressiveIconMotion.NudgeDown,
               onClick = { showImportSheet = true },
             )
             LibraryActionPill(
@@ -1013,6 +1029,7 @@ fun MyLibraryScreen(
               containerColor = scheme.surfaceContainerHigh,
               contentColor = scheme.onSurface,
               testTag = "library_stats_btn",
+              iconMotion = ExpressiveIconMotion.Pop,
               onClick = onOpenStats,
             )
           }
@@ -1219,6 +1236,22 @@ fun MyLibraryScreen(
                 val isRefreshing = refreshingPlaylistId == pl.id
                 val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScale")
                 val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElev")
+                val dragTopR by animateDpAsState(
+                  targetValue = if (isDragged || idx == 0) 20.dp else 6.dp,
+                  animationSpec = XmusicMotion.shapeMorph(),
+                  label = "plDragTopR",
+                )
+                val dragBotR by animateDpAsState(
+                  targetValue = if (isDragged || idx == workingPlaylists.lastIndex) 20.dp else 6.dp,
+                  animationSpec = XmusicMotion.shapeMorph(),
+                  label = "plDragBotR",
+                )
+                val dragCardShape = RoundedCornerShape(
+                  topStart = dragTopR.coerceAtLeast(0.dp),
+                  topEnd = dragTopR.coerceAtLeast(0.dp),
+                  bottomStart = dragBotR.coerceAtLeast(0.dp),
+                  bottomEnd = dragBotR.coerceAtLeast(0.dp),
+                )
                 Column(
                   modifier = Modifier
                     .fillMaxWidth()
@@ -1228,6 +1261,8 @@ fun MyLibraryScreen(
                       translationY = if (isDragged) dragState.dragDeltaY else 0f
                       scaleX = dragScale
                       scaleY = dragScale
+                      shape = dragCardShape
+                      clip = false
                       shadowElevation = dragElevation.toPx()
                     },
                 ) {
@@ -1878,104 +1913,79 @@ private fun LibraryDetailPane(
         .horizontalScroll(rememberScrollState())
         .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
     ) {
-      Surface(
-        shape = RoundedCornerShape(XmusicRadius.full),
-        color = if (showFilterBar) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
-      ) {
-        IconButton(
-          onClick = onToggleFilterBar,
-          modifier = Modifier
-            .size(34.dp)
-            .testTag("library_filter_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = if (showFilterBar) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
-      Surface(
-        shape = RoundedCornerShape(XmusicRadius.full),
-        color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
-      ) {
-        IconButton(
-          onClick = onOpenSort,
-          modifier = Modifier
-            .size(34.dp)
-            .testTag("library_sort_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.SwapVert,
-            contentDescription = stringResource(R.string.list_sort),
-            tint = scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
-      Surface(
-        shape = RoundedCornerShape(XmusicRadius.full),
-        color = if (selectionMode) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
-      ) {
-        IconButton(
-          onClick = onToggleSelectionMode,
-          modifier = Modifier
-            .size(34.dp)
-            .testTag("library_multiselect_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Checklist,
-            contentDescription = stringResource(R.string.library_multiselect),
-            tint = if (selectionMode) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
+      ExpressiveIconButton(
+        onClick = onToggleFilterBar,
+        active = showFilterBar,
+        size = 34.dp,
+        minTouchSize = 34.dp,
+        backgroundColor = if (showFilterBar) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        contentColor = if (showFilterBar) scheme.primary else scheme.onSurfaceVariant,
+        icon = Icons.Rounded.Search,
+        iconSize = 18.dp,
+        iconMotion = ExpressiveIconMotion.Pop,
+        modifier = Modifier.testTag("library_filter_btn"),
+      )
+      ExpressiveIconButton(
+        onClick = onOpenSort,
+        size = 34.dp,
+        minTouchSize = 34.dp,
+        backgroundColor = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        contentColor = scheme.onSurfaceVariant,
+        icon = Icons.Rounded.SwapVert,
+        iconSize = 18.dp,
+        iconMotion = ExpressiveIconMotion.FlipVertical,
+        contentDescription = stringResource(R.string.list_sort),
+        modifier = Modifier.testTag("library_sort_btn"),
+      )
+      ExpressiveIconButton(
+        onClick = onToggleSelectionMode,
+        active = selectionMode,
+        size = 34.dp,
+        minTouchSize = 34.dp,
+        backgroundColor = if (selectionMode) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        contentColor = if (selectionMode) scheme.primary else scheme.onSurfaceVariant,
+        icon = Icons.Rounded.Checklist,
+        iconSize = 18.dp,
+        iconMotion = ExpressiveIconMotion.Pop,
+        contentDescription = stringResource(R.string.library_multiselect),
+        modifier = Modifier.testTag("library_multiselect_btn"),
+      )
       if (activeUserPlaylist != null) {
-        Surface(
-          shape = RoundedCornerShape(XmusicRadius.full),
-          color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+        ExpressiveIconButton(
+          onClick = { onOpenManage(activeUserPlaylist) },
+          enabled = !isRefreshingPlaylist,
+          size = 34.dp,
+          minTouchSize = 34.dp,
+          backgroundColor = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+          contentColor = scheme.onSurfaceVariant,
+          contentDescription = stringResource(R.string.library_playlist_manage),
+          modifier = Modifier.testTag("library_manage_playlist_btn"),
         ) {
-          IconButton(
-            onClick = { onOpenManage(activeUserPlaylist) },
-            enabled = !isRefreshingPlaylist,
-            modifier = Modifier
-              .size(34.dp)
-              .testTag("library_manage_playlist_btn"),
-          ) {
-            if (isRefreshingPlaylist) {
-              XmusicLoadingIndicator(size = 20.dp, contained = false)
-            } else {
-              Icon(
-                imageVector = Icons.Rounded.MoreHoriz,
-                contentDescription = stringResource(R.string.library_playlist_manage),
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-              )
-            }
-          }
-        }
-      }
-      if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) {
-        Surface(
-          shape = RoundedCornerShape(XmusicRadius.full),
-          color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
-        ) {
-          IconButton(
-            onClick = onTriggerScanFolder,
-            modifier = Modifier
-              .size(34.dp)
-              .testTag("library_scan_folder_btn"),
-          ) {
+          if (isRefreshingPlaylist) {
+            XmusicLoadingIndicator(size = 20.dp, contained = false)
+          } else {
             Icon(
-              imageVector = Icons.Rounded.CreateNewFolder,
-              contentDescription = stringResource(R.string.library_scan_folder),
+              imageVector = Icons.Rounded.MoreHoriz,
+              contentDescription = stringResource(R.string.library_playlist_manage),
               tint = scheme.onSurfaceVariant,
               modifier = Modifier.size(18.dp),
             )
           }
         }
+      }
+      if (selectedListId == PlaylistRepository.LIST_ID_LOCAL) {
+        ExpressiveIconButton(
+          onClick = onTriggerScanFolder,
+          size = 34.dp,
+          minTouchSize = 34.dp,
+          backgroundColor = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+          contentColor = scheme.onSurfaceVariant,
+          icon = Icons.Rounded.CreateNewFolder,
+          iconSize = 18.dp,
+          iconMotion = ExpressiveIconMotion.TwistAdd,
+          contentDescription = stringResource(R.string.library_scan_folder),
+          modifier = Modifier.testTag("library_scan_folder_btn"),
+        )
       }
     }
 
@@ -2202,6 +2212,8 @@ private fun LibraryDetailPane(
                   translationY = if (isDragged) trackDragState.dragDeltaY else 0f
                   scaleX = dragScale
                   scaleY = dragScale
+                  shape = RoundedCornerShape(XmusicRadius.sm)
+                  clip = false
                   shadowElevation = dragElevation.toPx()
                 }
                 .then(
@@ -2286,15 +2298,21 @@ private fun LibraryActionPill(
   containerColor: Color,
   contentColor: Color,
   testTag: String,
+  iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
   onClick: () -> Unit,
 ) {
+  var motionTrigger by remember { mutableStateOf(0) }
+  val iconMotionMod = rememberIconMotionModifier(iconMotion, motionTrigger)
   Row(
     modifier = Modifier
       .testTag(testTag)
       .height(HomeHeaderMetrics.ChipHeight)
       .clip(RoundedCornerShape(XmusicRadius.full))
       .background(containerColor)
-      .clickable(onClick = onClick)
+      .clickable {
+        motionTrigger++
+        onClick()
+      }
       .padding(horizontal = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -2303,7 +2321,9 @@ private fun LibraryActionPill(
       imageVector = icon,
       contentDescription = label,
       tint = contentColor,
-      modifier = Modifier.size(16.dp),
+      modifier = Modifier
+        .size(16.dp)
+        .then(iconMotionMod),
     )
     Text(
       text = label,
@@ -2324,26 +2344,21 @@ private fun LibraryCompactIconPill(
   containerColor: Color,
   contentColor: Color,
   testTag: String,
+  iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
   onClick: () -> Unit,
 ) {
-  Surface(
-    shape = RoundedCornerShape(XmusicRadius.full),
-    color = containerColor,
-  ) {
-    IconButton(
-      onClick = onClick,
-      modifier = Modifier
-        .size(HomeHeaderMetrics.ChipHeight)
-        .testTag(testTag),
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = contentDescription,
-        tint = contentColor,
-        modifier = Modifier.size(18.dp),
-      )
-    }
-  }
+  ExpressiveIconButton(
+    onClick = onClick,
+    size = HomeHeaderMetrics.ChipHeight,
+    minTouchSize = HomeHeaderMetrics.ChipHeight,
+    backgroundColor = containerColor,
+    contentColor = contentColor,
+    icon = icon,
+    iconSize = 18.dp,
+    iconMotion = iconMotion,
+    contentDescription = contentDescription,
+    modifier = Modifier.testTag(testTag),
+  )
 }
 
 @Composable
@@ -2356,10 +2371,21 @@ private fun BuiltinPlaylistTile(
   enabled: Boolean = true,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val dragScale by animateFloatAsState(if (isDragged) 1.04f else 1f, label = "bTileScale")
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val dragScale by animateFloatAsState(
+    targetValue = when {
+      isDragged -> 1.04f
+      pressed && enabled -> 0.97f
+      else -> 1f
+    },
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "bTileScale",
+  )
   val dragElev by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bTileElev")
+  val tileShape = RoundedCornerShape(XmusicRadius.md)
   Surface(
-    shape = RoundedCornerShape(XmusicRadius.md),
+    shape = tileShape,
     color = if (isDragged) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
     modifier = modifier
       .zIndex(if (isDragged) 1f else 0f)
@@ -2368,11 +2394,18 @@ private fun BuiltinPlaylistTile(
         translationY = dragOffset.y
         scaleX = dragScale
         scaleY = dragScale
+        shape = tileShape
+        clip = false
         shadowElevation = dragElev.toPx()
       }
       .testTag("library_tab_${spec.id}")
-      .clip(RoundedCornerShape(XmusicRadius.md))
-      .clickable(enabled = enabled, onClick = onClick),
+      .clip(tileShape)
+      .clickable(
+        enabled = enabled,
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onClick,
+      ),
   ) {
     Row(
       modifier = Modifier

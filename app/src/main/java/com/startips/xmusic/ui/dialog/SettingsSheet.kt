@@ -155,6 +155,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
@@ -957,6 +958,7 @@ internal fun SettingsSheetContent(
             ExpressiveButton(
               text = if (cacheStats.isClearing) "..." else stringResource(R.string.setting_storage_cache_clear_all),
               icon = Icons.Rounded.DeleteOutline,
+              iconMotion = ExpressiveIconMotion.Shake,
               variant = ExpressiveButtonVariant.Tonal,
               size = ExpressiveButtonSize.Sm,
               enabled = !cacheStats.isClearing,
@@ -1139,6 +1141,7 @@ internal fun SettingsSheetContent(
             ExpressiveButton(
               text = stringResource(R.string.eq_open_btn),
               icon = Icons.Rounded.Tune,
+              iconMotion = ExpressiveIconMotion.Wiggle,
               variant = ExpressiveButtonVariant.Tonal,
               size = ExpressiveButtonSize.Sm,
               onClick = onOpenEqualizer,
@@ -1528,6 +1531,7 @@ internal fun SettingsSheetContent(
             ExpressiveButton(
               text = stringResource(R.string.version_check_btn),
               icon = Icons.Rounded.SystemUpdate,
+              iconMotion = ExpressiveIconMotion.SpinFull,
               variant = ExpressiveButtonVariant.Tonal,
               size = ExpressiveButtonSize.Sm,
               onClick = onOpenUpdate,

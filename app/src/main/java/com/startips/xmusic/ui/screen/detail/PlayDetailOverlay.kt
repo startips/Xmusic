@@ -14,6 +14,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -149,6 +151,8 @@ import com.startips.xmusic.ui.components.list.QualityTagBadge
 import com.startips.xmusic.ui.components.list.SourceTagBadge
 import com.startips.xmusic.ui.components.list.TrackListItem
 import com.startips.xmusic.ui.components.list.sourceDisplayNameRes
+import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
+import com.startips.xmusic.ui.components.m3e.AnimatedPlayPauseIcon
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
@@ -156,6 +160,8 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
+import com.startips.xmusic.ui.components.m3e.rememberIconMotionModifier
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
@@ -371,6 +377,7 @@ fun PlayDetailOverlay(
           }
         }
 
+        val detailFavTint = if (isFavorite) scheme.primary else scheme.onSurfaceVariant
         ExpressiveIconButton(
           onClick = {
             haptics.perform(HapticType.HEART)
@@ -385,11 +392,16 @@ fun PlayDetailOverlay(
           active = isFavorite,
           size = if (isLandscape) 36.dp else 40.dp,
           backgroundColor = Color.Transparent,
-          contentColor = if (isFavorite) scheme.primary else scheme.onSurfaceVariant,
-          icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-          iconSize = if (isLandscape) 20.dp else 22.dp,
+          contentColor = detailFavTint,
           modifier = Modifier.testTag("play_detail_fav"),
-        )
+        ) {
+          AnimatedFavoriteIcon(
+            isFavorite = isFavorite,
+            tint = detailFavTint,
+            iconSize = if (isLandscape) 20.dp else 22.dp,
+            burstColor = scheme.primary,
+          )
+        }
 
         ExpressiveIconButton(
           onClick = {
@@ -399,10 +411,24 @@ fun PlayDetailOverlay(
           size = if (isLandscape) 36.dp else 40.dp,
           backgroundColor = Color.Transparent,
           contentColor = scheme.onSurfaceVariant,
-          icon = playModeIcon(state.playMode),
-          iconSize = if (isLandscape) 20.dp else 22.dp,
           modifier = Modifier.testTag("play_detail_mode"),
-        )
+        ) {
+          AnimatedContent(
+            targetState = state.playMode,
+            transitionSpec = {
+              (scaleIn(initialScale = 0.65f, animationSpec = XmusicMotion.expressiveBounce()) + fadeIn(tween(150)))
+                .togetherWith(scaleOut(targetScale = 0.65f, animationSpec = tween(110)) + fadeOut(tween(110)))
+            },
+            label = "playModeIconMorph",
+          ) { mode ->
+            Icon(
+              imageVector = playModeIcon(mode),
+              contentDescription = null,
+              tint = scheme.onSurfaceVariant,
+              modifier = Modifier.size(if (isLandscape) 20.dp else 22.dp),
+            )
+          }
+        }
 
         ExpressiveIconButton(
           onClick = onOpenComments,
@@ -411,6 +437,7 @@ fun PlayDetailOverlay(
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.AutoMirrored.Rounded.Chat,
           iconSize = if (isLandscape) 19.dp else 21.dp,
+          iconMotion = ExpressiveIconMotion.Wiggle,
           modifier = Modifier.testTag("play_detail_comments_btn"),
         )
 
@@ -421,6 +448,7 @@ fun PlayDetailOverlay(
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.AutoMirrored.Rounded.QueueMusic,
           iconSize = if (isLandscape) 20.dp else 22.dp,
+          iconMotion = ExpressiveIconMotion.Pop,
           modifier = Modifier.testTag("play_detail_queue_btn"),
         )
       }
@@ -452,6 +480,7 @@ fun PlayDetailOverlay(
             rightRadius = if (compact) 15.dp else 18.dp,
             onClick = onPrev,
             compact = compact,
+            iconMotion = ExpressiveIconMotion.NudgeLeft,
             modifier = Modifier.testTag("play_detail_prev"),
           )
           TogglePlayMorphButton(
@@ -465,6 +494,7 @@ fun PlayDetailOverlay(
             rightRadius = XmusicRadius.full,
             onClick = onNext,
             compact = compact,
+            iconMotion = ExpressiveIconMotion.NudgeRight,
             modifier = Modifier.testTag("play_detail_next"),
           )
         }
@@ -497,6 +527,7 @@ fun PlayDetailOverlay(
           contentColor = scheme.onSurface,
           icon = Icons.Rounded.KeyboardArrowDown,
           iconSize = 26.dp,
+          iconMotion = ExpressiveIconMotion.NudgeDown,
           modifier = Modifier.testTag("play_detail_close"),
         )
 
@@ -542,6 +573,7 @@ fun PlayDetailOverlay(
           contentColor = if (timerActive) scheme.primary else scheme.onSurface,
           icon = Icons.Rounded.Tune,
           iconSize = 22.dp,
+          iconMotion = ExpressiveIconMotion.Wiggle,
           modifier = Modifier.testTag("play_detail_settings_btn"),
         )
       }
@@ -575,6 +607,7 @@ fun PlayDetailOverlay(
           AlbumArtCard(
             imgUrl = track?.img,
             title = track?.name.orEmpty(),
+            isPlaying = state.isPlaying,
             modifier = Modifier.size(coverSize),
           )
           Spacer(Modifier.height(12.dp))
@@ -727,6 +760,7 @@ fun PlayDetailOverlay(
                   FadeArtworkStage(
                     imgUrl = track?.img,
                     title = track?.name.orEmpty(),
+                    isPlaying = state.isPlaying,
                     modifier = Modifier.fillMaxSize(),
                   )
                 }
@@ -1580,10 +1614,17 @@ private fun PlaySettingActionRow(
 private fun FadeArtworkStage(
   imgUrl: String?,
   title: String,
+  isPlaying: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
   var coverLoaded by remember(imgUrl) { mutableStateOf(false) }
+  val breathScale by animateFloatAsState(
+    targetValue = if (isPlaying || reducedMotion) 1f else 0.985f,
+    animationSpec = XmusicMotion.spatialDefault(),
+    label = "fadeCoverBreath",
+  )
 
   Box(
     modifier = modifier
@@ -1639,7 +1680,12 @@ private fun FadeArtworkStage(
         contentScale = ContentScale.Crop,
         onSuccess = { coverLoaded = true },
         onError = { coverLoaded = false },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer {
+            scaleX = breathScale
+            scaleY = breathScale
+          },
       )
     }
   }
@@ -1649,14 +1695,24 @@ private fun FadeArtworkStage(
 private fun AlbumArtCard(
   imgUrl: String?,
   title: String,
+  isPlaying: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+  val coverScale by animateFloatAsState(
+    targetValue = if (isPlaying || reducedMotion) 1f else 0.94f,
+    animationSpec = XmusicMotion.spatialDefault(),
+    label = "albumCardBreath",
+  )
   Surface(
     shape = RoundedCornerShape(24.dp),
     color = scheme.surfaceContainerHigh,
     shadowElevation = 0.dp,
-    modifier = modifier,
+    modifier = modifier.graphicsLayer {
+      scaleX = coverScale
+      scaleY = coverScale
+    },
   ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
       Icon(
@@ -1793,12 +1849,15 @@ private fun WingTransportButton(
   rightRadius: Dp,
   onClick: () -> Unit,
   compact: Boolean = false,
+  iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  var motionTrigger by remember { mutableStateOf(0) }
+  val iconMotionMod = rememberIconMotionModifier(iconMotion, motionTrigger)
 
   val btnHeight = if (compact) 46.dp else 56.dp
   val maxRestRadius = btnHeight / 2f
@@ -1836,6 +1895,7 @@ private fun WingTransportButton(
         interactionSource = interactionSource,
         indication = null,
       ) {
+        motionTrigger++
         haptics.perform(HapticType.LIGHT)
         onClick()
       },
@@ -1845,7 +1905,9 @@ private fun WingTransportButton(
       imageVector = icon,
       contentDescription = null,
       tint = scheme.onSecondaryContainer,
-      modifier = Modifier.size(if (compact) 24.dp else 28.dp),
+      modifier = Modifier
+        .size(if (compact) 24.dp else 28.dp)
+        .then(iconMotionMod),
     )
   }
 }
@@ -1892,11 +1954,10 @@ private fun TogglePlayMorphButton(
       .testTag("play_detail_toggle"),
     contentAlignment = Alignment.Center,
   ) {
-    Icon(
-      imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-      contentDescription = null,
+    AnimatedPlayPauseIcon(
+      isPlaying = isPlaying,
       tint = scheme.onPrimary,
-      modifier = Modifier.size(if (compact) 28.dp else 34.dp),
+      iconSize = if (compact) 28.dp else 34.dp,
     )
   }
 }

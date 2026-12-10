@@ -95,6 +95,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveChip
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
@@ -286,6 +287,7 @@ fun SongListScreen(
         contentColor = scheme.onSurfaceVariant,
         icon = Icons.Rounded.Link,
         iconSize = 18.dp,
+        iconMotion = ExpressiveIconMotion.Pop,
         contentDescription = stringResource(R.string.songlist_open),
         modifier = Modifier.testTag("songlist_open_url_btn"),
       )
@@ -361,9 +363,11 @@ fun SongListScreen(
         )
       }
       itemsIndexed(workingTags, key = { _, tag -> tag.id }) { _, tag ->
+        val isSelected = selectedTagId == tag.id
         val isDragged = draggingTagId == tag.id
         val dragScale by animateFloatAsState(if (isDragged) 1.06f else 1f, label = "tagDragScale")
         val dragElev by animateDpAsState(if (isDragged) 6.dp else 0.dp, label = "tagDragElev")
+        val dragShape = RoundedCornerShape(if (isSelected) 10.dp else HomeHeaderMetrics.ChipHeight / 2f)
         Box(
           modifier = Modifier
             .then(if (!isDragged) Modifier.animateItem() else Modifier)
@@ -372,12 +376,15 @@ fun SongListScreen(
               translationX = if (isDragged) tagDragDeltaX else 0f
               scaleX = dragScale
               scaleY = dragScale
+              shape = dragShape
+              clip = false
               shadowElevation = dragElev.toPx()
             },
         ) {
           TagChip(
             label = tag.name,
-            selected = selectedTagId == tag.id || isDragged,
+            selected = isSelected,
+            highlighted = isDragged,
             onClick = { if (draggingTagId == null) vm.selectTag(tag.id) },
           )
         }
@@ -849,10 +856,16 @@ internal fun TagChip(
   label: String,
   selected: Boolean,
   onClick: () -> Unit,
+  highlighted: Boolean = false,
 ) {
+  val scheme = MaterialTheme.colorScheme
   ExpressiveChip(
     label = label,
     selected = selected,
     onClick = onClick,
+    selectedContainerColor = if (highlighted) scheme.primaryContainer else scheme.secondaryContainer,
+    selectedContentColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
+    unselectedContainerColor = if (highlighted) scheme.primaryContainer else scheme.surfaceContainer,
+    unselectedContentColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
   )
 }

@@ -230,13 +230,14 @@ fun SourceSelectorRow(
       val dragElev by animateDpAsState(if (isDragged) 6.dp else 0.dp, label = "srcDragElev")
       val chipRadius by animateDpAsState(
         targetValue = when {
-          isDragged || pressed -> 9.dp
+          pressed -> 9.dp
           selected -> 10.dp
           else -> HomeHeaderMetrics.ChipHeight / 2f
         },
         animationSpec = XmusicMotion.shapeMorph(),
         label = "srcChipRadius",
       )
+      val chipShape = RoundedCornerShape(chipRadius.coerceAtLeast(0.dp))
       Box(
         modifier = Modifier
           .then(if (!isDragged) Modifier.animateItem() else Modifier)
@@ -245,11 +246,13 @@ fun SourceSelectorRow(
             translationX = if (isDragged) dragDeltaX else 0f
             scaleX = dragScale
             scaleY = dragScale
+            shape = chipShape
+            clip = false
             shadowElevation = dragElev.toPx()
           }
           .testTag("source_chip_$src")
           .height(HomeHeaderMetrics.ChipHeight)
-          .clip(RoundedCornerShape(chipRadius.coerceAtLeast(0.dp)))
+          .clip(chipShape)
           .background(
             when {
               isDragged -> scheme.primaryContainer
