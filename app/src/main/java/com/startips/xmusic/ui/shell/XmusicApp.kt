@@ -112,6 +112,7 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,6 +154,7 @@ import com.startips.xmusic.data.local.LocalScanState
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SongListItem
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
+import com.startips.xmusic.playback.PlaybackNotice
 import com.startips.xmusic.playback.PlaybackProgressState
 import com.startips.xmusic.playback.PlaybackUiState
 import com.startips.xmusic.data.storage.AppSettings
@@ -281,6 +283,21 @@ fun XmusicApp() {
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarController = remember(snackbarHostState, snackbarScope) {
       XmusicSnackbarController(snackbarHostState, snackbarScope)
+    }
+    val currentResources by rememberUpdatedState(resources)
+    LaunchedEffect(snackbarController) {
+      AppGraph.playbackManager.notices.collect { notice ->
+        val msg = when (notice) {
+          is PlaybackNotice.AutoSkipping -> currentResources.getString(
+            R.string.playback_auto_skipping_snackbar,
+            notice.trackName,
+          )
+          is PlaybackNotice.AutoSkipStopped -> currentResources.getString(
+            R.string.playback_auto_skip_stopped_snackbar,
+          )
+        }
+        snackbarController.show(msg)
+      }
     }
     CompositionLocalProvider(LocalXmusicSnackbar provides snackbarController) {
     BoxWithConstraints(
@@ -1095,6 +1112,7 @@ private fun FloatingPlayerBar(
         }
         val subText = when {
           state.isLoadingUrl -> stringResource(R.string.player__getting_url)
+          state.isAutoSkipping -> stringResource(R.string.playback_auto_skipping_short)
           state.errorMessage != null -> state.errorMessage
           track != null -> {
             val line = state.lyrics.getOrNull(state.activeLyricIndex)?.text
@@ -1109,7 +1127,7 @@ private fun FloatingPlayerBar(
         ) {
           Text(
             text = subText,
-            color = if (state.errorMessage != null) scheme.error else scheme.onSurfaceVariant,
+            color = if (state.errorMessage != null || state.isAutoSkipping) scheme.error else scheme.onSurfaceVariant,
             fontSize = 12.5.sp,
             fontWeight = XmusicSecondaryWeight,
             maxLines = 1,

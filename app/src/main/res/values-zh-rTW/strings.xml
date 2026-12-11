@@ -131,4 +131,8 @@
   <string name="pull_load_more_loading">正在載入更多…</string>
   <string name="pull_load_more_failed">載入失敗，上拉或點擊重試</string>
   <string name="pull_load_more_no_more">沒有更多了</string>
+  <string name="playback_auto_skipping_snackbar">「%1$s」播放失敗，即將跳過下一首…</string>
+  <string name="playback_auto_skipping_short">播放失敗，即將跳過下一首…</string>
+  <string name="playback_auto_skipping_detail">%1$s · 即將跳過下一首…</string>
+  <string name="playback_auto_skip_stopped_snackbar">連續多首播放失敗，已停止自動跳過</string>
 </resources>

@@ -43,8 +43,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -86,6 +89,7 @@ data class PlaybackUiState(
   val isBuffering: Boolean = false,
   val isLoadingUrl: Boolean = false,
   val isSwitchingQuality: Boolean = false,
+  val isAutoSkipping: Boolean = false,
   val activeQuality: String? = null,
   val resolvedSource: String? = null,
   val statusHint: String? = null,
@@ -101,6 +105,17 @@ data class PlaybackUiState(
   val sleepTimerTotalMinutes: Int? = null,
   val sleepTimerWaitTrackEnd: Boolean = false,
 )
+
+sealed interface PlaybackNotice {
+  data class AutoSkipping(
+    val trackName: String,
+    val reason: String?,
+  ) : PlaybackNotice
+
+  data class AutoSkipStopped(
+    val reason: String?,
+  ) : PlaybackNotice
+}
 
 @OptIn(UnstableApi::class)
 class PlaybackManager(
@@ -120,6 +135,21 @@ class PlaybackManager(
     const val KEY_PLAY_SESSION = "@play_info_v4"
     private const val MAX_PERSISTED_QUEUE = 200
     private const val NEXT_TRACK_PREFETCH_DELAY_MS = 2_500L
+    private const val AUTO_SKIP_DELAY_MS = 1_500L
+    internal const val MAX_CONSECUTIVE_AUTO_SKIPS = 5
+
+    internal enum class AutoSkipStopReason {
+      NONE,
+      API_NOT_READY,
+      NO_NEXT_TRACK,
+      REACHED_LIMIT,
+      ALL_CANDIDATES_FAILED,
+    }
+
+    internal data class AutoSkipDecision(
+      val next: NextTrackResolution? = null,
+      val stopReason: AutoSkipStopReason = AutoSkipStopReason.NONE,
+    )
 
     internal fun computeNextQueueIndex(
       queueSize: Int,
@@ -211,6 +241,127 @@ class PlaybackManager(
         nextPlayLaterQueue = emptyList(),
         fromPlayLater = false,
       )
+    }
+
+    internal fun resolveAutoSkipDecision(
+      queue: List<MusicTrack>,
+      currentIndex: Int,
+      currentTrack: MusicTrack,
+      isPlayingPlayLater: Boolean,
+      playLaterQueue: List<MusicTrack>,
+      playMode: PlayMode,
+      consecutiveAutoSkips: Int,
+      failedTrackIds: Set<String>,
+      maxConsecutiveAutoSkips: Int = MAX_CONSECUTIVE_AUTO_SKIPS,
+      isLocalTrack: Boolean,
+      isUserApiReadyWithMusicUrl: Boolean,
+      randomSelector: (List<Int>) -> Int = { it.random() },
+    ): AutoSkipDecision {
+      if (!isLocalTrack && !isUserApiReadyWithMusicUrl) {
+        return AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.API_NOT_READY)
+      }
+      if (consecutiveAutoSkips >= maxConsecutiveAutoSkips) {
+        return AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.REACHED_LIMIT)
+      }
+      val effectiveFailed = if (currentTrack.id in failedTrackIds) {
+        failedTrackIds
+      } else {
+        failedTrackIds + currentTrack.id
+      }
+      val laterIdx = playLaterQueue.indexOfFirst { it.id !in effectiveFailed }
+      if (laterIdx >= 0) {
+        return AutoSkipDecision(
+          next = NextTrackResolution(
+            track = playLaterQueue[laterIdx],
+            nextQueueIndex = currentIndex,
+            nextPlayLaterQueue = playLaterQueue.drop(laterIdx + 1),
+            fromPlayLater = true,
+          ),
+        )
+      }
+      if (queue.isEmpty()) {
+        return AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.NO_NEXT_TRACK)
+      }
+      if (queue.size == 1) {
+        return if (queue[0].id !in effectiveFailed) {
+          AutoSkipDecision(
+            next = NextTrackResolution(
+              track = queue[0],
+              nextQueueIndex = 0,
+              nextPlayLaterQueue = emptyList(),
+              fromPlayLater = false,
+            ),
+          )
+        } else {
+          AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.NO_NEXT_TRACK)
+        }
+      }
+      val safeCur = currentIndex.coerceIn(0, queue.lastIndex)
+      return when (playMode) {
+        PlayMode.LIST -> {
+          for (i in (safeCur + 1)..queue.lastIndex) {
+            if (queue[i].id !in effectiveFailed) {
+              return AutoSkipDecision(
+                next = NextTrackResolution(
+                  track = queue[i],
+                  nextQueueIndex = i,
+                  nextPlayLaterQueue = emptyList(),
+                  fromPlayLater = false,
+                ),
+              )
+            }
+          }
+          AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.NO_NEXT_TRACK)
+        }
+        PlayMode.LIST_LOOP, PlayMode.SINGLE_LOOP -> {
+          for (offset in 1 until queue.size) {
+            val candIdx = (safeCur + offset) % queue.size
+            if (queue[candIdx].id !in effectiveFailed) {
+              return AutoSkipDecision(
+                next = NextTrackResolution(
+                  track = queue[candIdx],
+                  nextQueueIndex = candIdx,
+                  nextPlayLaterQueue = emptyList(),
+                  fromPlayLater = false,
+                ),
+              )
+            }
+          }
+          if (isPlayingPlayLater && queue[safeCur].id !in effectiveFailed) {
+            AutoSkipDecision(
+              next = NextTrackResolution(
+                track = queue[safeCur],
+                nextQueueIndex = safeCur,
+                nextPlayLaterQueue = emptyList(),
+                fromPlayLater = false,
+              ),
+            )
+          } else {
+            AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.ALL_CANDIDATES_FAILED)
+          }
+        }
+        PlayMode.RANDOM -> {
+          val candidates = queue.indices.filter { it != safeCur && queue[it].id !in effectiveFailed }
+          val effectiveCandidates = if (candidates.isEmpty() && isPlayingPlayLater && queue[safeCur].id !in effectiveFailed) {
+            listOf(safeCur)
+          } else {
+            candidates
+          }
+          if (effectiveCandidates.isEmpty()) {
+            AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.ALL_CANDIDATES_FAILED)
+          } else {
+            val chosen = randomSelector(effectiveCandidates)
+            AutoSkipDecision(
+              next = NextTrackResolution(
+                track = queue[chosen],
+                nextQueueIndex = chosen,
+                nextPlayLaterQueue = emptyList(),
+                fromPlayLater = false,
+              ),
+            )
+          }
+        }
+      }
     }
 
     internal data class SavedPlaySession(
@@ -310,6 +461,9 @@ class PlaybackManager(
   private val _progress = MutableStateFlow(PlaybackProgressState())
   val progress: StateFlow<PlaybackProgressState> = _progress.asStateFlow()
 
+  private val _notices = MutableSharedFlow<PlaybackNotice>(extraBufferCapacity = 4)
+  val notices: SharedFlow<PlaybackNotice> = _notices.asSharedFlow()
+
   private var binder: XmusicPlaybackService.LocalBinder? = null
   private var controllerDeferred = CompletableDeferred<XmusicPlayerController>()
   private val initialSessionRestoreDone = CompletableDeferred<Unit>()
@@ -340,12 +494,15 @@ class PlaybackManager(
   )
 
   private var playJob: Job? = null
+  private var autoSkipJob: Job? = null
   private var prefetchJob: Job? = null
   private var lyricJob: Job? = null
   private var paletteJob: Job? = null
   private var pollJob: Job? = null
   private var sleepTimerJob: Job? = null
   private var plannedRandomNextIndex: Int? = null
+  private var consecutiveAutoSkips: Int = 0
+  private val failedTrackIdsInStreak = LinkedHashSet<String>()
   @Volatile
   private var preparedNextTrack: PreparedNextTrack? = null
 
@@ -631,6 +788,7 @@ class PlaybackManager(
     if (track.isLocal || resolveLocalPlayableUri(track) != null) return
 
     playJob?.cancel()
+    cancelAutoSkip(clearUiFlag = true)
     _state.update { it.copy(isSwitchingQuality = true) }
     playJob = scope.launch {
       try {
@@ -737,9 +895,158 @@ class PlaybackManager(
     }
   }
 
+  private fun cancelAutoSkip(clearUiFlag: Boolean = true) {
+    autoSkipJob?.cancel()
+    autoSkipJob = null
+    if (clearUiFlag && _state.value.isAutoSkipping) {
+      _state.update { it.copy(isAutoSkipping = false) }
+    }
+  }
+
+  private fun resetAutoSkipStreak() {
+    consecutiveAutoSkips = 0
+    failedTrackIdsInStreak.clear()
+  }
+
+  private fun isUserApiReadyWithMusicUrl(): Boolean {
+    val st = userApiRepository.status.value
+    return st is UserApiStatus.Ready && st.sources.values.any { "musicUrl" in it.actions }
+  }
+
+  private fun handlePlaybackFailure(
+    failedTrack: MusicTrack?,
+    reason: String,
+    isLocalTrack: Boolean,
+  ) {
+    if (failedTrack == null) {
+      cancelAutoSkip(clearUiFlag = false)
+      _state.update {
+        it.copy(
+          isLoadingUrl = false,
+          isSwitchingQuality = false,
+          isPlaying = false,
+          isBuffering = false,
+          isAutoSkipping = false,
+          errorMessage = reason,
+        )
+      }
+      syncPolling(false)
+      syncWidgetState(partialOnly = false)
+      return
+    }
+    if (_state.value.currentTrack?.id != failedTrack.id) return
+
+    cancelAutoSkip(clearUiFlag = false)
+    failedTrackIdsInStreak.add(failedTrack.id)
+
+    val st = _state.value
+    val decision = resolveAutoSkipDecision(
+      queue = st.queue,
+      currentIndex = st.currentIndex,
+      currentTrack = failedTrack,
+      isPlayingPlayLater = st.isPlayingPlayLater,
+      playLaterQueue = st.playLaterQueue,
+      playMode = st.playMode,
+      consecutiveAutoSkips = consecutiveAutoSkips,
+      failedTrackIds = failedTrackIdsInStreak,
+      maxConsecutiveAutoSkips = MAX_CONSECUTIVE_AUTO_SKIPS,
+      isLocalTrack = isLocalTrack,
+      isUserApiReadyWithMusicUrl = isUserApiReadyWithMusicUrl(),
+    )
+
+    if (decision.next != null) {
+      _state.update {
+        it.copy(
+          isLoadingUrl = false,
+          isSwitchingQuality = false,
+          isPlaying = false,
+          isBuffering = false,
+          isAutoSkipping = true,
+          errorMessage = reason,
+        )
+      }
+      syncPolling(false)
+      syncWidgetState(partialOnly = false)
+      appLogRepository?.log(
+        LogLevel.WARN,
+        LogCategory.PLAYBACK,
+        "AutoSkip",
+        "Will skip [${failedTrack.source}] ${failedTrack.name} in ${AUTO_SKIP_DELAY_MS}ms (attempt ${consecutiveAutoSkips + 1}/$MAX_CONSECUTIVE_AUTO_SKIPS): $reason",
+      )
+      _notices.tryEmit(
+        PlaybackNotice.AutoSkipping(
+          trackName = failedTrack.name,
+          reason = reason,
+        ),
+      )
+      autoSkipJob = scope.launch {
+        delay(AUTO_SKIP_DELAY_MS)
+        val live = _state.value
+        if (!isActive || live.currentTrack?.id != failedTrack.id || !live.isAutoSkipping) return@launch
+        val freshDecision = resolveAutoSkipDecision(
+          queue = live.queue,
+          currentIndex = live.currentIndex,
+          currentTrack = failedTrack,
+          isPlayingPlayLater = live.isPlayingPlayLater,
+          playLaterQueue = live.playLaterQueue,
+          playMode = live.playMode,
+          consecutiveAutoSkips = consecutiveAutoSkips,
+          failedTrackIds = failedTrackIdsInStreak,
+          maxConsecutiveAutoSkips = MAX_CONSECUTIVE_AUTO_SKIPS,
+          isLocalTrack = isLocalTrack,
+          isUserApiReadyWithMusicUrl = isUserApiReadyWithMusicUrl(),
+        )
+        val target = freshDecision.next
+        if (target == null) {
+          _state.update { it.copy(isAutoSkipping = false) }
+          if (consecutiveAutoSkips > 0 && (
+              freshDecision.stopReason == AutoSkipStopReason.REACHED_LIMIT ||
+                freshDecision.stopReason == AutoSkipStopReason.ALL_CANDIDATES_FAILED
+              )
+          ) {
+            _notices.tryEmit(PlaybackNotice.AutoSkipStopped(reason = reason))
+          }
+          return@launch
+        }
+        consecutiveAutoSkips += 1
+        plannedRandomNextIndex = null
+        playTrackInternal(
+          queue = live.queue,
+          index = target.nextQueueIndex,
+          track = target.track,
+          playLaterQueue = target.nextPlayLaterQueue,
+          isPlayingPlayLater = target.fromPlayLater,
+          forceRefreshUrl = false,
+          resetAutoSkipStreak = false,
+        )
+      }
+    } else {
+      _state.update {
+        it.copy(
+          isLoadingUrl = false,
+          isSwitchingQuality = false,
+          isPlaying = false,
+          isBuffering = false,
+          isAutoSkipping = false,
+          errorMessage = reason,
+        )
+      }
+      syncPolling(false)
+      syncWidgetState(partialOnly = false)
+      if (consecutiveAutoSkips > 0 && (
+          decision.stopReason == AutoSkipStopReason.REACHED_LIMIT ||
+            decision.stopReason == AutoSkipStopReason.ALL_CANDIDATES_FAILED
+          )
+      ) {
+        _notices.tryEmit(PlaybackNotice.AutoSkipStopped(reason = reason))
+      }
+    }
+  }
+
   private fun replayCurrentTrack(
     forceRefreshUrl: Boolean,
     startTimeSec: Double = 0.0,
+    resetAutoSkipStreak: Boolean = true,
   ) {
     val st = _state.value
     val track = st.currentTrack ?: return
@@ -752,9 +1059,16 @@ class PlaybackManager(
         isPlayingPlayLater = true,
         forceRefreshUrl = forceRefreshUrl,
         startTimeSec = startTimeSec,
+        resetAutoSkipStreak = resetAutoSkipStreak,
       )
     } else {
-      playAtIndex(st.queue, st.currentIndex, forceRefreshUrl = forceRefreshUrl, startTimeSec = startTimeSec)
+      playAtIndex(
+        st.queue,
+        st.currentIndex,
+        forceRefreshUrl = forceRefreshUrl,
+        startTimeSec = startTimeSec,
+        resetAutoSkipStreak = resetAutoSkipStreak,
+      )
     }
   }
 
@@ -763,6 +1077,7 @@ class PlaybackManager(
     index: Int,
     forceRefreshUrl: Boolean,
     startTimeSec: Double = 0.0,
+    resetAutoSkipStreak: Boolean = true,
   ) {
     val track = queue.getOrNull(index) ?: return
     playTrackInternal(
@@ -773,6 +1088,7 @@ class PlaybackManager(
       isPlayingPlayLater = false,
       forceRefreshUrl = forceRefreshUrl,
       startTimeSec = startTimeSec,
+      resetAutoSkipStreak = resetAutoSkipStreak,
     )
   }
 
@@ -784,11 +1100,16 @@ class PlaybackManager(
     isPlayingPlayLater: Boolean,
     forceRefreshUrl: Boolean,
     startTimeSec: Double = 0.0,
+    resetAutoSkipStreak: Boolean = true,
   ) {
     val initialPos = startTimeSec.coerceAtLeast(0.0)
     pendingRestoreTrackId = null
     pendingRestorePositionSec = 0.0
     plannedRandomNextIndex = null
+    cancelAutoSkip(clearUiFlag = false)
+    if (resetAutoSkipStreak) {
+      resetAutoSkipStreak()
+    }
     cancelNextTrackPrefetchAndClearQueue()
     playJob?.cancel()
     lyricJob?.cancel()
@@ -808,6 +1129,7 @@ class PlaybackManager(
         currentTrack = track,
         isLoadingUrl = true,
         isSwitchingQuality = false,
+        isAutoSkipping = false,
         activeQuality = null,
         resolvedSource = track.source,
         statusHint = null,
@@ -928,17 +1250,18 @@ class PlaybackManager(
           }
         }
       } catch (e: TimeoutCancellationException) {
-        if (_state.value.currentTrack?.id == track.id) {
-          _state.update {
-            it.copy(
-              isLoadingUrl = false,
-              isSwitchingQuality = false,
-              isPlaying = false,
-              isBuffering = false,
-              errorMessage = e.message ?: "Playback timeout",
-            )
-          }
-        }
+        appLogRepository?.log(
+          LogLevel.ERROR,
+          LogCategory.PLAYBACK,
+          "Playback",
+          "Timeout resolving/playing [${track.source}] ${track.name}: ${e.message}",
+          e,
+        )
+        handlePlaybackFailure(
+          failedTrack = track,
+          reason = e.message ?: "Playback timeout",
+          isLocalTrack = track.isLocal || resolveLocalPlayableUri(track) != null,
+        )
       } catch (ce: CancellationException) {
         throw ce
       } catch (e: Exception) {
@@ -949,17 +1272,11 @@ class PlaybackManager(
           "Failed to resolve/play [${track.source}] ${track.name}: ${e.message}",
           e,
         )
-        if (_state.value.currentTrack?.id == track.id) {
-          _state.update {
-            it.copy(
-              isLoadingUrl = false,
-              isSwitchingQuality = false,
-              isPlaying = false,
-              isBuffering = false,
-              errorMessage = e.message ?: "Playback failed",
-            )
-          }
-        }
+        handlePlaybackFailure(
+          failedTrack = track,
+          reason = e.message ?: "Playback failed",
+          isLocalTrack = track.isLocal || resolveLocalPlayableUri(track) != null,
+        )
       }
     }
   }
@@ -1205,6 +1522,7 @@ class PlaybackManager(
   }
 
   fun togglePlayPause() {
+    cancelAutoSkip(clearUiFlag = true)
     val current = _state.value
     val track = current.currentTrack ?: return
     if (pendingRestoreTrackId == track.id && !current.isPlaying) {
@@ -1427,6 +1745,8 @@ class PlaybackManager(
       nextPlayLaterQueue = st.playLaterQueue
     }
 
+    cancelAutoSkip(clearUiFlag = false)
+    resetAutoSkipStreak()
     lyricJob?.cancel()
     paletteJob?.cancel()
     prefetchJob?.cancel()
@@ -1455,6 +1775,7 @@ class PlaybackManager(
         currentTrack = if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) track.copy(img = artUrl) else track,
         isLoadingUrl = false,
         isSwitchingQuality = false,
+        isAutoSkipping = false,
         activeQuality = prepared?.resolved?.actualQuality ?: it.activeQuality,
         resolvedSource = effectiveSource,
         audioFormat = binder?.controller?.getAudioFormat(),
@@ -1594,10 +1915,15 @@ class PlaybackManager(
       is XmusicPlayerEvent.StateChanged -> {
         val playing = event.state == PlaybackStateCompat.STATE_PLAYING
         val buffering = event.state == PlaybackStateCompat.STATE_BUFFERING
+        if (playing) {
+          cancelAutoSkip(clearUiFlag = false)
+          resetAutoSkipStreak()
+        }
         _state.update {
           it.copy(
             isPlaying = playing,
             isBuffering = buffering,
+            isAutoSkipping = if (playing) false else it.isAutoSkipping,
             errorMessage = if (playing) null else it.errorMessage,
           )
         }
@@ -1636,7 +1962,7 @@ class PlaybackManager(
             "Player",
             "Source error (${event.code}) on ${track.name}, refreshing URL: ${event.message}",
           )
-          replayCurrentTrack(forceRefreshUrl = true)
+          replayCurrentTrack(forceRefreshUrl = true, resetAutoSkipStreak = false)
         } else {
           appLogRepository?.log(
             LogLevel.ERROR,
@@ -1644,16 +1970,11 @@ class PlaybackManager(
             "Player",
             "Playback error (${event.code}) on ${track?.name ?: event.trackId}: ${event.message}",
           )
-          _state.update {
-            it.copy(
-              isPlaying = false,
-              isBuffering = false,
-              isLoadingUrl = false,
-              errorMessage = event.message,
-            )
-          }
-          syncPolling(false)
-          syncWidgetState(partialOnly = false)
+          handlePlaybackFailure(
+            failedTrack = track,
+            reason = event.message ?: "Playback failed",
+            isLocalTrack = track != null && (track.isLocal || resolveLocalPlayableUri(track) != null),
+          )
         }
       }
       is XmusicPlayerEvent.Action -> {
@@ -1668,8 +1989,14 @@ class PlaybackManager(
               handleRemotePlayNow()
             }
           }
-          "remote-pause" -> scope.launch(Dispatchers.Main) { binder?.controller?.pause() }
-          "remote-stop" -> scope.launch(Dispatchers.Main) { binder?.controller?.stop() }
+          "remote-pause" -> {
+            cancelAutoSkip(clearUiFlag = true)
+            scope.launch(Dispatchers.Main) { binder?.controller?.pause() }
+          }
+          "remote-stop" -> {
+            cancelAutoSkip(clearUiFlag = true)
+            scope.launch(Dispatchers.Main) { binder?.controller?.stop() }
+          }
           "remote-next" -> {
             if (_state.value.queue.isEmpty()) {
               val fallbackList = playlistRepository.favoriteTracks.value.ifEmpty {

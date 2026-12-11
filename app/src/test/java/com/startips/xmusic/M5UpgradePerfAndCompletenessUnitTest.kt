@@ -684,6 +684,199 @@ class M5UpgradePerfAndCompletenessUnitTest {
   }
 
   @Test
+  fun autoSkipDecisionHandlesAllModesLimitsAndApiReadiness() {
+    fun track(id: String, source: String = "wy") = com.startips.xmusic.data.musicsdk.common.MusicTrack(
+      id = id,
+      source = source,
+      songId = id,
+      name = "Track $id",
+      singer = "Artist",
+      albumName = "Album",
+      interval = "03:00",
+      durationSec = 180.0,
+    )
+
+    val q = listOf(track("q0"), track("q1"), track("q2"))
+
+    // 1. Online track blocked when custom source API is not ready
+    val apiNotReady = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 0,
+      currentTrack = q[0],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.LIST_LOOP,
+      consecutiveAutoSkips = 0,
+      failedTrackIds = setOf("q0"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = false,
+    )
+    assertEquals(null, apiNotReady.next)
+    assertEquals(com.startips.xmusic.playback.PlaybackManager.Companion.AutoSkipStopReason.API_NOT_READY, apiNotReady.stopReason)
+
+    // 2. Local track still auto-skips even when online custom source API is not ready
+    val localSkip = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = listOf(track("l0", "local"), track("l1", "local")),
+      currentIndex = 0,
+      currentTrack = track("l0", "local"),
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.LIST_LOOP,
+      consecutiveAutoSkips = 0,
+      failedTrackIds = setOf("l0"),
+      isLocalTrack = true,
+      isUserApiReadyWithMusicUrl = false,
+    )
+    assertEquals("l1", localSkip.next?.track?.id)
+    assertEquals(1, localSkip.next?.nextQueueIndex)
+
+    // 3. LIST_LOOP skips failed tracks and stops with ALL_CANDIDATES_FAILED once entire queue failed
+    val loopSkip = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 0,
+      currentTrack = q[0],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.LIST_LOOP,
+      consecutiveAutoSkips = 1,
+      failedTrackIds = setOf("q0", "q1"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+    )
+    assertEquals("q2", loopSkip.next?.track?.id)
+    assertEquals(2, loopSkip.next?.nextQueueIndex)
+
+    val loopAllFailed = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 2,
+      currentTrack = q[2],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.LIST_LOOP,
+      consecutiveAutoSkips = 2,
+      failedTrackIds = setOf("q0", "q1", "q2"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+    )
+    assertEquals(null, loopAllFailed.next)
+    assertEquals(com.startips.xmusic.playback.PlaybackManager.Companion.AutoSkipStopReason.ALL_CANDIDATES_FAILED, loopAllFailed.stopReason)
+
+    // 4. LIST mode stops at end of queue without wrapping to index 0
+    val listEnd = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 2,
+      currentTrack = q[2],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.LIST,
+      consecutiveAutoSkips = 0,
+      failedTrackIds = setOf("q2"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+    )
+    assertEquals(null, listEnd.next)
+    assertEquals(com.startips.xmusic.playback.PlaybackManager.Companion.AutoSkipStopReason.NO_NEXT_TRACK, listEnd.stopReason)
+
+    // 5. SINGLE_LOOP advances in multi-track queue and stops on 1-track queue
+    val singleLoopMulti = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 1,
+      currentTrack = q[1],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.SINGLE_LOOP,
+      consecutiveAutoSkips = 0,
+      failedTrackIds = setOf("q1"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+    )
+    assertEquals("q2", singleLoopMulti.next?.track?.id)
+
+    val singleLoopOne = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = listOf(q[0]),
+      currentIndex = 0,
+      currentTrack = q[0],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.SINGLE_LOOP,
+      consecutiveAutoSkips = 0,
+      failedTrackIds = setOf("q0"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+    )
+    assertEquals(null, singleLoopOne.next)
+    assertEquals(com.startips.xmusic.playback.PlaybackManager.Companion.AutoSkipStopReason.NO_NEXT_TRACK, singleLoopOne.stopReason)
+
+    // 6. RANDOM avoids already-failed tracks and stops when none remain
+    val randomSkip = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 0,
+      currentTrack = q[0],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.RANDOM,
+      consecutiveAutoSkips = 1,
+      failedTrackIds = setOf("q0", "q1"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+      randomSelector = { it.first() },
+    )
+    assertEquals("q2", randomSkip.next?.track?.id)
+    assertEquals(2, randomSkip.next?.nextQueueIndex)
+
+    val randomExhausted = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 2,
+      currentTrack = q[2],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.RANDOM,
+      consecutiveAutoSkips = 2,
+      failedTrackIds = setOf("q0", "q1", "q2"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+      randomSelector = { it.first() },
+    )
+    assertEquals(null, randomExhausted.next)
+    assertEquals(com.startips.xmusic.playback.PlaybackManager.Companion.AutoSkipStopReason.ALL_CANDIDATES_FAILED, randomExhausted.stopReason)
+
+    // 7. playLaterQueue takes priority, skipping already-failed play-later items
+    val later1 = track("p1")
+    val later2 = track("p2")
+    val laterPriority = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 0,
+      currentTrack = q[0],
+      isPlayingPlayLater = false,
+      playLaterQueue = listOf(later1, later2),
+      playMode = com.startips.xmusic.playback.PlayMode.LIST_LOOP,
+      consecutiveAutoSkips = 0,
+      failedTrackIds = setOf("q0", "p1"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+    )
+    assertEquals("p2", laterPriority.next?.track?.id)
+    assertTrue(laterPriority.next?.fromPlayLater == true)
+    assertTrue(laterPriority.next?.nextPlayLaterQueue?.isEmpty() == true)
+
+    // 8. REACHED_LIMIT stops when consecutiveAutoSkips hits max
+    val limitHit = com.startips.xmusic.playback.PlaybackManager.resolveAutoSkipDecision(
+      queue = q,
+      currentIndex = 0,
+      currentTrack = q[0],
+      isPlayingPlayLater = false,
+      playLaterQueue = emptyList(),
+      playMode = com.startips.xmusic.playback.PlayMode.LIST_LOOP,
+      consecutiveAutoSkips = com.startips.xmusic.playback.PlaybackManager.MAX_CONSECUTIVE_AUTO_SKIPS,
+      failedTrackIds = setOf("q0"),
+      isLocalTrack = false,
+      isUserApiReadyWithMusicUrl = true,
+    )
+    assertEquals(null, limitHit.next)
+    assertEquals(com.startips.xmusic.playback.PlaybackManager.Companion.AutoSkipStopReason.REACHED_LIMIT, limitHit.stopReason)
+  }
+
+  @Test
   fun playSessionSerializationRoundTripsPlayLaterQueueAndRemainsBackwardCompatible() {
     fun track(id: String) = com.startips.xmusic.data.musicsdk.common.MusicTrack(
       id = id,

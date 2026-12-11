@@ -977,7 +977,7 @@ fun PlayDetailOverlay(
 
     // Floating Error Banner (never shifts controls vertically)
     AnimatedVisibility(
-      visible = !state.isLoadingUrl && state.errorMessage != null,
+      visible = !state.isLoadingUrl && (state.errorMessage != null || state.isAutoSkipping),
       enter = fadeIn(),
       exit = fadeOut(),
       modifier = Modifier
@@ -1001,8 +1001,17 @@ fun PlayDetailOverlay(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          val errMsg = state.errorMessage.orEmpty()
+          val bannerText = when {
+            state.isAutoSkipping && errMsg.isNotBlank() ->
+              stringResource(R.string.playback_auto_skipping_detail, errMsg)
+            state.isAutoSkipping ->
+              stringResource(R.string.playback_auto_skipping_short)
+            else ->
+              errMsg
+          }
           Text(
-            text = state.errorMessage.orEmpty(),
+            text = bannerText,
             color = scheme.onErrorContainer,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
