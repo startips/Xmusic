@@ -37,6 +37,12 @@
   <string name="library_download_queued">等待下载</string>
   <string name="library_download_failed">下载失败</string>
   <string name="library_download_tasks">下载任务</string>
+  <string name="library_delete_downloaded_file">删除本地文件</string>
+  <string name="library_download_delete_title">删除已下载歌曲</string>
+  <string name="library_download_delete_single_confirm">确定从「已下载」移除《%1$s》并同时删除本地音频及歌词文件吗？此操作无法撤销。</string>
+  <string name="library_download_delete_batch_confirm">确定从「已下载」移除所选 %1$d 首歌曲并同时删除对应的本地音频及歌词文件吗？此操作无法撤销。</string>
+  <string name="library_download_deleted_single">已删除《%1$s》的本地文件</string>
+  <string name="library_download_deleted_batch">已删除 %1$d 首歌曲的本地文件</string>
   <string name="library_edit_tags">编辑标签</string>
   <string name="library_tag_file_updated">音频文件标签已保存</string>
   <string name="library_tag_meta_only">已更新曲库信息（原文件不可写或格式不支持直写）</string>
@@ -45,6 +51,8 @@
   <string name="settings_cache_media">音频缓存</string>
   <string name="settings_cache_app">图片与应用缓存</string>
   <string name="settings_cache_downloads">已下载歌曲</string>
+  <string name="settings_download_path">下载路径</string>
+  <string name="settings_download_path_copied">已复制</string>
   <string name="settings_widgets_title">桌面微件</string>
   <string name="settings_widget_pin_capsule">添加 4×1 灵动胶囊</string>
   <string name="settings_widget_pin_card">添加 4×2 黑胶歌词卡</string>

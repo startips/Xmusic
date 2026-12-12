@@ -13,6 +13,7 @@ import com.startips.xmusic.data.storage.UserPlaylistInfo
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -258,5 +259,29 @@ class M3LibraryLocalDownloadUnitTest {
     assertEquals(2048, parsed.cacheMaxSizeMb)
     val merged = JSONObject(SettingsRepository.mergeSettingsJson(raw, parsed.copy(cacheMaxSizeMb = 4096)))
     assertEquals("4096", merged.getString("player.cacheSize"))
+  }
+
+  @Test
+  fun isWithinDirectory_guardsDownloadDeletionScope() {
+    val baseDir = Files.createTempDirectory("xmusic_dl_guard").toFile()
+    try {
+      val rootDir = File(baseDir, "XmusicDownloads").apply { mkdirs() }
+      val childFile = File(rootDir, "track_1.flac")
+      val nestedDir = File(rootDir, "nested").apply { mkdirs() }
+      val nestedFile = File(nestedDir, "track_2.mp3")
+      val siblingDir = File(baseDir, "XmusicDownloads2").apply { mkdirs() }
+      val siblingFile = File(siblingDir, "other.mp3")
+      val traversalFile = File(rootDir, "../XmusicDownloads2/other.mp3")
+      val parentEscape = File(rootDir, "../outside.mp3")
+
+      assertTrue(TrackDownloadManager.isWithinDirectory(childFile, rootDir))
+      assertTrue(TrackDownloadManager.isWithinDirectory(nestedFile, rootDir))
+      assertFalse(TrackDownloadManager.isWithinDirectory(rootDir, rootDir))
+      assertFalse(TrackDownloadManager.isWithinDirectory(siblingFile, rootDir))
+      assertFalse(TrackDownloadManager.isWithinDirectory(traversalFile, rootDir))
+      assertFalse(TrackDownloadManager.isWithinDirectory(parentEscape, rootDir))
+    } finally {
+      baseDir.deleteRecursively()
+    }
   }
 }

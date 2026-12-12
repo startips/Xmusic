@@ -125,6 +125,14 @@ class TrackDownloadManager(
         else -> "mp3"
       }
     }
+
+    internal fun isWithinDirectory(candidate: File, rootDir: File): Boolean {
+      val candPath = runCatching { candidate.canonicalFile.toPath() }
+        .getOrElse { candidate.absoluteFile.toPath().normalize() }
+      val rootPath = runCatching { rootDir.canonicalFile.toPath() }
+        .getOrElse { rootDir.absoluteFile.toPath().normalize() }
+      return candPath.startsWith(rootPath) && candPath != rootPath
+    }
   }
 
   private val appContext = context.applicationContext
@@ -138,6 +146,9 @@ class TrackDownloadManager(
 
   private val _tasks = MutableStateFlow<List<DownloadTaskItem>>(emptyList())
   val tasks: StateFlow<List<DownloadTaskItem>> = _tasks.asStateFlow()
+
+  var onDownloadedTracksRemoved: ((Collection<String>) -> Unit)? = null
+  var onDownloadFilesChanged: (() -> Unit)? = null
 
   fun getDownloadsDirectory(): File = downloadsDir
 
@@ -253,17 +264,64 @@ class TrackDownloadManager(
   }
 
   fun deleteDownloadedTrack(track: MusicTrack, deleteFile: Boolean = true) {
-    if (deleteFile) {
-      findLocalFileForTrack(track)?.let { file ->
-        try {
-          File(file.parentFile, "${file.nameWithoutExtension}.lrc").delete()
-          file.delete()
-        } catch (_: Exception) {
-        }
+    deleteDownloadedTracks(listOf(track), deleteFile)
+  }
+
+  fun deleteDownloadedTracks(tracks: List<MusicTrack>, deleteFile: Boolean = true) {
+    val distinctTracks = tracks.distinctBy { it.id }
+    if (distinctTracks.isEmpty()) return
+
+    val ids = distinctTracks.map { it.id }
+    val idSet = ids.toHashSet()
+    val downloadedById = playlistRepository.downloadedTracks.value.associateBy { it.id }
+
+    val filesToDelete = if (deleteFile) {
+      distinctTracks.mapNotNull { track ->
+        val rawPath = track.localFilePath?.takeIf { it.isNotBlank() && !it.startsWith("content://") }
+          ?: downloadedById[track.id]?.localFilePath?.takeIf { it.isNotBlank() && !it.startsWith("content://") }
+        rawPath?.let { File(it.removePrefix("file://")) }
+      }
+    } else {
+      emptyList()
+    }
+
+    for (id in ids) {
+      activeJobs.remove(id)?.let { pair ->
+        downloadHelper.stopDownload(pair.second)
+        pair.first.cancel()
       }
     }
-    playlistRepository.removeTracksFromPlaylist(PlaylistRepository.LIST_ID_DOWNLOAD, listOf(track.id))
-    _tasks.update { list -> list.filterNot { it.taskId == track.id } }
+
+    playlistRepository.removeTracksFromPlaylist(PlaylistRepository.LIST_ID_DOWNLOAD, ids)
+    playlistRepository.clearDownloadedLocalFilePaths(ids)
+    _tasks.update { list -> list.filterNot { it.taskId in idSet } }
+    onDownloadedTracksRemoved?.invoke(ids)
+
+    if (deleteFile) {
+      val rootDir = resolveDownloadsDir(appContext)
+      scope.launch(Dispatchers.IO) {
+        for (file in filesToDelete) {
+          if (!isWithinDirectory(file, rootDir)) continue
+          try {
+            val lrcFile = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
+            if (isWithinDirectory(lrcFile, rootDir) && lrcFile.exists()) {
+              lrcFile.delete()
+            }
+            val partFile = File("${file.absolutePath}.part")
+            if (isWithinDirectory(partFile, rootDir) && partFile.exists()) {
+              partFile.delete()
+            }
+            if (file.exists()) {
+              file.delete()
+            }
+          } catch (_: Exception) {
+          }
+        }
+        onDownloadFilesChanged?.invoke()
+      }
+    } else {
+      onDownloadFilesChanged?.invoke()
+    }
   }
 
   private suspend fun executeDownload(
@@ -386,6 +444,7 @@ class TrackDownloadManager(
           errorMessage = null,
         )
       }
+      onDownloadFilesChanged?.invoke()
     } catch (ce: CancellationException) {
       updateTask(track.id) { it.copy(status = DownloadStatus.CANCELLED) }
       throw ce

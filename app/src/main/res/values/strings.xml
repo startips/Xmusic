@@ -37,6 +37,12 @@
   <string name="library_download_queued">Queued</string>
   <string name="library_download_failed">Failed</string>
   <string name="library_download_tasks">Download Queue</string>
+  <string name="library_delete_downloaded_file">Delete Downloaded File</string>
+  <string name="library_download_delete_title">Delete Downloaded Track</string>
+  <string name="library_download_delete_single_confirm">Remove \"%1$s\" from Downloads and delete its local audio and lyric files? This cannot be undone.</string>
+  <string name="library_download_delete_batch_confirm">Remove %1$d selected tracks from Downloads and delete their local audio and lyric files? This cannot be undone.</string>
+  <string name="library_download_deleted_single">Deleted local file for \"%1$s\"</string>
+  <string name="library_download_deleted_batch">Deleted local files for %1$d tracks</string>
   <string name="library_edit_tags">Edit Tags</string>
   <string name="library_tag_file_updated">Audio file tags updated</string>
   <string name="library_tag_meta_only">Saved to library metadata (file read-only or format unsupported)</string>
@@ -45,6 +51,8 @@
   <string name="settings_cache_media">Audio Cache</string>
   <string name="settings_cache_app">Image &amp; App Cache</string>
   <string name="settings_cache_downloads">Downloaded Files</string>
+  <string name="settings_download_path">Download Path</string>
+  <string name="settings_download_path_copied">Copied</string>
   <string name="settings_widgets_title">Desktop Widgets</string>
   <string name="settings_widget_pin_capsule">Add 4×1 Capsule</string>
   <string name="settings_widget_pin_card">Add 4×2 Lyric Card</string>

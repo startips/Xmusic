@@ -181,6 +181,7 @@ import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicSnackbarController
 import com.startips.xmusic.ui.components.m3e.XmusicSnackbarHost
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
@@ -265,6 +266,7 @@ fun XmusicApp() {
   var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
   var pendingPlaylistRequest by remember { mutableStateOf<PlaylistPickRequest?>(null) }
   var tagEditorTrack by remember { mutableStateOf<MusicTrack?>(null) }
+  var pendingDeleteDownloadedTrack by remember { mutableStateOf<MusicTrack?>(null) }
   var showEqualizerSheet by rememberSaveable { mutableStateOf(false) }
   var showLyricPosterSheet by rememberSaveable { mutableStateOf(false) }
   var showStatsSheet by rememberSaveable { mutableStateOf(false) }
@@ -580,10 +582,38 @@ fun XmusicApp() {
             AppGraph.playlistRepository.moveTrackOrder(selectedListId, t.id, delta)
           },
           onRemoveFromPlaylist = { t ->
-            AppGraph.playlistRepository.removeTracksFromPlaylist(selectedListId, listOf(t.id))
+            if (selectedListId == PlaylistRepository.LIST_ID_DOWNLOAD) {
+              pendingDeleteDownloadedTrack = t
+            } else {
+              AppGraph.playlistRepository.removeTracksFromPlaylist(selectedListId, listOf(t.id))
+            }
           },
           onDismiss = { actionTrack = null },
         )
+      }
+
+      val activeDeleteDownloadedTrack = pendingDeleteDownloadedTrack
+      if (activeDeleteDownloadedTrack != null) {
+        XmusicDialog(
+          onDismissRequest = { pendingDeleteDownloadedTrack = null },
+          title = stringResource(R.string.library_download_delete_title),
+          icon = Icons.Rounded.DeleteOutline,
+          confirmText = stringResource(R.string.common_delete),
+          confirmTestTag = "download_delete_confirm",
+          isDestructive = true,
+          onConfirm = {
+            AppGraph.trackDownloadManager.deleteDownloadedTracks(listOf(activeDeleteDownloadedTrack))
+            pendingDeleteDownloadedTrack = null
+            snackbarController.show(
+              resources.getString(R.string.library_download_deleted_single, activeDeleteDownloadedTrack.name),
+            )
+          },
+          dismissText = stringResource(R.string.common_cancel),
+        ) {
+          Text(
+            text = stringResource(R.string.library_download_delete_single_confirm, activeDeleteDownloadedTrack.name),
+          )
+        }
       }
 
       val activeCommentsTrack = commentsTrack
@@ -892,6 +922,7 @@ private fun HomeTabContent(
         onReorderTracks = { listId, ids -> AppGraph.playlistRepository.reorderPlaylistTracks(listId, ids) },
         onSortPlaylist = { id, field, order -> AppGraph.playlistRepository.sortPlaylist(id, field, order) },
         onRemoveTracks = { id, ids -> AppGraph.playlistRepository.removeTracksFromPlaylist(id, ids) },
+        onDeleteDownloadedTracks = { list -> AppGraph.trackDownloadManager.deleteDownloadedTracks(list) },
         onBatchAddToPlaylist = onBatchAddToPlaylist,
         onBatchMoveToPlaylist = onBatchMoveToPlaylist,
         onBatchDownload = { list -> AppGraph.trackDownloadManager.enqueueBatch(list) },

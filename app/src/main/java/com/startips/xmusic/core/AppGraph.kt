@@ -196,6 +196,12 @@ object AppGraph {
         desktopLyricOverlay = desktopLyricOverlay,
         appLogRepository = appLogRepository,
       )
+      trackDownloadManager.onDownloadedTracksRemoved = { deletedIds ->
+        playbackManager.clearDownloadedLocalFilePaths(deletedIds)
+      }
+      trackDownloadManager.onDownloadFilesChanged = {
+        cacheManagerRepository.refreshStats()
+      }
       initialized = true
     }
   }

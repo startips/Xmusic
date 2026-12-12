@@ -222,6 +222,7 @@ fun MyLibraryScreen(
   onReorderTracks: (String, List<String>) -> Unit = { _, _ -> },
   onSortPlaylist: (String, PlaylistSortField, PlaylistSortOrder) -> Unit,
   onRemoveTracks: (String, List<String>) -> Unit,
+  onDeleteDownloadedTracks: (List<MusicTrack>) -> Unit = {},
   onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
   onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
   onBatchDownload: (List<MusicTrack>) -> Unit,
@@ -255,6 +256,7 @@ fun MyLibraryScreen(
   var playlistNameInput by remember { mutableStateOf("") }
   var manageTarget by remember { mutableStateOf<UserPlaylistInfo?>(null) }
   var deleteConfirmTarget by remember { mutableStateOf<UserPlaylistInfo?>(null) }
+  var pendingDeleteDownloadedTracks by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
   var showSortSheet by remember { mutableStateOf(false) }
   var showImportSheet by remember { mutableStateOf(false) }
   var showUrlImportDialog by remember { mutableStateOf(false) }
@@ -702,9 +704,17 @@ fun MyLibraryScreen(
         selectedIds = emptySet()
       },
       onRemoveTracks = { ids ->
-        onRemoveTracks(selectedListId, ids)
-        selectionMode = false
-        selectedIds = emptySet()
+        if (selectedListId == PlaylistRepository.LIST_ID_DOWNLOAD) {
+          val idSet = ids.toHashSet()
+          val targets = tracks.filter { it.id in idSet }
+          if (targets.isNotEmpty()) {
+            pendingDeleteDownloadedTracks = targets
+          }
+        } else {
+          onRemoveTracks(selectedListId, ids)
+          selectionMode = false
+          selectedIds = emptySet()
+        }
       },
       onReorderTracks = { ids -> onReorderTracks(selectedListId, ids) },
       onRetryDownload = onRetryDownload,
@@ -1499,6 +1509,38 @@ fun MyLibraryScreen(
       Text(
         text = stringResource(R.string.library_playlist_delete_confirm, pendingDelete.name),
       )
+    }
+  }
+
+  if (pendingDeleteDownloadedTracks.isNotEmpty()) {
+    val deleteTargets = pendingDeleteDownloadedTracks
+    XmusicDialog(
+      onDismissRequest = { pendingDeleteDownloadedTracks = emptyList() },
+      title = stringResource(R.string.library_download_delete_title),
+      icon = Icons.Rounded.DeleteOutline,
+      confirmText = stringResource(R.string.common_delete),
+      confirmTestTag = "download_batch_delete_confirm",
+      isDestructive = true,
+      onConfirm = {
+        onDeleteDownloadedTracks(deleteTargets)
+        val msg = if (deleteTargets.size == 1) {
+          resources.getString(R.string.library_download_deleted_single, deleteTargets.first().name)
+        } else {
+          resources.getString(R.string.library_download_deleted_batch, deleteTargets.size)
+        }
+        snackbar?.show(msg)
+        pendingDeleteDownloadedTracks = emptyList()
+        selectionMode = false
+        selectedIds = emptySet()
+      },
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      val confirmMsg = if (deleteTargets.size == 1) {
+        stringResource(R.string.library_download_delete_single_confirm, deleteTargets.first().name)
+      } else {
+        stringResource(R.string.library_download_delete_batch_confirm, deleteTargets.size)
+      }
+      Text(text = confirmMsg)
     }
   }
 

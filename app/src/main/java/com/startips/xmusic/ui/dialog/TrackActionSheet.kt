@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.ui.components.list.QualityTagBadge
 import com.startips.xmusic.ui.components.list.SourceTagBadge
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
@@ -357,7 +358,13 @@ fun TrackActionSheet(
           playlistActions.add(
             ActionEntry(
               icon = Icons.Rounded.DeleteOutline,
-              label = stringResource(R.string.list_remove),
+              label = stringResource(
+                if (activePlaylistId == PlaylistRepository.LIST_ID_DOWNLOAD) {
+                  R.string.library_delete_downloaded_file
+                } else {
+                  R.string.list_remove
+                },
+              ),
               testTag = "action_remove_from_list",
               onClick = {
                 onRemoveFromPlaylist(track)

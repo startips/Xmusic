@@ -2182,4 +2182,30 @@ class PlaybackManager(
     }
     return ans
   }
+
+  fun clearDownloadedLocalFilePaths(trackIds: Collection<String>) {
+    val idSet = trackIds.toHashSet()
+    if (idSet.isEmpty()) return
+    fun clearIfNeeded(track: MusicTrack): MusicTrack =
+      if (track.id in idSet && track.source != "local" && (!track.localFilePath.isNullOrBlank() || !track.localExt.isNullOrBlank())) {
+        track.copy(localFilePath = null, localExt = null)
+      } else {
+        track
+      }
+
+    _state.update { state ->
+      val newCur = state.currentTrack?.let(::clearIfNeeded)
+      val newQueue = state.queue.map(::clearIfNeeded)
+      val newLater = state.playLaterQueue.map(::clearIfNeeded)
+      if (newCur == state.currentTrack && newQueue == state.queue && newLater == state.playLaterQueue) {
+        state
+      } else {
+        state.copy(
+          currentTrack = newCur,
+          queue = newQueue,
+          playLaterQueue = newLater,
+        )
+      }
+    }
+  }
 }

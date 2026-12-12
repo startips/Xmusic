@@ -2,6 +2,7 @@ package com.startips.xmusic.ui.dialog
 
 import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -65,9 +66,11 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
@@ -136,6 +139,7 @@ import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.AppLanguage
 import com.startips.xmusic.core.LocaleManager
 import com.startips.xmusic.data.download.DownloadTaskItem
+import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.local.LocalScanState
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SongListItem
@@ -188,6 +192,7 @@ import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
 import com.startips.xmusic.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -954,6 +959,68 @@ internal fun SettingsSheetContent(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(XmusicSpacing.xs))
+            val downloadDirPath = remember(context) {
+              TrackDownloadManager.resolveDownloadsDir(context).absolutePath
+            }
+            var downloadPathCopied by remember { mutableStateOf(false) }
+            LaunchedEffect(downloadPathCopied) {
+              if (downloadPathCopied) {
+                delay(1800L)
+                downloadPathCopied = false
+              }
+            }
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(XmusicRadius.sm))
+                .background(scheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                .clickable {
+                  val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                  cm?.setPrimaryClip(ClipData.newPlainText("Download Path", downloadDirPath))
+                  downloadPathCopied = true
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .testTag("settings_download_path_row"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.FolderOpen,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = if (downloadPathCopied) {
+                    "${stringResource(R.string.settings_download_path)} · ${stringResource(R.string.settings_download_path_copied)}"
+                  } else {
+                    stringResource(R.string.settings_download_path)
+                  },
+                  color = if (downloadPathCopied) scheme.primary else scheme.onSurfaceVariant,
+                  fontSize = 11.5.sp,
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = downloadDirPath,
+                  color = scheme.onSurface.copy(alpha = 0.85f),
+                  fontSize = 11.5.sp,
+                  lineHeight = 15.sp,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.testTag("settings_download_path_text"),
+                )
+              }
+              Icon(
+                imageVector = if (downloadPathCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                contentDescription = stringResource(R.string.settings_download_path),
+                tint = if (downloadPathCopied) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+              )
+            }
             Spacer(Modifier.height(XmusicSpacing.xs))
             ExpressiveButton(
               text = if (cacheStats.isClearing) "..." else stringResource(R.string.setting_storage_cache_clear_all),

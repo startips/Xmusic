@@ -698,6 +698,49 @@ class PlaylistRepository(
     if (updates.any { isSyncablePlaylist(it.first) }) onLocalPlaylistMutated?.invoke()
   }
 
+  fun clearDownloadedLocalFilePaths(trackIds: Collection<String>) {
+    val idSet = trackIds.toHashSet()
+    if (idSet.isEmpty()) return
+    val updates = synchronized(stateLock) {
+      val matched = ArrayList<Pair<String, MusicTrack>>()
+      for (lid in tracksCache.keys.toList()) {
+        if (lid == LIST_ID_LOCAL || lid == LIST_ID_DOWNLOAD) continue
+        val list = tracksCache[lid] ?: continue
+        var changed = false
+        val updated = list.map { item ->
+          if (item.id in idSet && item.source != "local" && (!item.localFilePath.isNullOrBlank() || !item.localExt.isNullOrBlank())) {
+            changed = true
+            val cleared = item.copy(localFilePath = null, localExt = null)
+            matched.add(lid to cleared)
+            cleared
+          } else {
+            item
+          }
+        }
+        if (changed) {
+          tracksCache[lid] = updated
+          if (!initialHydrationDone) locallyMutatedLists.add(lid)
+        }
+      }
+      if (matched.isNotEmpty()) publishFlowsLocked()
+      matched
+    }
+    if (updates.isEmpty()) return
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      synchronized(dbWriteLock) {
+        val arr = JSONArray()
+        for ((lid, clearedTrack) in updates) {
+          arr.put(JSONObject().apply {
+            put("id", lid)
+            put("musicInfo", clearedTrack.toStorageJson())
+          })
+        }
+        storageEngine.updatePlaylistTracks(arr.toString())
+      }
+    }
+    if (updates.any { isSyncablePlaylist(it.first) }) onLocalPlaylistMutated?.invoke()
+  }
+
   fun updateTrackCover(trackId: String, img: String) {
     if (trackId.isBlank() || img.isBlank()) return
     val updates = synchronized(stateLock) {
