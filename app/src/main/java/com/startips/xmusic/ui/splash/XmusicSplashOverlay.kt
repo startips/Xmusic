@@ -8,6 +8,7 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -35,7 +36,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal object SplashTimingPolicy {
-  const val MIN_DISPLAY_MS = 1950L
+  // ~1.72s hold + ~0.32s frosted-veil exit ≈ 2.04s total cold-start choreography.
+  const val MIN_DISPLAY_MS = 1720L
   const val REDUCED_MOTION_MIN_DISPLAY_MS = 280L
   const val TAP_SKIP_GUARD_MS = 220L
   const val MAX_TIMEOUT_MS = 3800L
@@ -83,6 +85,38 @@ internal object SplashTimingPolicy {
     lobeDepth: Float,
     lobes: Int = 8,
   ): Float = baseRadius * (1f + lobeDepth * cos(lobes * angleRad))
+
+  /**
+   * Physics-inspired damped standing-wave displacement for a plucked acoustic string.
+   *
+   * @param u Normalized position along the string in [0, 1] (fixed nodes at 0 and 1).
+   * @param phaseT Normalized pluck time in [0, 1].
+   * @param harmonicShift Optional phase offset for a subtle stereo overtone ghost string.
+   * @return Normalized displacement in roughly [-1, 1], guaranteed 0 at u=0 and u=1.
+   */
+  fun pluckedStringDisplacement(
+    u: Float,
+    phaseT: Float,
+    harmonicShift: Float = 0f,
+  ): Float {
+    val x = u.coerceIn(0f, 1f)
+    if (x <= 0f || x >= 1f) return 0f
+    val t = phaseT.coerceIn(0f, 1f)
+    val envelope = sin(PI * x).toFloat()
+    val decay = exp(-4.1 * t).toFloat()
+    val fundamental = sin(PI * x).toFloat() * sin((5.5 * PI * t + harmonicShift)).toFloat()
+    val thirdHarmonic = 0.34f * sin(3.0 * PI * x).toFloat() * sin((11.0 * PI * t + harmonicShift * 1.4f)).toFloat()
+    val fifthHarmonic = 0.14f * sin(5.0 * PI * x).toFloat() * sin((16.5 * PI * t + harmonicShift * 1.8f)).toFloat()
+    return (envelope * decay * (fundamental + thirdHarmonic + fifthHarmonic)).coerceIn(-1f, 1f)
+  }
+
+  /**
+   * Smoothly converges wide starting letter-spacing to final tight tracking (0 -> 1).
+   */
+  fun wordmarkTrackingFactor(t: Float): Float {
+    val u = t.coerceIn(0f, 1f)
+    return (1f - emergenceEase(u)).coerceIn(0f, 1f)
+  }
 }
 
 /**
@@ -95,6 +129,7 @@ object XmusicSplashController {
   private var splashViewRef: WeakReference<XmusicSplashView>? = null
   private var activityRef: WeakReference<Activity>? = null
   private var shownAtUptimeMs: Long = 0L
+  private var firstFrameDrawn = false
   private var jsReady = false
   private var userSkipRequested = false
   private var exitStarted = false
@@ -121,6 +156,7 @@ object XmusicSplashController {
       context = activity,
       palette = palette,
       reducedMotion = isReducedMotion(activity),
+      onFirstDraw = { drawUptimeMs -> onFirstFrameDrawn(drawUptimeMs) },
       onTapSkip = { requestUserSkip() },
     )
     decor.addView(
@@ -134,12 +170,39 @@ object XmusicSplashController {
     splashViewRef = WeakReference(view)
     activityRef = WeakReference(activity)
     shownAtUptimeMs = SystemClock.uptimeMillis()
+    firstFrameDrawn = false
     jsReady = false
     userSkipRequested = false
     exitStarted = false
 
     mainHandler.removeCallbacks(safetyTimeoutRunnable)
     mainHandler.postDelayed(safetyTimeoutRunnable, SplashTimingPolicy.MAX_TIMEOUT_MS)
+  }
+
+  private fun onFirstFrameDrawn(drawUptimeMs: Long) {
+    if (firstFrameDrawn || exitStarted) return
+    firstFrameDrawn = true
+    shownAtUptimeMs = drawUptimeMs
+    if (jsReady) {
+      scheduleHideIfReady()
+    }
+  }
+
+  private fun scheduleHideIfReady() {
+    val view = splashViewRef?.get() ?: return
+    if (exitStarted) return
+    val elapsed = (SystemClock.uptimeMillis() - shownAtUptimeMs).coerceAtLeast(0L)
+    val remaining = SplashTimingPolicy.computeRemainingHoldMs(
+      elapsedMs = elapsed,
+      reducedMotion = isReducedMotion(view.context),
+      userSkipped = userSkipRequested,
+    )
+    mainHandler.removeCallbacks(pendingDismissRunnable)
+    if (remaining == 0L) {
+      performFadeOut(fast = userSkipRequested)
+    } else {
+      mainHandler.postDelayed(pendingDismissRunnable, remaining)
+    }
   }
 
   fun requestHide(immediate: Boolean = false) {
@@ -158,17 +221,11 @@ object XmusicSplashController {
       jsReady = true
       mainHandler.removeCallbacks(safetyTimeoutRunnable)
 
-      val elapsed = SystemClock.uptimeMillis() - shownAtUptimeMs
-      val remaining = SplashTimingPolicy.computeRemainingHoldMs(
-        elapsedMs = elapsed,
-        reducedMotion = isReducedMotion(view.context),
-        userSkipped = userSkipRequested,
-      )
-      mainHandler.removeCallbacks(pendingDismissRunnable)
-      if (remaining == 0L) {
-        performFadeOut(fast = userSkipRequested)
+      if (firstFrameDrawn) {
+        scheduleHideIfReady()
       } else {
-        mainHandler.postDelayed(pendingDismissRunnable, remaining)
+        // Fallback if view never draws for any reason: still honor MIN_DISPLAY_MS from attach.
+        scheduleHideIfReady()
       }
     }
   }
@@ -240,25 +297,32 @@ object XmusicSplashController {
 }
 
 /**
- * Hardware-accelerated Material 3 Expressive "Harmonic Morph" cold-start splash view.
+ * Hardware-accelerated "Acoustic String → X-Note Morph" (~2.0s) cold-start splash view.
  *
  * Choreography:
- * 1. Tonal surface backdrop with ultra-soft ambient washes and anti-banding dither noise.
- * 2. Expanding wavy acoustic pulse rings echoing Xmusic's signature WavyProgressBar.
- * 3. Morphing 8-lobe M3E scallop ("cookie") badge container entering with spring overshoot.
- * 4. Staggered 3-layer Xmusic brand vector emblem with subtle post-settle diagonal sheen.
- * 5. Minimalist "Xmusic" wordmark and 3-bar breathing acoustic pill beneath the badge.
+ * 1. (0.00s - 0.44s) A luminous acoustic string expands from center and plucks into a damped
+ *    standing wave with stereo overtone ghosting and glowing harmonic endpoint nodes.
+ * 2. (0.38s - 0.98s) The vibrating string coils inward and splits into two kinetic light ribbons
+ *    that trace the exact Xmusic left slash and right musical note before crystallizing into the
+ *    solid 3-layer vector emblem; their intersection snaps the center diamond into place with
+ *    a soft expanding resonance halo.
+ * 3. (0.84s - 1.72s) A borderless frosted-glass medallion blooms behind the emblem with a
+ *    diagonal specular sheen, while "Xmusic" converges with elastic letter-spacing over a
+ *    settling miniature harmonic wave.
+ * 4. (1.72s - 2.04s) The frosted medallion gently expands and turns translucent, lifting like a
+ *    frosted veil into the home interface.
  */
 private class XmusicSplashView(
   context: Context,
   private val palette: SplashPalette,
   private val reducedMotion: Boolean,
+  private val onFirstDraw: (Long) -> Unit,
   private val onTapSkip: () -> Unit,
 ) : View(context) {
 
   companion object {
-    private const val EXIT_DURATION_MS = 340f
-    private const val FAST_EXIT_DURATION_MS = 200f
+    private const val EXIT_DURATION_MS = 320f
+    private const val FAST_EXIT_DURATION_MS = 190f
     private const val REDUCED_EXIT_DURATION_MS = 120f
     private const val WORDMARK_TEXT = "Xmusic"
 
@@ -267,11 +331,10 @@ private class XmusicSplashView(
     private const val RAW_WIDTH = 54.46f
     private const val RAW_HEIGHT = 58.55f
 
-    private const val SCALLOP_SEGMENTS = 96
-    private const val RING_SEGMENTS = 84
+    private const val STRING_SEGMENTS = 72
+    private const val HALO_SEGMENTS = 80
+    private const val MINI_WAVE_SEGMENTS = 36
     private const val TWO_PI = (PI * 2.0).toFloat()
-    private val PULSE_STARTS_MS = floatArrayOf(260f, 580f)
-    private const val PULSE_DURATION_MS = 1450f
 
     private fun withAlpha(color: Int, alphaFraction: Float): Int {
       val a = (255f * alphaFraction.coerceIn(0f, 1f)).roundToInt()
@@ -290,6 +353,11 @@ private class XmusicSplashView(
     private fun easeOutCubic(t: Float): Float {
       val inv = 1f - t.coerceIn(0f, 1f)
       return 1f - inv * inv * inv
+    }
+
+    private fun easeInOutCubic(t: Float): Float {
+      val u = t.coerceIn(0f, 1f)
+      return if (u < 0.5f) 4f * u * u * u else 1f - (-2f * u + 2f).pow(3) * 0.5f
     }
 
     private fun buildRawEmblemPaths(): Triple<Path, Path, Path> {
@@ -331,6 +399,29 @@ private class XmusicSplashView(
       }
       return Triple(leftBar, rightNote, overlapDiamond)
     }
+
+    /**
+     * Kinetic centerline guide strokes matching the raw emblem geometry so the collapsing
+     * acoustic string whips organically into the Xmusic slash and musical note.
+     */
+    private fun buildRawGuidePaths(): Pair<Path, Path> {
+      // Left diagonal slash centerline (sweeps from left-top across center toward note neck)
+      val leftGuide = Path().apply {
+        moveTo(31.6f, 29.8f)
+        lineTo(65.8f, 66.2f)
+      }
+      // Right musical note centerline (sweeps up diagonal -> apex -> down stem -> curls note head)
+      val rightGuide = Path().apply {
+        moveTo(31.6f, 78.0f)
+        lineTo(74.8f, 31.8f)
+        quadTo(78.8f, 28.2f, 79.0f, 33.8f)
+        lineTo(79.0f, 72.2f)
+        cubicTo(79.0f, 78.2f, 72.2f, 82.0f, 66.4f, 80.6f)
+        cubicTo(61.8f, 79.4f, 61.6f, 73.5f, 66.8f, 70.6f)
+        cubicTo(71.4f, 68.1f, 76.4f, 68.6f, 78.6f, 71.2f)
+      }
+      return Pair(leftGuide, rightGuide)
+    }
   }
 
   private val density = resources.displayMetrics.density
@@ -344,60 +435,112 @@ private class XmusicSplashView(
 
   // Pre-allocated paints, shaders, matrices & paths (zero per-frame GC)
   private val bgPaint = Paint(Paint.DITHER_FLAG).apply { color = palette.backgroundColor }
-  private val washPaints = Array(2) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG) }
-  private val washShaders = arrayOfNulls<RadialGradient>(2)
+  private val washPaints = Array(3) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG) }
+  private val washShaders = arrayOfNulls<RadialGradient>(3)
   private val shaderMatrix = Matrix()
   private val noisePaint = Paint(Paint.DITHER_FLAG)
 
-  private val pulseRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  // Acoustic string paints & reusable paths
+  private val stringGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeCap = Paint.Cap.ROUND
     strokeJoin = Paint.Join.ROUND
   }
-  private val pulseRingPath = Path()
-
-  private val scallopFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.FILL
-    color = palette.primaryContainerColor
-  }
-  private val scallopRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+  private val stringCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
-    strokeWidth = 1.4f * density
-    color = withAlpha(palette.primaryColor, if (palette.isDark) 0.24f else 0.18f)
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
   }
-  private val scallopPath = Path()
+  private val stringGhostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val stringNodePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val stringPath = Path()
+  private val stringGhostPath = Path()
+  private var stringGradient: LinearGradient? = null
 
+  // Resonance halo ring
+  private val haloRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val haloRingPath = Path()
+
+  // Borderless frosted-glass medallion (soft shadow + matte fill + top sheen)
+  private val discShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+  private var discShadowShader: RadialGradient? = null
+  private val discFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val discSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private var discSheenShader: LinearGradient? = null
+  private val discRect = RectF()
+  private val discClipPath = Path()
+
+  // Emblem fill paths & kinetic guide traces
   private val rawEmblemPaths = buildRawEmblemPaths()
+  private val rawGuidePaths = buildRawGuidePaths()
   private val scaledLeftPath = Path()
   private val scaledRightPath = Path()
   private val scaledOverlapPath = Path()
   private val emblemUnionPath = Path()
+  private val scaledLeftGuide = Path()
+  private val scaledRightGuide = Path()
+  private val leftGuideMeasure = PathMeasure()
+  private val rightGuideMeasure = PathMeasure()
+  private var leftGuideLength = 0f
+  private var rightGuideLength = 0f
+  private val traceSegmentPath = Path()
+  private val tracePos = FloatArray(2)
+
+  private val ribbonGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val ribbonCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
   private val emblemLeftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val emblemRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val emblemOverlapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private var sheenShader: LinearGradient? = null
 
+  // Wordmark & settling mini harmonic wave
   private val wordmarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = palette.onSurfaceColor
     textAlign = Paint.Align.CENTER
     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
   }
-  private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-  private val barRect = RectF()
-  private val barColors = intArrayOf(palette.primaryColor, palette.secondaryColor, palette.tertiaryColor)
+  private val wordmarkCharWidths = FloatArray(WORDMARK_TEXT.length)
+  private val wordmarkSingleChar = CharArray(1)
+  private val miniWavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val miniWavePath = Path()
 
   // Layout metrics
-  private var badgeCenterX = 0f
-  private var badgeCenterY = 0f
-  private var badgeRadius = 0f
+  private var centerX = 0f
+  private var centerY = 0f
+  private var discRadius = 0f
+  private var discCornerRadius = 0f
+  private var stringHalfSpan = 0f
   private var emblemW = 0f
   private var emblemH = 0f
+  private var emblemScale = 1f
   private var wordmarkY = 0f
-  private var sonicPillY = 0f
+  private var miniWaveY = 0f
   private var isLandscape = false
 
-  private val startUptimeMs = SystemClock.uptimeMillis()
+  private var firstDrawUptimeMs = -1L
   private var isExiting = false
   private var exitEndDispatched = false
   private var exitStartMs = 0L
@@ -436,13 +579,22 @@ private class XmusicSplashView(
     emblemRightPaint.color = emblemRightColor
     emblemOverlapPaint.color = emblemOverlapColor
 
-    buildWashShader(0, palette.primaryColor, if (palette.isDark) 0.13f else 0.08f)
-    buildWashShader(1, palette.tertiaryColor, if (palette.isDark) 0.10f else 0.06f)
+    // Frosted matte medallion fill aligned with XmusicGlass borderless aesthetic
+    val discBaseColor = if (palette.isDark) {
+      blendColor(palette.primaryContainerColor, palette.backgroundColor, 0.34f)
+    } else {
+      blendColor(palette.primaryContainerColor, Color.WHITE, 0.56f)
+    }
+    discFillPaint.color = withAlpha(discBaseColor, if (palette.isDark) 0.86f else 0.90f)
+
+    buildWashShader(0, palette.primaryColor, if (palette.isDark) 0.14f else 0.085f)
+    buildWashShader(1, palette.tertiaryColor, if (palette.isDark) 0.11f else 0.065f)
+    buildWashShader(2, emblemLeftColor, if (palette.isDark) 0.20f else 0.12f)
   }
 
   private fun buildWashShader(idx: Int, baseColor: Int, peakAlpha: Float) {
-    val stops = floatArrayOf(0f, 0.45f, 0.78f, 1f)
-    val falloff = floatArrayOf(1f, 0.50f, 0.15f, 0f)
+    val stops = floatArrayOf(0f, 0.44f, 0.78f, 1f)
+    val falloff = floatArrayOf(1f, 0.50f, 0.14f, 0f)
     val colors = IntArray(4) { s -> withAlpha(baseColor, peakAlpha * falloff[s]) }
     val grad = RadialGradient(0f, 0f, 1f, colors, stops, Shader.TileMode.CLAMP)
     washShaders[idx] = grad
@@ -458,28 +610,39 @@ private class XmusicSplashView(
     isLandscape = wf > hf
     val minDim = min(wf, hf)
 
-    badgeCenterX = wf * 0.5f
-    badgeCenterY = hf * (if (isLandscape) 0.43f else 0.45f)
+    centerX = wf * 0.5f
+    centerY = hf * (if (isLandscape) 0.43f else 0.45f)
 
-    val badgeDiameter = if (isLandscape) {
-      (minDim * 0.28f).coerceIn(92f * density, 116f * density)
+    val discDiameter = if (isLandscape) {
+      (minDim * 0.28f).coerceIn(92f * density, 114f * density)
     } else {
-      (minDim * 0.34f).coerceIn(118f * density, 148f * density)
+      (minDim * 0.33f).coerceIn(114f * density, 144f * density)
     }
-    badgeRadius = badgeDiameter * 0.5f
+    discRadius = discDiameter * 0.5f
+    discCornerRadius = discRadius * 0.62f
+    discRect.set(-discRadius, -discRadius, discRadius, discRadius)
+    discClipPath.reset()
+    discClipPath.addRoundRect(discRect, discCornerRadius, discCornerRadius, Path.Direction.CW)
 
-    emblemH = badgeRadius * 1.08f
+    stringHalfSpan = if (isLandscape) {
+      (wf * 0.28f).coerceIn(120f * density, 240f * density)
+    } else {
+      (wf * 0.39f).coerceIn(116f * density, 190f * density)
+    }
+
+    emblemH = discRadius * 1.12f
     emblemW = emblemH * (RAW_WIDTH / RAW_HEIGHT)
+    emblemScale = emblemH / RAW_HEIGHT
 
     wordmarkPaint.textSize = spToPx(if (isLandscape) 20f else 24f)
-    wordmarkY = badgeCenterY + badgeRadius + (if (isLandscape) 34f else 44f) * density
-    sonicPillY = wordmarkY + (if (isLandscape) 16f else 20f) * density
+    wordmarkPaint.getTextWidths(WORDMARK_TEXT, wordmarkCharWidths)
+    wordmarkY = centerY + discRadius + (if (isLandscape) 34f else 44f) * density
+    miniWaveY = wordmarkY + (if (isLandscape) 16f else 20f) * density
 
-    // Transform brand vector paths centered at (0, 0)
-    val scale = emblemH / RAW_HEIGHT
+    // Transform brand vector paths & centerline guides centered at (0, 0)
     val m = Matrix().apply {
       postTranslate(-RAW_CENTER_X, -RAW_CENTER_Y)
-      postScale(scale, scale)
+      postScale(emblemScale, emblemScale)
     }
     scaledLeftPath.set(rawEmblemPaths.first)
     scaledLeftPath.transform(m)
@@ -492,14 +655,76 @@ private class XmusicSplashView(
     emblemUnionPath.addPath(scaledLeftPath)
     emblemUnionPath.addPath(scaledRightPath)
 
+    scaledLeftGuide.set(rawGuidePaths.first)
+    scaledLeftGuide.transform(m)
+    scaledRightGuide.set(rawGuidePaths.second)
+    scaledRightGuide.transform(m)
+    leftGuideMeasure.setPath(scaledLeftGuide, false)
+    rightGuideMeasure.setPath(scaledRightGuide, false)
+    leftGuideLength = leftGuideMeasure.length
+    rightGuideLength = rightGuideMeasure.length
+
+    // String horizontal gradient
+    stringGradient = LinearGradient(
+      centerX - stringHalfSpan,
+      0f,
+      centerX + stringHalfSpan,
+      0f,
+      intArrayOf(
+        withAlpha(palette.primaryColor, 0f),
+        emblemLeftColor,
+        palette.primaryColor,
+        palette.tertiaryColor,
+        withAlpha(palette.tertiaryColor, 0f),
+      ),
+      floatArrayOf(0f, 0.14f, 0.50f, 0.86f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+    stringCorePaint.shader = stringGradient
+    stringGlowPaint.shader = stringGradient
+    stringGhostPaint.shader = stringGradient
+
+    // Diffuse borderless medallion shadow shader
+    val shadowPeak = if (palette.isDark) 0.42f else 0.14f
+    discShadowShader = RadialGradient(
+      0f,
+      0f,
+      discRadius * 1.48f,
+      intArrayOf(
+        withAlpha(Color.BLACK, shadowPeak),
+        withAlpha(Color.BLACK, shadowPeak * 0.42f),
+        Color.TRANSPARENT,
+      ),
+      floatArrayOf(0.45f, 0.76f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+    discShadowPaint.shader = discShadowShader
+
+    // Vertical frosted-glass top sheen on medallion
+    discSheenShader = LinearGradient(
+      0f,
+      -discRadius,
+      0f,
+      discRadius,
+      intArrayOf(
+        withAlpha(Color.WHITE, if (palette.isDark) 0.12f else 0.42f),
+        Color.TRANSPARENT,
+        withAlpha(Color.BLACK, if (palette.isDark) 0.08f else 0.02f),
+      ),
+      floatArrayOf(0f, 0.54f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+    discSheenPaint.shader = discSheenShader
+
+    // Diagonal post-settle specular sheen across emblem + medallion
     sheenShader = LinearGradient(
-      -emblemW * 0.5f,
-      -emblemH * 0.5f,
-      emblemW * 0.5f,
-      emblemH * 0.5f,
+      -discRadius,
+      -discRadius,
+      discRadius,
+      discRadius,
       intArrayOf(
         Color.TRANSPARENT,
-        withAlpha(Color.WHITE, if (palette.isDark) 0.24f else 0.34f),
+        withAlpha(Color.WHITE, if (palette.isDark) 0.24f else 0.36f),
         Color.TRANSPARENT,
       ),
       floatArrayOf(0.32f, 0.50f, 0.68f),
@@ -544,28 +769,98 @@ private class XmusicSplashView(
     canvas.drawCircle(cx, cy, radius, paint)
   }
 
-  private fun buildScallopPath(radius: Float, lobeDepth: Float) {
-    scallopPath.reset()
-    for (i in 0..SCALLOP_SEGMENTS) {
-      val theta = (i.toFloat() / SCALLOP_SEGMENTS) * TWO_PI
-      val r = SplashTimingPolicy.morphScallopRadius(radius, theta, lobeDepth, lobes = 8)
-      val x = r * cos(theta)
-      val y = r * sin(theta)
-      if (i == 0) scallopPath.moveTo(x, y) else scallopPath.lineTo(x, y)
+  private fun buildPluckedStringPath(
+    target: Path,
+    cx: Float,
+    cy: Float,
+    halfSpan: Float,
+    amplitudePx: Float,
+    pluckT: Float,
+    harmonicShift: Float,
+    curlTwist: Float,
+  ) {
+    target.reset()
+    val startX = cx - halfSpan
+    val span = halfSpan * 2f
+    for (i in 0..STRING_SEGMENTS) {
+      val u = i.toFloat() / STRING_SEGMENTS
+      val x = startX + span * u
+      val waveY = SplashTimingPolicy.pluckedStringDisplacement(u, pluckT, harmonicShift) * amplitudePx
+      // As the string coils inward (curlTwist -> 1), introduce an S-curve inflection matching the X-note diagonals
+      val sCurve = sin((u - 0.5f) * PI).toFloat() * curlTwist * 14f * density
+      val y = cy + waveY + sCurve
+      if (i == 0) target.moveTo(x, y) else target.lineTo(x, y)
     }
-    scallopPath.close()
   }
 
-  private fun buildWavyRingPath(cx: Float, cy: Float, radius: Float, amp: Float, phase: Float) {
-    pulseRingPath.reset()
-    for (i in 0..RING_SEGMENTS) {
-      val theta = (i.toFloat() / RING_SEGMENTS) * TWO_PI
+  private fun buildResonanceHaloPath(cx: Float, cy: Float, radius: Float, amp: Float, phase: Float) {
+    haloRingPath.reset()
+    for (i in 0..HALO_SEGMENTS) {
+      val theta = (i.toFloat() / HALO_SEGMENTS) * TWO_PI
       val r = radius + amp * sin(6f * theta + phase)
       val x = cx + r * cos(theta)
       val y = cy + r * sin(theta)
-      if (i == 0) pulseRingPath.moveTo(x, y) else pulseRingPath.lineTo(x, y)
+      if (i == 0) haloRingPath.moveTo(x, y) else haloRingPath.lineTo(x, y)
     }
-    pulseRingPath.close()
+    haloRingPath.close()
+  }
+
+  private fun drawKineticGuideRibbon(
+    canvas: Canvas,
+    measure: PathMeasure,
+    totalLength: Float,
+    progress: Float,
+    fadeAlpha: Float,
+    baseColor: Int,
+    coreWidthPx: Float,
+  ) {
+    if (totalLength <= 0f || progress <= 0f || fadeAlpha <= 0.01f) return
+    val head = easeInOutCubic(progress) * totalLength
+    // Keep a long luminous tail during sweep, then shrink gracefully as solid fill takes over
+    val tailFrac = ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f)
+    val tail = (tailFrac * tailFrac) * totalLength * 0.85f
+    if (head <= tail + 0.5f) return
+
+    traceSegmentPath.reset()
+    measure.getSegment(tail, head, traceSegmentPath, true)
+
+    ribbonGlowPaint.color = withAlpha(baseColor, fadeAlpha * 0.34f)
+    ribbonGlowPaint.strokeWidth = coreWidthPx * 2.15f
+    canvas.drawPath(traceSegmentPath, ribbonGlowPaint)
+
+    ribbonCorePaint.color = withAlpha(baseColor, fadeAlpha * 0.96f)
+    ribbonCorePaint.strokeWidth = coreWidthPx
+    canvas.drawPath(traceSegmentPath, ribbonCorePaint)
+
+    // Leading spark droplet at the ribbon tip
+    if (progress < 0.96f && measure.getPosTan(head, tracePos, null)) {
+      val tipAlpha = fadeAlpha * (1f - ((progress - 0.75f) / 0.25f).coerceIn(0f, 1f))
+      if (tipAlpha > 0.02f) {
+        sparkPaint.color = withAlpha(if (palette.isDark) Color.WHITE else baseColor, tipAlpha * 0.88f)
+        canvas.drawCircle(tracePos[0], tracePos[1], coreWidthPx * 0.62f, sparkPaint)
+      }
+    }
+  }
+
+  private fun drawTrackedWordmark(canvas: Canvas, cx: Float, baselineY: Float, extraTrackingPx: Float, alphaFraction: Float) {
+    if (alphaFraction <= 0.01f) return
+    wordmarkPaint.alpha = (255f * alphaFraction.coerceIn(0f, 1f)).roundToInt()
+    if (extraTrackingPx <= 0.25f) {
+      canvas.drawText(WORDMARK_TEXT, cx, baselineY, wordmarkPaint)
+      return
+    }
+    var totalWidth = 0f
+    for (i in wordmarkCharWidths.indices) {
+      totalWidth += wordmarkCharWidths[i]
+      if (i < wordmarkCharWidths.lastIndex) totalWidth += extraTrackingPx
+    }
+    var cursorX = cx - totalWidth * 0.5f
+    for (i in WORDMARK_TEXT.indices) {
+      val cw = wordmarkCharWidths[i]
+      wordmarkSingleChar[0] = WORDMARK_TEXT[i]
+      canvas.drawText(wordmarkSingleChar, 0, 1, cursorX + cw * 0.5f, baselineY, wordmarkPaint)
+      cursorX += cw + extraTrackingPx
+    }
   }
 
   override fun onDraw(canvas: Canvas) {
@@ -574,10 +869,14 @@ private class XmusicSplashView(
     if (w <= 0f || h <= 0f) return
 
     val now = SystemClock.uptimeMillis()
-    val elapsedMs = if (reducedMotion) 1400f else (now - startUptimeMs).toFloat()
+    if (firstDrawUptimeMs < 0L) {
+      firstDrawUptimeMs = now
+      onFirstDraw(now)
+    }
+    val elapsedMs = if (reducedMotion) 1450f else (now - firstDrawUptimeMs).coerceAtLeast(0L).toFloat()
     val tSec = elapsedMs / 1000f
 
-    var exitBadgeScale = 1f
+    var exitDiscScale = 1f
     var exitEmblemScale = 1f
     var exitLiftPx = 0f
     if (isExiting) {
@@ -596,135 +895,219 @@ private class XmusicSplashView(
       }
       alpha = nextAlpha
       if (!reducedMotion) {
-        exitBadgeScale = 1f + 0.22f * eased
-        exitEmblemScale = 1f + 0.06f * eased
+        exitDiscScale = 1f + 0.18f * eased
+        exitEmblemScale = 1f + 0.05f * eased
         exitLiftPx = -8f * density * eased
       }
     } else if (alpha != 1f) {
       alpha = 1f
     }
 
-    // 1. Clean Tonal Surface Backdrop + Ambient Washes + Anti-Banding Noise
+    val cy = centerY + exitLiftPx
+
+    // 1. Clean Tonal Surface Backdrop + Drifting Ambient Washes + Anti-Banding Noise
     canvas.drawRect(0f, 0f, w, h, bgPaint)
     val awaken = if (reducedMotion) 1f else easeOutCubic((elapsedMs / 360f).coerceIn(0f, 1f))
     val maxDim = max(w, h)
-    drawAmbientWash(
-      canvas,
-      0,
-      w * 0.22f,
-      h * 0.26f,
-      maxDim * 0.56f,
-      awaken,
-    )
-    drawAmbientWash(
-      canvas,
-      1,
-      w * 0.80f,
-      h * 0.72f,
-      maxDim * 0.54f,
-      awaken,
-    )
+    val driftX = if (reducedMotion) 0f else sin(tSec * 0.9f) * 14f * density
+    drawAmbientWash(canvas, 0, w * 0.22f + driftX, h * 0.25f, maxDim * 0.56f, awaken)
+    drawAmbientWash(canvas, 1, w * 0.78f - driftX, h * 0.74f, maxDim * 0.54f, awaken)
+
+    // Central acoustic bloom peaking right as the X-note intersection snaps together
+    val bloomIn = if (reducedMotion) 0.55f else easeOutCubic(((elapsedMs - 520f) / 360f).coerceIn(0f, 1f))
+    val bloomSettle = if (reducedMotion) 0.55f else (1f - 0.42f * easeOutCubic(((elapsedMs - 920f) / 680f).coerceIn(0f, 1f)))
+    val centralBloom = bloomIn * bloomSettle
+    if (centralBloom > 0.01f) {
+      drawAmbientWash(canvas, 2, centerX, cy, discRadius * 2.85f, centralBloom)
+    }
     canvas.drawRect(0f, 0f, w, h, noisePaint)
 
-    val cy = badgeCenterY + exitLiftPx
+    // 2. Phase 1: Plucked Acoustic String & Standing Wave (0ms - 680ms, skipped in reducedMotion)
+    if (!reducedMotion && elapsedMs < 720f) {
+      val expandT = easeOutCubic((elapsedMs / 240f).coerceIn(0f, 1f))
+      val collapseT = easeInOutCubic(((elapsedMs - 360f) / 300f).coerceIn(0f, 1f))
+      val stringAlpha = (1f - easeInOutCubic(((elapsedMs - 450f) / 230f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+      val currentHalfSpan = stringHalfSpan * expandT * (1f - 0.84f * collapseT)
+      val pluckT = ((elapsedMs - 70f) / 560f).coerceIn(0f, 1f)
+      val ampPx = (if (isLandscape) 20f else 26f) * density * (1f - 0.45f * collapseT)
 
-    // 2. Expanding Acoustic Wavy Pulse Rings (skipped in reduced motion)
-    if (!reducedMotion) {
-      for (i in PULSE_STARTS_MS.indices) {
-        val localMs = elapsedMs - PULSE_STARTS_MS[i]
-        if (localMs > 0f && localMs < PULSE_DURATION_MS) {
-          val p = (localMs / PULSE_DURATION_MS).coerceIn(0f, 1f)
-          val eased = easeOutCubic(p)
-          val ringR = badgeRadius * (1.02f + 1.15f * eased)
-          val ringAmp = (2.8f - 1.6f * p) * density
-          val ringAlpha = (1f - p).pow(2.1f) * (if (palette.isDark) 0.36f else 0.26f)
-          pulseRingPaint.color = withAlpha(
-            if (i == 0) palette.primaryColor else palette.tertiaryColor,
-            ringAlpha,
-          )
-          pulseRingPaint.strokeWidth = (2.2f - 1.0f * p) * density
-          buildWavyRingPath(badgeCenterX, cy, ringR, ringAmp, tSec * 1.4f + i * 1.2f)
-          canvas.drawPath(pulseRingPath, pulseRingPaint)
-        }
+      if (currentHalfSpan > 2f && stringAlpha > 0.01f) {
+        // Stereo overtone ghost string
+        buildPluckedStringPath(
+          target = stringGhostPath,
+          cx = centerX,
+          cy = cy,
+          halfSpan = currentHalfSpan,
+          amplitudePx = ampPx * 0.65f,
+          pluckT = pluckT,
+          harmonicShift = 0.85f,
+          curlTwist = collapseT * 0.6f,
+        )
+        stringGhostPaint.strokeWidth = 1.6f * density
+        stringGhostPaint.alpha = (255f * stringAlpha * 0.34f).roundToInt()
+        canvas.drawPath(stringGhostPath, stringGhostPaint)
+
+        // Primary vibrating string (soft glow + crisp core)
+        buildPluckedStringPath(
+          target = stringPath,
+          cx = centerX,
+          cy = cy,
+          halfSpan = currentHalfSpan,
+          amplitudePx = ampPx,
+          pluckT = pluckT,
+          harmonicShift = 0f,
+          curlTwist = collapseT,
+        )
+        stringGlowPaint.strokeWidth = 8.5f * density
+        stringGlowPaint.alpha = (255f * stringAlpha * 0.24f).roundToInt()
+        canvas.drawPath(stringPath, stringGlowPaint)
+
+        stringCorePaint.strokeWidth = (2.5f + 0.9f * collapseT) * density
+        stringCorePaint.alpha = (255f * stringAlpha * 0.95f).roundToInt()
+        canvas.drawPath(stringPath, stringCorePaint)
+
+        // Glowing endpoint anchor nodes glued to the exact tips of the coiling S-curve string
+        val nodeR = (3.4f - 1.2f * collapseT) * density
+        val endCurveOffsetY = collapseT * 14f * density
+        stringNodePaint.color = withAlpha(emblemLeftColor, stringAlpha * 0.88f)
+        canvas.drawCircle(centerX - currentHalfSpan, cy - endCurveOffsetY, nodeR, stringNodePaint)
+        stringNodePaint.color = withAlpha(palette.tertiaryColor, stringAlpha * 0.88f)
+        canvas.drawCircle(centerX + currentHalfSpan, cy + endCurveOffsetY, nodeR, stringNodePaint)
       }
     }
 
-    // 3. Morphing 8-Lobe M3E Scallop ("Cookie") Badge Container
-    val badgeT = if (reducedMotion) 1f else (elapsedMs / 540f).coerceIn(0f, 1f)
-    val badgeSpring = SplashTimingPolicy.springOvershoot(badgeT)
-    val badgeScale = (0.52f + 0.48f * badgeSpring) * exitBadgeScale
-    val lobeDepth = 0.068f * badgeSpring.coerceAtLeast(0f)
-    val introRot = if (reducedMotion) 0f else -18f + 24f * easeOutCubic((elapsedMs / 700f).coerceIn(0f, 1f))
-    val driftRot = if (reducedMotion) 0f else (tSec * 10f)
-    val totalBadgeRot = introRot + driftRot
+    // 3. Expanding Soft Resonance Halo when X-Note Intersection Snaps (740ms - 1780ms)
+    if (!reducedMotion && elapsedMs > 720f && elapsedMs < 1850f) {
+      val haloP = ((elapsedMs - 740f) / 1060f).coerceIn(0f, 1f)
+      if (haloP > 0f && haloP < 1f) {
+        val haloEased = easeOutCubic(haloP)
+        val haloR = discRadius * (0.86f + 1.18f * haloEased)
+        val haloAmp = (2.2f - 1.5f * haloP) * density
+        val haloAlpha = (1f - haloP).pow(2.2f) * (if (palette.isDark) 0.34f else 0.24f)
+        haloRingPaint.color = withAlpha(palette.primaryColor, haloAlpha)
+        haloRingPaint.strokeWidth = (2.0f - 1.0f * haloP) * density
+        buildResonanceHaloPath(centerX, cy, haloR, haloAmp, tSec * 1.5f)
+        canvas.drawPath(haloRingPath, haloRingPaint)
+      }
+    }
 
-    buildScallopPath(badgeRadius, lobeDepth)
+    // 4. Phase 3: Borderless Frosted-Glass Medallion blooming behind the emblem (800ms+)
+    val discT = if (reducedMotion) 1f else ((elapsedMs - 780f) / 480f).coerceIn(0f, 1f)
+    if (discT > 0f) {
+      val discSpring = SplashTimingPolicy.springOvershoot(discT)
+      val discScale = (0.74f + 0.26f * discSpring) * exitDiscScale
+      val discAlpha = easeOutCubic((discT * 1.45f).coerceIn(0f, 1f))
+
+      canvas.save()
+      canvas.translate(centerX, cy)
+      canvas.scale(discScale, discScale)
+
+      // Soft diffuse shadow halo
+      discShadowPaint.alpha = (255f * discAlpha).roundToInt()
+      canvas.drawCircle(0f, 3.5f * density, discRadius * 1.48f, discShadowPaint)
+
+      // Matte translucent glass body + vertical frosted sheen
+      val baseFillAlpha = if (palette.isDark) 0.86f else 0.90f
+      discFillPaint.alpha = (255f * baseFillAlpha * discAlpha).roundToInt()
+      canvas.drawRoundRect(discRect, discCornerRadius, discCornerRadius, discFillPaint)
+
+      discSheenPaint.alpha = (255f * discAlpha).roundToInt()
+      canvas.drawRoundRect(discRect, discCornerRadius, discCornerRadius, discSheenPaint)
+      canvas.restore()
+    }
+
+    // 5. Phase 2: Kinetic String Ribbons -> Solid 3-Layer Xmusic Vector Emblem
+    val leftRibbonT = if (reducedMotion) 1f else ((elapsedMs - 390f) / 410f).coerceIn(0f, 1f)
+    val rightRibbonT = if (reducedMotion) 1f else ((elapsedMs - 430f) / 480f).coerceIn(0f, 1f)
+
+    val leftFillT = if (reducedMotion) 1f else ((elapsedMs - 610f) / 330f).coerceIn(0f, 1f)
+    val rightFillT = if (reducedMotion) 1f else ((elapsedMs - 670f) / 340f).coerceIn(0f, 1f)
+    val overlapT = if (reducedMotion) 1f else ((elapsedMs - 750f) / 360f).coerceIn(0f, 1f)
+
     canvas.save()
-    canvas.translate(badgeCenterX, cy)
-    canvas.scale(badgeScale, badgeScale)
-    canvas.rotate(totalBadgeRot)
-    scallopFillPaint.alpha = (255f * easeOutCubic((elapsedMs / 240f).coerceIn(0f, 1f))).roundToInt()
-    canvas.drawPath(scallopPath, scallopFillPaint)
-    canvas.drawPath(scallopPath, scallopRimPaint)
-    canvas.restore()
-
-    // 4. Staggered 3-Layer Xmusic Vector Emblem
-    val leftT = if (reducedMotion) 1f else ((elapsedMs - 110f) / 450f).coerceIn(0f, 1f)
-    val rightT = if (reducedMotion) 1f else ((elapsedMs - 190f) / 470f).coerceIn(0f, 1f)
-    val overlapT = if (reducedMotion) 1f else ((elapsedMs - 290f) / 410f).coerceIn(0f, 1f)
-
-    val leftSpring = SplashTimingPolicy.springOvershoot(leftT)
-    val rightSpring = SplashTimingPolicy.springOvershoot(rightT)
-    val overlapSpring = SplashTimingPolicy.springOvershoot(overlapT)
-
-    canvas.save()
-    canvas.translate(badgeCenterX, cy)
+    canvas.translate(centerX, cy)
     canvas.scale(exitEmblemScale, exitEmblemScale)
 
-    // Left diagonal bar
-    if (leftT > 0f) {
+    // Kinetic light ribbons tracing the exact slash & note strokes
+    if (!reducedMotion) {
+      val strokePx = (7.2f * emblemScale).coerceIn(3.2f * density, 9.5f * density)
+      val leftRibbonFade = (1f - easeOutCubic(((elapsedMs - 680f) / 210f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+      val rightRibbonFade = (1f - easeOutCubic(((elapsedMs - 760f) / 220f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+      drawKineticGuideRibbon(
+        canvas = canvas,
+        measure = leftGuideMeasure,
+        totalLength = leftGuideLength,
+        progress = leftRibbonT,
+        fadeAlpha = leftRibbonFade,
+        baseColor = emblemLeftColor,
+        coreWidthPx = strokePx,
+      )
+      drawKineticGuideRibbon(
+        canvas = canvas,
+        measure = rightGuideMeasure,
+        totalLength = rightGuideLength,
+        progress = rightRibbonT,
+        fadeAlpha = rightRibbonFade,
+        baseColor = emblemRightColor,
+        coreWidthPx = strokePx * 0.92f,
+      )
+    }
+
+    // Solid Left diagonal bar crystallizing along the ribbon
+    if (leftFillT > 0f) {
       canvas.save()
-      val s = 0.72f + 0.28f * leftSpring
-      val offset = (1f - easeOutCubic(leftT)) * 6f * density
-      canvas.translate(-offset, -offset)
+      val s = 0.88f + 0.12f * SplashTimingPolicy.springOvershoot(leftFillT)
       canvas.scale(s, s)
-      emblemLeftPaint.alpha = (255f * easeOutCubic((leftT * 1.6f).coerceIn(0f, 1f))).roundToInt()
+      emblemLeftPaint.alpha = (255f * easeOutCubic((leftFillT * 1.4f).coerceIn(0f, 1f))).roundToInt()
       canvas.drawPath(scaledLeftPath, emblemLeftPaint)
       canvas.restore()
     }
 
-    // Right musical note
-    if (rightT > 0f) {
+    // Solid Right musical note crystallizing along the ribbon
+    if (rightFillT > 0f) {
       canvas.save()
-      val s = 0.74f + 0.26f * rightSpring
-      val offsetY = (1f - easeOutCubic(rightT)) * 8f * density
-      canvas.translate(0f, offsetY)
+      val s = 0.88f + 0.12f * SplashTimingPolicy.springOvershoot(rightFillT)
       canvas.scale(s, s)
-      emblemRightPaint.alpha = (255f * easeOutCubic((rightT * 1.6f).coerceIn(0f, 1f))).roundToInt()
+      emblemRightPaint.alpha = (255f * easeOutCubic((rightFillT * 1.4f).coerceIn(0f, 1f))).roundToInt()
       canvas.drawPath(scaledRightPath, emblemRightPaint)
       canvas.restore()
     }
 
-    // Center overlap diamond
+    // Center overlap diamond snapping into place at intersection impact
     if (overlapT > 0f) {
       canvas.save()
-      val s = 0.55f + 0.45f * overlapSpring
+      val s = 0.42f + 0.58f * SplashTimingPolicy.springOvershoot(overlapT)
       canvas.scale(s, s)
-      emblemOverlapPaint.alpha = (255f * easeOutCubic((overlapT * 1.8f).coerceIn(0f, 1f))).roundToInt()
+      emblemOverlapPaint.alpha = (255f * easeOutCubic((overlapT * 1.7f).coerceIn(0f, 1f))).roundToInt()
       canvas.drawPath(scaledOverlapPath, emblemOverlapPaint)
       canvas.restore()
+
+      // Brief luminous spark ping on diamond snap
+      if (!reducedMotion && overlapT < 0.72f) {
+        val sparkP = (overlapT / 0.72f).coerceIn(0f, 1f)
+        val sparkAlpha = sin(sparkP * PI).toFloat() * (if (palette.isDark) 0.55f else 0.42f)
+        val sparkR = (4f + 10f * easeOutCubic(sparkP)) * density
+        sparkPaint.color = withAlpha(if (palette.isDark) Color.WHITE else emblemLeftColor, sparkAlpha)
+        canvas.drawCircle(0f, 0f, sparkR, sparkPaint)
+      }
     }
 
-    // Subtle diagonal specular sheen sweep post-settle
+    // Silky diagonal specular sheen sweep across frosted medallion + emblem
     if (!reducedMotion) {
-      val sheenT = ((elapsedMs - 720f) / 560f).coerceIn(0f, 1f)
+      val sheenT = ((elapsedMs - 1040f) / 480f).coerceIn(0f, 1f)
       if (sheenT > 0f && sheenT < 1f && sheenShader != null) {
         canvas.save()
-        canvas.clipPath(emblemUnionPath)
-        val sweep = (-1.15f + 2.30f * easeOutCubic(sheenT)) * emblemW
+        canvas.clipPath(discClipPath)
+        val sweep = (-1.25f + 2.50f * easeOutCubic(sheenT)) * discRadius * 2f
         shaderMatrix.reset()
-        shaderMatrix.setTranslate(sweep, sweep * 0.4f)
+        shaderMatrix.setTranslate(sweep, sweep * 0.35f)
         sheenShader?.setLocalMatrix(shaderMatrix)
+        sheenPaint.alpha = (255f * sin(sheenT * PI).toFloat() * 0.55f).roundToInt()
+        canvas.drawRect(-discRadius, -discRadius, discRadius, discRadius, sheenPaint)
+        canvas.restore()
+
+        canvas.save()
+        canvas.clipPath(emblemUnionPath)
         sheenPaint.alpha = (255f * sin(sheenT * PI).toFloat()).roundToInt()
         canvas.drawRect(-emblemW * 0.65f, -emblemH * 0.65f, emblemW * 0.65f, emblemH * 0.65f, sheenPaint)
         canvas.restore()
@@ -732,37 +1115,44 @@ private class XmusicSplashView(
     }
     canvas.restore()
 
-    // 5. Minimalist Brand Wordmark + 3-Bar M3E Sonic Pill
-    val wmT = if (reducedMotion) 1f else ((elapsedMs - 400f) / 500f).coerceIn(0f, 1f)
+    // 6. Elastic-Tracking Wordmark + Settling Mini Harmonic Baseline
+    val wmT = if (reducedMotion) 1f else ((elapsedMs - 940f) / 480f).coerceIn(0f, 1f)
     if (wmT > 0f) {
       val wmEased = easeOutCubic(wmT)
-      val dy = (1f - wmEased) * 14f * density + exitLiftPx * 0.5f
-      wordmarkPaint.alpha = (255f * wmEased).roundToInt()
-      canvas.drawText(WORDMARK_TEXT, badgeCenterX, wordmarkY + dy, wordmarkPaint)
+      val dy = (1f - wmEased) * 11f * density + exitLiftPx * 0.5f
+      val extraTracking = if (reducedMotion) 0f else SplashTimingPolicy.wordmarkTrackingFactor(wmT) * 5.2f * density
+      drawTrackedWordmark(
+        canvas = canvas,
+        cx = centerX,
+        baselineY = wordmarkY + dy,
+        extraTrackingPx = extraTracking,
+        alphaFraction = wmEased,
+      )
     }
 
-    val pillT = if (reducedMotion) 1f else ((elapsedMs - 560f) / 480f).coerceIn(0f, 1f)
-    if (pillT > 0f) {
-      val pillAlpha = easeOutCubic(pillT)
-      val barW = 4.2f * density
-      val barGap = 5.2f * density
-      val totalW = barW * 3f + barGap * 2f
-      val startX = badgeCenterX - totalW * 0.5f
-      val baseY = sonicPillY + exitLiftPx * 0.4f
-      val radius = barW * 0.5f
-
-      for (i in 0 until 3) {
-        val wave = if (reducedMotion) {
-          if (i == 1) 1f else 0.55f
-        } else {
-          0.45f + 0.55f * (0.5f + 0.5f * sin(tSec * 4.2f + i * 1.15f))
-        }
-        val barH = (5f + 9f * wave) * density
-        val left = startX + i * (barW + barGap)
-        barRect.set(left, baseY - barH * 0.5f, left + barW, baseY + barH * 0.5f)
-        barPaint.color = withAlpha(barColors[i], pillAlpha * 0.88f)
-        canvas.drawRoundRect(barRect, radius, radius, barPaint)
+    val waveT = if (reducedMotion) 1f else ((elapsedMs - 1060f) / 460f).coerceIn(0f, 1f)
+    if (waveT > 0f) {
+      val waveAlpha = easeOutCubic(waveT) * 0.78f
+      val halfW = (24f * easeOutCubic(waveT)) * density
+      val baseY = miniWaveY + exitLiftPx * 0.4f
+      val settleAmp = if (reducedMotion) {
+        0f
+      } else {
+        val damping = exp(-2.6 * ((elapsedMs - 1060f).coerceAtLeast(0f) / 600f)).toFloat()
+        (3.2f * damping + 0.85f) * density
       }
+
+      miniWavePath.reset()
+      for (i in 0..MINI_WAVE_SEGMENTS) {
+        val u = i.toFloat() / MINI_WAVE_SEGMENTS
+        val x = centerX - halfW + (halfW * 2f) * u
+        val env = sin(PI * u).toFloat()
+        val y = baseY + env * settleAmp * sin((3.0 * PI * u - tSec * 5.2f)).toFloat()
+        if (i == 0) miniWavePath.moveTo(x, y) else miniWavePath.lineTo(x, y)
+      }
+      miniWavePaint.color = withAlpha(palette.primaryColor, waveAlpha)
+      miniWavePaint.strokeWidth = 2.0f * density
+      canvas.drawPath(miniWavePath, miniWavePaint)
     }
 
     if (!reducedMotion || isExiting) {

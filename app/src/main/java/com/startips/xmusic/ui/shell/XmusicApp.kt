@@ -448,9 +448,9 @@ fun XmusicApp() {
                   if (realtimeBlur) {
                     Brush.verticalGradient(
                       0f to Color.Transparent,
-                      0.45f to scheme.background.copy(alpha = 0.24f),
-                      0.82f to scheme.background.copy(alpha = 0.62f),
-                      1f to scheme.background.copy(alpha = 0.86f),
+                      0.42f to scheme.background.copy(alpha = 0.34f),
+                      0.80f to scheme.background.copy(alpha = 0.72f),
+                      1f to scheme.background.copy(alpha = 0.92f),
                     )
                   } else {
                     Brush.verticalGradient(
@@ -1127,7 +1127,7 @@ private fun FloatingPlayerBar(
   XmusicFrostedSurface(
     shape = barShape,
     tintColor = XmusicGlass.playerBarTint(),
-    fallbackColor = if (isHorizontal) XmusicGlass.playerBarTint() else XmusicGlass.playerBarFallback(),
+    fallbackColor = XmusicGlass.playerBarFallback(),
     shadowElevation = 5.dp,
     modifier = Modifier
       .fillMaxWidth()
@@ -1607,7 +1607,7 @@ private fun FloatingNavRail(
     XmusicFrostedSurface(
       shape = railShape,
       tintColor = XmusicGlass.navDockTint(),
-      fallbackColor = XmusicGlass.navDockTint(),
+      fallbackColor = XmusicGlass.navDockFallback(),
       shadowElevation = 6.dp,
       modifier = Modifier
         .width(78.dp)

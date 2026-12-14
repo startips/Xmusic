@@ -49,8 +49,8 @@ val LocalXmusicHazeState = compositionLocalOf<HazeState?> { null }
  *   surfaces and translucent segmented card groups.
  */
 object XmusicGlass {
-  val DefaultBlurRadius: Dp = 18.dp
-  val SubtleBlurRadius: Dp = 14.dp
+  val DefaultBlurRadius: Dp = 20.dp
+  val SubtleBlurRadius: Dp = 15.dp
   const val DefaultNoiseFactor: Float = 0f
   const val DefaultInputScale: Float = 0.35f
 
@@ -90,19 +90,19 @@ object XmusicGlass {
     return Color.Black.copy(alpha = if (isDark) 0.42f else 0.16f)
   }
 
-  /** Primary floating nav dock / rail frosted tint. */
+  /** Primary floating nav dock / rail frosted tint (rich matte opacity for crisp legibility). */
   @Composable
   fun navDockTint(): Color {
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalXmusicExtraColors.current.isDark
-    return scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.72f else 0.76f)
+    return scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.86f else 0.88f)
   }
 
   @Composable
   fun navDockFallback(): Color {
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalXmusicExtraColors.current.isDark
-    return scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.85f else 0.87f)
+    return scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.93f else 0.94f)
   }
 
   /** Floating mini-player bar frosted tint (slightly denser than nav dock for crisp track info). */
@@ -110,14 +110,14 @@ object XmusicGlass {
   fun playerBarTint(): Color {
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalXmusicExtraColors.current.isDark
-    return scheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.75f else 0.79f)
+    return scheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.88f else 0.90f)
   }
 
   @Composable
   fun playerBarFallback(): Color {
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalXmusicExtraColors.current.isDark
-    return scheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.87f else 0.89f)
+    return scheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.94f else 0.95f)
   }
 
   /** Active jelly pill lens inside the frosted nav dock / rail. */
@@ -125,7 +125,7 @@ object XmusicGlass {
   fun navActivePill(): Color {
     val scheme = MaterialTheme.colorScheme
     val isDark = LocalXmusicExtraColors.current.isDark
-    return scheme.secondaryContainer.copy(alpha = if (isDark) 0.86f else 0.90f)
+    return scheme.secondaryContainer.copy(alpha = if (isDark) 0.92f else 0.95f)
   }
 
   /** Translucent mist surface for content cards over FluidBackdrop. */

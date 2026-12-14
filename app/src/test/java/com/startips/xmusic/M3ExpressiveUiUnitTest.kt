@@ -70,6 +70,30 @@ class M3ExpressiveUiUnitTest {
   }
 
   @Test
+  fun splashAcousticStringPhysics_anchorsEndpointsAndDecaysSmoothly() {
+    // Fixed harmonic anchor nodes at both string ends
+    assertEquals(0f, SplashTimingPolicy.pluckedStringDisplacement(0f, 0.25f), 0.0001f)
+    assertEquals(0f, SplashTimingPolicy.pluckedStringDisplacement(1f, 0.25f), 0.0001f)
+
+    // Mid-string displacement oscillates strongly early and decays toward rest late
+    var earlyPeak = 0f
+    var latePeak = 0f
+    for (step in 1..40) {
+      val early = kotlin.math.abs(SplashTimingPolicy.pluckedStringDisplacement(0.5f, step / 200f))
+      val late = kotlin.math.abs(SplashTimingPolicy.pluckedStringDisplacement(0.5f, 0.75f + step / 160f))
+      if (early > earlyPeak) earlyPeak = early
+      if (late > latePeak) latePeak = late
+    }
+    assertTrue("Expected noticeable initial string pluck amplitude, got $earlyPeak", earlyPeak > 0.35f)
+    assertTrue("Expected late string amplitude to decay below early peak: early=$earlyPeak late=$latePeak", latePeak < earlyPeak * 0.25f)
+
+    // Wordmark tracking converges monotonically from 1 -> 0
+    assertEquals(1f, SplashTimingPolicy.wordmarkTrackingFactor(0f), 0.0001f)
+    assertEquals(0f, SplashTimingPolicy.wordmarkTrackingFactor(1f), 0.0001f)
+    assertTrue(SplashTimingPolicy.wordmarkTrackingFactor(0.5f) < SplashTimingPolicy.wordmarkTrackingFactor(0.15f))
+  }
+
+  @Test
   fun listeningStatsSessionTrackerRequiresOver15SecondsToQualify() {
     val tracker = ListeningStatsSessionTracker()
     tracker.onTrackSessionStarted("track_a")
