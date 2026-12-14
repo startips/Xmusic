@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -99,6 +100,7 @@ fun EqualizerSheet(
     LazyColumn(
       modifier = Modifier
         .fillMaxWidth()
+        .fillMaxHeight(0.86f)
         .semantics { testTagsAsResourceId = true }
         .testTag("equalizer_sheet"),
       contentPadding = PaddingValues(
@@ -108,7 +110,7 @@ fun EqualizerSheet(
       ),
       verticalArrangement = Arrangement.spacedBy(XmusicSpacing.md),
     ) {
-      item {
+      item(key = "eq_header") {
         XmusicSheetHeader(
           title = stringResource(R.string.eq_title),
           onClose = { sheetScope.dismiss() },
@@ -129,7 +131,7 @@ fun EqualizerSheet(
       }
 
       // Master Enable + Volume Norm
-      item {
+      item(key = "eq_master_switches") {
         SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
           SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -199,7 +201,7 @@ fun EqualizerSheet(
       }
 
       // Preset Chips (Builtin + Custom)
-      item {
+      item(key = "eq_presets") {
         val presetNames = mapOf(
           "flat" to stringResource(R.string.eq_preset_flat),
           "pop" to stringResource(R.string.eq_preset_pop),
@@ -279,7 +281,7 @@ fun EqualizerSheet(
       }
 
       // 5-Band Parametric Sliders
-      item {
+      item(key = "eq_bands") {
         Surface(
           shape = RoundedCornerShape(XmusicRadius.md),
           color = scheme.surfaceContainerHigh,
@@ -339,7 +341,7 @@ fun EqualizerSheet(
       }
 
       // Dynamic Enhancement: Bass Boost + Loudness Gain
-      item {
+      item(key = "eq_enhance") {
         Surface(
           shape = RoundedCornerShape(XmusicRadius.md),
           color = scheme.surfaceContainerHigh,

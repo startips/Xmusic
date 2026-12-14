@@ -1095,7 +1095,6 @@ private fun FloatingPlayerBar(
   val latestOnPrev by rememberUpdatedState(onPrev)
 
   val barShape = RoundedCornerShape(22.dp)
-  val borderColor = scheme.outlineVariant.copy(alpha = if (extra.isDark) 0.30f else 0.42f)
 
   Surface(
     shape = barShape,
@@ -1109,7 +1108,6 @@ private fun FloatingPlayerBar(
         scaleY = pressScale
         translationX = swipeOffsetPx.value
       }
-      .border(width = 0.8.dp, color = borderColor, shape = barShape)
       .pointerInput(reducedMotion) {
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
@@ -1405,8 +1403,6 @@ private fun BottomNavBar(
     scrubCenterPx = scrubCenterPx,
   )
 
-  val borderColor = scheme.outlineVariant.copy(alpha = if (extra.isDark) 0.34f else 0.48f)
-
   Surface(
     shape = CircleShape,
     color = scheme.surfaceContainerHigh.copy(alpha = if (extra.isDark) 0.94f else 0.96f),
@@ -1414,8 +1410,7 @@ private fun BottomNavBar(
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = dockHorizontalPadding)
-      .height(62.dp)
-      .border(width = 1.dp, color = borderColor, shape = CircleShape),
+      .height(62.dp),
   ) {
     Box(
       modifier = Modifier
@@ -1572,7 +1567,6 @@ private fun FloatingNavRail(
 
   val railShape = RoundedCornerShape(28.dp)
   val pillShape = RoundedCornerShape(22.dp)
-  val borderColor = scheme.outlineVariant.copy(alpha = if (extra.isDark) 0.34f else 0.48f)
 
   Box(
     modifier = Modifier
@@ -1586,8 +1580,7 @@ private fun FloatingNavRail(
       shadowElevation = 6.dp,
       modifier = Modifier
         .width(78.dp)
-        .fillMaxHeight()
-        .border(width = 1.dp, color = borderColor, shape = railShape),
+        .fillMaxHeight(),
     ) {
       Box(
         modifier = Modifier

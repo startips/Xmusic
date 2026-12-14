@@ -113,6 +113,9 @@ internal class BottomSheetFlingGuardNestedScrollConnection(
       }
       return Offset.Zero
     }
+    if (available.y < 0f) {
+      return Offset(0f, available.y)
+    }
     return Offset.Zero
   }
 
@@ -191,8 +194,8 @@ fun XmusicBottomSheet(
     }
   }
   val enterOffsetPx = with(density) { 16.dp.toPx() }
-  val isSheetMoving = sheetState.currentValue != sheetState.targetValue
   val resolvedDragHandle: @Composable (() -> Unit) = dragHandle ?: {
+    val isSheetMoving = sheetState.currentValue != sheetState.targetValue
     val handleWidth by animateDpAsState(
       targetValue = if (isSheetMoving && !reducedMotion) 44.dp else 32.dp,
       animationSpec = XmusicMotion.expressiveBounce(),
