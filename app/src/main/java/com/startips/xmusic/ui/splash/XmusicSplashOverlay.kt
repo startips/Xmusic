@@ -19,6 +19,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -143,6 +144,7 @@ object XmusicSplashController {
     if (!hasShownInProcess.compareAndSet(false, true)) return
 
     val decor = activity.window?.decorView as? ViewGroup ?: return
+    val host: ViewGroup = activity.findViewById<ViewGroup>(android.R.id.content) ?: decor
     val palette = SplashThemeStore.resolve(activity)
 
     activity.window?.let { win ->
@@ -159,13 +161,14 @@ object XmusicSplashController {
       onFirstDraw = { drawUptimeMs -> onFirstFrameDrawn(drawUptimeMs) },
       onTapSkip = { requestUserSkip() },
     )
-    decor.addView(
+    host.addView(
       view,
       ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,
       ),
     )
+    view.bringToFront()
 
     splashViewRef = WeakReference(view)
     activityRef = WeakReference(activity)
@@ -180,7 +183,7 @@ object XmusicSplashController {
   }
 
   private fun onFirstFrameDrawn(drawUptimeMs: Long) {
-    if (firstFrameDrawn || exitStarted) return
+    if (exitStarted) return
     firstFrameDrawn = true
     shownAtUptimeMs = drawUptimeMs
     if (jsReady) {
@@ -541,11 +544,47 @@ private class XmusicSplashView(
   private var isLandscape = false
 
   private var firstDrawUptimeMs = -1L
+  private var drawCount = 0
   private var isExiting = false
   private var exitEndDispatched = false
   private var exitStartMs = 0L
   private var onExitEnd: (() -> Unit)? = null
   private var exitDurationMs = EXIT_DURATION_MS
+  private var frameLoopScheduled = false
+
+  private val choreographerCallback = object : Choreographer.FrameCallback {
+    override fun doFrame(frameTimeNanos: Long) {
+      frameLoopScheduled = false
+      if (!isAttachedToWindow || exitEndDispatched) return
+      if (reducedMotion && !isExiting) return
+      invalidate()
+      scheduleFrameTick()
+    }
+  }
+
+  private fun scheduleFrameTick() {
+    if (frameLoopScheduled || !isAttachedToWindow || exitEndDispatched) return
+    if (reducedMotion && !isExiting) return
+    frameLoopScheduled = true
+    Choreographer.getInstance().postFrameCallback(choreographerCallback)
+  }
+
+  private fun stopFrameTick() {
+    if (!frameLoopScheduled) return
+    frameLoopScheduled = false
+    Choreographer.getInstance().removeFrameCallback(choreographerCallback)
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    invalidate()
+    scheduleFrameTick()
+  }
+
+  override fun onDetachedFromWindow() {
+    stopFrameTick()
+    super.onDetachedFromWindow()
+  }
 
   init {
     isClickable = true
@@ -756,6 +795,7 @@ private class XmusicSplashView(
     }
     exitStartMs = SystemClock.uptimeMillis()
     invalidate()
+    scheduleFrameTick()
   }
 
   private fun drawAmbientWash(canvas: Canvas, idx: Int, cx: Float, cy: Float, radius: Float, alphaScale: Float) {
@@ -872,7 +912,13 @@ private class XmusicSplashView(
     if (firstDrawUptimeMs < 0L) {
       firstDrawUptimeMs = now
       onFirstDraw(now)
+    } else if (drawCount == 1 && !isExiting && (now - firstDrawUptimeMs) > 180L) {
+      // Frame 1 often runs behind the Android 12+ starting window while Compose finishes its
+      // initial layout; if the handoff stalls >180ms, start the choreography cleanly at 0ms here.
+      firstDrawUptimeMs = now
+      onFirstDraw(now)
     }
+    drawCount++
     val elapsedMs = if (reducedMotion) 1450f else (now - firstDrawUptimeMs).coerceAtLeast(0L).toFloat()
     val tSec = elapsedMs / 1000f
 
@@ -885,6 +931,7 @@ private class XmusicSplashView(
       val nextAlpha = 1f - eased
       if (ep >= 0.94f || nextAlpha <= 0.01f) {
         alpha = 0f
+        stopFrameTick()
         if (!exitEndDispatched) {
           exitEndDispatched = true
           val cb = onExitEnd
@@ -1156,7 +1203,7 @@ private class XmusicSplashView(
     }
 
     if (!reducedMotion || isExiting) {
-      postInvalidateOnAnimation()
+      scheduleFrameTick()
     }
   }
 }

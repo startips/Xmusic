@@ -114,8 +114,6 @@ class MainActivity : AppCompatActivity() {
       }
     }
 
-    XmusicSplashController.attachIfColdStart(this, savedInstanceState)
-
     if (savedInstanceState == null) {
       handleIncomingIntent(intent)
     }
@@ -126,6 +124,10 @@ class MainActivity : AppCompatActivity() {
       }
       XmusicApp()
     }
+
+    // Attach AFTER setContent so AppCompat/EdgeToEdge sub-decor is already installed and the
+    // splash overlay receives normal View attachInfo & VSYNC invalidations on Android 12-16.
+    XmusicSplashController.attachIfColdStart(this, savedInstanceState)
   }
 
   override fun onNewIntent(intent: Intent) {
