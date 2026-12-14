@@ -158,6 +158,7 @@ import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.XmusicWavyLinearProgress
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
+import com.startips.xmusic.ui.theme.LocalHomeBottomInset
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicIcons
 import com.startips.xmusic.ui.theme.XmusicMotion
@@ -783,7 +784,7 @@ fun MyLibraryScreen(
           contentPadding = PaddingValues(
             start = HomeHeaderMetrics.HorizontalPadding,
             end = 8.dp,
-            bottom = XmusicSpacing.md,
+            bottom = XmusicSpacing.md + LocalHomeBottomInset.current,
           ),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1064,7 +1065,7 @@ fun MyLibraryScreen(
             contentPadding = PaddingValues(
               start = HomeHeaderMetrics.HorizontalPadding,
               end = HomeHeaderMetrics.HorizontalPadding,
-              bottom = XmusicSpacing.md,
+              bottom = XmusicSpacing.md + LocalHomeBottomInset.current,
             ),
           ) {
             // Section 1: 2x2 Built-in Bento Grid (long-press drag-to-reorder)
@@ -1244,7 +1245,17 @@ fun MyLibraryScreen(
                 }
                 val isDragged = dragState.draggingId == pl.id
                 val isRefreshing = refreshingPlaylistId == pl.id
-                val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScale")
+                val rowInteraction = remember(pl.id) { MutableInteractionSource() }
+                val rowPressed by rowInteraction.collectIsPressedAsState()
+                val dragScale by animateFloatAsState(
+                  targetValue = when {
+                    isDragged -> 1.025f
+                    rowPressed -> 0.975f
+                    else -> 1f
+                  },
+                  animationSpec = if (rowPressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+                  label = "plDragScale",
+                )
                 val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElev")
                 val dragTopR by animateDpAsState(
                   targetValue = if (isDragged || idx == 0) 20.dp else 6.dp,
@@ -1286,7 +1297,11 @@ fun MyLibraryScreen(
                       modifier = Modifier
                         .fillMaxWidth()
                         .testTag("library_tab_${pl.id}")
-                        .clickable(enabled = !dragState.isDragging) { openPlaylistAction(pl.id) }
+                        .clickable(
+                          enabled = !dragState.isDragging,
+                          interactionSource = rowInteraction,
+                          indication = null,
+                        ) { openPlaylistAction(pl.id) }
                         .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2216,7 +2231,9 @@ private fun LibraryDetailPane(
             }
             .testTag("library_list")
             .padding(horizontal = XmusicSpacing.xs),
-          contentPadding = PaddingValues(bottom = if (selectionMode && selectedTracks.isNotEmpty()) 84.dp else XmusicSpacing.md),
+          contentPadding = PaddingValues(
+            bottom = (if (selectionMode && selectedTracks.isNotEmpty()) 84.dp else XmusicSpacing.md) + LocalHomeBottomInset.current,
+          ),
         ) {
           itemsIndexed(
             items = workingTracks,
@@ -2274,11 +2291,13 @@ private fun LibraryDetailPane(
 
       androidx.compose.animation.AnimatedVisibility(
         visible = selectionMode && selectedTracks.isNotEmpty(),
-        enter = slideInVertically { it / 2 } + scaleIn(initialScale = 0.92f) + fadeIn(),
-        exit = slideOutVertically { it / 2 } + scaleOut(targetScale = 0.92f) + fadeOut(),
+        enter = slideInVertically(XmusicMotion.expressiveBounce()) { it / 2 } +
+          scaleIn(initialScale = 0.88f, animationSpec = XmusicMotion.expressiveBounce()) +
+          fadeIn(),
+        exit = slideOutVertically { it / 2 } + scaleOut(targetScale = 0.90f) + fadeOut(),
         modifier = Modifier
           .align(Alignment.BottomCenter)
-          .padding(bottom = 12.dp),
+          .padding(bottom = 12.dp + LocalHomeBottomInset.current),
       ) {
         XmusicFloatingToolbar(
           containerColor = scheme.primaryContainer,

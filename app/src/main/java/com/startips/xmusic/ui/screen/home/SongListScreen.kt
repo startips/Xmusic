@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -105,7 +107,9 @@ import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.XmusicPullToRefreshBox
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
+import com.startips.xmusic.ui.theme.LocalHomeBottomInset
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
@@ -422,6 +426,7 @@ fun SongListScreen(
         }
 
         else -> {
+          val bottomInset = LocalHomeBottomInset.current
           PullUpLoadMoreBox(
             state = pullUpState,
             modifier = Modifier.fillMaxSize(),
@@ -431,7 +436,7 @@ fun SongListScreen(
               contentPadding = PaddingValues(
                 start = XmusicSpacing.md,
                 end = XmusicSpacing.md,
-                bottom = XmusicSpacing.md,
+                bottom = XmusicSpacing.md + bottomInset,
               ),
               horizontalArrangement = Arrangement.spacedBy(12.dp),
               verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -444,12 +449,26 @@ fun SongListScreen(
               key = { idx, item -> "${item.id}_$idx" },
               contentType = { _, _ -> "playlist_card" },
             ) { index, item ->
+              val cardInteraction = remember(item.id, index) { MutableInteractionSource() }
+              val cardPressed by cardInteraction.collectIsPressedAsState()
+              val cardScale by animateFloatAsState(
+                targetValue = if (cardPressed) 0.96f else 1f,
+                animationSpec = if (cardPressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+                label = "songlistCardScale",
+              )
               Column(
                 modifier = Modifier
                   .fillMaxWidth()
                   .testTag("songlist_card_$index")
+                  .graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                  }
                   .clip(RoundedCornerShape(8.dp))
-                  .clickable { vm.openPlaylistDetail(item) }
+                  .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                  ) { vm.openPlaylistDetail(item) }
                   .padding(bottom = 4.dp),
               ) {
                 Box(

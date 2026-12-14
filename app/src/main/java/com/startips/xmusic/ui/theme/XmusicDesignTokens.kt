@@ -78,7 +78,38 @@ object XmusicMotion {
     dampingRatio = 0.45f,
     stiffness = 472f,
   )
+
+  fun <T> jellyLead(): SpringSpec<T> = spring(
+    dampingRatio = 0.54f,
+    stiffness = 540f,
+  )
+
+  fun <T> jellyTrail(): SpringSpec<T> = spring(
+    dampingRatio = 0.62f,
+    stiffness = 320f,
+  )
+
+  fun <T> jellySettle(): SpringSpec<T> = spring(
+    dampingRatio = 0.50f,
+    stiffness = 430f,
+  )
+
+  fun <T> spatialSmooth(): SpringSpec<T> = spring(
+    dampingRatio = 0.78f,
+    stiffness = 360f,
+  )
+
+  fun <T> dialogPop(): SpringSpec<T> = spring(
+    dampingRatio = 0.64f,
+    stiffness = 480f,
+  )
 }
+
+/**
+ * Bottom overlay clearance provided by the floating player bar & floating bottom nav dock
+ * so scrollable home screens keep their last items cleanly visible above the floating chrome.
+ */
+val LocalHomeBottomInset = staticCompositionLocalOf<Dp> { 0.dp }
 
 fun interface XmusicHapticsDispatcher {
   fun perform(type: HapticType)

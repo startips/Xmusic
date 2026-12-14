@@ -56,6 +56,7 @@ import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.XmusicPullToRefreshBox
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
+import com.startips.xmusic.ui.theme.LocalHomeBottomInset
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import kotlinx.coroutines.launch
 
@@ -192,6 +193,7 @@ fun LeaderboardScreen(
         }
 
         else -> {
+          val bottomInset = LocalHomeBottomInset.current
           PullUpLoadMoreBox(
             state = pullUpState,
             modifier = Modifier.fillMaxSize(),
@@ -201,7 +203,7 @@ fun LeaderboardScreen(
                 .fillMaxSize()
                 .testTag("leaderboard_list")
                 .padding(horizontal = XmusicSpacing.xs),
-              contentPadding = PaddingValues(bottom = XmusicSpacing.md),
+              contentPadding = PaddingValues(bottom = XmusicSpacing.md + bottomInset),
             ) {
               itemsIndexed(
                 items = tracks,

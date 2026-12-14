@@ -1,5 +1,7 @@
 package com.startips.xmusic.ui.components.m3e
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -11,13 +13,19 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import kotlinx.coroutines.CoroutineScope
@@ -62,11 +70,31 @@ fun XmusicSnackbarHost(
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val enterOffsetPx = with(density) { 22.dp.toPx() }
   SnackbarHost(
     hostState = hostState,
     modifier = modifier.padding(horizontal = XmusicSpacing.md),
   ) { data ->
+    val popProgress = remember(data, reducedMotion) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(data, reducedMotion) {
+      if (!reducedMotion) {
+        popProgress.animateTo(
+          targetValue = 1f,
+          animationSpec = spring(dampingRatio = 0.56f, stiffness = 440f),
+        )
+      }
+    }
+    val p = popProgress.value
     Snackbar(
+      modifier = Modifier.graphicsLayer {
+        val safeScale = (0.92f + 0.08f * p).coerceIn(0.88f, 1.06f)
+        scaleX = safeScale
+        scaleY = safeScale
+        translationY = (1f - p) * enterOffsetPx
+      },
       shape = RoundedCornerShape(XmusicRadius.md),
       containerColor = scheme.inverseSurface,
       contentColor = scheme.inverseOnSurface,

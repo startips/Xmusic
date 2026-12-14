@@ -1,7 +1,10 @@
 package com.startips.xmusic.ui.screen.home
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -88,6 +92,8 @@ import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
+import com.startips.xmusic.ui.theme.LocalHomeBottomInset
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -303,6 +309,7 @@ fun SearchScreen(
     )
     Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
 
+    val bottomInset = LocalHomeBottomInset.current
     val activeListEmpty = if (searchMode == SearchMode.MUSIC) results.isEmpty() else playlistResults.isEmpty()
     when {
       submittedQuery.isEmpty() -> {
@@ -313,7 +320,7 @@ fun SearchScreen(
           contentPadding = PaddingValues(
             start = HomeHeaderMetrics.HorizontalPadding,
             end = HomeHeaderMetrics.HorizontalPadding,
-            bottom = XmusicSpacing.md,
+            bottom = XmusicSpacing.md + bottomInset,
           ),
         ) {
           if (searchHistory.isNotEmpty()) {
@@ -461,7 +468,7 @@ fun SearchScreen(
             contentPadding = PaddingValues(
               start = HomeHeaderMetrics.HorizontalPadding,
               end = HomeHeaderMetrics.HorizontalPadding,
-              bottom = XmusicSpacing.md,
+              bottom = XmusicSpacing.md + bottomInset,
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -474,12 +481,26 @@ fun SearchScreen(
             key = { idx, item -> "${item.id}_$idx" },
             contentType = { _, _ -> "playlist_card" },
           ) { index, item ->
+            val cardInteraction = remember(item.id, index) { MutableInteractionSource() }
+            val cardPressed by cardInteraction.collectIsPressedAsState()
+            val cardScale by animateFloatAsState(
+              targetValue = if (cardPressed) 0.96f else 1f,
+              animationSpec = if (cardPressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+              label = "searchCardScale",
+            )
             Column(
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("songlist_card_$index")
+                .graphicsLayer {
+                  scaleX = cardScale
+                  scaleY = cardScale
+                }
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { vm.openPlaylistDetail(item) }
+                .clickable(
+                  interactionSource = cardInteraction,
+                  indication = null,
+                ) { vm.openPlaylistDetail(item) }
                 .padding(bottom = 4.dp),
             ) {
               Box(
@@ -545,7 +566,7 @@ fun SearchScreen(
             contentPadding = PaddingValues(
               start = HomeHeaderMetrics.HorizontalPadding,
               end = HomeHeaderMetrics.HorizontalPadding,
-              bottom = XmusicSpacing.md,
+              bottom = XmusicSpacing.md + bottomInset,
             ),
           ) {
             itemsIndexed(

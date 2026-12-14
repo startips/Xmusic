@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -25,6 +26,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -102,9 +107,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -120,8 +127,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -243,6 +253,8 @@ fun PlayDetailOverlay(
   val scope = rememberCoroutineScope()
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  val density = LocalDensity.current
+  val detailReducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
 
   val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
   var showQueueSheet by rememberSaveable { mutableStateOf(false) }
@@ -250,9 +262,27 @@ fun PlayDetailOverlay(
   var showQualitySheet by rememberSaveable { mutableStateOf(false) }
   val track = state.currentTrack
 
+  val dismissOffsetPx = remember { Animatable(0f) }
+  val dismissThresholdPx = with(density) { 110.dp.toPx() }
+  val maxDismissDragPx = with(density) { 260.dp.toPx() }
+  val latestOnDismiss by rememberUpdatedState(onDismiss)
+  val dragFraction = (dismissOffsetPx.value / dismissThresholdPx).coerceIn(0f, 1f)
+  val rootCornerDp = (28f * dragFraction).dp
+
   BoxWithConstraints(
     modifier = Modifier
       .fillMaxSize()
+      .graphicsLayer {
+        val dy = dismissOffsetPx.value
+        if (dy > 0.5f) {
+          translationY = dy
+          val s = (1f - 0.055f * dragFraction).coerceIn(0.92f, 1f)
+          scaleX = s
+          scaleY = s
+          shape = RoundedCornerShape(topStart = rootCornerDp, topEnd = rootCornerDp)
+          clip = true
+        }
+      }
       .testTag("play_detail_root")
       .background(scheme.background),
   ) {
@@ -349,16 +379,33 @@ fun PlayDetailOverlay(
           effectiveQuality.isDowngradedFromPreferred &&
           !state.isLoadingUrl &&
           !state.isSwitchingQuality
+        val badgeInteraction = remember { MutableInteractionSource() }
+        val badgePressed by badgeInteraction.collectIsPressedAsState()
+        val badgeScale by animateFloatAsState(
+          targetValue = if (badgePressed && !detailReducedMotion) 0.92f else 1f,
+          animationSpec = if (badgePressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+          label = "qualityBadgeScale",
+        )
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(4.dp),
           modifier = Modifier
+            .graphicsLayer {
+              scaleX = badgeScale
+              scaleY = badgeScale
+            }
             .clip(RoundedCornerShape(8.dp))
             .background(
               if (losslessBadge) scheme.primaryContainer.copy(alpha = 0.78f)
               else scheme.secondaryContainer.copy(alpha = 0.78f),
             )
-            .clickable { showQualitySheet = true }
+            .clickable(
+              interactionSource = badgeInteraction,
+              indication = null,
+            ) {
+              haptics.perform(HapticType.TICK)
+              showQualitySheet = true
+            }
             .padding(horizontal = 9.dp, vertical = 4.dp),
         ) {
           Text(
@@ -754,6 +801,51 @@ fun PlayDetailOverlay(
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(top = statusBarTop + 8.dp)
+                    .pointerInput(detailReducedMotion) {
+                      awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var totalDy = 0f
+                        val slopChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                          if (overSlop > 0f) {
+                            change.consume()
+                            totalDy = overSlop
+                          }
+                        }
+                        if (slopChange != null && totalDy > 0f) {
+                          val visual0 = com.startips.xmusic.ui.components.m3e.computeElasticDragOffset(
+                            rawDeltaPx = totalDy,
+                            maxOffsetPx = maxDismissDragPx,
+                          )
+                          scope.launch { dismissOffsetPx.snapTo(visual0) }
+                          val completed = verticalDrag(slopChange.id) { change ->
+                            val dy = change.positionChange().y
+                            val next = (totalDy + dy).coerceAtLeast(0f)
+                            if (next > 0f || totalDy > 0f) {
+                              change.consume()
+                              totalDy = next
+                              val visual = com.startips.xmusic.ui.components.m3e.computeElasticDragOffset(
+                                rawDeltaPx = totalDy,
+                                maxOffsetPx = maxDismissDragPx,
+                              )
+                              scope.launch { dismissOffsetPx.snapTo(visual) }
+                            }
+                          }
+                          if (completed && totalDy >= dismissThresholdPx) {
+                            haptics.perform(HapticType.LIGHT)
+                            latestOnDismiss()
+                            scope.launch { dismissOffsetPx.snapTo(0f) }
+                          } else {
+                            scope.launch {
+                              if (detailReducedMotion) {
+                                dismissOffsetPx.snapTo(0f)
+                              } else {
+                                dismissOffsetPx.animateTo(0f, XmusicMotion.expressiveBounce())
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                     .clickable(
                       interactionSource = remember { MutableInteractionSource() },
                       indication = null,
@@ -920,7 +1012,7 @@ fun PlayDetailOverlay(
               val active = pagerState.currentPage == idx
               val dotWidth by animateDpAsState(
                 targetValue = if (active) 18.dp else 6.dp,
-                animationSpec = XmusicMotion.spatialFast(),
+                animationSpec = XmusicMotion.expressiveBounce(),
                 label = "pagerDotW$idx",
               )
               Box(
@@ -1640,6 +1732,16 @@ private fun FadeArtworkStage(
   val context = LocalContext.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   var coverLoaded by remember(imgUrl) { mutableStateOf(false) }
+  var prevImgUrl by remember { mutableStateOf(imgUrl) }
+  val trackChangeBoost = remember { Animatable(1f) }
+  LaunchedEffect(imgUrl, reducedMotion) {
+    val changed = prevImgUrl != imgUrl
+    prevImgUrl = imgUrl
+    if (!reducedMotion && changed && !imgUrl.isNullOrBlank()) {
+      trackChangeBoost.snapTo(1.04f)
+      trackChangeBoost.animateTo(1f, XmusicMotion.spatialSmooth())
+    }
+  }
   val breathScale by animateFloatAsState(
     targetValue = computeFadeArtworkScale(isActive = isPlaying, reducedMotion = reducedMotion),
     animationSpec = spring(
@@ -1713,7 +1815,7 @@ private fun FadeArtworkStage(
         modifier = Modifier
           .fillMaxSize()
           .graphicsLayer {
-            val safeScale = breathScale.coerceAtLeast(1f)
+            val safeScale = (breathScale * trackChangeBoost.value).coerceAtLeast(1f)
             scaleX = safeScale
             scaleY = safeScale
           },
@@ -1731,6 +1833,16 @@ private fun AlbumArtCard(
 ) {
   val scheme = MaterialTheme.colorScheme
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+  var prevImgUrl by remember { mutableStateOf(imgUrl) }
+  val trackPop = remember { Animatable(1f) }
+  LaunchedEffect(imgUrl, reducedMotion) {
+    val changed = prevImgUrl != imgUrl
+    prevImgUrl = imgUrl
+    if (!reducedMotion && changed && !imgUrl.isNullOrBlank()) {
+      trackPop.snapTo(0.94f)
+      trackPop.animateTo(1f, XmusicMotion.spatialSmooth())
+    }
+  }
   val coverScale by animateFloatAsState(
     targetValue = if (isPlaying || reducedMotion) 1f else 0.94f,
     animationSpec = XmusicMotion.spatialDefault(),
@@ -1741,8 +1853,9 @@ private fun AlbumArtCard(
     color = scheme.surfaceContainerHigh,
     shadowElevation = 0.dp,
     modifier = modifier.graphicsLayer {
-      scaleX = coverScale
-      scaleY = coverScale
+      val s = coverScale * trackPop.value
+      scaleX = s
+      scaleY = s
     },
   ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -1736,7 +1736,17 @@ private fun TriToneSwatchItem(
           size = arcSize,
         )
       }
-      if (selected) {
+      androidx.compose.animation.AnimatedVisibility(
+        visible = selected,
+        enter = androidx.compose.animation.scaleIn(
+          initialScale = 0.4f,
+          animationSpec = XmusicMotion.expressiveBounce(),
+        ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(120)),
+        exit = androidx.compose.animation.scaleOut(
+          targetScale = 0.5f,
+          animationSpec = androidx.compose.animation.core.tween(90),
+        ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)),
+      ) {
         Box(
           modifier = Modifier
             .size(18.dp)

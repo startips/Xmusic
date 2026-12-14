@@ -1,9 +1,13 @@
 package com.startips.xmusic.ui.components.list
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,11 +33,15 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -45,14 +53,17 @@ import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.QualityBadge
 import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
 import com.startips.xmusic.ui.theme.LocalShowAlbumName
 import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.core.util.PowerSaveMonitor
 import coil3.compose.AsyncImage
 
 @Composable
@@ -103,11 +114,21 @@ fun TrackListItem(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
-  val bgColor = when {
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+  val interactionSource = remember(track.id) { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val pressScale by animateFloatAsState(
+    targetValue = if (pressed && !reducedMotion) 0.975f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "trackRowScale",
+  )
+  val targetBgColor = when {
     selectionMode && isSelected -> scheme.secondaryContainer.copy(alpha = 0.65f)
     isPlayingTrack -> scheme.primaryContainer.copy(alpha = 0.72f)
-    else -> androidx.compose.ui.graphics.Color.Transparent
+    pressed -> scheme.onSurface.copy(alpha = 0.05f)
+    else -> Color.Transparent
   }
+  val bgColor by animateColorAsState(targetValue = targetBgColor, label = "trackRowBg")
   val titleColor = if (isPlayingTrack) scheme.onPrimaryContainer else scheme.onSurface
   val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
   val isTop3 = index < 3
@@ -117,13 +138,26 @@ fun TrackListItem(
       .fillMaxWidth()
       .defaultMinSize(minHeight = 58.dp)
       .testTag("track_item_$index")
+      .graphicsLayer {
+        scaleX = pressScale
+        scaleY = pressScale
+      }
       .clip(RoundedCornerShape(XmusicRadius.sm))
       .background(bgColor)
       .then(
         if (onLongClick != null) {
-          Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+          Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick,
+          )
         } else {
-          Modifier.clickable(onClick = onClick)
+          Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+          )
         },
       )
       .padding(horizontal = 6.dp, vertical = 6.dp),
@@ -270,19 +304,17 @@ fun TrackListItem(
         )
       }
       if (onMoreClick != null) {
-        IconButton(
+        ExpressiveIconButton(
           onClick = onMoreClick,
-          modifier = Modifier
-            .size(38.dp)
-            .testTag("track_more_$index"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.MoreVert,
-            contentDescription = null,
-            tint = subColor.copy(alpha = 0.78f),
-            modifier = Modifier.size(18.dp),
-          )
-        }
+          size = 34.dp,
+          minTouchSize = 38.dp,
+          backgroundColor = Color.Transparent,
+          contentColor = subColor.copy(alpha = 0.78f),
+          icon = Icons.Rounded.MoreVert,
+          iconSize = 18.dp,
+          iconMotion = ExpressiveIconMotion.Pop,
+          modifier = Modifier.testTag("track_more_$index"),
+        )
       }
     }
   }

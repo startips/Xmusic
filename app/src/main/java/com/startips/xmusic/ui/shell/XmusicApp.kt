@@ -35,6 +35,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -109,6 +115,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -120,12 +128,16 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -184,6 +196,9 @@ import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicSnackbarController
 import com.startips.xmusic.ui.components.m3e.XmusicSnackbarHost
+import com.startips.xmusic.ui.components.m3e.computeElasticDragOffset
+import com.startips.xmusic.ui.components.m3e.rememberJellySpan
+import com.startips.xmusic.ui.components.m3e.resolveScrubIndex
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
 import com.startips.xmusic.ui.dialog.AddToPlaylistSheet
 import com.startips.xmusic.ui.dialog.BackupSyncSheet
@@ -203,6 +218,7 @@ import com.startips.xmusic.ui.screen.home.MyLibraryScreen
 import com.startips.xmusic.ui.screen.home.SearchScreen
 import com.startips.xmusic.ui.screen.home.SongListScreen
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
+import com.startips.xmusic.ui.theme.LocalHomeBottomInset
 import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
@@ -219,6 +235,7 @@ import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
 import com.startips.xmusic.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private data class PlaylistPickRequest(
@@ -348,99 +365,107 @@ fun XmusicApp() {
         modifier = Modifier.fillMaxSize(),
       )
 
-      if (isHorizontal) {
-        Row(modifier = Modifier.fillMaxSize()) {
+      val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+      val bottomOverlayInset = if (isHorizontal) 0.dp else 150.dp + navBottom
+
+      CompositionLocalProvider(LocalHomeBottomInset provides bottomOverlayInset) {
+        if (isHorizontal) {
           val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
-          NavigationRail(
-            containerColor = scheme.surfaceContainerLow,
-            modifier = Modifier
-              .fillMaxHeight()
-              .padding(top = safeInsets.calculateTopPadding()),
-          ) {
-            Spacer(Modifier.height(XmusicSpacing.md))
-            HomeTab.entries.forEach { tab ->
-              val selected = activeTab == tab
-              NavigationRailItem(
-                selected = selected,
-                onClick = { activeTab = tab },
-                icon = {
-                  NavTabAnimatedIcon(
-                    tab = tab,
-                    selected = selected,
-                    tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                    iconSize = 22.dp,
-                  )
-                },
-                label = {
-                  Text(
-                    text = stringResource(tab.labelRes),
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                },
-                modifier = Modifier.testTag(tab.tag),
+          Row(modifier = Modifier.fillMaxSize()) {
+            FloatingNavRail(
+              activeTab = activeTab,
+              onSelectTab = { activeTab = it },
+              topInset = safeInsets.calculateTopPadding(),
+              bottomInset = navBottom,
+            )
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+              HomeTopBar(
+                activeTab = activeTab,
+                isHorizontal = true,
+                hasUpdate = updateState.hasUpdate,
+                onOpenSettings = { showSettingsSheet = true },
               )
+              homeTabSlot(Modifier.weight(1f).fillMaxWidth(), true)
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(top = 6.dp, bottom = 10.dp + navBottom),
+              ) {
+                FloatingPlayerBar(
+                  state = playbackState,
+                  isFavorite = playbackState.currentTrack?.id in favoriteIds,
+                  isHorizontal = true,
+                  visualizerMode = settings.visualizerMode,
+                  dynamicCoverColor = settings.dynamicCoverColor,
+                  occluded = showPlayDetail || showSettingsSheet,
+                  onOpenDetail = { showPlayDetail = true },
+                  onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
+                  onPrev = { AppGraph.playbackManager.playPrevious() },
+                  onNext = { AppGraph.playbackManager.playNext() },
+                  onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+                  onAddToPlaylist = {
+                    playbackState.currentTrack?.let { t ->
+                      pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+                    }
+                  },
+                )
+              }
             }
           }
-          Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            HomeTopBar(
-              activeTab = activeTab,
-              isHorizontal = true,
-              hasUpdate = updateState.hasUpdate,
-              onOpenSettings = { showSettingsSheet = true },
-            )
-            homeTabSlot(Modifier.weight(1f).fillMaxWidth(), true)
-            FloatingPlayerBar(
-              state = playbackState,
-              isFavorite = playbackState.currentTrack?.id in favoriteIds,
-              isHorizontal = true,
-              visualizerMode = settings.visualizerMode,
-              dynamicCoverColor = settings.dynamicCoverColor,
-              occluded = showPlayDetail || showSettingsSheet,
-              onOpenDetail = { showPlayDetail = true },
-              onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
-              onNext = { AppGraph.playbackManager.playNext() },
-              onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
-              onAddToPlaylist = {
-                playbackState.currentTrack?.let { t ->
-                  pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
-                }
-              },
-            )
-          }
-        }
-      } else {
-        Column(modifier = Modifier.fillMaxSize()) {
-          HomeTopBar(
-            activeTab = activeTab,
-            isHorizontal = false,
-            hasUpdate = updateState.hasUpdate,
-            onOpenSettings = { showSettingsSheet = true },
-          )
-          homeTabSlot(Modifier.weight(1f).fillMaxWidth(), false)
-          FloatingPlayerBar(
-            state = playbackState,
-            isFavorite = playbackState.currentTrack?.id in favoriteIds,
-            isHorizontal = false,
-            visualizerMode = settings.visualizerMode,
-            dynamicCoverColor = settings.dynamicCoverColor,
-            occluded = showPlayDetail || showSettingsSheet,
-            onOpenDetail = { showPlayDetail = true },
-            onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
-            onNext = { AppGraph.playbackManager.playNext() },
-            onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
-            onAddToPlaylist = {
-              playbackState.currentTrack?.let { t ->
-                pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+        } else {
+          Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+              HomeTopBar(
+                activeTab = activeTab,
+                isHorizontal = false,
+                hasUpdate = updateState.hasUpdate,
+                onOpenSettings = { showSettingsSheet = true },
+              )
+              homeTabSlot(Modifier.weight(1f).fillMaxWidth(), false)
+            }
+            Box(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                  Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.34f to scheme.background.copy(alpha = 0.78f),
+                    0.76f to scheme.background.copy(alpha = 0.98f),
+                    1f to scheme.background,
+                  ),
+                )
+                .padding(top = 14.dp, bottom = 10.dp + navBottom),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                FloatingPlayerBar(
+                  state = playbackState,
+                  isFavorite = playbackState.currentTrack?.id in favoriteIds,
+                  isHorizontal = false,
+                  visualizerMode = settings.visualizerMode,
+                  dynamicCoverColor = settings.dynamicCoverColor,
+                  occluded = showPlayDetail || showSettingsSheet,
+                  onOpenDetail = { showPlayDetail = true },
+                  onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
+                  onPrev = { AppGraph.playbackManager.playPrevious() },
+                  onNext = { AppGraph.playbackManager.playNext() },
+                  onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+                  onAddToPlaylist = {
+                    playbackState.currentTrack?.let { t ->
+                      pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+                    }
+                  },
+                )
+                BottomNavBar(
+                  activeTab = activeTab,
+                  onSelectTab = { activeTab = it },
+                )
               }
-            },
-          )
-          BottomNavBar(
-            activeTab = activeTab,
-            onSelectTab = { activeTab = it },
-          )
+            }
+          }
         }
       }
 
@@ -451,23 +476,23 @@ fun XmusicApp() {
           fadeIn(tween(150))
         } else {
           slideInVertically(
-            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-            initialOffsetY = { (it * 0.45f).roundToInt() },
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+            initialOffsetY = { (it * 0.42f).roundToInt() },
           ) + fadeIn(
-            animationSpec = tween(durationMillis = 220, delayMillis = 30),
+            animationSpec = tween(durationMillis = 200, delayMillis = 20),
           ) + scaleIn(
-            initialScale = 0.97f,
-            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            initialScale = 0.95f,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
           )
         },
         exit = if (overlayReducedMotion) {
           fadeOut(tween(120))
         } else {
           slideOutVertically(
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
             targetOffsetY = { (it * 0.35f).roundToInt() },
           ) + fadeOut(
-            animationSpec = tween(durationMillis = 170),
+            animationSpec = tween(durationMillis = 160),
           )
         },
       ) {
@@ -722,11 +747,10 @@ fun XmusicApp() {
         )
       }
 
-      val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
       val snackbarBottomPadding = when {
         showPlayDetail -> navBottom + 20.dp
-        isHorizontal -> navBottom + 86.dp
-        else -> navBottom + 148.dp
+        isHorizontal -> navBottom + 88.dp
+        else -> navBottom + 156.dp
       }
       XmusicSnackbarHost(
         hostState = snackbarHostState,
@@ -803,10 +827,7 @@ private fun HomeTabContent(
         val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
         val enter = if (isHorizontal) {
           slideInVertically(
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
-              easing = FastOutSlowInEasing,
-            ),
+            animationSpec = XmusicMotion.spatialSmooth(),
             initialOffsetY = { (it * HomeHeaderMetrics.TAB_VERTICAL_ENTER_FRACTION * dir).roundToInt() },
           ) + fadeIn(
             animationSpec = tween(
@@ -815,17 +836,11 @@ private fun HomeTabContent(
             ),
           ) + scaleIn(
             initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
-              easing = FastOutSlowInEasing,
-            ),
+            animationSpec = XmusicMotion.spatialSmooth(),
           )
         } else {
           slideInHorizontally(
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
-              easing = FastOutSlowInEasing,
-            ),
+            animationSpec = XmusicMotion.spatialSmooth(),
             initialOffsetX = { (it * HomeHeaderMetrics.TAB_ENTER_OFFSET_FRACTION * dir).roundToInt() },
           ) + fadeIn(
             animationSpec = tween(
@@ -834,10 +849,7 @@ private fun HomeTabContent(
             ),
           ) + scaleIn(
             initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_ENTER_MS,
-              easing = FastOutSlowInEasing,
-            ),
+            animationSpec = XmusicMotion.spatialSmooth(),
           )
         }
         val exit = if (isHorizontal) {
@@ -974,19 +986,19 @@ private fun HomeTopBar(
           if (isHorizontal) {
             val dy = with(density) { 14.dp.roundToPx() } * dir
             (
-              slideInVertically(tween(220, easing = FastOutSlowInEasing)) { dy } +
-                fadeIn(tween(180, delayMillis = 30))
+              slideInVertically(XmusicMotion.spatialSmooth()) { dy } +
+                fadeIn(tween(180, delayMillis = 20))
               ) togetherWith (
-              slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { -dy } +
+              slideOutVertically(tween(140, easing = FastOutSlowInEasing)) { -dy } +
                 fadeOut(tween(110))
               )
           } else {
             val dx = with(density) { 20.dp.roundToPx() } * dir
             (
-              slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { dx } +
-                fadeIn(tween(180, delayMillis = 30))
+              slideInHorizontally(XmusicMotion.spatialSmooth()) { dx } +
+                fadeIn(tween(180, delayMillis = 20))
               ) togetherWith (
-              slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -dx } +
+              slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { -dx } +
                 fadeOut(tween(110))
               )
           }.using(SizeTransform(clip = false))
@@ -1049,28 +1061,107 @@ private fun FloatingPlayerBar(
   occluded: Boolean,
   onOpenDetail: () -> Unit,
   onTogglePlay: () -> Unit,
+  onPrev: () -> Unit,
   onNext: () -> Unit,
   onToggleFavorite: () -> Unit,
   onAddToPlaylist: () -> Unit = {},
 ) {
   val scheme = MaterialTheme.colorScheme
+  val extra = LocalXmusicExtraColors.current
   val haptics = LocalXmusicHaptics.current
-  val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-  val bottomMargin = if (isHorizontal) 14.dp + navBottom else 8.dp
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  val screenWidthDp = LocalConfiguration.current.screenWidthDp
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val dockHorizontalPadding = if (!isHorizontal && screenWidthDp < 380) 12.dp else 16.dp
   val track = state.currentTrack
   val paletteInts = remember(dynamicCoverColor, state.coverPaletteColors) {
     if (dynamicCoverColor) state.coverPaletteColors?.map { it.toArgb() } else null
   }
+  val scope = rememberCoroutineScope()
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val pressScale by animateFloatAsState(
+    targetValue = if (pressed && track != null && !reducedMotion) 0.975f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "miniPlayerPressScale",
+  )
+
+  val swipeOffsetPx = remember { Animatable(0f) }
+  val maxSwipePx = with(density) { 48.dp.toPx() }
+  val triggerSwipePx = with(density) { 36.dp.toPx() }
+  val latestTrack by rememberUpdatedState(track)
+  val latestOnNext by rememberUpdatedState(onNext)
+  val latestOnPrev by rememberUpdatedState(onPrev)
+
+  val barShape = RoundedCornerShape(22.dp)
+  val borderColor = scheme.outlineVariant.copy(alpha = if (extra.isDark) 0.30f else 0.42f)
 
   Surface(
-    shape = RoundedCornerShape(22.dp),
-    color = scheme.surfaceContainerHighest,
-    shadowElevation = 0.dp,
+    shape = barShape,
+    color = scheme.surfaceContainerHighest.copy(alpha = if (extra.isDark) 0.95f else 0.97f),
+    shadowElevation = 4.dp,
     modifier = Modifier
       .fillMaxWidth()
-      .padding(horizontal = 10.dp)
-      .padding(top = 4.dp, bottom = bottomMargin)
-      .clickable(enabled = track != null, onClick = onOpenDetail)
+      .padding(horizontal = dockHorizontalPadding)
+      .graphicsLayer {
+        scaleX = pressScale
+        scaleY = pressScale
+        translationX = swipeOffsetPx.value
+      }
+      .border(width = 0.8.dp, color = borderColor, shape = barShape)
+      .pointerInput(reducedMotion) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          if (latestTrack == null) return@awaitEachGesture
+          var dragX = 0f
+          var crossed = false
+          val slopChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+            change.consume()
+            dragX = overSlop
+          }
+          if (slopChange != null) {
+            val elastic0 = computeElasticDragOffset(dragX, maxSwipePx)
+            scope.launch { swipeOffsetPx.snapTo(elastic0) }
+            val completed = horizontalDrag(slopChange.id) { change ->
+              val dx = change.positionChange().x
+              if (dx != 0f) {
+                change.consume()
+                dragX += dx
+                val elastic = computeElasticDragOffset(dragX, maxSwipePx)
+                scope.launch { swipeOffsetPx.snapTo(elastic) }
+                val nowCrossed = abs(dragX) >= triggerSwipePx
+                if (nowCrossed && !crossed) {
+                  crossed = true
+                  haptics.perform(HapticType.TICK)
+                } else if (!nowCrossed && crossed) {
+                  crossed = false
+                }
+              }
+            }
+            if (completed && latestTrack != null && abs(dragX) >= triggerSwipePx) {
+              if (dragX < 0f) {
+                latestOnNext()
+              } else {
+                latestOnPrev()
+              }
+            }
+            scope.launch {
+              if (reducedMotion) {
+                swipeOffsetPx.snapTo(0f)
+              } else {
+                swipeOffsetPx.animateTo(0f, XmusicMotion.jellySettle())
+              }
+            }
+          }
+        }
+      }
+      .clickable(
+        enabled = track != null,
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onOpenDetail,
+      )
       .testTag("player_bar"),
   ) {
     Row(
@@ -1284,56 +1375,111 @@ private fun BottomNavBar(
   onSelectTab: (HomeTab) -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val extra = LocalXmusicExtraColors.current
   val haptics = LocalXmusicHaptics.current
-  val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  val context = LocalContext.current
   val density = LocalDensity.current
-  val pillWidth = 58.dp
-  val pillHeight = 30.dp
+  val screenWidthDp = LocalConfiguration.current.screenWidthDp
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val dockHorizontalPadding = if (screenWidthDp < 380) 12.dp else 16.dp
 
-  var rowWidthPx by remember { mutableStateOf(0) }
-  val slotWidthDp = with(density) {
-    if (rowWidthPx > 0) (rowWidthPx / HomeTab.entries.size.toFloat()).toDp() else 80.dp
-  }
-  val activeIndex = HomeTab.entries.indexOf(activeTab).coerceAtLeast(0)
-  val targetOffsetDp = slotWidthDp * activeIndex + (slotWidthDp - pillWidth) / 2f
-  val animatedOffset by animateDpAsState(
-    targetValue = targetOffsetDp,
-    animationSpec = spring(
-      dampingRatio = 0.68f,
-      stiffness = Spring.StiffnessMediumLow,
-    ),
-    label = "navPillX",
+  val tabs = HomeTab.entries
+  val activeIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+  val latestActiveIndex by rememberUpdatedState(activeIndex)
+  val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+
+  var rowWidthPx by remember { mutableIntStateOf(0) }
+  var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
+  val isScrubbing = scrubCenterPx != null
+  val scrubPopScale by animateFloatAsState(
+    targetValue = if (isScrubbing && !reducedMotion) 1.06f else 1f,
+    animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "navScrubPop",
   )
 
-  Box(
+  val jelly = rememberJellySpan(
+    activeIndex = activeIndex,
+    count = tabs.size,
+    totalSpanPx = rowWidthPx.toFloat(),
+    reducedMotion = reducedMotion,
+    scrubCenterPx = scrubCenterPx,
+  )
+
+  val borderColor = scheme.outlineVariant.copy(alpha = if (extra.isDark) 0.34f else 0.48f)
+
+  Surface(
+    shape = CircleShape,
+    color = scheme.surfaceContainerHigh.copy(alpha = if (extra.isDark) 0.94f else 0.96f),
+    shadowElevation = 6.dp,
     modifier = Modifier
       .fillMaxWidth()
-      .background(scheme.surfaceContainerLow)
-      .padding(horizontal = 8.dp)
-      .padding(top = 10.dp, bottom = 8.dp + navBottom),
+      .padding(horizontal = dockHorizontalPadding)
+      .height(62.dp)
+      .border(width = 1.dp, color = borderColor, shape = CircleShape),
   ) {
     Box(
       modifier = Modifier
-        .fillMaxWidth()
-        .onSizeChanged { rowWidthPx = it.width },
+        .fillMaxSize()
+        .padding(5.dp)
+        .onSizeChanged { rowWidthPx = it.width }
+        .pointerInput(tabs.size) {
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (rowWidthPx <= 0) return@awaitEachGesture
+            val slopChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
+              change.consume()
+            }
+            if (slopChange != null) {
+              val startX = slopChange.position.x.coerceIn(0f, rowWidthPx.toFloat())
+              scrubCenterPx = startX
+              haptics.perform(HapticType.LIGHT)
+              val firstIdx = resolveScrubIndex(startX, rowWidthPx.toFloat(), tabs.size)
+              if (firstIdx != latestActiveIndex) {
+                haptics.perform(HapticType.TICK)
+                latestOnSelectTab(tabs[firstIdx])
+              }
+              horizontalDrag(slopChange.id) { change ->
+                change.consume()
+                val nextX = change.position.x.coerceIn(0f, rowWidthPx.toFloat())
+                scrubCenterPx = nextX
+                val hitIdx = resolveScrubIndex(nextX, rowWidthPx.toFloat(), tabs.size)
+                if (hitIdx != latestActiveIndex) {
+                  haptics.perform(HapticType.TICK)
+                  latestOnSelectTab(tabs[hitIdx])
+                }
+              }
+              scrubCenterPx = null
+            }
+          }
+        },
     ) {
-      if (rowWidthPx > 0) {
+      if (rowWidthPx > 0 && jelly.lengthPx > 0f) {
+        val pillWidthDp = with(density) { jelly.lengthPx.toDp() }
         Box(
           modifier = Modifier
-            .offset { IntOffset(animatedOffset.roundToPx(), 0) }
-            .size(width = pillWidth, height = pillHeight)
+            .align(Alignment.CenterStart)
+            .offset { IntOffset(jelly.startPx.roundToInt(), 0) }
+            .fillMaxHeight()
+            .width(pillWidthDp)
+            .graphicsLayer {
+              scaleY = jelly.crossAxisScale * scrubPopScale
+              scaleX = if (isScrubbing && !reducedMotion) 1.02f else 1f
+            }
             .clip(CircleShape)
             .background(scheme.secondaryContainer),
         )
       }
 
-      Row(modifier = Modifier.fillMaxWidth()) {
-        HomeTab.entries.forEach { tab ->
+      Row(
+        modifier = Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        tabs.forEach { tab ->
           val active = tab == activeTab
           val interactionSource = remember(tab) { MutableInteractionSource() }
           val pressed by interactionSource.collectIsPressedAsState()
           val pressScale by animateFloatAsState(
-            targetValue = if (pressed) 0.91f else 1f,
+            targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
             animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
             label = "navTabScale",
           )
@@ -1341,6 +1487,7 @@ private fun BottomNavBar(
           Column(
             modifier = Modifier
               .weight(1f)
+              .fillMaxHeight()
               .testTag(tab.tag)
               .graphicsLayer {
                 scaleX = pressScale
@@ -1356,34 +1503,202 @@ private fun BottomNavBar(
                 }
               },
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
           ) {
-            Box(
+            val iconScale by animateFloatAsState(
+              targetValue = if (active && !reducedMotion) 1.08f else 1f,
+              animationSpec = XmusicMotion.expressiveBounce(),
+              label = "navIconScale",
+            )
+            NavTabAnimatedIcon(
+              tab = tab,
+              selected = active,
+              tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+              iconSize = 20.dp,
+              baseScale = iconScale,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+              text = stringResource(tab.labelRes),
+              color = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+              fontSize = 11.5.sp,
+              fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 4.dp),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FloatingNavRail(
+  activeTab: HomeTab,
+  onSelectTab: (HomeTab) -> Unit,
+  topInset: Dp,
+  bottomInset: Dp,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val extra = LocalXmusicExtraColors.current
+  val haptics = LocalXmusicHaptics.current
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+
+  val tabs = HomeTab.entries
+  val activeIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+  val latestActiveIndex by rememberUpdatedState(activeIndex)
+  val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+
+  var colHeightPx by remember { mutableIntStateOf(0) }
+  var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
+  val isScrubbing = scrubCenterPx != null
+  val scrubPopScale by animateFloatAsState(
+    targetValue = if (isScrubbing && !reducedMotion) 1.05f else 1f,
+    animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "railScrubPop",
+  )
+
+  val jelly = rememberJellySpan(
+    activeIndex = activeIndex,
+    count = tabs.size,
+    totalSpanPx = colHeightPx.toFloat(),
+    reducedMotion = reducedMotion,
+    scrubCenterPx = scrubCenterPx,
+  )
+
+  val railShape = RoundedCornerShape(28.dp)
+  val pillShape = RoundedCornerShape(22.dp)
+  val borderColor = scheme.outlineVariant.copy(alpha = if (extra.isDark) 0.34f else 0.48f)
+
+  Box(
+    modifier = Modifier
+      .fillMaxHeight()
+      .padding(start = 10.dp, end = 4.dp, top = topInset + 8.dp, bottom = bottomInset + 10.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      shape = railShape,
+      color = scheme.surfaceContainerHigh.copy(alpha = if (extra.isDark) 0.94f else 0.96f),
+      shadowElevation = 6.dp,
+      modifier = Modifier
+        .width(78.dp)
+        .fillMaxHeight()
+        .border(width = 1.dp, color = borderColor, shape = railShape),
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(5.dp)
+          .onSizeChanged { colHeightPx = it.height }
+          .pointerInput(tabs.size) {
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false)
+              if (colHeightPx <= 0) return@awaitEachGesture
+              val slopChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                change.consume()
+              }
+              if (slopChange != null) {
+                val startY = slopChange.position.y.coerceIn(0f, colHeightPx.toFloat())
+                scrubCenterPx = startY
+                haptics.perform(HapticType.LIGHT)
+                val firstIdx = resolveScrubIndex(startY, colHeightPx.toFloat(), tabs.size)
+                if (firstIdx != latestActiveIndex) {
+                  haptics.perform(HapticType.TICK)
+                  latestOnSelectTab(tabs[firstIdx])
+                }
+                verticalDrag(slopChange.id) { change ->
+                  change.consume()
+                  val nextY = change.position.y.coerceIn(0f, colHeightPx.toFloat())
+                  scrubCenterPx = nextY
+                  val hitIdx = resolveScrubIndex(nextY, colHeightPx.toFloat(), tabs.size)
+                  if (hitIdx != latestActiveIndex) {
+                    haptics.perform(HapticType.TICK)
+                    latestOnSelectTab(tabs[hitIdx])
+                  }
+                }
+                scrubCenterPx = null
+              }
+            }
+          },
+      ) {
+        if (colHeightPx > 0 && jelly.lengthPx > 0f) {
+          val pillHeightDp = with(density) { jelly.lengthPx.toDp() }
+          Box(
+            modifier = Modifier
+              .align(Alignment.TopCenter)
+              .offset { IntOffset(0, jelly.startPx.roundToInt()) }
+              .fillMaxWidth()
+              .height(pillHeightDp)
+              .graphicsLayer {
+                scaleX = jelly.crossAxisScale * scrubPopScale
+                scaleY = if (isScrubbing && !reducedMotion) 1.02f else 1f
+              }
+              .clip(pillShape)
+              .background(scheme.secondaryContainer),
+          )
+        }
+
+        Column(
+          modifier = Modifier.fillMaxSize(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          tabs.forEach { tab ->
+            val active = tab == activeTab
+            val interactionSource = remember(tab) { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+            val pressScale by animateFloatAsState(
+              targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
+              animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+              label = "railTabScale",
+            )
+            Column(
               modifier = Modifier
-                .size(width = pillWidth, height = pillHeight)
-                .padding(bottom = 3.dp),
-              contentAlignment = Alignment.Center,
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag(tab.tag)
+                .graphicsLayer {
+                  scaleX = pressScale
+                  scaleY = pressScale
+                }
+                .clickable(
+                  interactionSource = interactionSource,
+                  indication = null,
+                ) {
+                  if (!active) {
+                    haptics.perform(HapticType.TICK)
+                    onSelectTab(tab)
+                  }
+                },
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
             ) {
               val iconScale by animateFloatAsState(
-                targetValue = if (active) 1.08f else 1f,
+                targetValue = if (active && !reducedMotion) 1.08f else 1f,
                 animationSpec = XmusicMotion.expressiveBounce(),
-                label = "navIconScale",
+                label = "railIconScale",
               )
               NavTabAnimatedIcon(
                 tab = tab,
                 selected = active,
                 tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                iconSize = 20.dp,
+                iconSize = 21.dp,
                 baseScale = iconScale,
               )
+              Spacer(Modifier.height(3.dp))
+              Text(
+                text = stringResource(tab.labelRes),
+                color = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 3.dp),
+              )
             }
-            Text(
-              text = stringResource(tab.labelRes),
-              color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
-              fontSize = 12.sp,
-              fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
           }
         }
       }

@@ -1,8 +1,11 @@
 package com.startips.xmusic.ui.components.list
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -35,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -49,6 +53,7 @@ import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.core.util.PowerSaveMonitor
 
 @StringRes
 fun sourceDisplayNameRes(sourceId: String): Int = when (sourceId) {
@@ -73,6 +78,8 @@ fun SourceSelectorRow(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val context = LocalContext.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   val density = LocalDensity.current
   val rowState = rememberLazyListState()
 
@@ -83,6 +90,20 @@ fun SourceSelectorRow(
   LaunchedEffect(sources, draggingId) {
     if (draggingId == null) {
       workingSources = sources
+    }
+  }
+  LaunchedEffect(selectedSource, workingSources) {
+    if (draggingId != null) return@LaunchedEffect
+    val idx = workingSources.indexOf(selectedSource)
+    if (idx < 0) return@LaunchedEffect
+    val layoutInfo = rowState.layoutInfo
+    val viewportWidth = layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset
+    val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+    if (viewportWidth > 0) {
+      if (visible == null || visible.offset < 0 || visible.offset + visible.size > viewportWidth) {
+        val targetOffset = -(viewportWidth / 3)
+        rowState.animateScrollToItem(idx, scrollOffset = targetOffset)
+      }
     }
   }
 
@@ -218,6 +239,16 @@ fun SourceSelectorRow(
       val isDragged = draggingId == src
       val interactionSource = remember(src) { MutableInteractionSource() }
       val pressed by interactionSource.collectIsPressedAsState()
+      var prevSelected by remember(src) { mutableStateOf(selected) }
+      val selectPulse = remember(src) { Animatable(1f) }
+      LaunchedEffect(selected, reducedMotion) {
+        val wasSelected = prevSelected
+        prevSelected = selected
+        if (!reducedMotion && selected && !wasSelected) {
+          selectPulse.animateTo(1.06f, tween(durationMillis = 80, easing = FastOutSlowInEasing))
+          selectPulse.animateTo(1f, XmusicMotion.expressiveBounce())
+        }
+      }
       val dragScale by animateFloatAsState(
         targetValue = when {
           isDragged -> 1.06f
@@ -243,9 +274,10 @@ fun SourceSelectorRow(
           .then(if (!isDragged) Modifier.animateItem() else Modifier)
           .zIndex(if (isDragged) 1f else 0f)
           .graphicsLayer {
+            val totalScale = dragScale * selectPulse.value
             translationX = if (isDragged) dragDeltaX else 0f
-            scaleX = dragScale
-            scaleY = dragScale
+            scaleX = totalScale
+            scaleY = totalScale
             shape = chipShape
             clip = false
             shadowElevation = dragElev.toPx()

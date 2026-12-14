@@ -1,16 +1,19 @@
 package com.startips.xmusic.ui.components.m3e
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.OverscrollEffect
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -23,7 +26,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -36,6 +41,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import kotlinx.coroutines.launch
@@ -144,7 +150,7 @@ fun XmusicBottomSheet(
   containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
   scrimColor: Color = MaterialTheme.colorScheme.scrim,
   shape: Shape = RoundedCornerShape(topStart = XmusicRadius.xl, topEnd = XmusicRadius.xl),
-  dragHandle: @Composable (() -> Unit)? = { BottomSheetDefaults.DragHandle() },
+  dragHandle: @Composable (() -> Unit)? = null,
   content: @Composable ColumnScope.(XmusicBottomSheetScope) -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
@@ -180,11 +186,32 @@ fun XmusicBottomSheet(
     if (!reducedMotion && enterProgress.value < 1f) {
       enterProgress.animateTo(
         targetValue = 1f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = XmusicMotion.spatialSmooth(),
       )
     }
   }
-  val enterOffsetPx = with(density) { 14.dp.toPx() }
+  val enterOffsetPx = with(density) { 16.dp.toPx() }
+  val isSheetMoving = sheetState.currentValue != sheetState.targetValue
+  val resolvedDragHandle: @Composable (() -> Unit) = dragHandle ?: {
+    val handleWidth by animateDpAsState(
+      targetValue = if (isSheetMoving && !reducedMotion) 44.dp else 32.dp,
+      animationSpec = XmusicMotion.expressiveBounce(),
+      label = "sheetDragHandleW",
+    )
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 12.dp, bottom = 8.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Box(
+        modifier = Modifier
+          .size(width = handleWidth, height = 4.dp)
+          .clip(CircleShape)
+          .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+      )
+    }
+  }
   val platformOverscroll = rememberOverscrollEffect()
   val activeOverscroll = if (reducedMotion) null else platformOverscroll
   val flingGuard = remember(sheetState, activeOverscroll) {
@@ -208,7 +235,7 @@ fun XmusicBottomSheet(
     containerColor = containerColor,
     scrimColor = scrimColor,
     shape = shape,
-    dragHandle = dragHandle,
+    dragHandle = resolvedDragHandle,
   ) {
     SyncDialogSystemBars()
     Column(
