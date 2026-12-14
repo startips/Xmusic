@@ -154,6 +154,9 @@ import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
 import com.startips.xmusic.ui.components.m3e.XmusicFloatingToolbar
+import com.startips.xmusic.ui.components.m3e.XmusicGlass
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.XmusicWavyLinearProgress
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
@@ -754,7 +757,7 @@ fun MyLibraryScreen(
           LibraryCompactIconPill(
             icon = Icons.Rounded.Download,
             contentDescription = stringResource(R.string.list_import),
-            containerColor = scheme.surfaceContainerHigh,
+            containerColor = XmusicGlass.cardContainerHigh(),
             contentColor = scheme.onSurfaceVariant,
             testTag = "library_import_btn",
             iconMotion = ExpressiveIconMotion.NudgeDown,
@@ -763,7 +766,7 @@ fun MyLibraryScreen(
           LibraryCompactIconPill(
             icon = XmusicIcons.Footprint,
             contentDescription = stringResource(R.string.stats_entry_btn),
-            containerColor = scheme.surfaceContainerHigh,
+            containerColor = XmusicGlass.cardContainerHigh(),
             contentColor = scheme.onSurfaceVariant,
             testTag = "library_stats_btn",
             iconMotion = ExpressiveIconMotion.Pop,
@@ -1028,7 +1031,7 @@ fun MyLibraryScreen(
             LibraryActionPill(
               icon = Icons.Rounded.Download,
               label = stringResource(R.string.library_action_import),
-              containerColor = scheme.surfaceContainerHigh,
+              containerColor = XmusicGlass.cardContainerHigh(),
               contentColor = scheme.onSurface,
               testTag = "library_import_btn",
               iconMotion = ExpressiveIconMotion.NudgeDown,
@@ -1037,7 +1040,7 @@ fun MyLibraryScreen(
             LibraryActionPill(
               icon = XmusicIcons.Footprint,
               label = stringResource(R.string.library_action_stats),
-              containerColor = scheme.surfaceContainerHigh,
+              containerColor = XmusicGlass.cardContainerHigh(),
               contentColor = scheme.onSurface,
               testTag = "library_stats_btn",
               iconMotion = ExpressiveIconMotion.Pop,
@@ -1290,7 +1293,7 @@ fun MyLibraryScreen(
                   SegmentedCardItem(
                     index = if (isDragged) 0 else idx,
                     count = if (isDragged) 1 else workingPlaylists.size,
-                    backgroundColor = if (isDragged) scheme.surfaceContainerHighest else scheme.surfaceContainer,
+                    backgroundColor = if (isDragged) XmusicGlass.cardContainerHighest() else XmusicGlass.cardContainer(),
                     modifier = Modifier.fillMaxWidth(),
                   ) {
                     Row(
@@ -2138,6 +2141,8 @@ private fun LibraryDetailPane(
     }
 
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+      val toolbarHazeState = rememberHazeState()
+      val libraryBlurEnabled = XmusicGlass.isRealtimeBlurEnabled()
       if (displayTracks.isEmpty()) {
         Box(
           modifier = Modifier.fillMaxSize(),
@@ -2178,6 +2183,7 @@ private fun LibraryDetailPane(
           userScrollEnabled = !trackDragState.isDragging,
           modifier = Modifier
             .fillMaxSize()
+            .then(if (libraryBlurEnabled) Modifier.hazeSource(state = toolbarHazeState) else Modifier)
             .pointerInput(trackListState) {
               detectDragGesturesAfterLongPress(
                 onDragStart = { offset ->
@@ -2302,6 +2308,7 @@ private fun LibraryDetailPane(
         XmusicFloatingToolbar(
           containerColor = scheme.primaryContainer,
           contentColor = scheme.onPrimaryContainer,
+          hazeState = toolbarHazeState,
           modifier = Modifier.testTag("library_multiselect_actions"),
         ) {
           ExpressiveIconButton(
@@ -2676,7 +2683,7 @@ private fun DownloadTasksSection(
       .fillMaxWidth()
       .padding(horizontal = XmusicSpacing.md, vertical = 4.dp)
       .clip(RoundedCornerShape(XmusicRadius.md))
-      .background(scheme.surfaceContainer)
+      .background(XmusicGlass.cardContainer())
       .padding(XmusicSpacing.sm)
       .testTag("download_tasks_section"),
     verticalArrangement = Arrangement.spacedBy(6.dp),

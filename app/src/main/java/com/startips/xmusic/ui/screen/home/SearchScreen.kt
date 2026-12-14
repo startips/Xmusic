@@ -89,6 +89,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveChip
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
+import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
@@ -185,7 +186,7 @@ fun SearchScreen(
           .weight(1f)
           .height(HomeHeaderMetrics.PrimaryRowHeight)
           .clip(CircleShape)
-          .background(scheme.surfaceContainerHigh)
+          .background(XmusicGlass.cardContainerHigh())
           .padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -367,7 +368,7 @@ fun SearchScreen(
                     selected = false,
                     height = 32.dp,
                     horizontalPadding = 11.dp,
-                    unselectedContainerColor = scheme.surfaceContainerHigh,
+                    unselectedContainerColor = XmusicGlass.cardContainerHigh(),
                     unselectedContentColor = scheme.onSurface,
                     onClick = {
                       vm.onQueryChange(word)
@@ -401,7 +402,7 @@ fun SearchScreen(
                     selected = false,
                     height = 32.dp,
                     horizontalPadding = 11.dp,
-                    unselectedContainerColor = scheme.surfaceContainer,
+                    unselectedContainerColor = XmusicGlass.chipContainer(),
                     unselectedContentColor = scheme.onSurface,
                     onClick = {
                       vm.onQueryChange(word)

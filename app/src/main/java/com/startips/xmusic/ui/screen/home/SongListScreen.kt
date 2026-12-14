@@ -104,6 +104,7 @@ import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
+import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.XmusicPullToRefreshBox
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
@@ -287,7 +288,7 @@ fun SongListScreen(
           showOpenUrlDialog = true
         },
         size = 36.dp,
-        backgroundColor = scheme.surfaceContainer,
+        backgroundColor = XmusicGlass.cardContainer(),
         contentColor = scheme.onSurfaceVariant,
         icon = Icons.Rounded.Link,
         iconSize = 18.dp,
@@ -884,7 +885,7 @@ internal fun TagChip(
     onClick = onClick,
     selectedContainerColor = if (highlighted) scheme.primaryContainer else scheme.secondaryContainer,
     selectedContentColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
-    unselectedContainerColor = if (highlighted) scheme.primaryContainer else scheme.surfaceContainer,
+    unselectedContainerColor = if (highlighted) scheme.primaryContainer else XmusicGlass.chipContainer(),
     unselectedContentColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
   )
 }

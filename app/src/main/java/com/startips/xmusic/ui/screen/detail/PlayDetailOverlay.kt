@@ -180,6 +180,7 @@ import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.player.WavyProgressBar
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
@@ -987,7 +988,7 @@ fun PlayDetailOverlay(
                 ExpressiveIconButton(
                   onClick = onOpenLyricPoster,
                   size = 38.dp,
-                  backgroundColor = scheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                  backgroundColor = XmusicGlass.cardContainerHigh(),
                   contentColor = scheme.onSurfaceVariant,
                   icon = Icons.Rounded.Share,
                   iconSize = 18.dp,
@@ -1352,7 +1353,7 @@ fun PlayDetailOverlay(
               modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(XmusicRadius.md))
-                .background(scheme.surfaceContainer)
+                .background(XmusicGlass.sheetCard())
                 .padding(XmusicSpacing.sm)
                 .testTag("play_detail_source_panel"),
               verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1388,7 +1389,7 @@ fun PlayDetailOverlay(
                       modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(XmusicRadius.sm))
-                        .background(scheme.surfaceContainerHigh)
+                        .background(XmusicGlass.cardContainerHigh())
                         .clickable {
                           if (currentTrack != null) {
                             onSwitchTrackSource(currentTrack, alt)

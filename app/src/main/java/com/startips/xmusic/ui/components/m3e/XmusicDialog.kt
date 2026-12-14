@@ -66,7 +66,7 @@ fun XmusicDialog(
       }
       .semantics { testTagsAsResourceId = true },
     shape = RoundedCornerShape(XmusicRadius.xl),
-    containerColor = scheme.surfaceContainerHigh,
+    containerColor = XmusicGlass.dialogContainer(),
     iconContentColor = if (isDestructive) scheme.error else scheme.primary,
     titleContentColor = scheme.onSurface,
     textContentColor = scheme.onSurfaceVariant,

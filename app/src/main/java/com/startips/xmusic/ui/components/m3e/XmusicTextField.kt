@@ -61,9 +61,9 @@ fun XmusicFilledTextField(
     minLines = minLines,
     shape = RoundedCornerShape(14.dp),
     colors = TextFieldDefaults.colors(
-      focusedContainerColor = scheme.surfaceContainerHighest,
-      unfocusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.78f),
-      disabledContainerColor = scheme.surfaceContainerHigh,
+      focusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.84f),
+      unfocusedContainerColor = scheme.surfaceContainerHighest.copy(alpha = 0.66f),
+      disabledContainerColor = scheme.surfaceContainerHigh.copy(alpha = 0.60f),
       errorContainerColor = scheme.errorContainer.copy(alpha = 0.45f),
       focusedIndicatorColor = Color.Transparent,
       unfocusedIndicatorColor = Color.Transparent,

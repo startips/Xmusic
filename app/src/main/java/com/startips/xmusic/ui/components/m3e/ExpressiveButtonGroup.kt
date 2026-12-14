@@ -64,7 +64,7 @@ fun <T> ExpressiveButtonGroup(
   modifier: Modifier = Modifier,
   size: ExpressiveGroupSize = ExpressiveGroupSize.Sm,
   tone: ExpressiveGroupTone = ExpressiveGroupTone.Secondary,
-  containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+  containerColor: Color = XmusicGlass.pillTrack(),
 ) {
   val haptics = LocalXmusicHaptics.current
   val scheme = MaterialTheme.colorScheme

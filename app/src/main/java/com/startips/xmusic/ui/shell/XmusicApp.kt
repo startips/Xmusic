@@ -189,13 +189,18 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
+import com.startips.xmusic.ui.components.m3e.LocalXmusicHazeState
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
+import com.startips.xmusic.ui.components.m3e.XmusicFrostedSurface
+import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicSnackbarController
 import com.startips.xmusic.ui.components.m3e.XmusicSnackbarHost
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.startips.xmusic.ui.components.m3e.computeElasticDragOffset
 import com.startips.xmusic.ui.components.m3e.rememberJellySpan
 import com.startips.xmusic.ui.components.m3e.resolveScrubIndex
@@ -357,6 +362,9 @@ fun XmusicApp() {
         }
       }
 
+      // FluidBackdrop stays outside hazeSource so its AGSL AndroidView never triggers
+      // per-frame full-screen offscreen layer captures; translucent frosted chrome
+      // naturally lets the soft fluid glow shine through beneath blurred Compose content.
       FluidBackdrop(
         enabled = settings.dynamicBg,
         playing = playbackState.isPlaying,
@@ -365,10 +373,15 @@ fun XmusicApp() {
         modifier = Modifier.fillMaxSize(),
       )
 
+      val hazeState = rememberHazeState()
+      val realtimeBlur = XmusicGlass.isRealtimeBlurEnabled()
       val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
       val bottomOverlayInset = if (isHorizontal) 0.dp else 150.dp + navBottom
 
-      CompositionLocalProvider(LocalHomeBottomInset provides bottomOverlayInset) {
+      CompositionLocalProvider(
+        LocalHomeBottomInset provides bottomOverlayInset,
+        LocalXmusicHazeState provides if (isHorizontal) null else hazeState,
+      ) {
         if (isHorizontal) {
           val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
           Row(modifier = Modifier.fillMaxSize()) {
@@ -414,7 +427,11 @@ fun XmusicApp() {
           }
         } else {
           Box(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .then(if (realtimeBlur) Modifier.hazeSource(state = hazeState) else Modifier),
+            ) {
               HomeTopBar(
                 activeTab = activeTab,
                 isHorizontal = false,
@@ -428,12 +445,21 @@ fun XmusicApp() {
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
-                  Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.34f to scheme.background.copy(alpha = 0.78f),
-                    0.76f to scheme.background.copy(alpha = 0.98f),
-                    1f to scheme.background,
-                  ),
+                  if (realtimeBlur) {
+                    Brush.verticalGradient(
+                      0f to Color.Transparent,
+                      0.45f to scheme.background.copy(alpha = 0.24f),
+                      0.82f to scheme.background.copy(alpha = 0.62f),
+                      1f to scheme.background.copy(alpha = 0.86f),
+                    )
+                  } else {
+                    Brush.verticalGradient(
+                      0f to Color.Transparent,
+                      0.38f to scheme.background.copy(alpha = 0.54f),
+                      0.78f to scheme.background.copy(alpha = 0.88f),
+                      1f to scheme.background.copy(alpha = 0.96f),
+                    )
+                  },
                 )
                 .padding(top = 14.dp, bottom = 10.dp + navBottom),
             ) {
@@ -752,12 +778,14 @@ fun XmusicApp() {
         isHorizontal -> navBottom + 88.dp
         else -> navBottom + 156.dp
       }
-      XmusicSnackbarHost(
-        hostState = snackbarHostState,
-        modifier = Modifier
-          .align(Alignment.BottomCenter)
-          .padding(bottom = snackbarBottomPadding),
-      )
+      CompositionLocalProvider(LocalXmusicHazeState provides if (isHorizontal) null else hazeState) {
+        XmusicSnackbarHost(
+          hostState = snackbarHostState,
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = snackbarBottomPadding),
+        )
+      }
     }
     }
   }
@@ -1038,7 +1066,7 @@ private fun HomeTopBar(
         ExpressiveIconButton(
           onClick = onOpenSettings,
           size = 40.dp,
-          backgroundColor = scheme.surfaceContainer,
+          backgroundColor = XmusicGlass.cardContainerHigh(),
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.Rounded.Settings,
           iconSize = 19.dp,
@@ -1096,10 +1124,11 @@ private fun FloatingPlayerBar(
 
   val barShape = RoundedCornerShape(22.dp)
 
-  Surface(
+  XmusicFrostedSurface(
     shape = barShape,
-    color = scheme.surfaceContainerHighest.copy(alpha = if (extra.isDark) 0.95f else 0.97f),
-    shadowElevation = 4.dp,
+    tintColor = XmusicGlass.playerBarTint(),
+    fallbackColor = if (isHorizontal) XmusicGlass.playerBarTint() else XmusicGlass.playerBarFallback(),
+    shadowElevation = 5.dp,
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = dockHorizontalPadding)
@@ -1283,7 +1312,7 @@ private fun FloatingPlayerBar(
             onLongClick = onAddToPlaylist,
             active = isFavorite,
             size = 36.dp,
-            backgroundColor = scheme.surfaceContainerHighest,
+            backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.62f),
             contentColor = favTint,
             modifier = Modifier.testTag("player_bar_fav"),
           ) {
@@ -1313,7 +1342,7 @@ private fun FloatingPlayerBar(
         ExpressiveIconButton(
           onClick = onNext,
           size = 36.dp,
-          backgroundColor = scheme.surfaceContainerHighest,
+          backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.62f),
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.Rounded.SkipNext,
           iconSize = 19.dp,
@@ -1403,9 +1432,10 @@ private fun BottomNavBar(
     scrubCenterPx = scrubCenterPx,
   )
 
-  Surface(
+  XmusicFrostedSurface(
     shape = CircleShape,
-    color = scheme.surfaceContainerHigh.copy(alpha = if (extra.isDark) 0.94f else 0.96f),
+    tintColor = XmusicGlass.navDockTint(),
+    fallbackColor = XmusicGlass.navDockFallback(),
     shadowElevation = 6.dp,
     modifier = Modifier
       .fillMaxWidth()
@@ -1461,7 +1491,7 @@ private fun BottomNavBar(
               scaleX = if (isScrubbing && !reducedMotion) 1.02f else 1f
             }
             .clip(CircleShape)
-            .background(scheme.secondaryContainer),
+            .background(XmusicGlass.navActivePill()),
         )
       }
 
@@ -1574,9 +1604,10 @@ private fun FloatingNavRail(
       .padding(start = 10.dp, end = 4.dp, top = topInset + 8.dp, bottom = bottomInset + 10.dp),
     contentAlignment = Alignment.Center,
   ) {
-    Surface(
+    XmusicFrostedSurface(
       shape = railShape,
-      color = scheme.surfaceContainerHigh.copy(alpha = if (extra.isDark) 0.94f else 0.96f),
+      tintColor = XmusicGlass.navDockTint(),
+      fallbackColor = XmusicGlass.navDockTint(),
       shadowElevation = 6.dp,
       modifier = Modifier
         .width(78.dp)
@@ -1631,7 +1662,7 @@ private fun FloatingNavRail(
                 scaleY = if (isScrubbing && !reducedMotion) 1.02f else 1f
               }
               .clip(pillShape)
-              .background(scheme.secondaryContainer),
+              .background(XmusicGlass.navActivePill()),
           )
         }
 

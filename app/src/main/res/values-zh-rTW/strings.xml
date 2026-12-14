@@ -135,4 +135,18 @@
   <string name="playback_auto_skipping_short">播放失敗，即將跳過下一首…</string>
   <string name="playback_auto_skipping_detail">%1$s · 即將跳過下一首…</string>
   <string name="playback_auto_skip_stopped_snackbar">連續多首播放失敗，已停止自動跳過</string>
+  <string name="settings_section_playback">音源與播放</string>
+  <string name="settings_section_lyrics">歌詞顯示</string>
+  <string name="settings_section_appearance">外觀與介面</string>
+  <string name="settings_section_storage">儲存與資料</string>
+  <string name="settings_section_general">一般與關於</string>
+  <string name="settings_source_import_btn">匯入</string>
+  <string name="settings_source_collapse_btn">收合</string>
+  <string name="settings_cache_custom">自訂</string>
+  <string name="settings_cache_limit_hint">請輸入 1–64 之間的正整數（預設 1 GB）</string>
+  <string name="settings_cache_limit_invalid">請輸入 1–64 的正整數</string>
+  <string name="settings_cache_clear_short">清理</string>
+  <string name="settings_perm_group_title">系統權限</string>
+  <string name="settings_perm_summary">已授權 %1$d / 3</string>
+  <string name="settings_perm_all_ready">全部就緒</string>
 </resources>

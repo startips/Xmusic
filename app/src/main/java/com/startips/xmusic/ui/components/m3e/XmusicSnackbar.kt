@@ -2,10 +2,12 @@ package com.startips.xmusic.ui.components.m3e
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -17,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -88,19 +91,39 @@ fun XmusicSnackbarHost(
       }
     }
     val p = popProgress.value
-    Snackbar(
-      modifier = Modifier.graphicsLayer {
-        val safeScale = (0.92f + 0.08f * p).coerceIn(0.88f, 1.06f)
-        scaleX = safeScale
-        scaleY = safeScale
-        translationY = (1f - p) * enterOffsetPx
-      },
-      shape = RoundedCornerShape(XmusicRadius.md),
-      containerColor = scheme.inverseSurface,
-      contentColor = scheme.inverseOnSurface,
-      actionContentColor = scheme.inversePrimary,
-      action = data.visuals.actionLabel?.let { label ->
-        {
+    val snackbarShape = RoundedCornerShape(XmusicRadius.md)
+    XmusicFrostedSurface(
+      shape = snackbarShape,
+      tintColor = scheme.inverseSurface.copy(alpha = 0.82f),
+      fallbackColor = scheme.inverseSurface.copy(alpha = 0.93f),
+      blurRadius = XmusicGlass.SubtleBlurRadius,
+      shadowElevation = 6.dp,
+      modifier = Modifier
+        .fillMaxWidth()
+        .graphicsLayer {
+          val safeScale = (0.92f + 0.08f * p).coerceIn(0.88f, 1.06f)
+          scaleX = safeScale
+          scaleY = safeScale
+          translationY = (1f - p) * enterOffsetPx
+        },
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = data.visuals.message,
+          color = scheme.inverseOnSurface,
+          fontSize = 13.5.sp,
+          fontWeight = FontWeight.Medium,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        data.visuals.actionLabel?.let { label ->
           TextButton(onClick = { data.performAction() }) {
             Text(
               text = label,
@@ -111,16 +134,7 @@ fun XmusicSnackbarHost(
             )
           }
         }
-      },
-    ) {
-      Text(
-        text = data.visuals.message,
-        color = scheme.inverseOnSurface,
-        fontSize = 13.5.sp,
-        fontWeight = FontWeight.Medium,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
+      }
     }
   }
 }

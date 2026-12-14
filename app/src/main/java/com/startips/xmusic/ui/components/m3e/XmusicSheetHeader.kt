@@ -88,7 +88,7 @@ fun XmusicSheetHeader(
     ExpressiveIconButton(
       onClick = onClose,
       size = 36.dp,
-      backgroundColor = scheme.surfaceContainerHighest,
+      backgroundColor = XmusicGlass.cardContainerHighest(),
       contentColor = scheme.onSurfaceVariant,
       icon = Icons.Rounded.Close,
       iconSize = 18.dp,

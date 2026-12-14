@@ -31,7 +31,7 @@ fun SegmentedCardItem(
   index: Int,
   count: Int,
   modifier: Modifier = Modifier,
-  backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+  backgroundColor: Color = XmusicGlass.sheetCard(),
   content: @Composable BoxScope.() -> Unit,
 ) {
   val topRadius = if (index == 0) 20.dp else 6.dp

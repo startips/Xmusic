@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.startips.xmusic.R
+import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicMotion
@@ -289,7 +290,7 @@ fun SourceSelectorRow(
             when {
               isDragged -> scheme.primaryContainer
               selected -> scheme.secondaryContainer
-              else -> scheme.surfaceContainer
+              else -> XmusicGlass.chipContainer()
             },
           )
           .clickable(

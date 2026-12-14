@@ -14,6 +14,7 @@ okhttp = "4.12.0"
 quickjs = "3.2.3"
 splashscreen = "1.0.1"
 profileinstaller = "1.4.1"
+haze = "1.7.2"
 junit = "4.13.2"
 orgJson = "20231013"
 
@@ -51,6 +52,7 @@ androidx-media = { group = "androidx.media", name = "media", version.ref = "medi
 
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 quickjs = { group = "wang.harlon.quickjs", name = "wrapper-android", version.ref = "quickjs" }
+haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }

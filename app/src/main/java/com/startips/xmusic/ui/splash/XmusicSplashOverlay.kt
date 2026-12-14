@@ -101,6 +101,7 @@ object XmusicSplashController {
 
   private val pendingDismissRunnable = Runnable { performFadeOut(fast = false) }
   private val safetyTimeoutRunnable = Runnable { requestHide(immediate = false) }
+  private var exitFallbackRunnable: Runnable? = null
 
   fun attachIfColdStart(activity: Activity, savedInstanceState: Bundle?) {
     if (savedInstanceState != null) return
@@ -201,6 +202,14 @@ object XmusicSplashController {
     exitStarted = true
     clearCallbacks()
     val reduced = isReducedMotion(view.context)
+    val fallbackDelayMs = when {
+      reduced -> 260L
+      fast -> 340L
+      else -> 500L
+    }
+    val fallback = Runnable { detachNow(view) }
+    exitFallbackRunnable = fallback
+    mainHandler.postDelayed(fallback, fallbackDelayMs)
     view.startExitTransition(reduced = reduced, fast = fast) {
       detachNow(view)
     }
@@ -217,6 +226,8 @@ object XmusicSplashController {
   private fun clearCallbacks() {
     mainHandler.removeCallbacks(pendingDismissRunnable)
     mainHandler.removeCallbacks(safetyTimeoutRunnable)
+    exitFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+    exitFallbackRunnable = null
   }
 
   private fun isReducedMotion(context: Context): Boolean {
@@ -498,7 +509,8 @@ private class XmusicSplashView(
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    if (event.actionMasked == MotionEvent.ACTION_UP && !isExiting) {
+    if (isExiting) return false
+    if (event.actionMasked == MotionEvent.ACTION_UP) {
       performClick()
       onTapSkip()
       return true
@@ -571,13 +583,9 @@ private class XmusicSplashView(
     if (isExiting) {
       val ep = ((now - exitStartMs) / exitDurationMs).coerceIn(0f, 1f)
       val eased = easeOutCubic(ep)
-      alpha = 1f - eased
-      if (!reducedMotion) {
-        exitBadgeScale = 1f + 0.22f * eased
-        exitEmblemScale = 1f + 0.06f * eased
-        exitLiftPx = -8f * density * eased
-      }
-      if (ep >= 1f) {
+      val nextAlpha = 1f - eased
+      if (ep >= 0.94f || nextAlpha <= 0.01f) {
+        alpha = 0f
         if (!exitEndDispatched) {
           exitEndDispatched = true
           val cb = onExitEnd
@@ -585,6 +593,12 @@ private class XmusicSplashView(
           post { cb?.invoke() }
         }
         return
+      }
+      alpha = nextAlpha
+      if (!reducedMotion) {
+        exitBadgeScale = 1f + 0.22f * eased
+        exitEmblemScale = 1f + 0.06f * eased
+        exitLiftPx = -8f * density * eased
       }
     } else if (alpha != 1f) {
       alpha = 1f

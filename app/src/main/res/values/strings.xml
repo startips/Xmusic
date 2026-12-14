@@ -143,4 +143,18 @@
   <string name="playback_auto_skipping_short">Playback failed, skipping next…</string>
   <string name="playback_auto_skipping_detail">%1$s · Skipping next…</string>
   <string name="playback_auto_skip_stopped_snackbar">Multiple tracks failed to play, auto-skip paused</string>
+  <string name="settings_section_playback">Playback &amp; Source</string>
+  <string name="settings_section_lyrics">Lyrics</string>
+  <string name="settings_section_appearance">Appearance</string>
+  <string name="settings_section_storage">Storage &amp; Data</string>
+  <string name="settings_section_general">General &amp; About</string>
+  <string name="settings_source_import_btn">Import</string>
+  <string name="settings_source_collapse_btn">Hide</string>
+  <string name="settings_cache_custom">Custom</string>
+  <string name="settings_cache_limit_hint">Enter a positive integer between 1 and 64 GB (default 1 GB)</string>
+  <string name="settings_cache_limit_invalid">Please enter a positive integer (1–64 GB)</string>
+  <string name="settings_cache_clear_short">Clear</string>
+  <string name="settings_perm_group_title">System Permissions</string>
+  <string name="settings_perm_summary">Granted %1$d / 3</string>
+  <string name="settings_perm_all_ready">All ready</string>
 </resources>

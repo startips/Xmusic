@@ -61,7 +61,7 @@ fun ExpressiveChip(
   fontSize: TextUnit = 13.5.sp,
   selectedContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
   selectedContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
-  unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+  unselectedContainerColor: Color = XmusicGlass.chipContainer(),
   unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
   val haptics = LocalXmusicHaptics.current

@@ -2151,7 +2151,7 @@ class UiTestRunnerV4:
                 self.adb.tap(find_clickable_ancestor(q_nodes, q_node).cx, find_clickable_ancestor(q_nodes, q_node).cy)
                 self.pre_restart_quality_flac = True
                 time.sleep(0.4)
-            d_node, d_nodes = self.scroll_settings_until(profile, "theme_dark", direction="down", max_swipes=6)
+            d_node, d_nodes = self.scroll_settings_until(profile, "theme_dark", direction="down", max_swipes=8)
             if d_node:
                 self.adb.tap(find_clickable_ancestor(d_nodes, d_node).cx, find_clickable_ancestor(d_nodes, d_node).cy)
                 time.sleep(0.5)
@@ -2160,7 +2160,7 @@ class UiTestRunnerV4:
                     self.adb.tap(find_clickable_ancestor(ocean_nodes, ocean_node).cx, find_clickable_ancestor(ocean_nodes, ocean_node).cy)
                     time.sleep(0.5)
                 dyn_sw, _ = self.scroll_settings_until(profile, "settings_dynamic_cover_color_switch", direction="down", max_swipes=3)
-                alb_sw, _ = self.scroll_settings_until(profile, "settings_show_album_name_switch", direction="down", max_swipes=3)
+                alb_sw, _ = self.scroll_settings_until(profile, "settings_show_album_name_switch", direction="down", max_swipes=4)
                 dark_set_ok = ocean_node is not None and dyn_sw is not None and alb_sw is not None
         self.capture_and_audit(
             profile,
@@ -2181,10 +2181,21 @@ class UiTestRunnerV4:
             t0_home_dark,
         )
 
-        # Restore theme_system for next profile & check M3 Cache + Widgets section in Settings
+        # Restore theme_system for next profile & check M3 Cache + Widgets + M4 sections in reorganized Settings
         if dark_set_ok:
             if self.open_settings(profile, "V4-13_restore")[0]:
-                sys_node, sys_nodes = self.scroll_settings_until(profile, "theme_system", direction="down", max_swipes=4)
+                # Section 1 (Playback & Source) is at top: verify crossfade & save_play_time right away
+                cf_btn, cf_nodes = self.scroll_settings_until(profile, "settings_crossfade_switch", direction="down", max_swipes=3)
+                no_soft_pause = find_by_res_id(cf_nodes, "settings_soft_pause_switch") is None
+                has_save_play_time = find_by_res_id(cf_nodes, "settings_save_play_time_switch") is not None
+                if cf_btn and profile.id in {"compact_360dp", "flagship_411dp"}:
+                    cb = find_clickable_ancestor(cf_nodes, cf_btn)
+                    self.adb.tap(cb.cx, cb.cy)
+                    time.sleep(0.25)
+                    self.adb.tap(cb.cx, cb.cy)
+                    time.sleep(0.25)
+
+                sys_node, sys_nodes = self.scroll_settings_until(profile, "theme_system", direction="down", max_swipes=6)
                 if sys_node:
                     t_sys = find_clickable_ancestor(sys_nodes, sys_node)
                     self.adb.tap(t_sys.cx, t_sys.cy)
@@ -2192,39 +2203,49 @@ class UiTestRunnerV4:
                 if profile.id in {"compact_360dp", "flagship_411dp"}:
                     t0_cw = time.time()
                     clr_btn, _ = self.scroll_settings_until(profile, "settings_clear_cache_btn", direction="down", max_swipes=6)
-                    gb_inp, gb_nodes = self.scroll_settings_until(profile, "settings_cache_gb_input", direction="down", max_swipes=3)
-                    cap_btn, cw_nodes = self.scroll_settings_until(profile, "btn_pin_widget_capsule", direction="down", max_swipes=3)
-                    gb_save = find_by_res_id(gb_nodes, "settings_cache_gb_save_btn") if gb_inp is not None else None
+                    lim_row, lim_nodes = self.scroll_settings_until(profile, "settings_cache_limit_row", direction="down", max_swipes=3)
+                    cache_dlg_ok = False
+                    cache_gb_text = ""
+                    if lim_row is not None:
+                        lr = find_clickable_ancestor(lim_nodes, lim_row)
+                        self.adb.tap(lr.cx, lr.cy)
+                        gb_inp, dlg_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-13C_cache_dlg",
+                            lambda ns: find_by_res_id(ns, "settings_cache_gb_input"),
+                            timeout_s=4.0,
+                        )
+                        if gb_inp is not None:
+                            cache_gb_text = gb_inp.text or ""
+                            gb_save = find_by_res_id(dlg_nodes, "settings_cache_gb_save_btn")
+                            cache_dlg_ok = ("1" in cache_gb_text) and (gb_save is not None)
+                        self.adb.key(4)
+                        time.sleep(0.4)
+                    cap_btn, cw_nodes = self.scroll_settings_until(profile, "btn_pin_widget_capsule", direction="down", max_swipes=5)
+                    perm_grp, _ = self.scroll_settings_until(profile, "settings_perm_group_row", direction="down", max_swipes=3)
                     cw_ok = (
                         clr_btn is not None
-                        and gb_inp is not None
-                        and "1" in (gb_inp.text or "")
-                        and gb_save is not None
+                        and lim_row is not None
+                        and cache_dlg_ok
                         and cap_btn is not None
                         and find_by_res_id(cw_nodes, "btn_pin_widget_card") is not None
+                        and perm_grp is not None
                     )
                     self.capture_and_audit(
                         profile,
                         "V4-13C_settings_cache_and_widgets",
-                        "设置 - 缓存管理与桌面微件固定",
+                        "设置 - 缓存管理(自定义正整数)与桌面微件",
                         cw_ok,
                         t0_cw,
-                        notes=[f"cache_gb={gb_inp.text!r}" if gb_inp else "cache_gb missing"],
+                        notes=[f"cache_gb={cache_gb_text!r}", f"perm_grp={perm_grp is not None}"],
                     )
 
-                    # V4-13D / V4-13E: Crossfade switch (no soft_pause switch), Backup & Sync Sheet, and Update Check Sheet with Settings Back Stack
+                    # V4-13D / V4-13E: Backup & Sync Sheet (Section 4), and Update Check Sheet (Section 5) with Settings Back Stack
                     t0_bs = time.time()
                     bs_ok = False
-                    cf_btn, cf_nodes = self.scroll_settings_until(profile, "settings_crossfade_switch", direction="down", max_swipes=10)
-                    no_soft_pause = find_by_res_id(cf_nodes, "settings_soft_pause_switch") is None
-                    has_save_play_time = find_by_res_id(cf_nodes, "settings_save_play_time_switch") is not None
-                    if cf_btn:
-                        cb = find_clickable_ancestor(cf_nodes, cf_btn)
-                        self.adb.tap(cb.cx, cb.cy)
-                        time.sleep(0.25)
-                        self.adb.tap(cb.cx, cb.cy)
-                        time.sleep(0.25)
-                    bk_btn, bk_nodes = self.scroll_settings_until(profile, "settings_open_backup_sync_btn", direction="down", max_swipes=10)
+                    bk_btn, bk_nodes = self.scroll_settings_until(profile, "settings_open_backup_sync_btn", direction="up", max_swipes=6)
+                    if bk_btn is None:
+                        bk_btn, bk_nodes = self.scroll_settings_until(profile, "settings_open_backup_sync_btn", direction="down", max_swipes=6)
                     if bk_btn:
                         bb = find_clickable_ancestor(bk_nodes, bk_btn)
                         self.adb.tap(bb.cx, bb.cy)
