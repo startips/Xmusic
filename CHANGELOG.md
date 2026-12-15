@@ -6,6 +6,22 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [4.0.2](https://github.com/startips/Xmusic/compare/v4.0.1...v4.0.2) - 2026-12-15
+
+### 新增
+
+- **智能防重随机播放引擎**：全新后台三层洗牌算法——整轮遍历零重复 + 跨轮冷却防回弹、Spotify 式歌手/专辑防聚类打散（含多歌手归一化与同名跨源分离）、72 小时近期播放软衰减降权；随机模式下「上一首」支持沿真实听歌历史跨轮回溯（无历史时重播当前曲），插播「稍后播放」本轮未播曲目后不再重复随机，完整兼容下一首预加载与无缝切歌
+- **悬浮果冻底栏与全局 M3E 弹簧动效**：主页底部导航升级为悬浮果冻胶囊 Dock 与流体指示器，全应用按钮、开关、列表项与弹窗统一接入 Material 3 Expressive 弹簧物理动效
+- **统一毛玻璃视觉主题与设置页精简**：引入全局毛玻璃半透明层次体系（Floating Bar / 浮层工具栏 / Snackbar 协同微调透明度与无边框样式），同步精简设置页信息层级与排布
+- **声学琴弦冷启动动画（Acoustic String Morph）**：全新声学琴弦共振形变启动页，与当前主题色和明暗模式无缝衔接
+- **播放失败智能提示与自动跳过**：曲目解析或播放失败时弹出提示并在 1.5 秒后自动跳过下一首（内置连续失败上限保护与全部不可用停止提醒）
+- **下载目录迁移至公共目录 `Download/Xmusic`**：下载歌曲直接存放至系统公共下载文件夹便于外部文件管理器访问，设置页展示下载路径并支持一键打开文件夹；新增本地文件删除二次确认与同步清理，以及本地音乐扫描权限引导
+
+### 修复
+
+- 修复冷启动动画挂载时机问题（改为 `setContent` 之后附着并由 `Choreographer` 驱动动画，消除首帧闪烁与掉帧）
+- 修复均衡器弹窗（`EqualizerSheet`）滚动不稳定问题，并移除悬浮底栏与悬浮播放栏冗余描边
+
 ## [4.0.1](https://github.com/startips/Xmusic/compare/v4.0.0...v4.0.1) - 2026-12-10
 
 ### 新增
