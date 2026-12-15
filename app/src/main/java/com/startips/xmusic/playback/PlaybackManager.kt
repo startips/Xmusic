@@ -256,6 +256,7 @@ class PlaybackManager(
       isLocalTrack: Boolean,
       isUserApiReadyWithMusicUrl: Boolean,
       randomSelector: (List<Int>) -> Int = { it.random() },
+      preferredRandomIndex: Int? = null,
     ): AutoSkipDecision {
       if (!isLocalTrack && !isUserApiReadyWithMusicUrl) {
         return AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.API_NOT_READY)
@@ -350,7 +351,11 @@ class PlaybackManager(
           if (effectiveCandidates.isEmpty()) {
             AutoSkipDecision(next = null, stopReason = AutoSkipStopReason.ALL_CANDIDATES_FAILED)
           } else {
-            val chosen = randomSelector(effectiveCandidates)
+            val chosen = if (preferredRandomIndex != null && preferredRandomIndex in effectiveCandidates) {
+              preferredRandomIndex
+            } else {
+              randomSelector(effectiveCandidates)
+            }
             AutoSkipDecision(
               next = NextTrackResolution(
                 track = queue[chosen],
@@ -374,6 +379,8 @@ class PlaybackManager(
       val resolvedSource: String?,
       val playLaterQueue: List<MusicTrack> = emptyList(),
       val playingPlayLaterTrack: MusicTrack? = null,
+      val shuffleOrder: List<Int> = emptyList(),
+      val shuffleCursor: Int = -1,
     )
 
     internal fun serializePlaySession(session: SavedPlaySession): String {
@@ -395,6 +402,31 @@ class PlaybackManager(
       for (t in session.playLaterQueue.take(MAX_PERSISTED_QUEUE)) {
         laterArr.put(t.toStorageJson())
       }
+      var shuffleArr: JSONArray? = null
+      var mappedShuffleCursor = -1
+      if (session.shuffleOrder.size == total &&
+        session.shuffleCursor in session.shuffleOrder.indices &&
+        SmartShuffleEngine.isValidPermutation(session.shuffleOrder, total)
+      ) {
+        val mapped = ArrayList<Int>(window.size)
+        var cursorPos = -1
+        for (pos in session.shuffleOrder.indices) {
+          val origIdx = session.shuffleOrder[pos]
+          if (origIdx in start until end) {
+            val rel = origIdx - start
+            if (pos <= session.shuffleCursor) {
+              cursorPos = mapped.size
+            }
+            mapped.add(rel)
+          }
+        }
+        if (mapped.size == window.size && cursorPos in mapped.indices && mapped[cursorPos] == relIdx) {
+          shuffleArr = JSONArray().apply {
+            for (v in mapped) put(v)
+          }
+          mappedShuffleCursor = cursorPos
+        }
+      }
       return JSONObject().apply {
         put("version", 1)
         put("playMode", session.playMode.name)
@@ -406,6 +438,10 @@ class PlaybackManager(
         put("queue", arr)
         if (laterArr.length() > 0) put("playLaterQueue", laterArr)
         session.playingPlayLaterTrack?.let { put("playingPlayLaterTrack", it.toStorageJson()) }
+        if (shuffleArr != null && mappedShuffleCursor >= 0) {
+          put("shuffleOrder", shuffleArr)
+          put("shuffleCursor", mappedShuffleCursor)
+        }
       }.toString()
     }
 
@@ -439,6 +475,23 @@ class PlaybackManager(
         }
       }
       val playingLater = obj.optJSONObject("playingPlayLaterTrack")?.let(MusicTrack::fromStorageJson)
+      var shuffleOrder: List<Int> = emptyList()
+      var shuffleCursor = -1
+      val shuffleArr = obj.optJSONArray("shuffleOrder")
+      if (shuffleArr != null && shuffleArr.length() == queue.size) {
+        val parsedOrder = ArrayList<Int>(shuffleArr.length())
+        for (i in 0 until shuffleArr.length()) {
+          parsedOrder.add(shuffleArr.optInt(i, -1))
+        }
+        val parsedCursor = obj.optInt("shuffleCursor", -1)
+        if (SmartShuffleEngine.isValidPermutation(parsedOrder, queue.size) &&
+          parsedCursor in parsedOrder.indices &&
+          parsedOrder[parsedCursor] == idx
+        ) {
+          shuffleOrder = parsedOrder
+          shuffleCursor = parsedCursor
+        }
+      }
       return SavedPlaySession(
         queue = queue,
         currentIndex = idx,
@@ -449,6 +502,8 @@ class PlaybackManager(
         resolvedSource = src,
         playLaterQueue = laterQueue,
         playingPlayLaterTrack = playingLater,
+        shuffleOrder = shuffleOrder,
+        shuffleCursor = shuffleCursor,
       )
     }
   }
@@ -493,6 +548,11 @@ class PlaybackManager(
     val fromPlayLater: Boolean = false,
   )
 
+  private enum class ShuffleSyncMode {
+    USER_SELECT,
+    ALREADY_ALIGNED,
+  }
+
   private var playJob: Job? = null
   private var autoSkipJob: Job? = null
   private var prefetchJob: Job? = null
@@ -500,11 +560,14 @@ class PlaybackManager(
   private var paletteJob: Job? = null
   private var pollJob: Job? = null
   private var sleepTimerJob: Job? = null
-  private var plannedRandomNextIndex: Int? = null
+  private val shuffleEngine = SmartShuffleEngine()
   private var consecutiveAutoSkips: Int = 0
   private val failedTrackIdsInStreak = LinkedHashSet<String>()
   @Volatile
   private var preparedNextTrack: PreparedNextTrack? = null
+
+  private fun currentLastPlayedAtMap(): Map<String, Long> =
+    listeningStatsRepository.getLastPlayedAtSnapshot()
 
   private val serviceConnection = object : ServiceConnection {
     override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -632,6 +695,9 @@ class PlaybackManager(
           }
         }
         if (!applied || _state.value.currentTrack?.id != track.id) return@launch
+        if (session.shuffleOrder.isNotEmpty() && session.shuffleCursor in session.shuffleOrder.indices) {
+          shuffleEngine.restore(session.queue, session.shuffleOrder, session.shuffleCursor)
+        }
         _progress.value = PlaybackProgressState(
           positionSec = restoredPos,
           durationSec = effectiveDur,
@@ -656,6 +722,7 @@ class PlaybackManager(
     if (!st.isPlayingPlayLater && st.currentIndex !in st.queue.indices) return
     val livePos = forcePositionSec ?: prog.positionSec
     val posToSave = if (settingsRepository.settings.value.savePlayTime) livePos.coerceAtLeast(0.0) else 0.0
+    val shuffleSnap = shuffleEngine.snapshotForPersistence(st.queue, st.currentIndex)
     val session = SavedPlaySession(
       queue = st.queue,
       currentIndex = st.currentIndex,
@@ -666,6 +733,8 @@ class PlaybackManager(
       resolvedSource = st.resolvedSource,
       playLaterQueue = st.playLaterQueue,
       playingPlayLaterTrack = if (st.isPlayingPlayLater) track else null,
+      shuffleOrder = shuffleSnap?.order.orEmpty(),
+      shuffleCursor = shuffleSnap?.cursor ?: -1,
     )
     lastPersistedPositionSec = posToSave
     lastPersistAtMs = System.currentTimeMillis()
@@ -774,7 +843,13 @@ class PlaybackManager(
       if (s.currentIndex in s.queue.indices) {
         val updatedQueue = s.queue.toMutableList()
         updatedQueue[s.currentIndex] = targetTrack
-        playAtIndex(updatedQueue, s.currentIndex, forceRefreshUrl = true)
+        shuffleEngine.onTrackReplacedAt(updatedQueue, s.currentIndex)
+        playAtIndex(
+          updatedQueue,
+          s.currentIndex,
+          forceRefreshUrl = true,
+          shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
+        )
         return
       }
     }
@@ -940,6 +1015,16 @@ class PlaybackManager(
     failedTrackIdsInStreak.add(failedTrack.id)
 
     val st = _state.value
+    val preferredRandomProbe = if (st.playMode == PlayMode.RANDOM) {
+      shuffleEngine.peekNextValidIndex(
+        queue = st.queue,
+        currentIndex = st.currentIndex,
+        failedTrackIds = failedTrackIdsInStreak + failedTrack.id,
+        lastPlayedAtByTrackId = currentLastPlayedAtMap(),
+      )
+    } else {
+      null
+    }
     val decision = resolveAutoSkipDecision(
       queue = st.queue,
       currentIndex = st.currentIndex,
@@ -952,6 +1037,7 @@ class PlaybackManager(
       maxConsecutiveAutoSkips = MAX_CONSECUTIVE_AUTO_SKIPS,
       isLocalTrack = isLocalTrack,
       isUserApiReadyWithMusicUrl = isUserApiReadyWithMusicUrl(),
+      preferredRandomIndex = preferredRandomProbe,
     )
 
     if (decision.next != null) {
@@ -983,6 +1069,17 @@ class PlaybackManager(
         delay(AUTO_SKIP_DELAY_MS)
         val live = _state.value
         if (!isActive || live.currentTrack?.id != failedTrack.id || !live.isAutoSkipping) return@launch
+        val lastPlayedSnapshot = currentLastPlayedAtMap()
+        val preferredRandomSkip = if (live.playMode == PlayMode.RANDOM) {
+          shuffleEngine.peekNextValidIndex(
+            queue = live.queue,
+            currentIndex = live.currentIndex,
+            failedTrackIds = failedTrackIdsInStreak + failedTrack.id,
+            lastPlayedAtByTrackId = lastPlayedSnapshot,
+          )
+        } else {
+          null
+        }
         val freshDecision = resolveAutoSkipDecision(
           queue = live.queue,
           currentIndex = live.currentIndex,
@@ -995,6 +1092,7 @@ class PlaybackManager(
           maxConsecutiveAutoSkips = MAX_CONSECUTIVE_AUTO_SKIPS,
           isLocalTrack = isLocalTrack,
           isUserApiReadyWithMusicUrl = isUserApiReadyWithMusicUrl(),
+          preferredRandomIndex = preferredRandomSkip,
         )
         val target = freshDecision.next
         if (target == null) {
@@ -1009,7 +1107,15 @@ class PlaybackManager(
           return@launch
         }
         consecutiveAutoSkips += 1
-        plannedRandomNextIndex = null
+        val syncedRandom = !target.fromPlayLater && live.playMode == PlayMode.RANDOM
+        if (syncedRandom) {
+          shuffleEngine.commitAdvanceTo(
+            queue = live.queue,
+            currentIndex = live.currentIndex,
+            targetIndex = target.nextQueueIndex,
+            lastPlayedAtByTrackId = lastPlayedSnapshot,
+          )
+        }
         playTrackInternal(
           queue = live.queue,
           index = target.nextQueueIndex,
@@ -1018,6 +1124,7 @@ class PlaybackManager(
           isPlayingPlayLater = target.fromPlayLater,
           forceRefreshUrl = false,
           resetAutoSkipStreak = false,
+          shuffleSyncMode = if (syncedRandom) ShuffleSyncMode.ALREADY_ALIGNED else ShuffleSyncMode.USER_SELECT,
         )
       }
     } else {
@@ -1060,6 +1167,7 @@ class PlaybackManager(
         forceRefreshUrl = forceRefreshUrl,
         startTimeSec = startTimeSec,
         resetAutoSkipStreak = resetAutoSkipStreak,
+        shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
       )
     } else {
       playAtIndex(
@@ -1068,6 +1176,7 @@ class PlaybackManager(
         forceRefreshUrl = forceRefreshUrl,
         startTimeSec = startTimeSec,
         resetAutoSkipStreak = resetAutoSkipStreak,
+        shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
       )
     }
   }
@@ -1078,6 +1187,7 @@ class PlaybackManager(
     forceRefreshUrl: Boolean,
     startTimeSec: Double = 0.0,
     resetAutoSkipStreak: Boolean = true,
+    shuffleSyncMode: ShuffleSyncMode = ShuffleSyncMode.USER_SELECT,
   ) {
     val track = queue.getOrNull(index) ?: return
     playTrackInternal(
@@ -1089,6 +1199,7 @@ class PlaybackManager(
       forceRefreshUrl = forceRefreshUrl,
       startTimeSec = startTimeSec,
       resetAutoSkipStreak = resetAutoSkipStreak,
+      shuffleSyncMode = shuffleSyncMode,
     )
   }
 
@@ -1101,11 +1212,22 @@ class PlaybackManager(
     forceRefreshUrl: Boolean,
     startTimeSec: Double = 0.0,
     resetAutoSkipStreak: Boolean = true,
+    shuffleSyncMode: ShuffleSyncMode = ShuffleSyncMode.USER_SELECT,
   ) {
     val initialPos = startTimeSec.coerceAtLeast(0.0)
     pendingRestoreTrackId = null
     pendingRestorePositionSec = 0.0
-    plannedRandomNextIndex = null
+    if (isPlayingPlayLater) {
+      if (_state.value.playMode == PlayMode.RANDOM || shuffleEngine.isMatchingQueue(queue)) {
+        shuffleEngine.markPlayedIfUpcoming(queue, track.id)
+      }
+    } else if (shuffleSyncMode == ShuffleSyncMode.USER_SELECT) {
+      if (_state.value.playMode == PlayMode.RANDOM || shuffleEngine.isMatchingQueue(queue)) {
+        shuffleEngine.selectIndex(queue, index, currentLastPlayedAtMap())
+      } else {
+        shuffleEngine.clear()
+      }
+    }
     cancelAutoSkip(clearUiFlag = false)
     if (resetAutoSkipStreak) {
       resetAutoSkipStreak()
@@ -1560,6 +1682,12 @@ class PlaybackManager(
 
   fun playNext(fromTrackEnd: Boolean = false) {
     val s = _state.value
+    val willAdvanceRandom = s.playLaterQueue.isEmpty() && s.playMode == PlayMode.RANDOM && s.queue.isNotEmpty()
+    val nextRandomIdx = if (willAdvanceRandom) {
+      shuffleEngine.advanceNext(s.queue, s.currentIndex, currentLastPlayedAtMap())
+    } else {
+      null
+    }
     val resolution = resolveNextTrack(
       queue = s.queue,
       currentIndex = s.currentIndex,
@@ -1568,9 +1696,8 @@ class PlaybackManager(
       playLaterQueue = s.playLaterQueue,
       playMode = s.playMode,
       fromTrackEnd = fromTrackEnd,
-      plannedRandomIndex = plannedRandomNextIndex,
+      plannedRandomIndex = nextRandomIdx,
     ) ?: return
-    plannedRandomNextIndex = null
     playTrackInternal(
       queue = s.queue,
       index = resolution.nextQueueIndex,
@@ -1578,6 +1705,11 @@ class PlaybackManager(
       playLaterQueue = resolution.nextPlayLaterQueue,
       isPlayingPlayLater = resolution.fromPlayLater,
       forceRefreshUrl = false,
+      shuffleSyncMode = if (willAdvanceRandom && !resolution.fromPlayLater) {
+        ShuffleSyncMode.ALREADY_ALIGNED
+      } else {
+        ShuffleSyncMode.USER_SELECT
+      },
     )
   }
 
@@ -1608,7 +1740,6 @@ class PlaybackManager(
     val nextTrack: MusicTrack
     val isFromPlayLater: Boolean
     if (nextFromPlayLater != null) {
-      plannedRandomNextIndex = null
       nextIdx = st.currentIndex
       nextTrack = nextFromPlayLater
       isFromPlayLater = true
@@ -1618,19 +1749,10 @@ class PlaybackManager(
         // Single-loop replays the current track from SimpleCache on playback-track-ended
         return
       }
-      if (st.playMode == PlayMode.RANDOM) {
-        val currentPlanned = plannedRandomNextIndex
-        if (currentPlanned == null || currentPlanned !in st.queue.indices || currentPlanned == st.currentIndex) {
-          plannedRandomNextIndex = computeNextQueueIndex(
-            queueSize = st.queue.size,
-            currentIndex = st.currentIndex,
-            playMode = PlayMode.RANDOM,
-            fromTrackEnd = true,
-            plannedRandomIndex = null,
-          )
-        }
+      val plannedNext = if (st.playMode == PlayMode.RANDOM) {
+        shuffleEngine.peekNextIndex(st.queue, st.currentIndex, currentLastPlayedAtMap())
       } else {
-        plannedRandomNextIndex = null
+        null
       }
 
       val computed = computeNextQueueIndex(
@@ -1638,7 +1760,7 @@ class PlaybackManager(
         currentIndex = st.currentIndex,
         playMode = st.playMode,
         fromTrackEnd = true,
-        plannedRandomIndex = plannedRandomNextIndex,
+        plannedRandomIndex = plannedNext,
       )
       if (computed == null) {
         scope.launch(Dispatchers.Main) { binder?.controller?.clearNextTrack() }
@@ -1752,9 +1874,18 @@ class PlaybackManager(
     prefetchJob?.cancel()
     prefetchJob = null
     preparedNextTrack = null
-    plannedRandomNextIndex = null
     retriedRefreshForTrackId = null
     lastWidgetLyric = ""
+
+    if (fromPlayLater) {
+      if (st.playMode == PlayMode.RANDOM || shuffleEngine.isMatchingQueue(st.queue)) {
+        shuffleEngine.markPlayedIfUpcoming(st.queue, track.id)
+      }
+    } else if (st.playMode == PlayMode.RANDOM) {
+      shuffleEngine.commitAdvanceTo(st.queue, st.currentIndex, nextIdx, currentLastPlayedAtMap())
+    } else if (shuffleEngine.isMatchingQueue(st.queue)) {
+      shuffleEngine.selectIndex(st.queue, nextIdx, currentLastPlayedAtMap())
+    }
 
     playlistRepository.recordPlayedTrack(track)
     statsSessionTracker.onTrackSessionStarted(track.id, preserveIfSameTrack = false)
@@ -1826,7 +1957,26 @@ class PlaybackManager(
     val s = _state.value
     if (s.queue.isEmpty()) return
     if (s.isPlayingPlayLater && s.currentIndex in s.queue.indices) {
-      playAtIndex(s.queue, s.currentIndex, forceRefreshUrl = false)
+      playAtIndex(
+        s.queue,
+        s.currentIndex,
+        forceRefreshUrl = false,
+        shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
+      )
+      return
+    }
+    if (s.playMode == PlayMode.RANDOM) {
+      val prevRandomIdx = shuffleEngine.stepPrevious(s.queue, s.currentIndex, currentLastPlayedAtMap())
+      if (prevRandomIdx != null) {
+        playAtIndex(
+          s.queue,
+          prevRandomIdx,
+          forceRefreshUrl = false,
+          shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
+        )
+      } else {
+        seekTo(0.0)
+      }
       return
     }
     val prevIdx = if (s.currentIndex <= 0) s.queue.lastIndex else s.currentIndex - 1
@@ -1867,7 +2017,12 @@ class PlaybackManager(
       }
       it.copy(playMode = nextMode)
     }
-    plannedRandomNextIndex = null
+    if (nextMode == PlayMode.RANDOM) {
+      val st = _state.value
+      if (st.queue.isNotEmpty() && st.currentIndex in st.queue.indices) {
+        shuffleEngine.ensureInitialized(st.queue, st.currentIndex, currentLastPlayedAtMap())
+      }
+    }
     persistPlaybackSnapshot(sync = false)
     scheduleNextTrackPrefetch()
   }

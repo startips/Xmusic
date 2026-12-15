@@ -596,6 +596,27 @@ class ListeningStatsRepository(
     return tracks.size
   }
 
+  /**
+   * Returns a lightweight thread-safe map of trackId -> lastPlayedAtMs for smart shuffle recency cooling.
+   */
+  fun getLastPlayedAtSnapshot(): Map<String, Long> = synchronized(lock) {
+    val result = HashMap<String, Long>(rawData.tracks.size + rawData.recentHistory.size)
+    for ((id, entry) in rawData.tracks) {
+      if (entry.lastPlayedAt > 0L) {
+        result[id] = entry.lastPlayedAt
+      }
+    }
+    for (recent in rawData.recentHistory) {
+      if (recent.playedAt > 0L) {
+        val prev = result[recent.id] ?: 0L
+        if (recent.playedAt > prev) {
+          result[recent.id] = recent.playedAt
+        }
+      }
+    }
+    result
+  }
+
   fun exportLocalShardJson(): JSONObject {
     val raw = synchronized(lock) { serializeStatsJson(localShard) }
     return JSONObject(raw)
