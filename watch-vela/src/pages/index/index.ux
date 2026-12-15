@@ -1,0 +1,396 @@
+<template>
+  <div class="page">
+    <div class="header">
+      <text class="brand">Xmusic Watch</text>
+      <text class="badge">STEP 0</text>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <text class="label">Link</text>
+        <text class="status-text" style="color: {{ statusColor }}">{{ linkStatus }}</text>
+      </div>
+      <div class="row">
+        <text class="label">Stats</text>
+        <text class="value">TX {{ pingSent }} · RX {{ pongRecv }} · {{ rttText }}</text>
+      </div>
+      <text class="track-line" if="{{ trackText }}">{{ trackText }}</text>
+      <text class="msg-line">{{ lastLog }}</text>
+    </div>
+
+    <div class="actions">
+      <div class="btn btn-primary" onclick="sendPing">
+        <text class="btn-primary-text">Ping 手机</text>
+      </div>
+      <div class="btn btn-secondary" onclick="checkConnection">
+        <text class="btn-secondary-text">检测连接</text>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import interconnect from '@system.interconnect'
+import prompt from '@system.prompt'
+import vibrator from '@system.vibrator'
+
+export default {
+  private: {
+    conn: null,
+    linkStatus: 'INIT',
+    statusColor: '#9ca3af',
+    pingSent: 0,
+    pongRecv: 0,
+    phonePingRecv: 0,
+    rttText: '--',
+    trackText: '',
+    lastLog: '等待连接小米 14U Xmusic...',
+    seq: 0
+  },
+
+  onInit() {
+    try {
+      this.conn = interconnect.instance()
+      this.bindCallbacks()
+      this.checkConnection()
+    } catch (e) {
+      this.setError('init err: ' + String(e))
+    }
+  },
+
+  bindCallbacks() {
+    if (!this.conn) return
+
+    this.conn.onopen = () => {
+      this.setStatus('CONNECTED', '#34d399')
+      this.lastLog = 'interconnect onopen 已建立'
+    }
+
+    this.conn.onclose = (res) => {
+      const code = res && res.code !== undefined ? res.code : ''
+      this.setStatus('CLOSED', '#f59e0b')
+      this.lastLog = '连接关闭 ' + code
+    }
+
+    this.conn.onerror = (res) => {
+      const msg = res && res.data ? res.data : JSON.stringify(res || {})
+      this.setError('conn err: ' + msg)
+    }
+
+    this.conn.onmessage = (evt) => {
+      this.handleIncomingMessage(evt)
+    }
+  },
+
+  checkConnection() {
+    if (!this.conn) {
+      this.setError('interconnect 未初始化')
+      return
+    }
+
+    this.lastLog = '正在检测连接...'
+
+    // 1. Standard Vela API: getReadyState
+    if (typeof this.conn.getReadyState === 'function') {
+      try {
+        this.conn.getReadyState({
+          success: (res) => {
+            if (res && res.status === 1) {
+              this.setStatus('CONNECTED', '#34d399')
+              this.lastLog = 'ReadyState=1 (已连接)'
+            } else {
+              this.setStatus('DISCONNECTED', '#f59e0b')
+              this.lastLog = 'ReadyState=' + (res ? res.status : '?')
+            }
+          },
+          fail: (data, code) => {
+            this.lastLog = 'ReadyState fail: ' + code + ' ' + data
+          }
+        })
+      } catch (e) {
+        this.lastLog = 'ReadyState err: ' + String(e)
+      }
+    }
+
+    // 2. Standard Vela diagnostic API (if supported by firmware)
+    if (typeof this.conn.diagnosis === 'function') {
+      try {
+        this.conn.diagnosis({
+          success: (res) => {
+            const st = res && res.status !== undefined ? res.status : JSON.stringify(res)
+            if (st === 0) {
+              this.setStatus('OK (0)', '#34d399')
+              this.lastLog = '诊断通过: 手机 Xmusic 已就绪'
+            } else if (st === 1001) {
+              this.setStatus('NO APP', '#f87171')
+              this.lastLog = '手机未安装 com.startips.xmusic'
+            } else if (st === 204) {
+              this.setStatus('TIMEOUT', '#f59e0b')
+              this.lastLog = '诊断超时 (请确认手机端已点连接并监听)'
+            } else {
+              this.lastLog = 'diagnosis status=' + st
+            }
+          },
+          fail: (data, code) => {
+            this.lastLog = 'diagnosis fail: ' + code + ' ' + data
+          }
+        })
+      } catch (e) {
+        // Ignore if diagnosis is unavailable on current firmware
+      }
+    }
+
+    // 3. Legacy / Mi Fitness helper API: getApkStatus
+    if (typeof this.conn.getApkStatus === 'function') {
+      try {
+        const apk = this.conn.getApkStatus()
+        if (apk === 'CONNECTED') {
+          this.setStatus('CONNECTED', '#34d399')
+        } else if (apk === 'UNINSTALLED') {
+          this.setStatus('UNINSTALLED', '#f87171')
+          this.lastLog = '未找到 com.startips.xmusic'
+        } else if (apk === 'DISCONNECTED') {
+          this.setStatus('DISCONNECTED', '#f59e0b')
+        }
+      } catch (e) {
+        // Ignore
+      }
+    }
+  },
+
+  sendPing() {
+    if (!this.conn) {
+      this.setError('interconnect 未初始化')
+      return
+    }
+    this.seq += 1
+    const seq = this.seq
+    const now = Date.now()
+    const payload = {
+      v: 1,
+      type: 'ping',
+      seq: seq,
+      ts: now,
+      src: 'watch'
+    }
+    this.pingSent += 1
+    this.lastLog = 'TX PING #' + seq + '...'
+
+    this.conn.send({
+      data: payload,
+      success: () => {
+        this.lastLog = 'TX PING #' + seq + ' 已发出，等 Pong...'
+      },
+      fail: (err, code) => {
+        const errCode = code !== undefined ? code : (err && err.code !== undefined ? err.code : '?')
+        const errMsg = typeof err === 'object' ? JSON.stringify(err) : String(err || '')
+        this.setError('TX失败 #' + seq + ' [' + errCode + '] ' + errMsg)
+        prompt.showToast({
+          message: '发送失败: ' + errCode,
+          duration: 1800
+        })
+      }
+    })
+  },
+
+  handleIncomingMessage(evt) {
+    const raw = evt && evt.data !== undefined ? evt.data : (evt && evt.detail !== undefined ? evt.detail : evt)
+    let parsed = null
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim()
+      if (trimmed.toLowerCase() === 'ping') {
+        parsed = { type: 'ping', seq: 0, ts: 0 }
+      } else if (trimmed.toLowerCase() === 'pong') {
+        parsed = { type: 'pong', seq: 0, ts: 0 }
+      } else {
+        try {
+          parsed = JSON.parse(trimmed)
+        } catch (e) {
+          parsed = null
+        }
+      }
+    } else if (raw && typeof raw === 'object') {
+      parsed = raw
+    }
+
+    this.setStatus('CONNECTED', '#34d399')
+
+    if (parsed && parsed.type === 'pong') {
+      this.pongRecv += 1
+      const originTs = Number(parsed.ts || 0)
+      const rtt = originTs > 0 ? Math.max(0, Date.now() - originTs) : -1
+      this.rttText = rtt >= 0 && rtt < 60000 ? rtt + 'ms' : 'OK'
+      if (parsed.track) {
+        this.trackText = '♫ ' + String(parsed.track)
+      }
+      this.lastLog = 'RX PONG #' + (parsed.seq || 0) + ' (' + this.rttText + ')'
+      this.vibrateShort()
+      return
+    }
+
+    if (parsed && parsed.type === 'ping') {
+      this.phonePingRecv += 1
+      const seq = Number(parsed.seq || 0)
+      const originTs = Number(parsed.ts || 0)
+      this.lastLog = 'RX 手机PING #' + seq + ' -> 回 Pong'
+      this.vibrateShort()
+      this.conn.send({
+        data: {
+          v: 1,
+          type: 'pong',
+          seq: seq,
+          ts: originTs,
+          watchTs: Date.now(),
+          src: 'watch'
+        },
+        success: () => {
+          this.lastLog = '已回复 PONG #' + seq
+        },
+        fail: (err, code) => {
+          this.setError('回Pong失败: ' + (code || '') + ' ' + String(err || ''))
+        }
+      })
+      return
+    }
+
+    this.lastLog = 'RX: ' + (typeof raw === 'string' ? raw : JSON.stringify(raw))
+  },
+
+  setStatus(text, color) {
+    this.linkStatus = text
+    this.statusColor = color
+  },
+
+  setError(msg) {
+    this.linkStatus = 'ERROR'
+    this.statusColor = '#f87171'
+    this.lastLog = msg
+  },
+
+  vibrateShort() {
+    try {
+      vibrator.vibrate({ mode: 'short' })
+    } catch (e) {
+      // Ignore vibrator error
+    }
+  }
+}
+</script>
+
+<style>
+.page {
+  width: 432px;
+  height: 514px;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  background-color: #000000;
+  padding: 28px 24px 32px 24px;
+}
+
+.header {
+  width: 384px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.brand {
+  font-size: 32px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.badge {
+  font-size: 20px;
+  color: #a5b4fc;
+  background-color: #1e1b4b;
+  border-radius: 14px;
+  padding: 4px 12px;
+}
+
+.card {
+  width: 384px;
+  flex-direction: column;
+  background-color: #14161c;
+  border-radius: 26px;
+  padding: 20px 22px;
+}
+
+.row {
+  width: 340px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.label {
+  font-size: 22px;
+  color: #9ca3af;
+}
+
+.status-text {
+  font-size: 24px;
+  font-weight: bold;
+}
+
+.value {
+  font-size: 22px;
+  color: #e5e7eb;
+}
+
+.track-line {
+  width: 340px;
+  font-size: 22px;
+  color: #93c5fd;
+  lines: 1;
+  text-overflow: ellipsis;
+  margin-top: 6px;
+}
+
+.msg-line {
+  width: 340px;
+  font-size: 21px;
+  color: #d1d5db;
+  lines: 3;
+  text-overflow: ellipsis;
+  margin-top: 10px;
+}
+
+.actions {
+  width: 384px;
+  flex-direction: column;
+  align-items: center;
+}
+
+.btn {
+  width: 384px;
+  height: 76px;
+  border-radius: 38px;
+  justify-content: center;
+  align-items: center;
+}
+
+.btn-primary {
+  background-color: #6366f1;
+  margin-bottom: 14px;
+}
+
+.btn-primary-text {
+  font-size: 28px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.btn-secondary {
+  height: 64px;
+  border-radius: 32px;
+  background-color: #1f2937;
+}
+
+.btn-secondary-text {
+  font-size: 24px;
+  color: #e5e7eb;
+}
+</style>

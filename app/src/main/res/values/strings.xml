@@ -162,4 +162,21 @@
   <string name="settings_perm_group_title">System Permissions</string>
   <string name="settings_perm_summary">Granted %1$d / 3</string>
   <string name="settings_perm_all_ready">All ready</string>
+  <string name="watch_debug_title">Xiaomi Watch Interconnect (Lab)</string>
+  <string name="watch_debug_subtitle">Step 0 Ping/Pong diagnostic for Vela quick app</string>
+  <string name="watch_debug_row_subtitle">Ping/Pong test with Redmi Watch / Xiaomi Vela</string>
+  <string name="watch_debug_backend_label">Companion Service Backend</string>
+  <string name="watch_debug_backend_xiaomi">Mi Fitness</string>
+  <string name="watch_debug_companions_summary">Installed: Mi Fitness (%1$s) · Xiaomi Wear (%2$s) · OronBox (%3$s)</string>
+  <string name="watch_debug_no_node">No Watch Connected</string>
+  <string name="watch_debug_idle_hint">Tap Connect to discover paired Xiaomi wearables</string>
+  <string name="watch_debug_ping_stats">Watch Ping: %1$d · Phone Ping: %2$d · Pong: %3$d · RTT: %4$s</string>
+  <string name="watch_debug_connect_btn">Connect &amp; Listen</string>
+  <string name="watch_debug_ping_btn">Send Ping</string>
+  <string name="watch_debug_auth_btn">Request Auth</string>
+  <string name="watch_debug_launch_btn">Launch Watch App</string>
+  <string name="watch_debug_disconnect_btn">Disconnect</string>
+  <string name="watch_debug_trace_title">Diagnostic Trace (%1$d)</string>
+  <string name="watch_debug_trace_empty">Tap "Connect &amp; Listen", then open the Xmusic Vela quick app on Redmi Watch 6 and tap "Ping Phone" to verify bidirectional messaging.</string>
+  <string name="watch_debug_copied_tip">Diagnostic trace copied</string>
 </resources>

@@ -1,0 +1,10 @@
+<script>
+export default {
+  onCreate() {
+    console.info('[XmusicWatch] app created')
+  },
+  onDestroy() {
+    console.info('[XmusicWatch] app destroyed')
+  }
+}
+</script>

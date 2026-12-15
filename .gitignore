@@ -34,3 +34,9 @@ sync-server/data/
 sync-server/*.db
 sync-server/*.db-wal
 sync-server/*.db-shm
+
+# Xiaomi Vela watch quick app local build outputs & exported private keys
+watch-vela/node_modules/
+watch-vela/dist/
+watch-vela/build/
+watch-vela/sign/

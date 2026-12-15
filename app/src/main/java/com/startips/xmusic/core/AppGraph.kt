@@ -29,6 +29,7 @@ import com.startips.xmusic.core.util.DevicePermissionHelper
 import com.startips.xmusic.core.util.NativeDownloadHelper
 import com.startips.xmusic.core.util.PosterShareHelper
 import com.startips.xmusic.core.util.SystemUiHelper
+import com.startips.xmusic.watch.WatchBridgeManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -95,6 +96,8 @@ object AppGraph {
   lateinit var desktopLyricOverlay: DesktopLyricOverlay
     private set
   lateinit var appUpdateRepository: AppUpdateRepository
+    private set
+  lateinit var watchBridgeManager: WatchBridgeManager
     private set
 
   fun init(context: Context) {
@@ -202,6 +205,17 @@ object AppGraph {
       trackDownloadManager.onDownloadFilesChanged = {
         cacheManagerRepository.refreshStats()
       }
+      watchBridgeManager = WatchBridgeManager(
+        context = ctx,
+        logRepository = appLogRepository,
+        currentTrackTitleProvider = {
+          playbackManager.state.value.currentTrack?.let { track ->
+            listOf(track.name, track.singer)
+              .filter { it.isNotBlank() }
+              .joinToString(" - ")
+          }
+        },
+      )
       initialized = true
     }
   }

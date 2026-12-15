@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Xmusic"
 include(":app")
+include(":xms-wearable-lib")

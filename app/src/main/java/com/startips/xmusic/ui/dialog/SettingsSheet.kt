@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -180,6 +181,7 @@ internal fun SettingsSheetContent(
   onOpenEqualizer: () -> Unit,
   onOpenBackupSync: () -> Unit,
   onOpenUpdate: () -> Unit,
+  onOpenWatchDebug: () -> Unit = {},
   onOpenRuntimeLog: () -> Unit = {},
   onClose: () -> Unit,
 ) {
@@ -1131,7 +1133,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_lang") {
-        SegmentedCardItem(index = 0, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_lang),
@@ -1162,7 +1164,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_haptics") {
-        SegmentedCardItem(index = 1, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_common_enable_haptics),
             checked = settings.enableHaptics,
@@ -1176,7 +1178,7 @@ internal fun SettingsSheetContent(
       item(key = "general_widgets") {
         SegmentedCardItem(
           index = 2,
-          count = 6,
+          count = 7,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_widgets_section"),
@@ -1245,7 +1247,7 @@ internal fun SettingsSheetContent(
       item(key = "general_permissions") {
         SegmentedCardItem(
           index = 3,
-          count = 6,
+          count = 7,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_m4_permissions_update_section"),
@@ -1338,7 +1340,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_update") {
-        SegmentedCardItem(index = 4, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 7, modifier = Modifier.fillMaxWidth()) {
           SettingsNavRow(
             icon = Icons.Rounded.SystemUpdate,
             title = stringResource(R.string.setting_version),
@@ -1356,8 +1358,23 @@ internal fun SettingsSheetContent(
         }
       }
 
+      item(key = "general_watch_debug") {
+        SegmentedCardItem(index = 5, count = 7, modifier = Modifier.fillMaxWidth()) {
+          SettingsNavRow(
+            icon = Icons.Rounded.Watch,
+            title = stringResource(R.string.watch_debug_title),
+            subtitle = stringResource(R.string.watch_debug_row_subtitle),
+            onClick = {
+              haptics.perform(HapticType.TICK)
+              onOpenWatchDebug()
+            },
+            testTag = "settings_watch_debug_row",
+          )
+        }
+      }
+
       item(key = "general_log") {
-        SegmentedCardItem(index = 5, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 6, count = 7, modifier = Modifier.fillMaxWidth()) {
           SettingsNavRow(
             icon = Icons.Rounded.Description,
             title = stringResource(R.string.runtime_log_title),
