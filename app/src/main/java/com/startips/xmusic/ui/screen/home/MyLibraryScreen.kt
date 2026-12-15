@@ -3,8 +3,11 @@ package com.startips.xmusic.ui.screen.home
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -516,16 +519,28 @@ fun MyLibraryScreen(
     }
   }
 
+  var showAudioPermissionDialog by remember { mutableStateOf(false) }
   val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
     Manifest.permission.READ_MEDIA_AUDIO
   } else {
     Manifest.permission.READ_EXTERNAL_STORAGE
+  }
+  val appSettingsLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.StartActivityForResult(),
+  ) {
+    val granted = ContextCompat.checkSelfPermission(context, audioPermission) ==
+      PackageManager.PERMISSION_GRANTED
+    if (granted) {
+      onScanLocal()
+    }
   }
   val permLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestPermission(),
   ) { granted ->
     if (granted) {
       onScanLocal()
+    } else {
+      showAudioPermissionDialog = true
     }
   }
   val folderLauncher = rememberLauncherForActivityResult(
@@ -1526,6 +1541,35 @@ fun MyLibraryScreen(
     ) {
       Text(
         text = stringResource(R.string.library_playlist_delete_confirm, pendingDelete.name),
+      )
+    }
+  }
+
+  if (showAudioPermissionDialog) {
+    XmusicDialog(
+      onDismissRequest = { showAudioPermissionDialog = false },
+      title = stringResource(R.string.library_scan_perm_title),
+      icon = Icons.Rounded.FolderOpen,
+      confirmText = stringResource(R.string.library_scan_perm_open_settings),
+      confirmTestTag = "local_scan_perm_open_settings",
+      onConfirm = {
+        showAudioPermissionDialog = false
+        val settingsIntent = Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", context.packageName, null),
+        )
+        runCatching { appSettingsLauncher.launch(settingsIntent) }
+      },
+      dismissText = stringResource(R.string.common_cancel),
+    ) {
+      Text(
+        text = stringResource(
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            R.string.library_scan_perm_desc_audio
+          } else {
+            R.string.library_scan_perm_desc_storage
+          },
+        ),
       )
     }
   }

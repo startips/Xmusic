@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -37,8 +38,8 @@ data class LocalScanState(
 )
 
 /**
- * Scans device MediaStore, app downloads, standard Music folders, and SAF trees
- * into [PlaylistRepository.LIST_ID_LOCAL] and coordinates tag editing.
+ * Scans device MediaStore, standard Music/Download folders (excluding app downloads in Download/Xmusic),
+ * and SAF trees into [PlaylistRepository.LIST_ID_LOCAL] and coordinates tag editing.
  */
 class LocalMusicRepository(
   context: Context,
@@ -62,6 +63,37 @@ class LocalMusicRepository(
         }
       }
       return "local_$hex"
+    }
+
+    internal fun isExcludedDownloadPath(
+      pathOrRelativePath: String,
+      downloadsDirPath: String? = null,
+    ): Boolean {
+      val norm = pathOrRelativePath
+        .replace('\\', '/')
+        .trim()
+        .trimEnd('/')
+        .lowercase(Locale.ROOT)
+      if (norm.isEmpty()) return false
+
+      if (!downloadsDirPath.isNullOrBlank()) {
+        val dlNorm = downloadsDirPath
+          .replace('\\', '/')
+          .trim()
+          .trimEnd('/')
+          .lowercase(Locale.ROOT)
+        if (dlNorm.isNotEmpty() && (norm == dlNorm || norm.startsWith("$dlNorm/"))) {
+          return true
+        }
+      }
+
+      val stripped = norm
+        .removePrefix("primary:")
+        .trim('/')
+      return stripped == "download/xmusic" ||
+        stripped.startsWith("download/xmusic/") ||
+        stripped.endsWith("/download/xmusic") ||
+        stripped.contains("/download/xmusic/")
     }
 
     internal fun parseFoldersJson(rawJson: String?): List<String> {
@@ -97,13 +129,14 @@ class LocalMusicRepository(
     _scanState.update { it.copy(isScanning = true, errorMessage = null) }
     try {
       val candidates = LinkedHashMap<String, String>() // canonicalKey -> playablePathOrUri
+      val excludedDownloadsDir = runCatching { downloadsDirProvider().canonicalPath }
+        .getOrElse { downloadsDirProvider().absolutePath }
 
       // 1. Query MediaStore (gracefully skipped if permission not yet granted)
-      queryMediaStoreAudio(candidates)
+      queryMediaStoreAudio(candidates, excludedDownloadsDir)
 
-      // 2. Filesystem scan: Downloads dir + standard Music dir + managed dirs + extras
+      // 2. Filesystem scan: standard Music/Download dirs (excluding Download/Xmusic) + managed dirs + extras
       val dirs = LinkedHashSet<File>()
-      dirs.add(downloadsDirProvider())
       @Suppress("DEPRECATION")
       val publicMusic = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
       if (publicMusic != null) dirs.add(publicMusic)
@@ -118,13 +151,13 @@ class LocalMusicRepository(
       dirs.addAll(extraDirectories)
 
       for (dir in dirs) {
-        collectDirectoryAudioFiles(dir, candidates, maxDepth = 4)
+        collectDirectoryAudioFiles(dir, candidates, maxDepth = 4, excludedDownloadsDir = excludedDownloadsDir)
       }
 
       // 3. Managed SAF tree URIs
       for (folder in _scanState.value.managedFolders) {
         if (folder.startsWith("content://")) {
-          collectSafTreeAudio(Uri.parse(folder), candidates, maxDepth = 4)
+          collectSafTreeAudio(Uri.parse(folder), candidates, maxDepth = 4, excludedDownloadsDir = excludedDownloadsDir)
         }
       }
 
@@ -171,8 +204,10 @@ class LocalMusicRepository(
     updatedFolders.forEach { arr.put(it) }
     storageEngine.setItem(KEY_MANAGED_FOLDERS, arr.toString())
 
+    val excludedDownloadsDir = runCatching { downloadsDirProvider().canonicalPath }
+      .getOrElse { downloadsDirProvider().absolutePath }
     val candidates = LinkedHashMap<String, String>()
-    collectSafTreeAudio(treeUri, candidates, maxDepth = 4)
+    collectSafTreeAudio(treeUri, candidates, maxDepth = 4, excludedDownloadsDir = excludedDownloadsDir)
     val discovered = ArrayList<MusicTrack>(candidates.size)
     for ((canonicalKey, playable) in candidates) {
       buildTrackFromAudio(canonicalKey, playable)?.let { discovered.add(it) }
@@ -206,11 +241,13 @@ class LocalMusicRepository(
     val path = track.localFilePath
     val writeRes = if (!path.isNullOrBlank()) {
       LocalAudioTagEditor.writeTags(
+        context = appContext,
         filePath = path,
         title = cleanTitle,
         artist = cleanArtist,
         album = cleanAlbum,
         lyric = cleanLyric,
+        extHint = track.localExt.orEmpty(),
       )
     } else {
       TagWriteResult(fileUpdated = false, message = "metadata updated only")
@@ -226,15 +263,29 @@ class LocalMusicRepository(
     writeRes
   }
 
-  private fun queryMediaStoreAudio(out: LinkedHashMap<String, String>) {
+  private fun queryMediaStoreAudio(
+    out: LinkedHashMap<String, String>,
+    excludedDownloadsDir: String,
+  ) {
     try {
-      val projection = arrayOf(
-        MediaStore.Audio.Media._ID,
-        MediaStore.Audio.Media.DATA,
-        MediaStore.Audio.Media.MIME_TYPE,
-        MediaStore.Audio.Media.DURATION,
-        MediaStore.Audio.Media.SIZE,
-      )
+      val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        arrayOf(
+          MediaStore.Audio.Media._ID,
+          MediaStore.Audio.Media.DATA,
+          MediaStore.Audio.Media.RELATIVE_PATH,
+          MediaStore.Audio.Media.MIME_TYPE,
+          MediaStore.Audio.Media.DURATION,
+          MediaStore.Audio.Media.SIZE,
+        )
+      } else {
+        arrayOf(
+          MediaStore.Audio.Media._ID,
+          MediaStore.Audio.Media.DATA,
+          MediaStore.Audio.Media.MIME_TYPE,
+          MediaStore.Audio.Media.DURATION,
+          MediaStore.Audio.Media.SIZE,
+        )
+      }
       val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.SIZE} > 65536"
       appContext.contentResolver.query(
         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -245,16 +296,25 @@ class LocalMusicRepository(
       )?.use { cursor ->
         val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
         val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+        val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+        } else {
+          -1
+        }
         val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
         while (cursor.moveToNext()) {
           val dur = if (durCol >= 0) cursor.getLong(durCol) else 0L
           if (dur in 1L..5_000L) continue
+          val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty().trim() else ""
+          if (relPath.isNotEmpty() && isExcludedDownloadPath(relPath, excludedDownloadsDir)) continue
           val rawPath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty().trim() else ""
+          if (rawPath.isNotEmpty() && isExcludedDownloadPath(rawPath, excludedDownloadsDir)) continue
           if (rawPath.isNotEmpty()) {
             val file = File(rawPath)
             val ext = file.extension.lowercase(Locale.ROOT)
             if (file.isFile && ext in SUPPORTED_EXTS) {
               val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+              if (isExcludedDownloadPath(canonical, excludedDownloadsDir)) continue
               out.putIfAbsent(canonical, file.absolutePath)
               continue
             }
@@ -275,17 +335,21 @@ class LocalMusicRepository(
     dir: File?,
     out: LinkedHashMap<String, String>,
     maxDepth: Int,
+    excludedDownloadsDir: String,
   ) {
     if (dir == null || maxDepth < 0 || !dir.isDirectory || !dir.canRead()) return
+    val dirCanonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+    if (isExcludedDownloadPath(dirCanonical, excludedDownloadsDir)) return
     val files = dir.listFiles() ?: return
     for (file in files) {
       if (file.name.startsWith(".")) continue
+      val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+      if (isExcludedDownloadPath(canonical, excludedDownloadsDir)) continue
       if (file.isDirectory) {
-        collectDirectoryAudioFiles(file, out, maxDepth - 1)
+        collectDirectoryAudioFiles(file, out, maxDepth - 1, excludedDownloadsDir)
       } else if (file.isFile && file.length() >= 1024L) {
         val ext = file.extension.lowercase(Locale.ROOT)
         if (ext in SUPPORTED_EXTS) {
-          val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
           out.putIfAbsent(canonical, file.absolutePath)
         }
       }
@@ -296,6 +360,7 @@ class LocalMusicRepository(
     treeUri: Uri,
     out: LinkedHashMap<String, String>,
     maxDepth: Int,
+    excludedDownloadsDir: String,
   ) {
     if (maxDepth < 0) return
     val rootDocId = try {
@@ -303,7 +368,8 @@ class LocalMusicRepository(
     } catch (_: Exception) {
       return
     }
-    walkSafChildren(treeUri, rootDocId, out, maxDepth)
+    if (isExcludedDownloadPath(rootDocId, excludedDownloadsDir)) return
+    walkSafChildren(treeUri, rootDocId, out, maxDepth, excludedDownloadsDir)
   }
 
   private fun walkSafChildren(
@@ -311,8 +377,10 @@ class LocalMusicRepository(
     parentDocId: String,
     out: LinkedHashMap<String, String>,
     depthLeft: Int,
+    excludedDownloadsDir: String,
   ) {
     if (depthLeft < 0) return
+    if (isExcludedDownloadPath(parentDocId, excludedDownloadsDir)) return
     try {
       val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
       val projection = arrayOf(
@@ -328,11 +396,12 @@ class LocalMusicRepository(
         val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
         while (cursor.moveToNext()) {
           val docId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else continue
+          if (isExcludedDownloadPath(docId, excludedDownloadsDir)) continue
           val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
           val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
           val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
           if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-            walkSafChildren(treeUri, docId, out, depthLeft - 1)
+            walkSafChildren(treeUri, docId, out, depthLeft - 1, excludedDownloadsDir)
           } else {
             val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
             val isAudio = mime.startsWith("audio/") || ext in SUPPORTED_EXTS

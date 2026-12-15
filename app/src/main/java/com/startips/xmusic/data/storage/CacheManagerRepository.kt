@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
 import androidx.media3.common.util.UnstableApi
 import com.startips.xmusic.core.util.CacheUtils
+import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.playback.cache.PlayerMediaCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,7 @@ class CacheManagerRepository(
       val externalCache = CacheUtils.getDirSize(appContext.externalCacheDir)
       val preservedBytes = CacheUtils.getDirSize(File(appContext.cacheDir, "local_covers")) +
         CacheUtils.getDirSize(File(appContext.cacheDir, "updates")) +
+        CacheUtils.getDirSize(File(appContext.cacheDir, "download_staging")) +
         File(appContext.cacheDir, "widget_cover.png").let { if (it.isFile) it.length() else 0L }
       val appOtherBytes = (internalCache + externalCache - preservedBytes).coerceAtLeast(0L)
 
@@ -79,20 +81,14 @@ class CacheManagerRepository(
           it.startsWith(BrowseCacheRepository.KEY_PREFIX)
       }
 
-      val dlDir = downloadsDirProvider()
-      val dlFiles = if (dlDir.isDirectory) {
-        dlDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".tagtmp") }.orEmpty()
-      } else {
-        emptyList()
-      }
-      val dlBytes = dlFiles.sumOf { it.length() }
+      val (dlBytes, dlCount) = TrackDownloadManager.queryDownloadsStats(appContext)
 
       _stats.value = CacheStats(
         mediaCacheBytes = mediaBytes,
         appCacheBytes = appOtherBytes,
         metaCacheKeysCount = metaKeysCount,
         downloadsBytes = dlBytes,
-        downloadsCount = dlFiles.size,
+        downloadsCount = dlCount,
         isCalculating = false,
         isClearing = false,
       )
@@ -105,7 +101,10 @@ class CacheManagerRepository(
     scope.launch(Dispatchers.IO) {
       try {
         PlayerMediaCache.clearCache(appContext)
-        clearDirectoryChildren(appContext.cacheDir, preserveNames = setOf("widget_cover.png", "local_covers", "updates"))
+        clearDirectoryChildren(
+          appContext.cacheDir,
+          preserveNames = setOf("widget_cover.png", "local_covers", "updates", "download_staging"),
+        )
         appContext.externalCacheDir?.let { ext ->
           clearDirectoryChildren(ext, preserveNames = emptySet())
         }

@@ -1566,7 +1566,7 @@ class UiTestRunnerV4:
                 dl_tab = find_by_res_id(lc2, "library_tab_download")
                 if dl_tab is not None:
                     self.adb.tap(find_clickable_ancestor(lc2, dl_tab).cx, find_clickable_ancestor(lc2, dl_tab).cy)
-                    dl_tr, _, _ = self.wait_until(
+                    dl_tr, dl_nodes, _ = self.wait_until(
                         profile,
                         "V4-09C_wait_dl",
                         lambda ns: find_by_res_id(ns, "track_item_0") if find_by_res_id(ns, "library_list") is not None else None,
@@ -1574,6 +1574,13 @@ class UiTestRunnerV4:
                         interval_s=1.2,
                     )
                     m3c_notes.append(f"download_ready={dl_tr is not None}")
+                    # Verify Download/Xmusic is skipped by Local Scan while a file placed in /sdcard/Music is scanned
+                    if dl_tr is not None:
+                        self.adb.shell(
+                            "mkdir -p /sdcard/Music && "
+                            "src=$(ls /sdcard/Download/Xmusic/* 2>/dev/null | grep -Ev '\\.(lrc|part|tagtmp)$' | head -n 1); "
+                            "if [ -n \"$src\" ]; then cp \"$src\" /sdcard/Music/xmusic_ui_local_sample.mp3; fi"
+                        )
 
                 # Switch to Local Music tab, trigger scan, open tag editor & save
                 lc3 = return_to_library_hub("V4-09C_go_local")
@@ -1637,6 +1644,7 @@ class UiTestRunnerV4:
                                         m3c_ok = fb_hit is not None
                                         m3c_notes.append(f"tag_saved={m3c_ok}")
             finally:
+                self.adb.shell("rm -f /sdcard/Music/xmusic_ui_local_sample.mp3")
                 self.capture_and_audit(
                     profile,
                     "V4-09C_download_local_and_tags",

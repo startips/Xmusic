@@ -54,7 +54,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -1003,14 +1003,14 @@ internal fun SettingsSheetContent(
               overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(8.dp))
-            val downloadDirPath = remember(context) {
-              TrackDownloadManager.resolveDownloadsDir(context).absolutePath
+            val downloadDirPath = remember {
+              TrackDownloadManager.resolveDisplayDownloadPath()
             }
-            var downloadPathCopied by remember { mutableStateOf(false) }
-            LaunchedEffect(downloadPathCopied) {
-              if (downloadPathCopied) {
-                delay(1800L)
-                downloadPathCopied = false
+            var openFolderFailed by remember { mutableStateOf(false) }
+            LaunchedEffect(openFolderFailed) {
+              if (openFolderFailed) {
+                delay(2400L)
+                openFolderFailed = false
               }
             }
             Row(
@@ -1020,9 +1020,8 @@ internal fun SettingsSheetContent(
                 .background(scheme.surfaceContainerHigh.copy(alpha = 0.52f))
                 .clickable {
                   haptics.perform(HapticType.TICK)
-                  val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                  cm?.setPrimaryClip(ClipData.newPlainText("Download Path", downloadDirPath))
-                  downloadPathCopied = true
+                  val opened = TrackDownloadManager.openDownloadsFolder(context)
+                  openFolderFailed = !opened
                 }
                 .padding(horizontal = 10.dp, vertical = 7.dp)
                 .testTag("settings_download_path_row"),
@@ -1033,37 +1032,54 @@ internal fun SettingsSheetContent(
                 imageVector = Icons.Rounded.FolderOpen,
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(16.dp),
               )
               Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = if (downloadPathCopied) {
-                    "${stringResource(R.string.settings_download_path)} · ${stringResource(R.string.settings_download_path_copied)}"
+                  text = if (openFolderFailed) {
+                    stringResource(R.string.settings_download_path_open_failed)
                   } else {
                     stringResource(R.string.settings_download_path)
                   },
-                  color = if (downloadPathCopied) scheme.primary else scheme.onSurfaceVariant,
+                  color = if (openFolderFailed) scheme.error else scheme.onSurfaceVariant,
                   fontSize = 11.5.sp,
                   fontWeight = FontWeight.Medium,
-                  maxLines = 1,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                   text = downloadDirPath,
-                  color = scheme.onSurface.copy(alpha = 0.84f),
-                  fontSize = 11.sp,
-                  lineHeight = 14.5.sp,
-                  maxLines = 2,
+                  color = scheme.onSurface.copy(alpha = 0.88f),
+                  fontSize = 12.sp,
+                  lineHeight = 15.5.sp,
+                  maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                   modifier = Modifier.testTag("settings_download_path_text"),
                 )
               }
-              Icon(
-                imageVector = if (downloadPathCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                contentDescription = stringResource(R.string.settings_download_path),
-                tint = if (downloadPathCopied) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp),
-              )
+              Row(
+                modifier = Modifier
+                  .clip(RoundedCornerShape(XmusicRadius.full))
+                  .background(scheme.primaryContainer.copy(alpha = 0.72f))
+                  .padding(horizontal = 9.dp, vertical = 4.dp)
+                  .testTag("settings_download_path_open_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.settings_download_path_open),
+                  color = scheme.onPrimaryContainer,
+                  fontSize = 11.5.sp,
+                  fontWeight = FontWeight.Medium,
+                  maxLines = 1,
+                )
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                  contentDescription = stringResource(R.string.settings_download_path_open),
+                  tint = scheme.onPrimaryContainer,
+                  modifier = Modifier.size(13.dp),
+                )
+              }
             }
           }
         }

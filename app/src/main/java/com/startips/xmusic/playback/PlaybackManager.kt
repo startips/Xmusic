@@ -1346,7 +1346,7 @@ class PlaybackManager(
 
   private suspend fun loadLyricsForTrack(track: MusicTrack) {
     try {
-      if (track.isLocal || trackDownloadManager.findLocalFileForTrack(track) != null) {
+      if (track.isLocal || trackDownloadManager.findLocalPlayablePathForTrack(track) != null) {
         val localLrc = loadLocalOrSiblingLyric(track)
         if (localLrc.isNotBlank()) {
           val (parsed, offsetMs) = parseLyricLines(localLrc, "")
@@ -1411,13 +1411,13 @@ class PlaybackManager(
         return Uri.fromFile(f).toString()
       }
     }
-    val downloaded = trackDownloadManager.findLocalFileForTrack(track) ?: return null
-    return Uri.fromFile(downloaded).toString()
+    val downloaded = trackDownloadManager.findLocalPlayablePathForTrack(track) ?: return null
+    return if (downloaded.startsWith("content://")) downloaded else Uri.fromFile(File(downloaded)).toString()
   }
 
   private fun loadLocalOrSiblingLyric(track: MusicTrack): String {
     track.localLyric?.takeIf { it.isNotBlank() }?.let { return it }
-    val path = track.localFilePath ?: trackDownloadManager.findLocalFileForTrack(track)?.absolutePath ?: return ""
+    val path = track.localFilePath ?: trackDownloadManager.findLocalPlayablePathForTrack(track) ?: return ""
     if (path.startsWith("content://")) {
       return LocalAudioTagEditor.readMetadata(appContext, path).lyric
     }

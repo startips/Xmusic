@@ -22,6 +22,10 @@
   <string name="library_scan_result">已掃描 %1$d 首本地歌曲</string>
   <string name="library_scan_empty">未發現本地音訊檔案</string>
   <string name="library_scan_folder">掃描資料夾</string>
+  <string name="library_scan_perm_title">需要音訊讀取權限</string>
+  <string name="library_scan_perm_desc_audio">掃描裝置上的本地音樂需要授予「音樂與音訊」權限。請前往系統設定開啟，或點擊「掃描資料夾」直接選擇目錄。</string>
+  <string name="library_scan_perm_desc_storage">掃描裝置上的本地音樂需要授予「儲存空間」權限。請前往系統設定開啟，或點擊「掃描資料夾」直接選擇目錄。</string>
+  <string name="library_scan_perm_open_settings">前往設定</string>
   <string name="library_filter_hint">搜尋目前歌單歌曲...</string>
   <string name="library_multiselect">多選</string>
   <string name="library_playlist_manage">管理歌單</string>
@@ -45,6 +49,9 @@
   <string name="settings_cache_media">音訊快取</string>
   <string name="settings_cache_app">圖片與應用快取</string>
   <string name="settings_cache_downloads">已下載歌曲</string>
+  <string name="settings_download_path">下載目錄</string>
+  <string name="settings_download_path_open">開啟</string>
+  <string name="settings_download_path_open_failed">無法開啟系統檔案管理員，請手動檢視 Download/Xmusic</string>
   <string name="settings_widgets_title">桌面小工具</string>
   <string name="settings_widget_pin_capsule">加入 4×1 靈動膠囊</string>
   <string name="settings_widget_pin_card">加入 4×2 黑膠歌詞卡</string>

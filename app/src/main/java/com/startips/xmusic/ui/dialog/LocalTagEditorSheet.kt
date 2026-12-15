@@ -82,24 +82,29 @@ fun LocalTagEditorSheet(
   var saving by remember(track.id) { mutableStateOf(false) }
   var feedbackText by remember(track.id) { mutableStateOf<String?>(null) }
 
-  val effectiveTrack = remember(track.id, track.localFilePath) {
+  val downloadRef = remember(track.id, track.localFilePath) {
+    AppGraph.trackDownloadManager.findLocalDownloadRefForTrack(track)
+  }
+
+  val effectiveTrack = remember(track.id, track.localFilePath, downloadRef) {
     if (!track.localFilePath.isNullOrBlank()) {
       track
+    } else if (downloadRef != null) {
+      track.copy(
+        localFilePath = downloadRef.playablePathOrUri,
+        localExt = downloadRef.ext,
+      )
     } else {
-      val localFile = AppGraph.trackDownloadManager.findLocalFileForTrack(track)
-      if (localFile != null) {
-        track.copy(
-          localFilePath = localFile.absolutePath,
-          localExt = localFile.extension.lowercase(Locale.ROOT),
-        )
-      } else {
-        track
-      }
+      track
     }
   }
 
-  val fileName = remember(effectiveTrack.id, effectiveTrack.localFilePath) {
-    effectiveTrack.localFilePath?.substringAfterLast('/')?.substringAfterLast('\\')
+  val fileName = remember(effectiveTrack.id, effectiveTrack.localFilePath, downloadRef) {
+    downloadRef?.displayName?.takeIf { it.isNotBlank() }
+      ?: effectiveTrack.localFilePath
+        ?.takeIf { !it.startsWith("content://") }
+        ?.substringAfterLast('/')
+        ?.substringAfterLast('\\')
       ?: "${effectiveTrack.name}.${effectiveTrack.localExt ?: "mp3"}"
   }
 

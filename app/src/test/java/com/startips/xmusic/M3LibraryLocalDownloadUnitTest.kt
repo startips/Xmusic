@@ -2,6 +2,7 @@ package com.startips.xmusic
 
 import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.local.LocalAudioTagEditor
+import com.startips.xmusic.data.local.LocalMusicRepository
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.QualityInfo
 import com.startips.xmusic.data.storage.CacheManagerRepository
@@ -283,5 +284,31 @@ class M3LibraryLocalDownloadUnitTest {
     } finally {
       baseDir.deleteRecursively()
     }
+  }
+
+  @Test
+  fun publicDownloadPathAndLocalScanExclusionWorkCorrectly() {
+    assertEquals("Download/Xmusic", TrackDownloadManager.resolveDisplayDownloadPath())
+    assertEquals("audio/flac", TrackDownloadManager.resolveAudioMimeType("flac"))
+    assertEquals("audio/mpeg", TrackDownloadManager.resolveAudioMimeType("mp3"))
+    assertEquals("audio/mp4", TrackDownloadManager.resolveAudioMimeType("m4a"))
+    assertEquals("audio/ogg", TrackDownloadManager.resolveAudioMimeType("ogg"))
+    assertEquals("audio/wav", TrackDownloadManager.resolveAudioMimeType("wav"))
+
+    val dlDir = "/storage/emulated/0/Download/Xmusic"
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("/storage/emulated/0/Download/Xmusic", dlDir))
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("/storage/emulated/0/Download/Xmusic/song.flac", dlDir))
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("/storage/emulated/0/Download/Xmusic/sub/song.mp3", dlDir))
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("/sdcard/Download/Xmusic/song.mp3", dlDir))
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("Download/Xmusic/", dlDir))
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("Download/Xmusic", dlDir))
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("download/xmusic/nested/", dlDir))
+    assertTrue(LocalMusicRepository.isExcludedDownloadPath("primary:Download/Xmusic/track.mp3", dlDir))
+
+    assertFalse(LocalMusicRepository.isExcludedDownloadPath("/storage/emulated/0/Download/other.mp3", dlDir))
+    assertFalse(LocalMusicRepository.isExcludedDownloadPath("/storage/emulated/0/Download/Xmusic2/song.mp3", dlDir))
+    assertFalse(LocalMusicRepository.isExcludedDownloadPath("/storage/emulated/0/Music/Xmusic/song.mp3", dlDir))
+    assertFalse(LocalMusicRepository.isExcludedDownloadPath("Music/Xmusic/", dlDir))
+    assertFalse(LocalMusicRepository.isExcludedDownloadPath("primary:Download/Other/song.mp3", dlDir))
   }
 }

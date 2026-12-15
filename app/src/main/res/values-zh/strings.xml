@@ -22,6 +22,10 @@
   <string name="library_scan_result">已扫描 %1$d 首本地歌曲</string>
   <string name="library_scan_empty">未发现本地音频文件</string>
   <string name="library_scan_folder">扫描文件夹</string>
+  <string name="library_scan_perm_title">需要音频读取权限</string>
+  <string name="library_scan_perm_desc_audio">扫描设备上的本地音乐需要授予「音乐和音频」权限。请前往系统设置开启，或点击「扫描文件夹」直接选择目录。</string>
+  <string name="library_scan_perm_desc_storage">扫描设备上的本地音乐需要授予「存储空间」权限。请前往系统设置开启，或点击「扫描文件夹」直接选择目录。</string>
+  <string name="library_scan_perm_open_settings">前往设置</string>
   <string name="library_filter_hint">搜索当前歌单歌曲...</string>
   <string name="library_multiselect">多选</string>
   <string name="library_playlist_manage">管理歌单</string>
@@ -51,8 +55,9 @@
   <string name="settings_cache_media">音频缓存</string>
   <string name="settings_cache_app">图片与应用缓存</string>
   <string name="settings_cache_downloads">已下载歌曲</string>
-  <string name="settings_download_path">下载路径</string>
-  <string name="settings_download_path_copied">已复制</string>
+  <string name="settings_download_path">下载目录</string>
+  <string name="settings_download_path_open">打开</string>
+  <string name="settings_download_path_open_failed">无法打开系统文件管理器，请手动查看 Download/Xmusic</string>
   <string name="settings_widgets_title">桌面微件</string>
   <string name="settings_widget_pin_capsule">添加 4×1 灵动胶囊</string>
   <string name="settings_widget_pin_card">添加 4×2 黑胶歌词卡</string>

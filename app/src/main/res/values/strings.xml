@@ -22,6 +22,10 @@
   <string name="library_scan_result">Found %1$d local tracks</string>
   <string name="library_scan_empty">No local audio files found</string>
   <string name="library_scan_folder">Scan Folder</string>
+  <string name="library_scan_perm_title">Audio Permission Required</string>
+  <string name="library_scan_perm_desc_audio">To scan local music on your device, please allow \"Music and audio\" access in system settings. You can also use \"Scan Folder\" to pick a folder directly.</string>
+  <string name="library_scan_perm_desc_storage">To scan local music on your device, please allow \"Storage\" access in system settings. You can also use \"Scan Folder\" to pick a folder directly.</string>
+  <string name="library_scan_perm_open_settings">Open Settings</string>
   <string name="library_filter_hint">Filter tracks in playlist...</string>
   <string name="library_multiselect">Select</string>
   <string name="library_playlist_manage">Manage Playlist</string>
@@ -51,8 +55,9 @@
   <string name="settings_cache_media">Audio Cache</string>
   <string name="settings_cache_app">Image &amp; App Cache</string>
   <string name="settings_cache_downloads">Downloaded Files</string>
-  <string name="settings_download_path">Download Path</string>
-  <string name="settings_download_path_copied">Copied</string>
+  <string name="settings_download_path">Download Folder</string>
+  <string name="settings_download_path_open">Open</string>
+  <string name="settings_download_path_open_failed">Unable to open file manager. Please check Download/Xmusic manually.</string>
   <string name="settings_widgets_title">Desktop Widgets</string>
   <string name="settings_widget_pin_capsule">Add 4×1 Capsule</string>
   <string name="settings_widget_pin_card">Add 4×2 Lyric Card</string>

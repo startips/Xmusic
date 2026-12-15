@@ -1,7 +1,17 @@
 package com.startips.xmusic.data.download
 
+import android.app.DownloadManager
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Immutable
 import com.startips.xmusic.data.local.LocalAudioTagEditor
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
@@ -26,6 +36,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -67,10 +79,137 @@ class TrackDownloadManager(
 ) {
   companion object {
     private val INVALID_FILENAME_CHARS = Regex("""[\\/:*?"<>|\r\n\t\u0000]""")
+    const val PUBLIC_DOWNLOAD_SUBDIR = "Xmusic"
+    const val PUBLIC_DOWNLOAD_RELATIVE_PATH = "Download/Xmusic"
+    private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 
     fun resolveDownloadsDir(context: Context): File {
-      val root = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
-      return File(root, "XmusicDownloads")
+      @Suppress("DEPRECATION")
+      val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+      val root = publicDownloads
+        ?: context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        ?: context.filesDir
+      return File(root, PUBLIC_DOWNLOAD_SUBDIR)
+    }
+
+    fun resolveDisplayDownloadPath(): String = PUBLIC_DOWNLOAD_RELATIVE_PATH
+
+    internal fun resolveAudioMimeType(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
+      "flac" -> "audio/flac"
+      "m4a", "mp4" -> "audio/mp4"
+      "aac" -> "audio/aac"
+      "ogg", "opus" -> "audio/ogg"
+      "wav" -> "audio/wav"
+      "ape" -> "audio/x-ape"
+      else -> "audio/mpeg"
+    }
+
+    fun queryDownloadsStats(context: Context): Pair<Long, Int> {
+      val appCtx = context.applicationContext
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val mediaStats = queryMediaStoreDownloadsStats(appCtx)
+        if (mediaStats != null) return mediaStats
+      }
+      val dlDir = resolveDownloadsDir(appCtx)
+      val dlFiles = if (dlDir.isDirectory) {
+        dlDir.listFiles()?.filter {
+          it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".tagtmp")
+        }.orEmpty()
+      } else {
+        emptyList()
+      }
+      val totalBytes = dlFiles.sumOf { it.length() }
+      val audioCount = dlFiles.count { !it.name.endsWith(".lrc", ignoreCase = true) }
+      return totalBytes to audioCount
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun queryMediaStoreDownloadsStats(context: Context): Pair<Long, Int>? {
+      return try {
+        var totalBytes = 0L
+        var audioCount = 0
+        val projection = arrayOf(
+          MediaStore.Downloads.DISPLAY_NAME,
+          MediaStore.Downloads.SIZE,
+        )
+        val selection = "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        val selectionArgs = arrayOf("$PUBLIC_DOWNLOAD_RELATIVE_PATH/", PUBLIC_DOWNLOAD_RELATIVE_PATH)
+        context.contentResolver.query(
+          MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+          projection,
+          selection,
+          selectionArgs,
+          null,
+        )?.use { cursor ->
+          val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+          val sizeCol = cursor.getColumnIndex(MediaStore.Downloads.SIZE)
+          while (cursor.moveToNext()) {
+            val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+            if (name.endsWith(".part", ignoreCase = true) || name.endsWith(".tagtmp", ignoreCase = true)) {
+              continue
+            }
+            val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+            totalBytes += size
+            if (!name.endsWith(".lrc", ignoreCase = true)) {
+              audioCount++
+            }
+          }
+        }
+        totalBytes to audioCount
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+    fun hasDownloadsFolderContent(context: Context): Boolean {
+      val appCtx = context.applicationContext
+      if (resolveDownloadsDir(appCtx).isDirectory) return true
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val stats = queryMediaStoreDownloadsStats(appCtx)
+        if (stats != null && (stats.first > 0L || stats.second > 0)) return true
+      }
+      return false
+    }
+
+    fun openDownloadsFolder(context: Context): Boolean {
+      val hasSubdir = hasDownloadsFolderContent(context)
+      val candidates = buildList {
+        if (hasSubdir) {
+          val xmusicDocUri = DocumentsContract.buildDocumentUri(
+            EXTERNAL_STORAGE_AUTHORITY,
+            "primary:$PUBLIC_DOWNLOAD_RELATIVE_PATH",
+          )
+          add(
+            Intent(Intent.ACTION_VIEW).apply {
+              setDataAndType(xmusicDocUri, DocumentsContract.Document.MIME_TYPE_DIR)
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },
+          )
+        }
+        val downloadsDocUri = DocumentsContract.buildDocumentUri(
+          EXTERNAL_STORAGE_AUTHORITY,
+          "primary:${Environment.DIRECTORY_DOWNLOADS}",
+        )
+        add(
+          Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(downloadsDocUri, DocumentsContract.Document.MIME_TYPE_DIR)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          },
+        )
+        add(
+          Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          },
+        )
+      }
+      for (intent in candidates) {
+        try {
+          context.startActivity(intent)
+          return true
+        } catch (_: Exception) {
+        }
+      }
+      return false
     }
 
     internal fun sanitizeFileName(raw: String, maxUtf8Bytes: Int = 96): String {
@@ -137,7 +276,9 @@ class TrackDownloadManager(
 
   private val appContext = context.applicationContext
   private val downloadsDir: File
-    get() = resolveDownloadsDir(appContext).apply { mkdirs() }
+    get() = resolveDownloadsDir(appContext)
+  private val stagingDir: File
+    get() = File(appContext.cacheDir, "download_staging").apply { mkdirs() }
 
   private val jobIdGen = AtomicInteger(1000)
   private val semaphore = Semaphore(2)
@@ -152,6 +293,13 @@ class TrackDownloadManager(
 
   fun getDownloadsDirectory(): File = downloadsDir
 
+  data class LocalDownloadRef(
+    val playablePathOrUri: String,
+    val ext: String,
+    val sizeBytes: Long,
+    val displayName: String? = null,
+  )
+
   fun findLocalFileForTrack(track: MusicTrack): File? {
     track.localFilePath?.takeIf { !it.startsWith("content://") }?.let { path ->
       val f = File(path.removePrefix("file://"))
@@ -161,6 +309,73 @@ class TrackDownloadManager(
     val dlPath = downloaded?.localFilePath?.takeIf { !it.startsWith("content://") } ?: return null
     val f = File(dlPath.removePrefix("file://"))
     return f.takeIf { it.isFile && it.length() >= 1024L }
+  }
+
+  fun findLocalDownloadRefForTrack(track: MusicTrack): LocalDownloadRef? {
+    val downloaded = playlistRepository.downloadedTracks.value.firstOrNull { it.id == track.id }
+    val candidates = listOfNotNull(
+      track.localFilePath?.takeIf { it.isNotBlank() },
+      downloaded?.localFilePath?.takeIf { it.isNotBlank() },
+    ).distinct()
+    for (candidate in candidates) {
+      if (candidate.startsWith("content://")) {
+        val ref = resolveContentDownloadRef(candidate, track.localExt ?: downloaded?.localExt)
+        if (ref != null) return ref
+      } else {
+        val f = File(candidate.removePrefix("file://"))
+        if (f.isFile && f.length() >= 1024L) {
+          return LocalDownloadRef(
+            playablePathOrUri = f.absolutePath,
+            ext = f.extension.lowercase(Locale.ROOT).ifBlank { track.localExt ?: "mp3" },
+            sizeBytes = f.length(),
+            displayName = f.name,
+          )
+        }
+      }
+    }
+    return null
+  }
+
+  fun findLocalPlayablePathForTrack(track: MusicTrack): String? =
+    findLocalDownloadRefForTrack(track)?.playablePathOrUri
+
+  private fun resolveContentDownloadRef(uriStr: String, fallbackExt: String?): LocalDownloadRef? {
+    return try {
+      val uri = Uri.parse(uriStr)
+      var displayName: String? = null
+      var sizeBytes = -1L
+      appContext.contentResolver.query(
+        uri,
+        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+        null,
+        null,
+        null,
+      )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val nameCol = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          val sizeCol = cursor.getColumnIndex(OpenableColumns.SIZE)
+          if (nameCol >= 0) displayName = cursor.getString(nameCol)
+          if (sizeCol >= 0 && !cursor.isNull(sizeCol)) sizeBytes = cursor.getLong(sizeCol)
+        }
+      }
+      if (sizeBytes < 0L) {
+        sizeBytes = appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+      }
+      if (sizeBytes < 1024L) return null
+      val ext = displayName?.substringAfterLast('.', "")
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotBlank() }
+        ?: fallbackExt?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+        ?: "mp3"
+      LocalDownloadRef(
+        playablePathOrUri = uriStr,
+        ext = ext,
+        sizeBytes = sizeBytes,
+        displayName = displayName,
+      )
+    } catch (_: Exception) {
+      null
+    }
   }
 
   fun enqueueDownload(
@@ -176,11 +391,11 @@ class TrackDownloadManager(
       }
       if (existingActive != null) return
 
-      val existingFile = findLocalFileForTrack(track)
-      if (existingFile != null) {
+      val existingRef = findLocalDownloadRefForTrack(track)
+      if (existingRef != null) {
         val downloadedTrack = track.copy(
-          localFilePath = existingFile.absolutePath,
-          localExt = existingFile.extension.lowercase(Locale.ROOT),
+          localFilePath = existingRef.playablePathOrUri,
+          localExt = existingRef.ext,
         )
         playlistRepository.addTracksToPlaylist(
           listId = PlaylistRepository.LIST_ID_DOWNLOAD,
@@ -194,9 +409,9 @@ class TrackDownloadManager(
             quality = qualityOverride ?: settingsRepository.settings.value.playQuality,
             status = DownloadStatus.COMPLETED,
             progress = 1f,
-            bytesWritten = existingFile.length(),
-            totalBytes = existingFile.length(),
-            filePath = existingFile.absolutePath,
+            bytesWritten = existingRef.sizeBytes,
+            totalBytes = existingRef.sizeBytes,
+            filePath = existingRef.playablePathOrUri,
           ),
         )
         return
@@ -275,11 +490,10 @@ class TrackDownloadManager(
     val idSet = ids.toHashSet()
     val downloadedById = playlistRepository.downloadedTracks.value.associateBy { it.id }
 
-    val filesToDelete = if (deleteFile) {
+    val targetsToDelete = if (deleteFile) {
       distinctTracks.mapNotNull { track ->
-        val rawPath = track.localFilePath?.takeIf { it.isNotBlank() && !it.startsWith("content://") }
-          ?: downloadedById[track.id]?.localFilePath?.takeIf { it.isNotBlank() && !it.startsWith("content://") }
-        rawPath?.let { File(it.removePrefix("file://")) }
+        track.localFilePath?.takeIf { it.isNotBlank() }
+          ?: downloadedById[track.id]?.localFilePath?.takeIf { it.isNotBlank() }
       }
     } else {
       emptyList()
@@ -300,21 +514,26 @@ class TrackDownloadManager(
     if (deleteFile) {
       val rootDir = resolveDownloadsDir(appContext)
       scope.launch(Dispatchers.IO) {
-        for (file in filesToDelete) {
-          if (!isWithinDirectory(file, rootDir)) continue
-          try {
-            val lrcFile = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
-            if (isWithinDirectory(lrcFile, rootDir) && lrcFile.exists()) {
-              lrcFile.delete()
+        for (rawTarget in targetsToDelete) {
+          if (rawTarget.startsWith("content://")) {
+            deleteMediaStoreDownloadAndLyric(rawTarget)
+          } else {
+            val file = File(rawTarget.removePrefix("file://"))
+            if (!isWithinDirectory(file, rootDir)) continue
+            try {
+              val lrcFile = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
+              if (isWithinDirectory(lrcFile, rootDir) && lrcFile.exists()) {
+                lrcFile.delete()
+              }
+              val partFile = File("${file.absolutePath}.part")
+              if (isWithinDirectory(partFile, rootDir) && partFile.exists()) {
+                partFile.delete()
+              }
+              if (file.exists()) {
+                file.delete()
+              }
+            } catch (_: Exception) {
             }
-            val partFile = File("${file.absolutePath}.part")
-            if (isWithinDirectory(partFile, rootDir) && partFile.exists()) {
-              partFile.delete()
-            }
-            if (file.exists()) {
-              file.delete()
-            }
-          } catch (_: Exception) {
           }
         }
         onDownloadFilesChanged?.invoke()
@@ -324,11 +543,42 @@ class TrackDownloadManager(
     }
   }
 
+  private fun deleteMediaStoreDownloadAndLyric(uriStr: String) {
+    try {
+      val uri = Uri.parse(uriStr)
+      if (uri.authority != MediaStore.AUTHORITY) return
+      var displayName: String? = null
+      appContext.contentResolver.query(
+        uri,
+        arrayOf(OpenableColumns.DISPLAY_NAME),
+        null,
+        null,
+        null,
+      )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0) displayName = cursor.getString(idx)
+        }
+      }
+      appContext.contentResolver.delete(uri, null, null)
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !displayName.isNullOrBlank()) {
+        val baseName = displayName!!.substringBeforeLast('.')
+        if (baseName.isNotBlank()) {
+          deleteExistingMediaStoreDownload(displayName = "$baseName.lrc")
+        }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
   private suspend fun executeDownload(
     track: MusicTrack,
     preferredQuality: String,
     nativeJobId: Int,
   ) {
+    var stagedTempFile: File? = null
+    var stagedFinalFile: File? = null
     try {
       updateTask(track.id) { it.copy(status = DownloadStatus.DOWNLOADING, errorMessage = null) }
 
@@ -340,9 +590,11 @@ class TrackDownloadManager(
           append(sanitizeFileName(track.singer))
         }
       }
+      val fileBaseName = "${baseName}_${sanitizeFileName(track.songId)}"
 
       var chosenExt = resolveAudioExtension(resolved.actualQuality, resolved.url, contentType = null)
-      val tempTarget = File(downloadsDir, "${baseName}_${sanitizeFileName(track.songId)}.$chosenExt")
+      val tempTarget = File(stagingDir, "${fileBaseName}_${nativeJobId}.$chosenExt")
+      stagedTempFile = tempTarget
 
       val dlResult = downloadHelper.downloadFile(
         request = DownloadRequest(
@@ -380,12 +632,13 @@ class TrackDownloadManager(
         throw IllegalStateException("Downloaded audio file is empty or too small")
       }
 
-      val finalFile = if (!chosenExt.equals(tempTarget.extension, ignoreCase = true)) {
-        val renamed = File(downloadsDir, "${baseName}_${sanitizeFileName(track.songId)}.$chosenExt")
+      val taggedFile = if (!chosenExt.equals(tempTarget.extension, ignoreCase = true)) {
+        val renamed = File(stagingDir, "${fileBaseName}_${nativeJobId}.$chosenExt")
         if (tempTarget.renameTo(renamed)) renamed else tempTarget
       } else {
         tempTarget
       }
+      stagedFinalFile = taggedFile
 
       val lyricText = try {
         musicSdkRegistry.get(effectiveTrack.source)?.getLyric(effectiveTrack)?.lyric.orEmpty()
@@ -394,7 +647,7 @@ class TrackDownloadManager(
       }
 
       val isFlacHeader = runCatching {
-        finalFile.inputStream().use { ins ->
+        taggedFile.inputStream().use { ins ->
           val hdr = ByteArray(4)
           ins.read(hdr) == 4 &&
             hdr[0] == 'f'.code.toByte() &&
@@ -404,26 +657,30 @@ class TrackDownloadManager(
         }
       }.getOrDefault(false)
 
-      if (!(isFlacHeader && !finalFile.extension.equals("flac", ignoreCase = true))) {
+      val effectiveExt = taggedFile.extension.lowercase(Locale.ROOT).ifBlank { chosenExt.lowercase(Locale.ROOT) }
+      if (!(isFlacHeader && effectiveExt != "flac")) {
         LocalAudioTagEditor.writeTags(
-          filePath = finalFile.absolutePath,
+          filePath = taggedFile.absolutePath,
           title = track.name,
           artist = track.singer,
           album = track.albumName,
           lyric = lyricText,
         )
       }
-      if (lyricText.isNotBlank()) {
-        try {
-          File(finalFile.parentFile, "${finalFile.nameWithoutExtension}.lrc")
-            .writeText(lyricText, StandardCharsets.UTF_8)
-        } catch (_: Exception) {
-        }
-      }
+
+      val finalFileName = "$fileBaseName.$effectiveExt"
+      val finalBytes = taggedFile.length()
+      val storedPathOrUri = publishDownloadedFiles(
+        stagedAudioFile = taggedFile,
+        finalFileName = finalFileName,
+        finalBaseName = fileBaseName,
+        ext = effectiveExt,
+        lyricText = lyricText,
+      )
 
       val downloadedTrack = track.copy(
-        localFilePath = finalFile.absolutePath,
-        localExt = finalFile.extension.lowercase(Locale.ROOT),
+        localFilePath = storedPathOrUri,
+        localExt = effectiveExt,
         localLyric = lyricText.ifBlank { null },
       )
       playlistRepository.addTracksToPlaylist(
@@ -438,9 +695,9 @@ class TrackDownloadManager(
           quality = resolved.actualQuality,
           status = DownloadStatus.COMPLETED,
           progress = 1f,
-          bytesWritten = finalFile.length(),
-          totalBytes = finalFile.length(),
-          filePath = finalFile.absolutePath,
+          bytesWritten = finalBytes,
+          totalBytes = finalBytes,
+          filePath = storedPathOrUri,
           errorMessage = null,
         )
       }
@@ -455,6 +712,137 @@ class TrackDownloadManager(
           errorMessage = e.message ?: "Download failed",
         )
       }
+    } finally {
+      listOfNotNull(stagedTempFile, stagedFinalFile).distinct().forEach { f ->
+        runCatching {
+          File("${f.absolutePath}.part").delete()
+          File(f.parentFile, "${f.nameWithoutExtension}.lrc").delete()
+          f.delete()
+        }
+      }
+    }
+  }
+
+  private fun publishDownloadedFiles(
+    stagedAudioFile: File,
+    finalFileName: String,
+    finalBaseName: String,
+    ext: String,
+    lyricText: String,
+  ): String {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val audioUri = publishToMediaStoreDownloads(
+        sourceFile = stagedAudioFile,
+        displayName = finalFileName,
+        mimeType = resolveAudioMimeType(ext),
+      )
+      if (lyricText.isNotBlank()) {
+        runCatching {
+          publishTextToMediaStoreDownloads(
+            displayName = "$finalBaseName.lrc",
+            content = lyricText,
+          )
+        }
+      }
+      return audioUri.toString()
+    }
+
+    val targetDir = downloadsDir.apply { mkdirs() }
+    val destFile = File(targetDir, finalFileName)
+    FileInputStream(stagedAudioFile).use { ins ->
+      FileOutputStream(destFile).use { outs ->
+        ins.copyTo(outs, bufferSize = 64 * 1024)
+      }
+    }
+    if (lyricText.isNotBlank()) {
+      runCatching {
+        File(targetDir, "$finalBaseName.lrc").writeText(lyricText, StandardCharsets.UTF_8)
+      }
+    }
+    return destFile.absolutePath
+  }
+
+  @RequiresApi(Build.VERSION_CODES.Q)
+  private fun publishToMediaStoreDownloads(
+    sourceFile: File,
+    displayName: String,
+    mimeType: String,
+  ): Uri {
+    deleteExistingMediaStoreDownload(displayName)
+    val resolver = appContext.contentResolver
+    val values = ContentValues().apply {
+      put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+      put(MediaStore.Downloads.MIME_TYPE, mimeType)
+      put(MediaStore.Downloads.RELATIVE_PATH, PUBLIC_DOWNLOAD_RELATIVE_PATH)
+      put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+      ?: throw IllegalStateException("Failed to create download entry in $PUBLIC_DOWNLOAD_RELATIVE_PATH")
+    try {
+      resolver.openOutputStream(uri, "w")?.use { outs ->
+        FileInputStream(sourceFile).use { ins ->
+          ins.copyTo(outs, bufferSize = 64 * 1024)
+        }
+      } ?: throw IllegalStateException("Failed to open output stream for $displayName")
+      val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+      resolver.update(uri, done, null, null)
+      return uri
+    } catch (e: Exception) {
+      runCatching { resolver.delete(uri, null, null) }
+      throw e
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.Q)
+  private fun publishTextToMediaStoreDownloads(
+    displayName: String,
+    content: String,
+  ) {
+    deleteExistingMediaStoreDownload(displayName)
+    val resolver = appContext.contentResolver
+    val values = ContentValues().apply {
+      put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+      // Use application/octet-stream so MediaStore preserves the exact .lrc extension instead of appending .txt
+      put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+      put(MediaStore.Downloads.RELATIVE_PATH, PUBLIC_DOWNLOAD_RELATIVE_PATH)
+      put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+    try {
+      resolver.openOutputStream(uri, "w")?.use { outs ->
+        outs.write(content.toByteArray(StandardCharsets.UTF_8))
+      }
+      val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+      resolver.update(uri, done, null, null)
+    } catch (_: Exception) {
+      runCatching { resolver.delete(uri, null, null) }
+    }
+  }
+
+  @RequiresApi(Build.VERSION_CODES.Q)
+  private fun deleteExistingMediaStoreDownload(displayName: String) {
+    try {
+      val resolver = appContext.contentResolver
+      val selection =
+        "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
+      val selectionArgs = arrayOf("$PUBLIC_DOWNLOAD_RELATIVE_PATH/", PUBLIC_DOWNLOAD_RELATIVE_PATH, displayName)
+      resolver.query(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.Downloads._ID),
+        selection,
+        selectionArgs,
+        null,
+      )?.use { cursor ->
+        val idCol = cursor.getColumnIndex(MediaStore.Downloads._ID)
+        while (cursor.moveToNext()) {
+          if (idCol >= 0) {
+            val id = cursor.getLong(idCol)
+            val existingUri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+            runCatching { resolver.delete(existingUri, null, null) }
+          }
+        }
+      }
+    } catch (_: Exception) {
     }
   }
 

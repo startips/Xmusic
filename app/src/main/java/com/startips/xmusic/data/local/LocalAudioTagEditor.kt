@@ -93,7 +93,15 @@ object LocalAudioTagEditor {
     }
 
     var lyric = ""
-    if (!pathOrUri.startsWith("content://")) {
+    if (pathOrUri.startsWith("content://")) {
+      val embedded = readEmbeddedTagsFromContentUri(context, Uri.parse(pathOrUri), ext)
+      if (embedded != null) {
+        if (title.isBlank()) title = embedded.title
+        if (artist.isBlank()) artist = embedded.artist
+        if (album.isBlank()) album = embedded.album
+        if (lyric.isBlank()) lyric = embedded.lyric
+      }
+    } else {
       val file = File(pathOrUri.removePrefix("file://"))
       if (file.isFile && file.canRead()) {
         val embedded = readEmbeddedTagsFromFile(file)
@@ -168,6 +176,80 @@ object LocalAudioTagEditor {
       }
     } catch (_: Exception) {
       null
+    }
+  }
+
+  fun readEmbeddedTagsFromContentUri(context: Context, uri: Uri, extHint: String = ""): AudioTagData? {
+    val ext = extHint.lowercase(Locale.ROOT)
+    return try {
+      val bytes = context.contentResolver.openInputStream(uri)?.use { ins ->
+        val maxBytes = 2 * 1024 * 1024
+        val buf = ByteArrayOutputStream()
+        val chunk = ByteArray(16 * 1024)
+        var total = 0
+        while (total < maxBytes) {
+          val toRead = minOf(chunk.size, maxBytes - total)
+          val n = ins.read(chunk, 0, toRead)
+          if (n <= 0) break
+          buf.write(chunk, 0, n)
+          total += n
+        }
+        buf.toByteArray()
+      } ?: return null
+      when (ext) {
+        "mp3" -> readId3v2Tags(bytes)?.copy(ext = ext)
+        "flac" -> readFlacVorbisTags(bytes)?.copy(ext = ext)
+        else -> readId3v2Tags(bytes)?.copy(ext = ext) ?: readFlacVorbisTags(bytes)?.copy(ext = ext)
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun writeTags(
+    context: Context,
+    filePath: String,
+    title: String,
+    artist: String,
+    album: String,
+    lyric: String,
+    extHint: String = "",
+  ): TagWriteResult {
+    if (!filePath.startsWith("content://")) {
+      return writeTags(filePath, title, artist, album, lyric)
+    }
+    val uri = Uri.parse(filePath)
+    val ext = extHint.lowercase(Locale.ROOT).ifBlank { extractExtension(filePath) }
+    if (ext != "mp3" && ext != "flac") {
+      return TagWriteResult(false, "metadata updated only")
+    }
+    var tempFile: File? = null
+    return try {
+      tempFile = File.createTempFile("xmusic_tag_", ".$ext", context.cacheDir)
+      context.contentResolver.openInputStream(uri)?.use { ins ->
+        FileOutputStream(tempFile).use { outs ->
+          ins.copyTo(outs, bufferSize = 64 * 1024)
+        }
+      } ?: return TagWriteResult(false, "content URI unreadable")
+
+      val ok = when (ext) {
+        "mp3" -> writeId3v2Tags(tempFile, title, artist, album, lyric)
+        "flac" -> writeFlacVorbisTags(tempFile, title, artist, album, lyric)
+        else -> false
+      }
+      if (!ok) {
+        return TagWriteResult(false, "metadata updated only")
+      }
+      context.contentResolver.openOutputStream(uri, "wt")?.use { outs ->
+        FileInputStream(tempFile).use { ins ->
+          ins.copyTo(outs, bufferSize = 64 * 1024)
+        }
+      } ?: return TagWriteResult(false, "content URI is read-only")
+      TagWriteResult(fileUpdated = true, message = "updated")
+    } catch (_: Exception) {
+      TagWriteResult(false, "metadata updated only")
+    } finally {
+      tempFile?.delete()
     }
   }
 
