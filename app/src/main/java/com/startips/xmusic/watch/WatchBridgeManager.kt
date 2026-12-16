@@ -90,16 +90,18 @@ class WatchBridgeManager(
   private val seqCounter = AtomicInteger(0)
   private val traceIdCounter = AtomicInteger(0)
   private var serviceListenerRegistered = false
+  private var backendConfigured = false
   private var listenedNodeId: String? = null
 
   private val serviceConnectionListener = object : OnServiceConnectionListener {
     override fun onServiceConnected() {
       _state.update { it.copy(serviceConnected = true) }
       appendTrace("SYS", "XMS companion service connected")
+      fetchServiceApiLevel()
     }
 
     override fun onServiceDisconnected() {
-      _state.update { it.copy(serviceConnected = false, listenerRegistered = false) }
+      _state.update { it.copy(serviceConnected = false, serviceApiLevel = null, listenerRegistered = false) }
       listenedNodeId = null
       appendTrace("SYS", "XMS companion service disconnected")
     }
@@ -160,6 +162,7 @@ class WatchBridgeManager(
     disconnectListenerOnly()
     runCatching {
       WearableBackendConfig.setBackend(appContext, backend)
+      backendConfigured = true
     }.onFailure { e ->
       appendTrace("ERR", "setBackend($backend) failed: ${e.message}")
     }
@@ -183,24 +186,20 @@ class WatchBridgeManager(
     _state.update { it.copy(isBusy = true, statusText = "Connecting to XMS service...") }
     appendTrace("SYS", "Connecting (backend=${_state.value.backend.name})...")
 
-    runCatching {
-      WearableBackendConfig.setBackend(appContext, _state.value.backend)
+    if (!backendConfigured) {
+      runCatching {
+        WearableBackendConfig.setBackend(appContext, _state.value.backend)
+        backendConfigured = true
+      }
     }
 
     val serviceApi = Wearable.getServiceApi(appContext)
     if (!serviceListenerRegistered) {
       serviceApi.registerServiceConnectionListener(serviceConnectionListener)
       serviceListenerRegistered = true
+    } else if (_state.value.serviceConnected) {
+      fetchServiceApiLevel()
     }
-
-    serviceApi.getServiceApiLevel()
-      .addOnSuccessListener { level ->
-        _state.update { it.copy(serviceConnected = true, serviceApiLevel = level) }
-        appendTrace("SYS", "Service API level = $level")
-      }
-      .addOnFailureListener { e ->
-        appendTrace("ERR", "getServiceApiLevel failed: ${formatError(e)}")
-      }
 
     val nodeApi = Wearable.getNodeApi(appContext)
     nodeApi.getConnectedNodes()
@@ -211,6 +210,17 @@ class WatchBridgeManager(
         val err = formatError(e)
         appendTrace("ERR", "getConnectedNodes failed: $err")
         _state.update { it.copy(isBusy = false, statusText = "Connect failed: $err") }
+      }
+  }
+
+  private fun fetchServiceApiLevel() {
+    Wearable.getServiceApi(appContext).getServiceApiLevel()
+      .addOnSuccessListener { level ->
+        _state.update { it.copy(serviceConnected = true, serviceApiLevel = level) }
+        appendTrace("SYS", "Service API level = $level")
+      }
+      .addOnFailureListener { e ->
+        appendTrace("ERR", "getServiceApiLevel failed: ${formatError(e)}")
       }
   }
 
@@ -228,7 +238,11 @@ class WatchBridgeManager(
       return
     }
 
-    val mapped = nodes.map { WatchNodeInfo(id = it.id.orEmpty(), name = it.name.orEmpty().ifBlank { it.id.orEmpty() }) }
+    val mapped = nodes.map {
+      val cleanId = it.id.orEmpty().trim()
+      val cleanName = it.name.orEmpty().trim().ifBlank { cleanId }
+      WatchNodeInfo(id = cleanId, name = cleanName)
+    }
     val targetId = _state.value.selectedNodeId?.takeIf { prev -> mapped.any { it.id == prev } } ?: mapped.first().id
     appendTrace("SYS", "Found ${mapped.size} node(s): ${mapped.joinToString { "${it.name}(${it.id})" }}")
     _state.update {
@@ -249,8 +263,30 @@ class WatchBridgeManager(
   }
 
   private fun inspectNodeAndRegisterListener(nodeId: String) {
-    val nodeApi = Wearable.getNodeApi(appContext)
     val authApi = Wearable.getAuthApi(appContext)
+
+    authApi.checkPermissions(nodeId, arrayOf(Permission.DEVICE_MANAGER, Permission.NOTIFY))
+      .addOnSuccessListener { results ->
+        val granted = results != null && results.isNotEmpty() && results.all { it == true }
+        _state.update { it.copy(permissionGranted = granted) }
+        appendTrace("SYS", "Permissions [DEVICE_MANAGER, NOTIFY] = ${results?.joinToString() ?: "null"}")
+        if (granted) {
+          queryNodeStatus(nodeId)
+          registerMessageListener(nodeId)
+        } else {
+          appendTrace("SYS", "Permission not granted yet; requesting now...")
+          requestPermissionsInternal(nodeId, registerAfter = true)
+        }
+      }
+      .addOnFailureListener { e ->
+        appendTrace("ERR", "checkPermissions failed: ${formatError(e)}; trying addListener directly")
+        queryNodeStatus(nodeId)
+        registerMessageListener(nodeId)
+      }
+  }
+
+  private fun queryNodeStatus(nodeId: String) {
+    val nodeApi = Wearable.getNodeApi(appContext)
 
     nodeApi.query(nodeId, DataItem.ITEM_CONNECTION)
       .addOnSuccessListener { res ->
@@ -263,8 +299,11 @@ class WatchBridgeManager(
 
     nodeApi.query(nodeId, DataItem.ITEM_BATTERY)
       .addOnSuccessListener { res ->
-        updateNode(nodeId) { it.copy(battery = res?.battery) }
-        appendTrace("SYS", "Node $nodeId battery = ${res?.battery}%")
+        val bat = res?.battery?.takeIf { it in 1..100 }
+        if (bat != null) {
+          updateNode(nodeId) { it.copy(battery = bat) }
+          appendTrace("SYS", "Node $nodeId battery = $bat%")
+        }
       }
       .addOnFailureListener { e ->
         appendTrace("SYS", "query(BATTERY) skipped: ${formatError(e)}")
@@ -277,23 +316,6 @@ class WatchBridgeManager(
       }
       .addOnFailureListener { e ->
         appendTrace("ERR", "isWearAppInstalled failed: ${formatError(e)}")
-      }
-
-    authApi.checkPermissions(nodeId, arrayOf(Permission.DEVICE_MANAGER, Permission.NOTIFY))
-      .addOnSuccessListener { results ->
-        val granted = results != null && results.isNotEmpty() && results.all { it == true }
-        _state.update { it.copy(permissionGranted = granted) }
-        appendTrace("SYS", "Permissions [DEVICE_MANAGER, NOTIFY] = ${results?.joinToString() ?: "null"}")
-        if (granted) {
-          registerMessageListener(nodeId)
-        } else {
-          appendTrace("SYS", "Permission not granted yet; requesting now...")
-          requestPermissionsInternal(nodeId, registerAfter = true)
-        }
-      }
-      .addOnFailureListener { e ->
-        appendTrace("ERR", "checkPermissions failed: ${formatError(e)}; trying addListener directly")
-        registerMessageListener(nodeId)
       }
   }
 
@@ -315,8 +337,10 @@ class WatchBridgeManager(
         appendTrace("SYS", "Permission granted: [$names]")
         _state.update { it.copy(permissionGranted = true) }
         if (registerAfter) {
+          queryNodeStatus(nodeId)
           registerMessageListener(nodeId)
         } else {
+          queryNodeStatus(nodeId)
           _state.update { it.copy(isBusy = false, statusText = "Permissions granted") }
         }
       }
@@ -356,6 +380,20 @@ class WatchBridgeManager(
       }
       .addOnFailureListener { e ->
         val err = formatError(e)
+        if (err.contains("already registered", ignoreCase = true) ||
+          err.contains("have registered", ignoreCase = true)
+        ) {
+          listenedNodeId = nodeId
+          appendTrace("SYS", "MessageListener already active for $nodeId")
+          _state.update {
+            it.copy(
+              isBusy = false,
+              listenerRegistered = true,
+              statusText = "Listening · Ready for Ping/Pong",
+            )
+          }
+          return@addOnFailureListener
+        }
         appendTrace("ERR", "addListener failed: $err")
         _state.update {
           it.copy(
