@@ -207,14 +207,11 @@ object AppGraph {
       }
       watchBridgeManager = WatchBridgeManager(
         context = ctx,
+        scope = appScope,
+        playbackManager = playbackManager,
+        playlistRepository = playlistRepository,
+        settingsRepository = settingsRepository,
         logRepository = appLogRepository,
-        currentTrackTitleProvider = {
-          playbackManager.state.value.currentTrack?.let { track ->
-            listOf(track.name, track.singer)
-              .filter { it.isNotBlank() }
-              .joinToString(" - ")
-          }
-        },
       )
       initialized = true
     }

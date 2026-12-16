@@ -58,6 +58,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
+import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
@@ -122,7 +123,7 @@ fun WatchDebugSheet(
       ) {
         // 1. Backend selector & companion status
         item(key = "watch_backend") {
-          SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 0, count = 3, modifier = Modifier.fillMaxWidth()) {
             Column(
               modifier = Modifier.padding(XmusicSpacing.md),
               verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -161,10 +162,49 @@ fun WatchDebugSheet(
           }
         }
 
+        // 1b. Auto-connect on launch toggle
+        item(key = "watch_auto_connect") {
+          SegmentedCardItem(index = 1, count = 3, modifier = Modifier.fillMaxWidth()) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = XmusicSpacing.md, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.watch_debug_auto_connect_title),
+                  color = scheme.onSurface,
+                  fontSize = 14.sp,
+                  fontWeight = FontWeight.Medium,
+                )
+                Text(
+                  text = stringResource(R.string.watch_debug_auto_connect_desc),
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 11.5.sp,
+                  fontWeight = XmusicSecondaryWeight,
+                )
+              }
+              ExpressiveSwitch(
+                checked = state.autoConnect,
+                onCheckedChange = { enabled ->
+                  haptics.perform(HapticType.TICK)
+                  bridge.setAutoConnect(enabled)
+                },
+                modifier = Modifier.testTag("watch_auto_connect_switch"),
+              )
+            }
+          }
+        }
+
         // 2. Node status & Ping-Pong telemetry
         item(key = "watch_status") {
           val selectedNode = state.nodes.firstOrNull { it.id == state.selectedNodeId }
-          SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
+          SegmentedCardItem(index = 2, count = 3, modifier = Modifier.fillMaxWidth()) {
             Column(
               modifier = Modifier.padding(XmusicSpacing.md),
               verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -230,9 +270,10 @@ fun WatchDebugSheet(
 
               val statsLine = stringResource(
                 R.string.watch_debug_ping_stats,
-                state.watchPingReceivedCount,
-                state.pingSentCount,
+                state.statePushedCount,
+                state.watchCmdReceivedCount,
                 state.pongReceivedCount,
+                state.pingSentCount,
                 state.lastRttMs?.let { "${it} ms" } ?: "--",
               )
               Text(
@@ -294,6 +335,24 @@ fun WatchDebugSheet(
                   .testTag("watch_debug_connect_btn"),
               )
               ExpressiveButton(
+                text = stringResource(R.string.watch_debug_sync_btn),
+                variant = ExpressiveButtonVariant.Tonal,
+                size = ExpressiveButtonSize.Sm,
+                enabled = state.selectedNodeId != null,
+                onClick = {
+                  haptics.perform(HapticType.TICK)
+                  bridge.pushSyncNow()
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("watch_debug_sync_btn"),
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              ExpressiveButton(
                 text = stringResource(R.string.watch_debug_ping_btn),
                 variant = ExpressiveButtonVariant.Tonal,
                 size = ExpressiveButtonSize.Sm,
@@ -303,24 +362,8 @@ fun WatchDebugSheet(
                   bridge.sendPingToWatch()
                 },
                 modifier = Modifier
-                  .weight(1f)
+                  .weight(0.95f)
                   .testTag("watch_debug_ping_btn"),
-              )
-            }
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              ExpressiveButton(
-                text = stringResource(R.string.watch_debug_auth_btn),
-                variant = ExpressiveButtonVariant.Tonal,
-                size = ExpressiveButtonSize.Sm,
-                enabled = state.selectedNodeId != null && !state.isBusy,
-                onClick = {
-                  haptics.perform(HapticType.TICK)
-                  bridge.requestPermissions()
-                },
-                modifier = Modifier.weight(1f),
               )
               ExpressiveButton(
                 text = stringResource(R.string.watch_debug_launch_btn),
@@ -331,7 +374,9 @@ fun WatchDebugSheet(
                   haptics.perform(HapticType.TICK)
                   bridge.launchWatchApp()
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                  .weight(1.1f)
+                  .testTag("watch_debug_launch_btn"),
               )
               ExpressiveButton(
                 text = stringResource(R.string.watch_debug_disconnect_btn),
@@ -342,7 +387,9 @@ fun WatchDebugSheet(
                   haptics.perform(HapticType.TICK)
                   bridge.disconnect()
                 },
-                modifier = Modifier.weight(0.9f),
+                modifier = Modifier
+                  .weight(0.85f)
+                  .testTag("watch_debug_disconnect_btn"),
               )
             }
           }

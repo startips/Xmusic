@@ -1,29 +1,140 @@
 <template>
   <div class="page">
-    <div class="header">
-      <text class="brand">Xmusic Watch</text>
-      <text class="badge">STEP 0</text>
+    <!-- TAB 0: NOW PLAYING -->
+    <div class="tab-content" if="{{ activeTab === 0 }}">
+      <div class="top-bar">
+        <div class="status-group" onclick="requestSync">
+          <div class="status-dot" style="background-color: {{ statusColor }}"></div>
+          <text class="clock-text">{{ clockText }}</text>
+        </div>
+        <div class="mode-chip" onclick="sendCmd('mode')">
+          <text class="mode-chip-text">{{ playModeLabel }}</text>
+        </div>
+      </div>
+
+      <div class="track-block">
+        <text class="track-title">{{ trackTitle || '等待手机 Xmusic' }}</text>
+        <text class="track-artist">{{ trackArtist || statusHint }}</text>
+        <div class="mini-lyric-box" onclick="switchTab(1)">
+          <text class="mini-lyric-text" style="color: {{ lyricCur ? accentColor : '#71717a' }}">{{ lyricCur || '点击查看同步歌词' }}</text>
+        </div>
+      </div>
+
+      <div class="progress-block">
+        <div class="progress-track">
+          <div class="progress-fill" style="width: {{ progressPx }}px; background-color: {{ accentColor }}"></div>
+        </div>
+        <div class="time-row">
+          <text class="time-text">{{ posText }}</text>
+          <text class="time-text">{{ durText }}</text>
+        </div>
+      </div>
+
+      <div class="transport-row">
+        <div class="ctrl-btn" onclick="sendCmd('prev')">
+          <image class="ctrl-img" src="/common/ic_prev.png"></image>
+        </div>
+        <div class="play-btn" style="background-color: {{ accentColor }}" onclick="sendCmd('toggle')">
+          <image class="play-img" src="{{ isPlaying ? '/common/ic_pause.png' : '/common/ic_play.png' }}"></image>
+        </div>
+        <div class="ctrl-btn" onclick="sendCmd('next')">
+          <image class="ctrl-img" src="/common/ic_next.png"></image>
+        </div>
+      </div>
+
+      <div class="quick-row">
+        <div class="quick-btn" style="background-color: {{ isFavorite ? '#3b1522' : '#18181f' }}" onclick="sendCmd('fav')">
+          <image class="quick-img" src="{{ isFavorite ? '/common/ic_heart_filled.png' : '/common/ic_heart_outline.png' }}"></image>
+        </div>
+        <div class="quick-btn" onclick="sendCmd('vol_down')">
+          <image class="quick-img" src="/common/ic_vol_down.png"></image>
+        </div>
+        <div class="vol-pill" onclick="requestSync">
+          <text class="vol-text">{{ volume }}%</text>
+        </div>
+        <div class="quick-btn" onclick="sendCmd('vol_up')">
+          <image class="quick-img" src="/common/ic_vol_up.png"></image>
+        </div>
+      </div>
     </div>
 
-    <div class="card">
-      <div class="row">
-        <text class="label">Link</text>
-        <text class="status-text" style="color: {{ statusColor }}">{{ linkStatus }}</text>
+    <!-- TAB 1: SYNCED LYRICS -->
+    <div class="tab-content" if="{{ activeTab === 1 }}">
+      <div class="top-bar">
+        <text class="sub-header-title">{{ trackTitle || '同步歌词' }}</text>
+        <div class="status-dot" style="background-color: {{ statusColor }}"></div>
       </div>
-      <div class="row">
-        <text class="label">Stats</text>
-        <text class="value">TX {{ pingSent }} · RX {{ pongRecv }} · {{ rttText }}</text>
+
+      <div class="lyric-stage" onclick="requestSync">
+        <text class="lyric-muted">{{ lyricPrev }}</text>
+        <text class="lyric-active">{{ lyricCur || (trackTitle ? '暂无同步歌词' : '等待手机播放...') }}</text>
+        <text class="lyric-trans" if="{{ lyricTrans }}" style="color: {{ accentColor }}">{{ lyricTrans }}</text>
+        <text class="lyric-muted">{{ lyricNext }}</text>
       </div>
-      <text class="track-line" if="{{ trackText }}">{{ trackText }}</text>
-      <text class="msg-line">{{ lastLog }}</text>
+
+      <div class="mini-ctrl-row">
+        <div class="mini-ctrl-btn" onclick="sendCmd('prev')">
+          <image class="mini-ctrl-img" src="/common/ic_prev.png"></image>
+        </div>
+        <div class="mini-play-btn" style="background-color: {{ accentColor }}" onclick="sendCmd('toggle')">
+          <image class="mini-play-img" src="{{ isPlaying ? '/common/ic_pause.png' : '/common/ic_play.png' }}"></image>
+        </div>
+        <div class="mini-ctrl-btn" onclick="sendCmd('next')">
+          <image class="mini-ctrl-img" src="/common/ic_next.png"></image>
+        </div>
+        <div class="mini-ctrl-btn" style="background-color: {{ isFavorite ? '#3b1522' : '#18181f' }}" onclick="sendCmd('fav')">
+          <image class="mini-ctrl-img" src="{{ isFavorite ? '/common/ic_heart_filled.png' : '/common/ic_heart_outline.png' }}"></image>
+        </div>
+      </div>
     </div>
 
-    <div class="actions">
-      <div class="btn btn-primary" onclick="sendPing">
-        <text class="btn-primary-text">Ping 手机</text>
+    <!-- TAB 2: QUEUE & TOOLS -->
+    <div class="tab-content" if="{{ activeTab === 2 }}">
+      <div class="top-bar">
+        <text class="sub-header-title">队列 ({{ queueTotal }})</text>
+        <div class="top-tools">
+          <div class="tool-chip" onclick="requestQueue">
+            <text class="tool-chip-text">刷新</text>
+          </div>
+          <div class="tool-chip" onclick="sendPing">
+            <text class="tool-chip-text">Ping</text>
+          </div>
+        </div>
       </div>
-      <div class="btn btn-secondary" onclick="checkConnection">
-        <text class="btn-secondary-text">检测连接</text>
+
+      <scroll class="queue-scroll" scroll-y="true">
+        <div class="queue-empty" if="{{ queueItems.length === 0 }}">
+          <text class="queue-empty-text">{{ queueStatusText }}</text>
+        </div>
+        <div
+          class="queue-item"
+          for="{{ queueItems }}"
+          style="background-color: {{ $item.i === queueCurrentIndex ? '#231f2e' : '#14141a' }}; border-color: {{ $item.i === queueCurrentIndex ? accentColor : '#22222c' }}"
+          onclick="playQueueIndex($item.i)"
+        >
+          <div class="queue-title-row">
+            <image class="queue-note-img" if="{{ $item.i === queueCurrentIndex }}" src="/common/ic_note.png"></image>
+            <text class="queue-title" style="color: {{ $item.i === queueCurrentIndex ? accentColor : '#f4f4f5' }}">{{ $item.t }}</text>
+          </div>
+          <text class="queue-artist" if="{{ $item.a }}">{{ $item.a }}</text>
+        </div>
+        <div class="diag-card" onclick="sendPing">
+          <text class="diag-line">{{ linkStatus }} | RTT {{ rttText }}</text>
+          <text class="diag-sub">{{ lastLog }}</text>
+        </div>
+      </scroll>
+    </div>
+
+    <!-- BOTTOM TAB BAR -->
+    <div class="nav-bar">
+      <div class="nav-item" style="background-color: {{ activeTab === 0 ? '#272733' : 'transparent' }}" onclick="switchTab(0)">
+        <text class="nav-text" style="color: {{ activeTab === 0 ? '#ffffff' : '#71717a' }}">播放</text>
+      </div>
+      <div class="nav-item" style="background-color: {{ activeTab === 1 ? '#272733' : 'transparent' }}" onclick="switchTab(1)">
+        <text class="nav-text" style="color: {{ activeTab === 1 ? '#ffffff' : '#71717a' }}">歌词</text>
+      </div>
+      <div class="nav-item" style="background-color: {{ activeTab === 2 ? '#272733' : 'transparent' }}" onclick="switchTab(2)">
+        <text class="nav-text" style="color: {{ activeTab === 2 ? '#ffffff' : '#71717a' }}">队列</text>
       </div>
     </div>
   </div>
@@ -34,27 +145,114 @@ import interconnect from '@system.interconnect'
 import prompt from '@system.prompt'
 import vibrator from '@system.vibrator'
 
+const PROGRESS_BAR_WIDTH = 352
+
 export default {
   private: {
     conn: null,
+    activeTab: 0,
+    clockText: '--:--',
     linkStatus: 'INIT',
-    statusColor: '#9ca3af',
-    pingSent: 0,
-    pongRecv: 0,
-    phonePingRecv: 0,
+    statusColor: '#f59e0b',
+    statusHint: '请确认手机 Xmusic 已开启手表互联',
+    accentColor: '#f43f5e',
+
+    // Playback state
+    trackId: '',
+    trackTitle: '',
+    trackArtist: '',
+    isPlaying: false,
+    isBuffering: false,
+    isFavorite: false,
+    playMode: 'list_loop',
+    playModeLabel: '循环',
+    volume: 50,
+    basePosMs: 0,
+    durMs: 0,
+    syncedAtMs: 0,
+    displayPosMs: 0,
+    progressPx: 0,
+    posText: '00:00',
+    durText: '00:00',
+
+    // Lyrics
+    lyricPrev: '',
+    lyricCur: '',
+    lyricTrans: '',
+    lyricNext: '',
+
+    // Queue
+    queueCurrentIndex: -1,
+    queueTotal: 0,
+    queueItems: [],
+    queueStatusText: '点击右上角「刷新」加载播放队列',
+
+    // Diagnostics (Step 0 compatible)
+    seq: 0,
     rttText: '--',
-    trackText: '',
-    lastLog: '等待连接小米 14U Xmusic...',
-    seq: 0
+    lastLog: 'v0.2.0 就绪',
+
+    tickTimer: null
   },
 
   onInit() {
+    this.updateClock()
     try {
       this.conn = interconnect.instance()
       this.bindCallbacks()
       this.checkConnection()
+      this.requestSync()
     } catch (e) {
       this.setError('init err: ' + String(e))
+    }
+  },
+
+  onShow() {
+    this.updateClock()
+    this.startTickTimer()
+    this.requestSync()
+  },
+
+  onHide() {
+    this.stopTickTimer()
+  },
+
+  onDestroy() {
+    this.stopTickTimer()
+  },
+
+  startTickTimer() {
+    this.stopTickTimer()
+    this.tickTimer = setInterval(() => {
+      this.updateClock()
+      if (this.isPlaying && this.durMs > 0) {
+        const elapsed = Math.max(0, Date.now() - this.syncedAtMs)
+        const nextPos = Math.min(this.durMs, this.basePosMs + elapsed)
+        this.applyDisplayProgress(nextPos, this.durMs)
+      }
+    }, 500)
+  },
+
+  stopTickTimer() {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer)
+      this.tickTimer = null
+    }
+  },
+
+  updateClock() {
+    const d = new Date()
+    const hh = String(d.getHours()).padStart(2, '0')
+    const mm = String(d.getMinutes()).padStart(2, '0')
+    this.clockText = hh + ':' + mm
+  },
+
+  switchTab(tabIndex) {
+    if (this.activeTab === tabIndex) return
+    this.activeTab = tabIndex
+    this.vibrateShort()
+    if (tabIndex === 2) {
+      this.requestQueue()
     }
   },
 
@@ -63,7 +261,8 @@ export default {
 
     this.conn.onopen = () => {
       this.setStatus('CONNECTED', '#34d399')
-      this.lastLog = 'interconnect onopen 已建立'
+      this.lastLog = 'interconnect 已连接'
+      this.requestSync()
     }
 
     this.conn.onclose = (res) => {
@@ -74,7 +273,7 @@ export default {
 
     this.conn.onerror = (res) => {
       const msg = res && res.data ? res.data : JSON.stringify(res || {})
-      this.setError('conn err: ' + msg)
+      this.setError('err: ' + msg)
     }
 
     this.conn.onmessage = (evt) => {
@@ -83,114 +282,87 @@ export default {
   },
 
   checkConnection() {
-    if (!this.conn) {
-      this.setError('interconnect 未初始化')
-      return
-    }
-
-    this.lastLog = '正在检测连接...'
-
-    // 1. Standard Vela API: getReadyState
+    if (!this.conn) return
     if (typeof this.conn.getReadyState === 'function') {
       try {
         this.conn.getReadyState({
           success: (res) => {
             if (res && res.status === 1) {
               this.setStatus('CONNECTED', '#34d399')
-              this.lastLog = 'ReadyState=1 (已连接)'
             } else {
-              this.setStatus('DISCONNECTED', '#f59e0b')
-              this.lastLog = 'ReadyState=' + (res ? res.status : '?')
+              this.setStatus('WAIT', '#f59e0b')
             }
           },
-          fail: (data, code) => {
-            this.lastLog = 'ReadyState fail: ' + code + ' ' + data
-          }
+          fail: () => {}
         })
-      } catch (e) {
-        this.lastLog = 'ReadyState err: ' + String(e)
-      }
-    }
-
-    // 2. Standard Vela diagnostic API (if supported by firmware)
-    if (typeof this.conn.diagnosis === 'function') {
-      try {
-        this.conn.diagnosis({
-          success: (res) => {
-            const st = res && res.status !== undefined ? res.status : JSON.stringify(res)
-            if (st === 0) {
-              this.setStatus('OK (0)', '#34d399')
-              this.lastLog = '诊断通过: 手机 Xmusic 已就绪'
-            } else if (st === 1001) {
-              this.setStatus('NO APP', '#f87171')
-              this.lastLog = '手机未安装 com.startips.xmusic'
-            } else if (st === 204) {
-              this.setStatus('TIMEOUT', '#f59e0b')
-              this.lastLog = '诊断超时 (请确认手机端已点连接并监听)'
-            } else {
-              this.lastLog = 'diagnosis status=' + st
-            }
-          },
-          fail: (data, code) => {
-            this.lastLog = 'diagnosis fail: ' + code + ' ' + data
-          }
-        })
-      } catch (e) {
-        // Ignore if diagnosis is unavailable on current firmware
-      }
-    }
-
-    // 3. Legacy / Mi Fitness helper API: getApkStatus
-    if (typeof this.conn.getApkStatus === 'function') {
-      try {
-        const apk = this.conn.getApkStatus()
-        if (apk === 'CONNECTED') {
-          this.setStatus('CONNECTED', '#34d399')
-        } else if (apk === 'UNINSTALLED') {
-          this.setStatus('UNINSTALLED', '#f87171')
-          this.lastLog = '未找到 com.startips.xmusic'
-        } else if (apk === 'DISCONNECTED') {
-          this.setStatus('DISCONNECTED', '#f59e0b')
-        }
-      } catch (e) {
-        // Ignore
-      }
+      } catch (e) {}
     }
   },
 
-  sendPing() {
+  sendPacket(payload, silent) {
     if (!this.conn) {
-      this.setError('interconnect 未初始化')
+      if (!silent) this.setError('interconnect 未就绪')
       return
     }
+    this.conn.send({
+      data: payload,
+      success: () => {},
+      fail: (err, code) => {
+        const errCode = code !== undefined ? code : (err && err.code !== undefined ? err.code : '?')
+        this.setStatus('OFFLINE', '#f87171')
+        this.lastLog = '发送失败 [' + errCode + ']'
+        if (!silent) {
+          prompt.showToast({
+            message: '手机未连接 (' + errCode + ')',
+            duration: 1500
+          })
+        }
+      }
+    })
+  },
+
+  requestSync() {
+    this.sendPacket({ v: 1, type: 'cmd', cmd: 'sync' }, true)
+  },
+
+  requestQueue() {
+    this.queueStatusText = '正在拉取播放队列...'
+    this.sendPacket({ v: 1, type: 'cmd', cmd: 'get_queue' }, false)
+  },
+
+  sendCmd(action) {
+    this.vibrateShort()
+    if (action === 'toggle') {
+      this.isPlaying = !this.isPlaying
+      this.basePosMs = this.displayPosMs
+      this.syncedAtMs = Date.now()
+    } else if (action === 'fav') {
+      this.isFavorite = !this.isFavorite
+    }
+    this.lastLog = 'CMD -> ' + action
+    this.sendPacket({ v: 1, type: 'cmd', cmd: action }, false)
+  },
+
+  playQueueIndex(index) {
+    this.vibrateShort()
+    this.queueCurrentIndex = index
+    this.lastLog = 'PLAY idx=' + index
+    this.sendPacket({ v: 1, type: 'cmd', cmd: 'play_index', idx: index }, false)
+    this.activeTab = 0
+  },
+
+  sendPing() {
+    this.vibrateShort()
     this.seq += 1
     const seq = this.seq
-    const now = Date.now()
-    const payload = {
+    this.lastLog = 'TX PING #' + seq + '...'
+    this.sendPacket({
       v: 1,
       type: 'ping',
       seq: seq,
-      ts: now,
+      ts: Date.now(),
       src: 'watch'
-    }
-    this.pingSent += 1
-    this.lastLog = 'TX PING #' + seq + '...'
-
-    this.conn.send({
-      data: payload,
-      success: () => {
-        this.lastLog = 'TX PING #' + seq + ' 已发出，等 Pong...'
-      },
-      fail: (err, code) => {
-        const errCode = code !== undefined ? code : (err && err.code !== undefined ? err.code : '?')
-        const errMsg = typeof err === 'object' ? JSON.stringify(err) : String(err || '')
-        this.setError('TX失败 #' + seq + ' [' + errCode + '] ' + errMsg)
-        prompt.showToast({
-          message: '发送失败: ' + errCode,
-          duration: 1800
-        })
-      }
-    })
+    }, false)
   },
 
   handleIncomingMessage(evt) {
@@ -214,183 +386,590 @@ export default {
     }
 
     this.setStatus('CONNECTED', '#34d399')
+    if (!parsed || !parsed.type) return
 
-    if (parsed && parsed.type === 'pong') {
-      this.pongRecv += 1
+    const type = String(parsed.type).toLowerCase()
+    if (type === 'state') {
+      this.applyPlaybackState(parsed)
+      return
+    }
+    if (type === 'lyric') {
+      this.applyLyricState(parsed)
+      return
+    }
+    if (type === 'queue') {
+      this.applyQueueState(parsed)
+      return
+    }
+    if (type === 'pong') {
       const originTs = Number(parsed.ts || 0)
       const rtt = originTs > 0 ? Math.max(0, Date.now() - originTs) : -1
       this.rttText = rtt >= 0 && rtt < 60000 ? rtt + 'ms' : 'OK'
-      if (parsed.track) {
-        this.trackText = '♫ ' + String(parsed.track)
-      }
       this.lastLog = 'RX PONG #' + (parsed.seq || 0) + ' (' + this.rttText + ')'
       this.vibrateShort()
+      prompt.showToast({ message: 'PONG ' + this.rttText, duration: 1200 })
       return
     }
-
-    if (parsed && parsed.type === 'ping') {
-      this.phonePingRecv += 1
+    if (type === 'ping') {
       const seq = Number(parsed.seq || 0)
       const originTs = Number(parsed.ts || 0)
-      this.lastLog = 'RX 手机PING #' + seq + ' -> 回 Pong'
-      this.vibrateShort()
-      this.conn.send({
-        data: {
-          v: 1,
-          type: 'pong',
-          seq: seq,
-          ts: originTs,
-          watchTs: Date.now(),
-          src: 'watch'
-        },
-        success: () => {
-          this.lastLog = '已回复 PONG #' + seq
-        },
-        fail: (err, code) => {
-          this.setError('回Pong失败: ' + (code || '') + ' ' + String(err || ''))
-        }
-      })
-      return
+      this.lastLog = 'RX 手机 PING #' + seq
+      this.sendPacket({
+        v: 1,
+        type: 'pong',
+        seq: seq,
+        ts: originTs,
+        watchTs: Date.now(),
+        src: 'watch'
+      }, true)
     }
-
-    this.lastLog = 'RX: ' + (typeof raw === 'string' ? raw : JSON.stringify(raw))
   },
 
-  setStatus(text, color) {
-    this.linkStatus = text
+  applyPlaybackState(data) {
+    const nextTrackId = String(data.id || '')
+    if (nextTrackId !== this.trackId) {
+      this.trackId = nextTrackId
+      this.lyricPrev = ''
+      this.lyricCur = ''
+      this.lyricTrans = ''
+      this.lyricNext = ''
+    }
+    this.trackTitle = String(data.title || '')
+    this.trackArtist = String(data.artist || '')
+    this.isPlaying = Boolean(data.playing)
+    this.isBuffering = Boolean(data.buf)
+    this.isFavorite = Boolean(data.fav)
+    this.playMode = String(data.mode || 'list_loop')
+    this.playModeLabel = this.formatPlayMode(this.playMode)
+    if (data.vol !== undefined && data.vol !== null) {
+      this.volume = Math.max(0, Math.min(100, Number(data.vol) || 0))
+    }
+    if (data.qIdx !== undefined) {
+      this.queueCurrentIndex = Number(data.qIdx)
+    }
+    if (data.qLen !== undefined) {
+      this.queueTotal = Number(data.qLen) || 0
+    }
+    if (data.accent && /^#[0-9a-fA-F]{6}$/.test(String(data.accent))) {
+      this.accentColor = this.ensureReadableAccent(String(data.accent))
+    }
+    this.basePosMs = Math.max(0, Number(data.pos) || 0)
+    this.durMs = Math.max(0, Number(data.dur) || 0)
+    this.syncedAtMs = Date.now()
+    this.applyDisplayProgress(this.basePosMs, this.durMs)
+    this.statusHint = this.isBuffering ? '缓冲中...' : '已连接手机 Xmusic'
+  },
+
+  applyLyricState(data) {
+    this.lyricPrev = String(data.prev || '')
+    this.lyricCur = String(data.cur || '')
+    this.lyricTrans = String(data.trans || '')
+    this.lyricNext = String(data.next || '')
+  },
+
+  applyQueueState(data) {
+    this.queueCurrentIndex = Number(data.cur !== undefined ? data.cur : -1)
+    this.queueTotal = Number(data.total || 0)
+    const items = Array.isArray(data.items) ? data.items : []
+    this.queueItems = items.map((it) => ({
+      i: Number(it.i || 0),
+      t: String(it.t || ''),
+      a: String(it.a || '')
+    }))
+    this.queueStatusText = this.queueItems.length === 0 ? '当前播放队列为空' : ''
+  },
+
+  applyDisplayProgress(posMs, durMs) {
+    this.displayPosMs = posMs
+    this.posText = this.formatTime(posMs)
+    this.durText = this.formatTime(durMs)
+    if (durMs > 0) {
+      const ratio = Math.max(0, Math.min(1, posMs / durMs))
+      this.progressPx = Math.round(PROGRESS_BAR_WIDTH * ratio)
+    } else {
+      this.progressPx = 0
+    }
+  },
+
+  formatTime(ms) {
+    const totalSec = Math.floor(Math.max(0, ms) / 1000)
+    const m = Math.floor(totalSec / 60)
+    const s = totalSec % 60
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')
+  },
+
+  formatPlayMode(mode) {
+    switch (mode) {
+      case 'random': return '随机'
+      case 'single_loop': return '单曲'
+      case 'list': return '顺序'
+      default: return '循环'
+    }
+  },
+
+  ensureReadableAccent(hex) {
+    const r = parseInt(hex.slice(1, 3), 16)
+    const g = parseInt(hex.slice(3, 5), 16)
+    const b = parseInt(hex.slice(5, 7), 16)
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b
+    if (luma < 85) {
+      const boost = (c) => Math.min(255, Math.round(c + (255 - c) * 0.45))
+      const toHex = (c) => boost(c).toString(16).padStart(2, '0')
+      return '#' + toHex(r) + toHex(g) + toHex(b)
+    }
+    return hex
+  },
+
+  setStatus(label, color) {
+    this.linkStatus = label
     this.statusColor = color
   },
 
   setError(msg) {
-    this.linkStatus = 'ERROR'
-    this.statusColor = '#f87171'
+    this.setStatus('ERROR', '#f87171')
     this.lastLog = msg
   },
 
   vibrateShort() {
     try {
       vibrator.vibrate({ mode: 'short' })
-    } catch (e) {
-      // Ignore vibrator error
-    }
+    } catch (e) {}
   }
 }
 </script>
 
 <style>
-.page {
-  width: 432px;
-  height: 514px;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
-  background-color: #000000;
-  padding: 28px 24px 32px 24px;
-}
+  .page {
+    width: 432px;
+    height: 514px;
+    background-color: #000000;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 24px;
+    padding-bottom: 24px;
+    padding-left: 28px;
+    padding-right: 28px;
+  }
 
-.header {
-  width: 384px;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-}
+  .tab-content {
+    width: 376px;
+    flex: 1;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+  }
 
-.brand {
-  font-size: 32px;
-  font-weight: bold;
-  color: #ffffff;
-}
+  .top-bar {
+    width: 296px;
+    height: 40px;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+  }
 
-.badge {
-  font-size: 20px;
-  color: #a5b4fc;
-  background-color: #1e1b4b;
-  border-radius: 14px;
-  padding: 4px 12px;
-}
+  .status-group {
+    flex-direction: row;
+    align-items: center;
+  }
 
-.card {
-  width: 384px;
-  flex-direction: column;
-  background-color: #14161c;
-  border-radius: 26px;
-  padding: 20px 22px;
-}
+  .status-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 6px;
+    margin-right: 8px;
+  }
 
-.row {
-  width: 340px;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 10px;
-}
+  .clock-text {
+    font-size: 23px;
+    font-weight: bold;
+    color: #d4d4d8;
+  }
 
-.label {
-  font-size: 22px;
-  color: #9ca3af;
-}
+  .mode-chip {
+    height: 36px;
+    padding-left: 14px;
+    padding-right: 14px;
+    border-radius: 18px;
+    background-color: #18181f;
+    justify-content: center;
+    align-items: center;
+  }
 
-.status-text {
-  font-size: 24px;
-  font-weight: bold;
-}
+  .mode-chip-text {
+    font-size: 19px;
+    color: #e4e4e7;
+  }
 
-.value {
-  font-size: 22px;
-  color: #e5e7eb;
-}
+  .track-block {
+    width: 368px;
+    flex-direction: column;
+    align-items: center;
+    margin-top: 2px;
+  }
 
-.track-line {
-  width: 340px;
-  font-size: 22px;
-  color: #93c5fd;
-  lines: 1;
-  text-overflow: ellipsis;
-  margin-top: 6px;
-}
+  .track-title {
+    width: 360px;
+    font-size: 30px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
 
-.msg-line {
-  width: 340px;
-  font-size: 21px;
-  color: #d1d5db;
-  lines: 3;
-  text-overflow: ellipsis;
-  margin-top: 10px;
-}
+  .track-artist {
+    width: 360px;
+    font-size: 21px;
+    color: #a1a1aa;
+    text-align: center;
+    lines: 1;
+    text-overflow: ellipsis;
+    margin-top: 3px;
+  }
 
-.actions {
-  width: 384px;
-  flex-direction: column;
-  align-items: center;
-}
+  .mini-lyric-box {
+    width: 360px;
+    height: 32px;
+    margin-top: 4px;
+    justify-content: center;
+    align-items: center;
+  }
 
-.btn {
-  width: 384px;
-  height: 76px;
-  border-radius: 38px;
-  justify-content: center;
-  align-items: center;
-}
+  .mini-lyric-text {
+    width: 360px;
+    font-size: 20px;
+    text-align: center;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
 
-.btn-primary {
-  background-color: #6366f1;
-  margin-bottom: 14px;
-}
+  .progress-block {
+    width: 352px;
+    flex-direction: column;
+    margin-top: 2px;
+  }
 
-.btn-primary-text {
-  font-size: 28px;
-  font-weight: bold;
-  color: #ffffff;
-}
+  .progress-track {
+    width: 352px;
+    height: 7px;
+    border-radius: 4px;
+    background-color: #27272a;
+    flex-direction: row;
+  }
 
-.btn-secondary {
-  height: 64px;
-  border-radius: 32px;
-  background-color: #1f2937;
-}
+  .progress-fill {
+    height: 7px;
+    border-radius: 4px;
+  }
 
-.btn-secondary-text {
-  font-size: 24px;
-  color: #e5e7eb;
-}
+  .time-row {
+    width: 352px;
+    flex-direction: row;
+    justify-content: space-between;
+    margin-top: 5px;
+  }
+
+  .time-text {
+    font-size: 18px;
+    color: #71717a;
+  }
+
+  .transport-row {
+    width: 352px;
+    height: 98px;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .ctrl-btn {
+    width: 78px;
+    height: 78px;
+    border-radius: 39px;
+    background-color: #18181f;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .ctrl-img {
+    width: 36px;
+    height: 36px;
+  }
+
+  .play-btn {
+    width: 96px;
+    height: 96px;
+    border-radius: 48px;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .play-img {
+    width: 46px;
+    height: 46px;
+  }
+
+  .quick-row {
+    width: 332px;
+    height: 54px;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+
+  .quick-btn {
+    width: 76px;
+    height: 50px;
+    border-radius: 25px;
+    background-color: #18181f;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .quick-img {
+    width: 30px;
+    height: 30px;
+  }
+
+  .vol-pill {
+    width: 74px;
+    height: 50px;
+    border-radius: 25px;
+    background-color: #101015;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .vol-text {
+    font-size: 20px;
+    color: #a1a1aa;
+  }
+
+  /* TAB 1: LYRICS */
+  .sub-header-title {
+    width: 170px;
+    font-size: 22px;
+    font-weight: bold;
+    color: #e4e4e7;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
+
+  .lyric-stage {
+    width: 360px;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .lyric-muted {
+    width: 352px;
+    font-size: 21px;
+    color: #71717a;
+    text-align: center;
+    lines: 2;
+    text-overflow: ellipsis;
+    margin-top: 6px;
+    margin-bottom: 6px;
+  }
+
+  .lyric-active {
+    width: 352px;
+    font-size: 29px;
+    font-weight: bold;
+    color: #ffffff;
+    text-align: center;
+    lines: 3;
+    text-overflow: ellipsis;
+    margin-top: 5px;
+    margin-bottom: 5px;
+  }
+
+  .lyric-trans {
+    width: 352px;
+    font-size: 21px;
+    text-align: center;
+    lines: 2;
+    text-overflow: ellipsis;
+    margin-bottom: 5px;
+  }
+
+  .mini-ctrl-row {
+    width: 332px;
+    height: 58px;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+
+  .mini-ctrl-btn {
+    width: 72px;
+    height: 52px;
+    border-radius: 26px;
+    background-color: #18181f;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .mini-ctrl-img {
+    width: 28px;
+    height: 28px;
+  }
+
+  .mini-play-btn {
+    width: 86px;
+    height: 52px;
+    border-radius: 26px;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .mini-play-img {
+    width: 30px;
+    height: 30px;
+  }
+
+  /* TAB 2: QUEUE & TOOLS */
+  .top-tools {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .tool-chip {
+    height: 34px;
+    padding-left: 11px;
+    padding-right: 11px;
+    border-radius: 17px;
+    background-color: #1c1c26;
+    justify-content: center;
+    align-items: center;
+    margin-left: 6px;
+  }
+
+  .tool-chip-text {
+    font-size: 18px;
+    color: #e4e4e7;
+  }
+
+  .queue-scroll {
+    width: 356px;
+    height: 348px;
+    flex-direction: column;
+    margin-top: 8px;
+    margin-bottom: 6px;
+  }
+
+  .queue-empty {
+    width: 356px;
+    height: 150px;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .queue-empty-text {
+    font-size: 21px;
+    color: #71717a;
+    text-align: center;
+  }
+
+  .queue-item {
+    width: 356px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+    padding-left: 14px;
+    padding-right: 14px;
+    margin-bottom: 9px;
+    border-radius: 18px;
+    border-width: 1px;
+    flex-direction: column;
+  }
+
+  .queue-title-row {
+    width: 326px;
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .queue-note-img {
+    width: 22px;
+    height: 22px;
+    margin-right: 8px;
+  }
+
+  .queue-title {
+    flex: 1;
+    font-size: 23px;
+    font-weight: bold;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
+
+  .queue-artist {
+    width: 326px;
+    font-size: 18px;
+    color: #a1a1aa;
+    lines: 1;
+    text-overflow: ellipsis;
+    margin-top: 3px;
+  }
+
+  .diag-card {
+    width: 356px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    padding-left: 14px;
+    padding-right: 14px;
+    margin-top: 4px;
+    margin-bottom: 12px;
+    border-radius: 16px;
+    background-color: #111116;
+    flex-direction: column;
+  }
+
+  .diag-line {
+    font-size: 19px;
+    color: #a1a1aa;
+  }
+
+  .diag-sub {
+    font-size: 17px;
+    color: #71717a;
+    margin-top: 2px;
+    lines: 1;
+    text-overflow: ellipsis;
+  }
+
+  /* BOTTOM NAV (narrowed for curved bottom corners) */
+  .nav-bar {
+    width: 288px;
+    height: 52px;
+    border-radius: 26px;
+    background-color: #14141b;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+
+  .nav-item {
+    width: 90px;
+    height: 42px;
+    border-radius: 21px;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .nav-text {
+    font-size: 20px;
+    font-weight: bold;
+  }
 </style>

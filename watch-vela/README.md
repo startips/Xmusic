@@ -1,57 +1,49 @@
-# Xmusic Watch (Xiaomi Vela · Step 0 Ping/Pong)
+# Xmusic Watch (Xiaomi Vela · v0.2.0)
 
-面向 **Redmi Watch 6（`432×514`，Xiaomi Vela 4.0 / HyperOS）** + **小米 14 Ultra** 的 Xmusic 手表端最小联调工程（Step 0），用于实机验证：
+面向 **Redmi Watch 6（`432×514`，Xiaomi Vela 4.0 / HyperOS）** + **小米 14 Ultra** 的 Xmusic 手表端伴侣快应用，通过小米官方 `XMS_WEARABLE_SERVICE` / `@system.interconnect` 与手机端 Xmusic 实时双向互联。
 
-1. 当前手表固件能否侧载第三方 `.rpk`；
-2. 手机端 Xmusic（通过 `:xms-wearable-lib` 绑定小米运动健康 `XMS_WEARABLE_SERVICE` / OronBox）与手表端 `@system.interconnect` 能否跑通 **手表发 `ping` → 手机自动回 `pong`（附带当前曲目名）** 以及 **手机发 `ping` → 手表自动回 `pong`（统计 RTT）**。
+## 已实现功能
+
+### Step 0（已实机验证通过）
+- 同证书签名 `.rpk` 侧载（AstroBox / 小米运动健康调试版）；
+- 官方正式版小米运动健康 `XMS_WEARABLE_SERVICE` 证书校验（`fingerPrintVerify`）与双向 `Ping / Pong`（实测 RTT `114ms`）。
+
+### Step 1（实时遥控 · 同步歌词 · 播放队列 · 自动连接）
+- **播放控制主屏**：实时曲目名/歌手、封面主色动态主题色、本地 500ms 插值进度条（低蓝牙功耗）、播放/暂停、上一首/下一首、红心收藏、媒体音量 `−/+` 与百分比、播放模式循环切换（列表循环/随机/顺序/单曲）。
+- **同步歌词页**：实时接收手机端当前句 + 上一句 + 下一句 + 翻译歌词，底部保留快捷切歌与收藏控制。
+- **播放队列页**：按需拉取当前队列窗口（最多 15 首，点击任意曲目直接切歌），底部保留 Ping/Pong 链路诊断入口。
+- **手机端启动自动连接**：在 Xmusic `设置 → 通用与关于 → 小米手表互联` 可开启「启动时自动连接手表」。
 
 ---
 
-## 目录说明
+## 通信协议（JSON v1）
 
-- `src/manifest.json`：包名 `com.startips.xmusic`、`designWidth: 432`、声明 `system.interconnect` / `system.prompt` / `system.vibrator`。
-- `src/pages/index/index.ux`：适配 Redmi Watch 6 方形大屏的 Step 0 联调界面。
-- `scripts/export-sign.sh`：自动从 Xmusic Android 密钥库导出同证书 `certificate.pem` 与 `private.pem` 到 `sign/release/`（已加入 `.gitignore`，不会提交私钥）。
+- **Phone → Watch**
+  - `{"v":1,"type":"state","id","title","artist","album","playing","buf","pos","dur","fav","mode","vol","qIdx","qLen","accent","ts"}`
+  - `{"v":1,"type":"lyric","id","idx","prev","cur","trans","next"}`
+  - `{"v":1,"type":"queue","cur","total","items":[{"i":0,"t":"...","a":"..."}]}`
+  - `{"v":1,"type":"ping"|"pong",...}`
+- **Watch → Phone**
+  - `{"v":1,"type":"cmd","cmd":"sync"|"toggle"|"prev"|"next"|"fav"|"mode"|"vol_up"|"vol_down"|"get_queue"|"play_index"|"seek","idx"?,"val"?}`
+  - `{"v":1,"type":"ping"|"pong",...}`
 
 ---
 
 ## 本地构建 `.rpk`
 
-> **关键前提**：手表 `.rpk` 必须与手机端安装的 Xmusic APK 使用**完全相同的签名证书**，否则 `interconnect` 会报签名校验失败。
+> **关键前提**：手表 `.rpk` 必须与手机端安装的 Xmusic APK 使用**完全相同的签名证书**，否则 `interconnect` 的 `fingerPrintVerify` 会失败。
 
 ```bash
 cd watch-vela
 npm install
 
-# 若手机安装的是 Release 版 Xmusic（使用 keystore.properties -> app/release.keystore）
+# Release 版（使用 keystore.properties -> app/release.keystore）
 npm run sign:release
 npm run release
 
-# 若手机安装的是 Debug 版 Xmusic（使用 app/debug.keystore）
+# Debug 版（使用 app/debug.keystore）
 npm run sign:debug
 npm run release
 ```
 
-构建产物位于 `watch-vela/dist/`（如 `com.startips.xmusic.release.*.rpk`）。
-
----
-
-## 实机验证步骤（小米 14 Ultra + Redmi Watch 6）
-
-### 1. 安装配套包
-- **手机端（小米 14 Ultra）**：安装本分支构建的 Xmusic Release APK（与 `sign:release` 同证书），保持小米运动健康已配对连接 Redmi Watch 6。
-- **手表端（Redmi Watch 6）**：将 `watch-vela/dist/*.rpk` 侧载安装到手表：
-  - 途径 A：小米运动健康 App 的开发者调试入口（`我的 -> 关于 -> 调试 -> 第三方应用`）；
-  - 途径 B：使用社区工具（如 **AstroBox** / 表盘自定义工具）将 `.rpk` 推送到手表。
-
-### 2. 在手机端建立监听并授权
-1. 打开手机端 Xmusic → **设置 → 通用与关于 → 小米手表互联调试（实验室）**；
-2. 通道默认保持 `AUTO`（或手动切到 `小米运动健康` / `OronBox`）；
-3. 点击 **「连接并监听」**：
-   - 会自动探测已连接手表节点、检查 `RPK` 安装状态、检查/申请 `DEVICE_MANAGER` + `NOTIFY` 权限并注册 `MessageListener`；
-   - 如果小米运动健康提示权限拒绝，请点击 **「申请权限」**，或到小米运动健康的第三方应用授权列表中放行 `com.startips.xmusic`。
-
-### 3. 双向 Ping / Pong 测试
-- **手表 → 手机**：在 Redmi Watch 6 上打开 **Xmusic** 快应用，点击 **「Ping 手机」**。
-  - 若链路打通，手机日志会显示 `[RX] Watch PING #1` 与自动回包 `[TX] Auto PONG #1`，手表会短震并显示 `RX PONG #1 (xxxms)` 以及当前播放曲目名。
-- **手机 → 手表**：在手机端联调页点击 **「发 Ping」**，手表会自动回复 `PONG`，手机界面实时显示 RTT 延迟。
+构建产物位于 `watch-vela/dist/com.startips.xmusic.release.0.2.0.rpk`。

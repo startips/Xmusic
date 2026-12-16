@@ -1,8 +1,8 @@
 {
   "name": "xmusic-watch-vela",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "private": true,
-  "description": "Xmusic companion quick app for Xiaomi Vela wearables (Redmi Watch 6 Step 0 Ping/Pong)",
+  "description": "Xmusic companion quick app for Xiaomi Vela wearables (Redmi Watch 6 Remote, Lyrics & Queue)",
   "scripts": {
     "sign:release": "bash ./scripts/export-sign.sh release",
     "sign:debug": "bash ./scripts/export-sign.sh debug",

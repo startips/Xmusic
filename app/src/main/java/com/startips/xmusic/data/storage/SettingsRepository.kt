@@ -69,6 +69,7 @@ data class AppSettings(
   val builtinTileOrder: List<String> = SettingsRepository.DEFAULT_BUILTIN_TILE_ORDER,
   val enableUserApiLog: Boolean = false,
   val enableSyncLog: Boolean = false,
+  val watchAutoConnect: Boolean = false,
 )
 
 /**
@@ -268,6 +269,7 @@ class SettingsRepository(
         builtinTileOrder = normalizeBuiltinTileOrder(parseStringList(obj.optJSONArray("library.builtinTileOrder"))),
         enableUserApiLog = obj.optBoolean("common.isEnableUserApiLog", false),
         enableSyncLog = obj.optBoolean("common.isEnableSyncLog", false),
+        watchAutoConnect = obj.optBoolean("watch.autoConnect", false),
       )
     }
 
@@ -342,6 +344,7 @@ class SettingsRepository(
       })
       obj.put("common.isEnableUserApiLog", settings.enableUserApiLog)
       obj.put("common.isEnableSyncLog", settings.enableSyncLog)
+      obj.put("watch.autoConnect", settings.watchAutoConnect)
       return obj.toString()
     }
 
@@ -351,6 +354,7 @@ class SettingsRepository(
       "player.cacheSize",
       "common.isEnableUserApiLog",
       "common.isEnableSyncLog",
+      "watch.autoConnect",
     )
 
     internal fun exportSyncableSettingsJson(rawJson: String?, includeApiSource: Boolean): JSONObject {
