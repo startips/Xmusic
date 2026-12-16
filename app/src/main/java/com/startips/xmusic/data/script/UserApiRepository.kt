@@ -85,6 +85,22 @@ class UserApiRepository(
       "version" to 36,
     )
     private val QUALITY_FALLBACK_ORDER = listOf("flac24bit", "flac", "320k", "128k")
+    internal const val URL_CACHE_TTL_MS = 10L * 60L * 1000L
+
+    internal data class CachedMusicUrl(
+      val resolved: ResolvedMusicUrl,
+      val cachedAtMs: Long,
+    )
+
+    internal fun isUrlCacheEntryFresh(
+      cachedAtMs: Long,
+      nowMs: Long,
+      ttlMs: Long = URL_CACHE_TTL_MS,
+    ): Boolean {
+      if (cachedAtMs <= 0L || ttlMs <= 0L) return false
+      val ageMs = nowMs - cachedAtMs
+      return ageMs in 0L until ttlMs
+    }
 
     internal fun parseScriptHeader(script: String): ParsedUserApiMeta? {
       val trimmed = script.trimStart()
@@ -121,8 +137,8 @@ class UserApiRepository(
   val status: StateFlow<UserApiStatus> = _status.asStateFlow()
 
   private val pendingRequests = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
-  private val urlCache = object : LinkedHashMap<String, ResolvedMusicUrl>(64, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedMusicUrl>?): Boolean = size > 120
+  private val urlCache = object : LinkedHashMap<String, CachedMusicUrl>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMusicUrl>?): Boolean = size > 120
   }
 
   @Volatile
@@ -375,8 +391,20 @@ class UserApiRepository(
 
     val quality = selectQuality(preferredQuality, track, sourceCap.qualities)
     val cacheKey = "${ready.apiId}|${track.id}|$quality"
-    if (!forceRefresh) {
-      synchronized(urlCache) { urlCache[cacheKey] }?.let { return it }
+    if (forceRefresh) {
+      synchronized(urlCache) { urlCache.remove(cacheKey) }
+    } else {
+      val nowMs = System.currentTimeMillis()
+      val cached = synchronized(urlCache) {
+        val entry = urlCache[cacheKey]
+        if (entry != null && isUrlCacheEntryFresh(entry.cachedAtMs, nowMs)) {
+          entry.resolved
+        } else {
+          if (entry != null) urlCache.remove(cacheKey)
+          null
+        }
+      }
+      if (cached != null) return cached
     }
 
     val requestKey = "req_${UUID.randomUUID().toString().replace("-", "").take(12)}"
@@ -403,7 +431,9 @@ class UserApiRepository(
         throw IllegalStateException("自定义源返回了无效播放链接")
       }
       val resolved = ResolvedMusicUrl(url = url, actualQuality = quality)
-      synchronized(urlCache) { urlCache[cacheKey] = resolved }
+      synchronized(urlCache) {
+        urlCache[cacheKey] = CachedMusicUrl(resolved = resolved, cachedAtMs = System.currentTimeMillis())
+      }
       return resolved
     } finally {
       if (pendingRequests.remove(requestKey) != null) {

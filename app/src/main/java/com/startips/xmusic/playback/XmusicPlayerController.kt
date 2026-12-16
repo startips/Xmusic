@@ -70,6 +70,42 @@ class XmusicPlayerController(
 
   companion object {
     private const val ACTION_AUDIO_SESSION_CHANGED = "com.startips.xmusic.AUDIO_SESSION_CHANGED"
+
+    internal fun extractFailedHttpUrl(error: Throwable?): String? {
+      var cur = error
+      var depth = 0
+      while (cur != null && depth < 8) {
+        if (cur is HttpDataSource.HttpDataSourceException) {
+          val uriStr = cur.dataSpec.uri?.toString()?.trim().orEmpty()
+          if (uriStr.isNotEmpty()) return uriStr
+        }
+        val next = cur.cause
+        if (next === cur) break
+        cur = next
+        depth++
+      }
+      return null
+    }
+
+    internal fun isErrorFromQueuedNextTrack(
+      failedPeriodIndex: Int,
+      currentMediaItemIndex: Int,
+      hasActiveTrack: Boolean,
+      queuedNextUrl: String,
+      currentTrackUrl: String,
+      failedHttpUrl: String?,
+    ): Boolean {
+      if (!hasActiveTrack || currentMediaItemIndex != 0) return false
+      if (failedPeriodIndex > 0) return true
+      if (queuedNextUrl.isNotBlank() &&
+        !failedHttpUrl.isNullOrBlank() &&
+        failedHttpUrl == queuedNextUrl &&
+        failedHttpUrl != currentTrackUrl
+      ) {
+        return true
+      }
+      return false
+    }
   }
 
   val notificationManager: XmusicMediaNotificationManager =
@@ -343,11 +379,12 @@ class XmusicPlayerController(
       isLocal = currentTrackIsLocal,
     )
     p.playWhenReady = false
-    p.setMediaSource(source)
-    p.prepare()
     if (startTimeSec > 0.0) {
-      p.seekTo((startTimeSec * 1000.0).toLong())
+      p.setMediaSource(source, (startTimeSec * 1000.0).toLong())
+    } else {
+      p.setMediaSource(source)
     }
+    p.prepare()
     isLoadingTrack = false
     if (autoPlay) {
       play()
@@ -1068,7 +1105,16 @@ class XmusicPlayerController(
     } else {
       C.INDEX_UNSET
     }
-    if (p != null && failedPeriodIndex > 0 && p.currentMediaItemIndex == 0 && hasActiveTrack) {
+    val failedHttpUrl = extractFailedHttpUrl(error)
+    if (p != null && isErrorFromQueuedNextTrack(
+        failedPeriodIndex = failedPeriodIndex,
+        currentMediaItemIndex = p.currentMediaItemIndex,
+        hasActiveTrack = hasActiveTrack,
+        queuedNextUrl = queuedNextUrl,
+        currentTrackUrl = currentTrackUrl,
+        failedHttpUrl = failedHttpUrl,
+      )
+    ) {
       val badKey = queuedNextCacheKey
       val resumePos = p.currentPosition.coerceAtLeast(0L)
       val wasPlaying = p.playWhenReady

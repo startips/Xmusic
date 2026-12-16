@@ -151,6 +151,22 @@ class PlaybackManager(
       val stopReason: AutoSkipStopReason = AutoSkipStopReason.NONE,
     )
 
+    internal fun computeSourceErrorResumeSec(
+      controllerPositionSec: Double,
+      uiPositionSec: Double,
+      durationSec: Double,
+    ): Double {
+      val bestPos = maxOf(
+        controllerPositionSec.takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
+        uiPositionSec.takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
+      )
+      if (bestPos < 1.0) return 0.0
+      if (durationSec.isFinite() && durationSec > 5.0 && bestPos >= durationSec - 2.0) {
+        return (durationSec - 2.0).coerceAtLeast(0.0)
+      }
+      return bestPos
+    }
+
     internal fun computeNextQueueIndex(
       queueSize: Int,
       currentIndex: Int,
@@ -2111,13 +2127,25 @@ class PlaybackManager(
           retriedRefreshForTrackId != track.id
         if (canAutoRefresh) {
           retriedRefreshForTrackId = track!!.id
+          val prog = _progress.value
+          val ctrlPos = runCatching { binder?.controller?.getPositionSec() }.getOrNull() ?: 0.0
+          val effectiveDur = prog.durationSec.takeIf { it.isFinite() && it > 0.0 } ?: track.durationSec
+          val resumeSec = computeSourceErrorResumeSec(
+            controllerPositionSec = ctrlPos,
+            uiPositionSec = prog.positionSec,
+            durationSec = effectiveDur,
+          )
           appLogRepository?.log(
             LogLevel.WARN,
             LogCategory.PLAYBACK,
             "Player",
-            "Source error (${event.code}) on ${track.name}, refreshing URL: ${event.message}",
+            "Source error (${event.code}) on ${track.name} at ${"%.1f".format(Locale.ROOT, resumeSec)}s, refreshing URL: ${event.message}",
           )
-          replayCurrentTrack(forceRefreshUrl = true, resetAutoSkipStreak = false)
+          replayCurrentTrack(
+            forceRefreshUrl = true,
+            startTimeSec = resumeSec,
+            resetAutoSkipStreak = false,
+          )
         } else {
           appLogRepository?.log(
             LogLevel.ERROR,

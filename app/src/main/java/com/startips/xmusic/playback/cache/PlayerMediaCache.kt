@@ -66,7 +66,7 @@ object PlayerMediaCache {
 
     companion object {
       internal fun isFastFailHttpStatus(code: Int): Boolean =
-        code == 400 || code == 401 || code == 403 || code == 404 || code == 410
+        code == 400 || code == 401 || code == 403 || code == 404 || code == 410 || code == 416
     }
   }
 

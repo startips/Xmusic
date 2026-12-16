@@ -603,12 +603,99 @@ class XmusicCoreUnitTest {
 
   @Test
   fun loadErrorPolicy_classifiesFastFailAndRetryableHttpCodes() {
-    for (code in intArrayOf(400, 401, 403, 404, 410)) {
+    for (code in intArrayOf(400, 401, 403, 404, 410, 416)) {
       assertTrue("Expected fast-fail for HTTP $code", PlayerMediaCache.XmusicLoadErrorHandlingPolicy.isFastFailHttpStatus(code))
     }
     for (code in intArrayOf(408, 429, 500, 502, 503, 504)) {
       assertFalse("Expected retryable for HTTP $code", PlayerMediaCache.XmusicLoadErrorHandlingPolicy.isFastFailHttpStatus(code))
     }
+  }
+
+  @Test
+  fun userApiUrlCache_enforcesTtlExpiration() {
+    val ttl = com.startips.xmusic.data.script.UserApiRepository.URL_CACHE_TTL_MS
+    val t0 = 1_700_000_000_000L
+    assertTrue(com.startips.xmusic.data.script.UserApiRepository.isUrlCacheEntryFresh(t0, t0))
+    assertTrue(com.startips.xmusic.data.script.UserApiRepository.isUrlCacheEntryFresh(t0, t0 + ttl - 1L))
+    assertFalse(com.startips.xmusic.data.script.UserApiRepository.isUrlCacheEntryFresh(t0, t0 + ttl))
+    assertFalse(com.startips.xmusic.data.script.UserApiRepository.isUrlCacheEntryFresh(t0, t0 + ttl + 60_000L))
+    assertFalse(com.startips.xmusic.data.script.UserApiRepository.isUrlCacheEntryFresh(0L, t0))
+    assertFalse(com.startips.xmusic.data.script.UserApiRepository.isUrlCacheEntryFresh(t0, t0 - 1_000L))
+  }
+
+  @Test
+  fun playbackSourceErrorRecovery_preservesMidSongPositionAndClampsNearEof() {
+    // Mid-song 410/416 resumes at current playback position rather than restarting from 00:00
+    assertEquals(95.4, com.startips.xmusic.playback.PlaybackManager.computeSourceErrorResumeSec(95.4, 95.1, 240.0), 1e-6)
+    assertEquals(128.0, com.startips.xmusic.playback.PlaybackManager.computeSourceErrorResumeSec(0.0, 128.0, 240.0), 1e-6)
+    // Startup failures (< 1s) restart cleanly from 0.0
+    assertEquals(0.0, com.startips.xmusic.playback.PlaybackManager.computeSourceErrorResumeSec(0.4, 0.2, 240.0), 1e-6)
+    // Near-EOF failures clamp safely 2 seconds before duration to avoid seeking past EOF
+    assertEquals(238.0, com.startips.xmusic.playback.PlaybackManager.computeSourceErrorResumeSec(239.5, 239.2, 240.0), 1e-6)
+    // Unknown duration (0.0) still preserves valid playback position
+    assertEquals(63.2, com.startips.xmusic.playback.PlaybackManager.computeSourceErrorResumeSec(63.2, 63.0, 0.0), 1e-6)
+    // Non-finite values are safely ignored
+    assertEquals(42.0, com.startips.xmusic.playback.PlaybackManager.computeSourceErrorResumeSec(Double.NaN, 42.0, 200.0), 1e-6)
+  }
+
+  @Test
+  fun playerController_isolatesQueuedNextTrackErrorsEvenWithoutPeriodId() {
+    val curUrl = "https://cdn.example.com/track-a.flac"
+    val nextUrl = "https://cdn.example.com/track-b.flac"
+    // Case 1: failedPeriodIndex > 0 isolates queued next error
+    assertTrue(
+      com.startips.xmusic.playback.XmusicPlayerController.isErrorFromQueuedNextTrack(
+        failedPeriodIndex = 1,
+        currentMediaItemIndex = 0,
+        hasActiveTrack = true,
+        queuedNextUrl = nextUrl,
+        currentTrackUrl = curUrl,
+        failedHttpUrl = null,
+      ),
+    )
+    // Case 2: mediaPeriodId == null (failedPeriodIndex == INDEX_UNSET), but HTTP URI matches queuedNextUrl
+    assertTrue(
+      com.startips.xmusic.playback.XmusicPlayerController.isErrorFromQueuedNextTrack(
+        failedPeriodIndex = androidx.media3.common.C.INDEX_UNSET,
+        currentMediaItemIndex = 0,
+        hasActiveTrack = true,
+        queuedNextUrl = nextUrl,
+        currentTrackUrl = curUrl,
+        failedHttpUrl = nextUrl,
+      ),
+    )
+    // Case 3: HTTP URI matches currentTrackUrl -> must NOT be swallowed as a next-track error
+    assertFalse(
+      com.startips.xmusic.playback.XmusicPlayerController.isErrorFromQueuedNextTrack(
+        failedPeriodIndex = androidx.media3.common.C.INDEX_UNSET,
+        currentMediaItemIndex = 0,
+        hasActiveTrack = true,
+        queuedNextUrl = nextUrl,
+        currentTrackUrl = curUrl,
+        failedHttpUrl = curUrl,
+      ),
+    )
+    // Case 4: Same URL or inactive track -> must NOT be misclassified
+    assertFalse(
+      com.startips.xmusic.playback.XmusicPlayerController.isErrorFromQueuedNextTrack(
+        failedPeriodIndex = androidx.media3.common.C.INDEX_UNSET,
+        currentMediaItemIndex = 0,
+        hasActiveTrack = true,
+        queuedNextUrl = curUrl,
+        currentTrackUrl = curUrl,
+        failedHttpUrl = curUrl,
+      ),
+    )
+    assertFalse(
+      com.startips.xmusic.playback.XmusicPlayerController.isErrorFromQueuedNextTrack(
+        failedPeriodIndex = 1,
+        currentMediaItemIndex = 1,
+        hasActiveTrack = true,
+        queuedNextUrl = nextUrl,
+        currentTrackUrl = curUrl,
+        failedHttpUrl = nextUrl,
+      ),
+    )
   }
 
   @Test
