@@ -164,11 +164,22 @@ fun ListeningStatsSheet(
     return if (hrs > 0L) "$hrs $unitHr $mins $unitMin" else "$totalMin $unitMin"
   }
 
-  val filteredTopTracks = remember(snapshot.topTracks, selectedArtist) {
-    val artist = selectedArtist
-    val list = if (artist.isNullOrBlank()) snapshot.topTracks
-    else snapshot.topTracks.filter { it.singer.contains(artist, ignoreCase = true) }
-    list.take(20)
+  LaunchedEffect(snapshot.topArtists) {
+    val current = selectedArtist ?: return@LaunchedEffect
+    val currentKey = ListeningStatsRepository.normalizeArtistKey(current)
+    val matched = snapshot.topArtists.firstOrNull {
+      ListeningStatsRepository.normalizeArtistKey(it.singer) == currentKey
+    }
+    if (matched == null) {
+      selectedArtist = null
+      toastMsg = null
+    } else if (matched.singer != current) {
+      selectedArtist = matched.singer
+    }
+  }
+
+  val filteredTopTracks = remember(snapshot.topTracks, snapshot.artistTopTracks, selectedArtist) {
+    snapshot.tracksForArtist(selectedArtist)
   }
 
   XmusicBottomSheet(
@@ -529,6 +540,7 @@ fun ListeningStatsSheet(
                       testTag = "stats_artist_all",
                       onClick = {
                         haptics.perform(HapticType.TICK)
+                        if (selectedArtist != null) toastMsg = null
                         selectedArtist = null
                       },
                     )
@@ -542,7 +554,9 @@ fun ListeningStatsSheet(
                       testTag = null,
                       onClick = {
                         haptics.perform(HapticType.TICK)
-                        selectedArtist = if (isSelected) null else artist.singer
+                        val nextArtist = if (isSelected) null else artist.singer
+                        if (selectedArtist != nextArtist) toastMsg = null
+                        selectedArtist = nextArtist
                       },
                     )
                   }

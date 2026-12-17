@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -100,7 +101,21 @@ data class ListeningStatsSnapshot(
   val topArtists: List<ArtistStat> = emptyList(),
   val topTracks: List<StatTrackEntry> = emptyList(),
   val recentHistory: List<RecentPlayEntry> = emptyList(),
-)
+  val artistTopTracks: Map<String, List<StatTrackEntry>> = emptyMap(),
+) {
+  fun tracksForArtist(artist: String?): List<StatTrackEntry> {
+    if (artist.isNullOrBlank()) return topTracks
+    artistTopTracks[artist]?.let { return it }
+    val targetKey = ListeningStatsRepository.normalizeArtistKey(artist)
+    if (targetKey.isEmpty()) return emptyList()
+    artistTopTracks.entries.firstOrNull { (k, _) ->
+      ListeningStatsRepository.normalizeArtistKey(k) == targetKey
+    }?.value?.let { return it }
+    return topTracks.filter {
+      ListeningStatsRepository.normalizeArtistKey(it.singer) == targetKey
+    }
+  }
+}
 
 /**
  * Tracks a single active playback session and qualifies it for listening footprint statistics
@@ -178,7 +193,43 @@ class ListeningStatsRepository(
     private const val MAX_TRACK_ENTRIES = 500
     private const val MAX_RECENT_HISTORY = 120
     private const val MAX_DAILY_KEYS = 365
+    private const val MAX_TOP_ARTISTS = 16
+    private const val MAX_TOP_TRACKS = 20
     private val DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE
+    private val ARTIST_SPLIT_CHARS = charArrayOf('、', '/', '&', ',', '，', ';', '；')
+    private val TRACK_RANK_COMPARATOR = compareByDescending<StatTrackEntry> { it.playCount }
+      .thenByDescending { it.totalSeconds }
+      .thenByDescending { it.lastPlayedAt }
+    private val ARTIST_RANK_COMPARATOR = compareByDescending<ArtistStat> { it.playCount }
+      .thenByDescending { it.totalSeconds }
+
+    internal fun extractPrimarySinger(singer: String): String {
+      val trimmed = singer.trim()
+      if (trimmed.isEmpty()) return ""
+      return trimmed.split(*ARTIST_SPLIT_CHARS)
+        .firstOrNull()?.trim().orEmpty()
+        .ifBlank { trimmed }
+    }
+
+    internal fun normalizeArtistKey(artist: String): String =
+      extractPrimarySinger(artist).lowercase(Locale.ROOT)
+
+    internal fun filterTopTracksForArtist(
+      tracks: Collection<StatTrackEntry>,
+      artistFilter: String?,
+      limit: Int = MAX_TOP_TRACKS,
+    ): List<StatTrackEntry> {
+      if (limit <= 0) return emptyList()
+      if (artistFilter.isNullOrBlank()) {
+        return tracks.sortedWith(TRACK_RANK_COMPARATOR).take(limit)
+      }
+      val targetKey = normalizeArtistKey(artistFilter)
+      if (targetKey.isEmpty()) return emptyList()
+      return tracks
+        .filter { normalizeArtistKey(it.singer) == targetKey }
+        .sortedWith(TRACK_RANK_COMPARATOR)
+        .take(limit)
+    }
 
     internal fun deepCopyRawStats(src: RawStatsData): RawStatsData {
       return RawStatsData(
@@ -362,13 +413,17 @@ class ListeningStatsRepository(
       val evening = (18..23).sumOf { h[it] }
       val night = (0..5).sumOf { h[it] }
 
+      val sortedTracks = data.tracks.values.sortedWith(TRACK_RANK_COMPARATOR)
+      val topTracks = sortedTracks.take(MAX_TOP_TRACKS)
+
       val artistMap = LinkedHashMap<String, ArtistStat>()
-      for (t in data.tracks.values) {
-        val primarySinger = t.singer.split('、', '/', '&', ',').firstOrNull()?.trim().orEmpty()
-          .ifBlank { t.singer.trim() }
+      val artistTracksByKey = HashMap<String, MutableList<StatTrackEntry>>()
+      for (t in sortedTracks) {
+        val primarySinger = extractPrimarySinger(t.singer)
         if (primarySinger.isEmpty()) continue
-        val prev = artistMap[primarySinger]
-        artistMap[primarySinger] = if (prev == null) {
+        val key = primarySinger.lowercase(Locale.ROOT)
+        val prev = artistMap[key]
+        artistMap[key] = if (prev == null) {
           ArtistStat(primarySinger, t.playCount, t.totalSeconds)
         } else {
           prev.copy(
@@ -376,13 +431,19 @@ class ListeningStatsRepository(
             totalSeconds = prev.totalSeconds + t.totalSeconds,
           )
         }
+        val bucket = artistTracksByKey.getOrPut(key) { ArrayList() }
+        if (bucket.size < MAX_TOP_TRACKS) {
+          bucket.add(t)
+        }
       }
       val topArtists = artistMap.values
-        .sortedWith(compareByDescending<ArtistStat> { it.playCount }.thenByDescending { it.totalSeconds })
-        .take(16)
-      val topTracks = data.tracks.values
-        .sortedWith(compareByDescending<StatTrackEntry> { it.playCount }.thenByDescending { it.totalSeconds })
-        .take(20)
+        .sortedWith(ARTIST_RANK_COMPARATOR)
+        .take(MAX_TOP_ARTISTS)
+      val artistTopTracks = LinkedHashMap<String, List<StatTrackEntry>>(topArtists.size)
+      for (artist in topArtists) {
+        val key = normalizeArtistKey(artist.singer)
+        artistTopTracks[artist.singer] = artistTracksByKey[key]?.toList().orEmpty()
+      }
 
       return ListeningStatsSnapshot(
         totalSeconds = data.totalSeconds,
@@ -396,6 +457,7 @@ class ListeningStatsRepository(
         topArtists = topArtists,
         topTracks = topTracks,
         recentHistory = data.recentHistory.toList(),
+        artistTopTracks = artistTopTracks,
       )
     }
 
@@ -565,11 +627,35 @@ class ListeningStatsRepository(
     return cached?.toMusicTrack() ?: entry.toMusicTrack()
   }
 
+  fun resolveTopTracksForArtist(artistFilter: String? = null, limit: Int = MAX_TOP_TRACKS): List<StatTrackEntry> {
+    if (limit <= 0) return emptyList()
+    val snap = _snapshot.value
+    if (artistFilter.isNullOrBlank()) {
+      return if (limit <= snap.topTracks.size || limit <= MAX_TOP_TRACKS) {
+        snap.topTracks.take(limit)
+      } else {
+        synchronized(lock) {
+          rawData.tracks.values.sortedWith(TRACK_RANK_COMPARATOR).take(limit)
+        }
+      }
+    }
+    if (limit <= MAX_TOP_TRACKS) {
+      snap.artistTopTracks[artistFilter]?.let { return it.take(limit) }
+    }
+    val targetKey = normalizeArtistKey(artistFilter)
+    if (targetKey.isEmpty()) return emptyList()
+    if (limit <= MAX_TOP_TRACKS) {
+      snap.artistTopTracks.entries.firstOrNull { (k, _) ->
+        normalizeArtistKey(k) == targetKey
+      }?.value?.let { return it.take(limit) }
+    }
+    return synchronized(lock) {
+      filterTopTracksForArtist(rawData.tracks.values, artistFilter, limit)
+    }
+  }
+
   fun syncTopPlaylist(playlistName: String, artistFilter: String? = null): Int {
-    val entries = _snapshot.value.topTracks.let { all ->
-      if (artistFilter.isNullOrBlank()) all
-      else all.filter { it.singer.contains(artistFilter, ignoreCase = true) }
-    }.take(20)
+    val entries = resolveTopTracksForArtist(artistFilter, limit = MAX_TOP_TRACKS)
     val tracks = entries.mapNotNull { it.toMusicTrack() }
     if (tracks.isEmpty()) return 0
     val isGlobal = artistFilter.isNullOrBlank()
