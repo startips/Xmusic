@@ -12,15 +12,18 @@ import com.startips.xmusic.data.storage.BrowseCacheRepository
 import com.startips.xmusic.data.storage.SearchHistoryRepository
 import com.startips.xmusic.data.storage.SettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class SearchMode { MUSIC, SONGLIST }
 
@@ -31,6 +34,8 @@ data class SearchUiState(
   val query: String = "",
   val submittedQuery: String = "",
   val hotWords: List<String> = emptyList(),
+  val searchTips: List<String> = emptyList(),
+  val showSearchTips: Boolean = false,
   val results: List<MusicTrack> = emptyList(),
   val playlistResults: List<SongListItem> = emptyList(),
   val page: Int = 1,
@@ -54,7 +59,15 @@ class SearchViewModel internal constructor(
   private val searchHistoryProvider: () -> SearchHistoryRepository?,
   autoLoadHotWords: Boolean,
   private val settingsRepositoryProvider: () -> SettingsRepository? = { null },
+  private val tipFetcher: (suspend (String) -> List<String>)? = null,
+  private val tipDebounceMs: Long = DEFAULT_TIP_DEBOUNCE_MS,
+  private val tipScopeProvider: (() -> CoroutineScope)? = null,
 ) : ViewModel() {
+
+  companion object {
+    internal const val DEFAULT_TIP_DEBOUNCE_MS = 250L
+    private const val MAX_TIP_CACHE_ENTRIES = 40
+  }
 
   constructor() : this(
     browseCacheProvider = { AppGraph.browseCacheRepository },
@@ -70,7 +83,11 @@ class SearchViewModel internal constructor(
   private var searchJob: Job? = null
   private var hotWordJob: Job? = null
   private var detailJob: Job? = null
+  private var tipJob: Job? = null
   private var searchRequestSeq: Long = 0L
+  private var tipRequestSeq: Long = 0L
+  private val tipCacheLock = Any()
+  private val tipCache = LinkedHashMap<String, List<String>>(MAX_TIP_CACHE_ENTRIES + 8, 0.75f, true)
 
   init {
     val saved = runCatching { settingsRepositoryProvider()?.settings?.value }.getOrNull()
@@ -92,17 +109,129 @@ class SearchViewModel internal constructor(
     }
   }
 
+  private fun getCachedTips(cleanKeyword: String): List<String>? = synchronized(tipCacheLock) {
+    tipCache[cleanKeyword.lowercase(Locale.ROOT)]
+  }
+
+  private fun putCachedTips(cleanKeyword: String, tips: List<String>) {
+    if (tips.isEmpty()) return
+    synchronized(tipCacheLock) {
+      tipCache[cleanKeyword.lowercase(Locale.ROOT)] = tips
+      while (tipCache.size > MAX_TIP_CACHE_ENTRIES) {
+        val eldestKey = tipCache.entries.firstOrNull()?.key ?: break
+        tipCache.remove(eldestKey)
+      }
+    }
+  }
+
+  private fun scheduleTipSearch(cleanKeyword: String, immediate: Boolean = false) {
+    tipJob?.cancel()
+    val reqSeq = ++tipRequestSeq
+    val customFetcher = tipFetcher
+    val registry = if (customFetcher == null) runCatching { sdkRegistryProvider() }.getOrNull() else null
+    if (customFetcher == null && registry == null) return
+    val scope = tipScopeProvider?.invoke() ?: viewModelScope
+    tipJob = scope.launch {
+      if (!immediate && tipDebounceMs > 0L) {
+        delay(tipDebounceMs)
+      }
+      val fetched = try {
+        if (customFetcher != null) {
+          customFetcher(cleanKeyword)
+        } else {
+          registry!!.getSearchTips(cleanKeyword)
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        emptyList()
+      }
+      if (fetched.isNotEmpty()) {
+        putCachedTips(cleanKeyword, fetched)
+      }
+      _uiState.update { cur ->
+        if (reqSeq == tipRequestSeq && cur.query.trim() == cleanKeyword) {
+          cur.copy(
+            searchTips = fetched,
+            showSearchTips = fetched.isNotEmpty(),
+          )
+        } else {
+          cur
+        }
+      }
+    }
+  }
+
   fun onQueryChange(next: String) {
+    val clean = next.trim()
+    if (clean.isEmpty()) {
+      tipJob?.cancel()
+      tipRequestSeq++
+      _uiState.update {
+        it.copy(
+          query = next,
+          searchTips = emptyList(),
+          showSearchTips = false,
+        )
+      }
+      return
+    }
+    val prevClean = _uiState.value.query.trim()
+    if (clean == prevClean) {
+      _uiState.update { it.copy(query = next) }
+      return
+    }
+    val cached = getCachedTips(clean)
+    if (cached != null) {
+      tipJob?.cancel()
+      tipRequestSeq++
+      _uiState.update {
+        it.copy(
+          query = next,
+          searchTips = cached,
+          showSearchTips = cached.isNotEmpty(),
+        )
+      }
+      return
+    }
     _uiState.update { it.copy(query = next) }
+    scheduleTipSearch(clean)
+  }
+
+  fun onSearchInputFocused() {
+    val clean = _uiState.value.query.trim()
+    if (clean.isEmpty()) return
+    val cached = getCachedTips(clean)
+    if (cached != null) {
+      _uiState.update { it.copy(searchTips = cached, showSearchTips = cached.isNotEmpty()) }
+      return
+    }
+    if (_uiState.value.searchTips.isNotEmpty()) {
+      _uiState.update { it.copy(showSearchTips = true) }
+    } else {
+      scheduleTipSearch(clean, immediate = true)
+    }
+  }
+
+  fun dismissSearchTips() {
+    tipJob?.cancel()
+    tipRequestSeq++
+    if (_uiState.value.showSearchTips) {
+      _uiState.update { it.copy(showSearchTips = false) }
+    }
   }
 
   fun clearSearch() {
     searchJob?.cancel()
     searchRequestSeq++
+    tipJob?.cancel()
+    tipRequestSeq++
     _uiState.update {
       it.copy(
         query = "",
         submittedQuery = "",
+        searchTips = emptyList(),
+        showSearchTips = false,
         results = emptyList(),
         playlistResults = emptyList(),
         page = 1,
@@ -210,11 +339,14 @@ class SearchViewModel internal constructor(
     val clean = keyword.trim()
     if (clean.isEmpty()) return
     searchJob?.cancel()
+    tipJob?.cancel()
+    tipRequestSeq++
     val reqSeq = ++searchRequestSeq
     _uiState.update { cur ->
       cur.copy(
         query = clean,
         submittedQuery = clean,
+        showSearchTips = false,
         results = if (targetPage == 1) emptyList() else cur.results,
         playlistResults = if (targetPage == 1) emptyList() else cur.playlistResults,
         page = if (targetPage == 1) 1 else cur.page,

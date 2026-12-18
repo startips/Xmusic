@@ -1,22 +1,34 @@
 package com.startips.xmusic.ui.screen.home
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +49,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,16 +57,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,10 +74,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,10 +99,10 @@ import com.startips.xmusic.ui.components.list.TrackListItem
 import com.startips.xmusic.ui.components.list.sourceDisplayNameRes
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
-import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveChip
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
+import com.startips.xmusic.ui.components.m3e.XmusicFrostedSurface
 import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
@@ -99,6 +113,9 @@ import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -116,17 +133,30 @@ fun SearchScreen(
 ) {
   val scheme = MaterialTheme.colorScheme
   val keyboard = LocalSoftwareKeyboardController.current
+  val focusManager = LocalFocusManager.current
   val uiState by vm.uiState.collectAsStateWithLifecycle()
   val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
 
   val sourceChoices = settings.sourceOrder
   var lastSubmitAtMs by remember { mutableLongStateOf(0L) }
+  var inputFocused by remember { mutableStateOf(false) }
+  val inputInteractionSource = remember { MutableInteractionSource() }
+
+  LaunchedEffect(inputInteractionSource) {
+    inputInteractionSource.interactions.collect { interaction ->
+      if (interaction is PressInteraction.Release) {
+        vm.onSearchInputFocused()
+      }
+    }
+  }
 
   val selectedSource = uiState.selectedSource
   val searchMode = uiState.searchMode
   val query = uiState.query
   val submittedQuery = uiState.submittedQuery
   val hotWords = uiState.hotWords
+  val searchTips = uiState.searchTips
+  val showTipsOverlay = uiState.showSearchTips && searchTips.isNotEmpty()
   val results = uiState.results
   val playlistResults = uiState.playlistResults
   val page = uiState.page
@@ -135,6 +165,20 @@ fun SearchScreen(
   val isLoadingMore = uiState.isLoadingMore
   val errorMsg = uiState.errorMsg
   val loadMoreError = uiState.loadMoreError
+
+  val tipsHazeState = remember { HazeState() }
+  val realtimeBlur = XmusicGlass.isRealtimeBlurEnabled()
+  val underlyingContentAlpha by animateFloatAsState(
+    targetValue = if (showTipsOverlay) 0f else 1f,
+    animationSpec = tween(durationMillis = if (showTipsOverlay) 140 else 180),
+    label = "searchUnderlyingAlpha",
+  )
+
+  BackHandler(enabled = showTipsOverlay) {
+    keyboard?.hide()
+    focusManager.clearFocus()
+    vm.dismissSearchTips()
+  }
 
   val playlistPullUpState = rememberPullUpLoadMoreState(
     hasMore = hasMore,
@@ -161,6 +205,7 @@ fun SearchScreen(
     val clean = keyword.trim()
     if (clean.isEmpty()) return
     keyboard?.hide()
+    focusManager.clearFocus()
     vm.submitSearch(clean, targetPage)
   }
 
@@ -226,6 +271,7 @@ fun SearchScreen(
               fontWeight = FontWeight.Medium,
             ),
             cursorBrush = SolidColor(scheme.primary),
+            interactionSource = inputInteractionSource,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(
               onSearch = {
@@ -238,6 +284,13 @@ fun SearchScreen(
             ),
             modifier = Modifier
               .fillMaxWidth()
+              .onFocusChanged { state ->
+                val focused = state.isFocused
+                if (focused && !inputFocused) {
+                  vm.onSearchInputFocused()
+                }
+                inputFocused = focused
+              }
               .onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
                   val now = System.currentTimeMillis()
@@ -288,31 +341,42 @@ fun SearchScreen(
       )
     }
 
-    Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
-    SourceSelectorRow(
-      sources = sourceChoices,
-      selectedSource = selectedSource,
-      onSelect = { src ->
-        vm.selectSource(src)
-        if (submittedQuery.isBlank() && query.isNotBlank()) {
-          submit(query, 1)
-        }
-      },
-      onReorderSources = { next ->
-        AppGraph.settingsRepository.update {
-          it.copy(sourceOrder = SettingsRepository.normalizeSourceOrder(next))
-        }
-      },
+    Box(
       modifier = Modifier
-        .fillMaxWidth()
-        .height(HomeHeaderMetrics.SecondaryRowHeight),
-      contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
-    )
-    Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
+        .weight(1f)
+        .fillMaxWidth(),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .graphicsLayer { alpha = underlyingContentAlpha }
+          .then(if (realtimeBlur && showTipsOverlay) Modifier.hazeSource(state = tipsHazeState) else Modifier),
+      ) {
+        Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
+        SourceSelectorRow(
+          sources = sourceChoices,
+          selectedSource = selectedSource,
+          onSelect = { src ->
+            vm.selectSource(src)
+            if (submittedQuery.isBlank() && query.isNotBlank()) {
+              submit(query, 1)
+            }
+          },
+          onReorderSources = { next ->
+            AppGraph.settingsRepository.update {
+              it.copy(sourceOrder = SettingsRepository.normalizeSourceOrder(next))
+            }
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(HomeHeaderMetrics.SecondaryRowHeight),
+          contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
+        )
+        Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
 
-    val bottomInset = LocalHomeBottomInset.current
-    val activeListEmpty = if (searchMode == SearchMode.MUSIC) results.isEmpty() else playlistResults.isEmpty()
-    when {
+        val bottomInset = LocalHomeBottomInset.current
+        val activeListEmpty = if (searchMode == SearchMode.MUSIC) results.isEmpty() else playlistResults.isEmpty()
+        when {
       submittedQuery.isEmpty() -> {
         LazyColumn(
           modifier = Modifier
@@ -370,10 +434,7 @@ fun SearchScreen(
                     horizontalPadding = 11.dp,
                     unselectedContainerColor = XmusicGlass.cardContainerHigh(),
                     unselectedContentColor = scheme.onSurface,
-                    onClick = {
-                      vm.onQueryChange(word)
-                      submit(word, 1)
-                    },
+                    onClick = { submit(word, 1) },
                     modifier = Modifier.testTag("search_history_$idx"),
                   )
                 }
@@ -404,10 +465,7 @@ fun SearchScreen(
                     horizontalPadding = 11.dp,
                     unselectedContainerColor = XmusicGlass.chipContainer(),
                     unselectedContentColor = scheme.onSurface,
-                    onClick = {
-                      vm.onQueryChange(word)
-                      submit(word, 1)
-                    },
+                    onClick = { submit(word, 1) },
                     modifier = Modifier.testTag("search_hot_word_$idx"),
                   )
                 }
@@ -598,6 +656,24 @@ fun SearchScreen(
           }
         }
       }
+        }
+      }
+
+      val bottomInsetForTips = LocalHomeBottomInset.current
+      SearchTipsOverlay(
+        visible = showTipsOverlay,
+        tips = searchTips,
+        query = query,
+        hazeState = tipsHazeState,
+        bottomClearance = bottomInsetForTips,
+        onSelectTip = { tip -> submit(tip, 1) },
+        onDismiss = {
+          keyboard?.hide()
+          focusManager.clearFocus()
+          vm.dismissSearchTips()
+        },
+        modifier = Modifier.fillMaxSize(),
+      )
     }
   }
 
@@ -621,5 +697,199 @@ fun SearchScreen(
       onCollectPlaylist = onCollectPlaylist,
       onDismiss = { vm.dismissPlaylistDetail() },
     )
+  }
+}
+
+@Composable
+private fun SearchTipsOverlay(
+  visible: Boolean,
+  tips: List<String>,
+  query: String,
+  hazeState: HazeState,
+  bottomClearance: androidx.compose.ui.unit.Dp,
+  onSelectTip: (String) -> Unit,
+  onDismiss: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val density = LocalDensity.current
+  val dismissInteraction = remember { MutableInteractionSource() }
+  var renderedTips by remember { mutableStateOf(tips) }
+  if (tips.isNotEmpty()) {
+    renderedTips = tips
+  }
+
+  AnimatedVisibility(
+    visible = visible,
+    enter = fadeIn(tween(160)) + slideInVertically(
+      animationSpec = XmusicMotion.spatialSmooth(),
+      initialOffsetY = { -it / 10 },
+    ),
+    exit = fadeOut(tween(120)) + slideOutVertically(
+      animationSpec = tween(130),
+      targetOffsetY = { -it / 12 },
+    ),
+    modifier = modifier,
+  ) {
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val effectiveBottomInset = if (imeBottomDp > 0.dp) imeBottomDp else bottomClearance
+
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxSize()
+        .testTag("search_tips_overlay"),
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .clickable(
+            interactionSource = dismissInteraction,
+            indication = null,
+            onClick = onDismiss,
+          )
+          .testTag("search_tips_backdrop"),
+      )
+
+      val aboveBottomSpace = (maxHeight - effectiveBottomInset - 14.dp).coerceAtLeast(0.dp)
+      val compactHeight = aboveBottomSpace < 140.dp
+      val maxCardHeight = when {
+        aboveBottomSpace >= 140.dp -> (aboveBottomSpace * 0.92f).coerceAtMost(420.dp)
+        else -> (maxHeight - 16.dp).coerceAtLeast(120.dp).coerceAtMost(240.dp)
+      }
+      val rowVerticalPadding = if (compactHeight) 8.dp else 11.dp
+
+      XmusicFrostedSurface(
+        shape = RoundedCornerShape(XmusicRadius.lg),
+        tintColor = XmusicGlass.dialogContainer(),
+        fallbackColor = XmusicGlass.dialogContainer(),
+        hazeState = hazeState,
+        blurRadius = XmusicGlass.DefaultBlurRadius,
+        shadowElevation = 6.dp,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(
+            start = HomeHeaderMetrics.HorizontalPadding,
+            end = HomeHeaderMetrics.HorizontalPadding,
+            top = 8.dp,
+            bottom = 8.dp,
+          )
+          .heightIn(max = maxCardHeight)
+          .testTag("search_tips_card"),
+      ) {
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth(),
+          contentPadding = PaddingValues(vertical = 4.dp),
+        ) {
+          itemsIndexed(
+            items = renderedTips,
+            key = { index, item -> "${index}_$item" },
+          ) { index, tip ->
+            val highlighted = remember(tip, query, scheme.primary) {
+              buildHighlightedSuggestionText(
+                suggestion = tip,
+                query = query,
+                highlightColor = scheme.primary,
+              )
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable { onSelectTip(tip) }
+                  .padding(horizontal = 14.dp, vertical = rowVerticalPadding)
+                  .testTag("search_tip_$index"),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Search,
+                  contentDescription = null,
+                  tint = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                  modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                  text = highlighted,
+                  color = scheme.onSurface,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontSize = 14.5.sp,
+                  fontWeight = FontWeight.Normal,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              if (index < renderedTips.lastIndex) {
+                HorizontalDivider(
+                  thickness = 0.5.dp,
+                  color = scheme.outlineVariant.copy(alpha = 0.28f),
+                  modifier = Modifier.padding(start = 43.dp, end = 14.dp),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+internal fun buildHighlightedSuggestionText(
+  suggestion: String,
+  query: String,
+  highlightColor: Color,
+): AnnotatedString {
+  val cleanQuery = query.trim()
+  if (suggestion.isEmpty() || cleanQuery.isEmpty()) {
+    return AnnotatedString(suggestion)
+  }
+  val lowerSuggestion = suggestion.lowercase(Locale.ROOT)
+  val ranges = ArrayList<IntRange>()
+
+  val wholeLower = cleanQuery.lowercase(Locale.ROOT)
+  var searchFrom = 0
+  while (searchFrom < lowerSuggestion.length) {
+    val idx = lowerSuggestion.indexOf(wholeLower, startIndex = searchFrom)
+    if (idx < 0) break
+    ranges.add(idx until (idx + wholeLower.length))
+    searchFrom = idx + wholeLower.length
+  }
+
+  if (ranges.isEmpty()) {
+    val tokens = cleanQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.ROOT) }
+    for (token in tokens) {
+      val tokenLower = token.lowercase(Locale.ROOT)
+      var from = 0
+      while (from < lowerSuggestion.length) {
+        val idx = lowerSuggestion.indexOf(tokenLower, startIndex = from)
+        if (idx < 0) break
+        ranges.add(idx until (idx + tokenLower.length))
+        from = idx + tokenLower.length
+      }
+    }
+  }
+
+  if (ranges.isEmpty()) return AnnotatedString(suggestion)
+
+  ranges.sortBy { it.first }
+  val merged = ArrayList<IntRange>(ranges.size)
+  for (r in ranges) {
+    val last = merged.lastOrNull()
+    if (last != null && r.first <= last.last + 1) {
+      merged[merged.lastIndex] = last.first..maxOf(last.last, r.last)
+    } else {
+      merged.add(r)
+    }
+  }
+
+  return buildAnnotatedString {
+    append(suggestion)
+    val style = SpanStyle(color = highlightColor, fontWeight = FontWeight.SemiBold)
+    for (r in merged) {
+      val start = r.first.coerceIn(0, suggestion.length)
+      val end = (r.last + 1).coerceIn(start, suggestion.length)
+      if (start < end) {
+        addStyle(style, start, end)
+      }
+    }
   }
 }

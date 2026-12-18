@@ -105,6 +105,29 @@ class KgMusicSdk : MusicPlatformSdk {
       return null
     }
 
+    internal fun parseSearchTipsResponse(rawBody: String, limit: Int = 10): List<String> {
+      if (rawBody.isBlank()) return emptyList()
+      val body = JSONObject(rawBody)
+      if (body.optInt("error_code", 0) != 0 && body.optInt("status", 0) != 1) {
+        return emptyList()
+      }
+      val dataArr = body.optJSONArray("data") ?: return emptyList()
+      val out = ArrayList<String>(limit.coerceAtLeast(1))
+      val seen = HashSet<String>()
+      for (i in 0 until dataArr.length()) {
+        val records = dataArr.optJSONObject(i)?.optJSONArray("RecordDatas") ?: continue
+        for (j in 0 until records.length()) {
+          val rawHint = records.optJSONObject(j)?.optString("HintInfo", "").orEmpty()
+          val clean = SdkCryptoUtils.decodeHtmlEntities(rawHint).trim()
+          if (clean.isNotEmpty() && seen.add(clean.lowercase(Locale.ROOT))) {
+            out.add(clean)
+            if (out.size >= limit) return out
+          }
+        }
+      }
+      return out
+    }
+
     internal fun parseSearchTrack(raw: JSONObject): MusicTrack? {
       val hash = raw.optString("FileHash", "").trim()
       val audioId = raw.opt("Audioid")?.toString()?.trim().orEmpty()
@@ -296,6 +319,18 @@ class KgMusicSdk : MusicPlatformSdk {
       }
     }
     return out
+  }
+
+  override suspend fun getSearchTips(keyword: String): List<String> {
+    val clean = keyword.trim()
+    if (clean.isEmpty()) return emptyList()
+    val url = "https://searchtip.kugou.com/getSearchTip?MusicTipCount=10&keyword=${SdkCryptoUtils.urlEncode(clean)}"
+    val resp = SdkHttp.getText(
+      url = url,
+      headers = mapOf("Referer" to "https://www.kugou.com/"),
+    )
+    if (resp.statusCode != 200) return emptyList()
+    return parseSearchTipsResponse(resp.body, limit = 10)
   }
 
   override suspend fun getLeaderboards(): List<LeaderboardItem> = LEADERBOARDS

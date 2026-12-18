@@ -221,6 +221,12 @@ class MusicSdkRegistry {
   }
 
   /**
+   * Fetches search keyword suggestions from the single fixed Kugou (`kg`) endpoint
+   * to avoid fan-out requests across multiple providers on every keystroke.
+   */
+  suspend fun getSearchTips(keyword: String): List<String> = kg.getSearchTips(keyword)
+
+  /**
    * Concurrently searches all 5 sources and interleaves results round-robin.
    */
   suspend fun searchAggregated(

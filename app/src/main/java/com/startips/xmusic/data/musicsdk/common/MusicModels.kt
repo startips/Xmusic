@@ -361,6 +361,7 @@ interface MusicPlatformSdk {
 
   suspend fun searchMusic(keyword: String, page: Int = 1, limit: Int = 30): SearchMusicResult
   suspend fun getHotSearch(): List<String>
+  suspend fun getSearchTips(keyword: String): List<String> = emptyList()
   suspend fun getLeaderboards(): List<LeaderboardItem>
   suspend fun getLeaderboardDetail(bangId: String, page: Int = 1): LeaderboardDetailResult
   suspend fun getSongListTags(): SongListTagsResult
