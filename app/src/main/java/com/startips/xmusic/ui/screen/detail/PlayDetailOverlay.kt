@@ -159,8 +159,8 @@ import kotlinx.coroutines.flow.StateFlow
 import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.playback.lyric.LyricLine
 import com.startips.xmusic.ui.dialog.QualitySwitchSheet
-import com.startips.xmusic.ui.dialog.radioVibeLabelRes
 import com.startips.xmusic.ui.dialog.resolveDetailedFormatSummary
+import com.startips.xmusic.ui.theme.radioVibeLabelRes
 import com.startips.xmusic.ui.dialog.resolveEffectivePlaybackQuality
 import com.startips.xmusic.ui.components.list.QualityTagBadge
 import com.startips.xmusic.ui.components.list.SourceTagBadge
@@ -249,7 +249,7 @@ fun PlayDetailOverlay(
   onEditTrackTags: (MusicTrack) -> Unit = {},
   onOpenSettings: () -> Unit,
   onDislikeRadioTrack: () -> Unit = {},
-  onOpenPrivateRadio: () -> Unit = {},
+  onCyclePrivateRadioVibe: () -> Unit = {},
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
@@ -652,7 +652,7 @@ fun PlayDetailOverlay(
                     .background(scheme.primaryContainer.copy(alpha = 0.85f))
                     .clickable {
                       haptics.perform(HapticType.TICK)
-                      onOpenPrivateRadio()
+                      onCyclePrivateRadioVibe()
                     }
                     .padding(horizontal = 7.dp, vertical = 2.dp)
                     .testTag("play_detail_radio_badge"),
@@ -776,7 +776,7 @@ fun PlayDetailOverlay(
                       .background(scheme.primaryContainer.copy(alpha = 0.85f))
                       .clickable {
                         haptics.perform(HapticType.TICK)
-                        onOpenPrivateRadio()
+                        onCyclePrivateRadioVibe()
                       }
                       .padding(horizontal = 7.dp, vertical = 2.dp)
                       .testTag("play_detail_radio_badge"),
@@ -1590,7 +1590,7 @@ fun PlayDetailOverlay(
                   .background(scheme.primaryContainer.copy(alpha = 0.55f))
                   .clickable {
                     haptics.perform(HapticType.TICK)
-                    sheetScope.dismissThen { onOpenPrivateRadio() }
+                    onCyclePrivateRadioVibe()
                   }
                   .testTag("radio_queue_switch_btn")
                   .padding(horizontal = 10.dp, vertical = 5.dp),

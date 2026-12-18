@@ -1043,33 +1043,32 @@ class PlaybackManager(
   }
 
   /**
-   * Handles tapping a vibe chip in Private Radio:
-   * - If already playing Private Radio: switches immediately using the 2-hour cached channel (or loads once if uncached/expired).
-   * - If NOT playing Private Radio: updates the selected channel only (zero network, zero playback interruption).
+   * Handles tapping a vibe chip directly on the primary Library card:
+   * - If tapping the currently active vibe: resumes if paused, otherwise keeps playing uninterrupted.
+   * - Otherwise immediately tunes into [vibe] (0-latency via 2-hour cache when fresh, or fetches once).
    */
   fun selectPrivateRadioVibe(vibe: RadioVibeMode) {
     val st = _state.value
     tasteProfileRepository?.setLastVibeMode(vibe)
-    if (st.isPrivateRadioActive) {
-      if (st.privateRadioVibe == vibe && !st.privateRadioLoading) return
-      startPrivateRadio(vibe = vibe, forceRefresh = false)
-    } else {
-      _state.update {
-        it.copy(
-          privateRadioVibe = vibe,
-          privateRadioError = null,
-        )
+    if (st.isPrivateRadioActive && st.privateRadioVibe == vibe) {
+      if (!st.isPlaying && !st.privateRadioLoading) {
+        togglePlayPause()
       }
+      return
     }
+    startPrivateRadio(vibe = vibe, forceRefresh = false)
   }
 
-  fun switchPrivateRadioVibe(vibe: RadioVibeMode) = selectPrivateRadioVibe(vibe)
-
   /**
-   * Explicit user-triggered "Refresh Mix": bypasses cache, generates a brand-new batch, and starts playing.
+   * Cycles to the next vibe mode (Default -> Discover -> Familiar -> Late Night -> Default)
+   * using the 2-hour per-vibe cache when fresh.
    */
-  fun refreshPrivateRadioQueue(vibe: RadioVibeMode = _state.value.privateRadioVibe) {
-    startPrivateRadio(vibe = vibe, forceRefresh = true)
+  fun cyclePrivateRadioVibe(): RadioVibeMode {
+    val modes = RadioVibeMode.entries
+    val cur = _state.value.privateRadioVibe
+    val next = modes[(modes.indexOf(cur) + 1) % modes.size]
+    startPrivateRadio(vibe = next, forceRefresh = false)
+    return next
   }
 
   /**

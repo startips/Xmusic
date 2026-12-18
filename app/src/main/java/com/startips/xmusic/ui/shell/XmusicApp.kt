@@ -212,7 +212,6 @@ import com.startips.xmusic.ui.dialog.EqualizerSheet
 import com.startips.xmusic.ui.dialog.ListeningStatsSheet
 import com.startips.xmusic.ui.dialog.LocalTagEditorSheet
 import com.startips.xmusic.ui.dialog.LyricPosterSheet
-import com.startips.xmusic.ui.dialog.PrivateRadioSheet
 import com.startips.xmusic.ui.dialog.RuntimeLogSheet
 import com.startips.xmusic.ui.dialog.SettingsSheetContent
 import com.startips.xmusic.ui.dialog.SleepTimerSheet
@@ -296,7 +295,6 @@ fun XmusicApp() {
   var showBackupSyncSheet by rememberSaveable { mutableStateOf(false) }
   var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
   var showRuntimeLogSheet by rememberSaveable { mutableStateOf(false) }
-  var showPrivateRadioSheet by rememberSaveable { mutableStateOf(false) }
   val savedRadioVibe by AppGraph.tasteProfileRepository.lastVibeMode.collectAsStateWithLifecycle()
 
   XmusicTheme(
@@ -361,12 +359,14 @@ fun XmusicApp() {
             },
             onOpenStats = { showStatsSheet = true },
             savedRadioVibe = savedRadioVibe,
-            onOpenPrivateRadio = { showPrivateRadioSheet = true },
+            onSelectPrivateRadioVibe = { vibe ->
+              AppGraph.playbackManager.selectPrivateRadioVibe(vibe)
+            },
             onTogglePrivateRadioPlay = {
               if (playbackState.isPrivateRadioActive) {
                 AppGraph.playbackManager.togglePlayPause()
               } else {
-                AppGraph.playbackManager.startPrivateRadio(savedRadioVibe)
+                AppGraph.playbackManager.startPrivateRadio(savedRadioVibe, forceRefresh = false)
               }
             },
             modifier = contentMod,
@@ -380,7 +380,7 @@ fun XmusicApp() {
       FluidBackdrop(
         enabled = settings.dynamicBg,
         playing = playbackState.isPlaying,
-        occluded = showSettingsSheet || showPlayDetail || showPrivateRadioSheet,
+        occluded = showSettingsSheet || showPlayDetail,
         coverPaletteColors = if (settings.dynamicCoverColor) playbackState.coverPaletteColors else null,
         modifier = Modifier.fillMaxSize(),
       )
@@ -598,7 +598,11 @@ fun XmusicApp() {
               )
             }
           },
-          onOpenPrivateRadio = { showPrivateRadioSheet = true },
+          onCyclePrivateRadioVibe = {
+            val next = AppGraph.playbackManager.cyclePrivateRadioVibe()
+            val label = resources.getString(com.startips.xmusic.ui.theme.radioVibeLabelRes(next))
+            snackbarController.show(resources.getString(R.string.radio_queue_mystery_title, label))
+          },
         )
       }
 
@@ -798,22 +802,6 @@ fun XmusicApp() {
         )
       }
 
-      if (showPrivateRadioSheet) {
-        PrivateRadioSheet(
-          playbackState = playbackState,
-          onStartOrToggleRadio = { vibe ->
-            if (playbackState.isPrivateRadioActive && playbackState.privateRadioVibe == vibe) {
-              AppGraph.playbackManager.togglePlayPause()
-            } else {
-              AppGraph.playbackManager.startPrivateRadio(vibe, forceRefresh = false)
-            }
-          },
-          onSelectVibe = { vibe -> AppGraph.playbackManager.selectPrivateRadioVibe(vibe) },
-          onRefreshMix = { vibe -> AppGraph.playbackManager.refreshPrivateRadioQueue(vibe) },
-          onDismiss = { showPrivateRadioSheet = false },
-        )
-      }
-
       val snackbarBottomPadding = when {
         showPlayDetail -> navBottom + 20.dp
         isHorizontal -> navBottom + 88.dp
@@ -853,7 +841,7 @@ private fun HomeTabContent(
   onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
   onOpenStats: () -> Unit,
   savedRadioVibe: com.startips.xmusic.data.radio.RadioVibeMode,
-  onOpenPrivateRadio: () -> Unit,
+  onSelectPrivateRadioVibe: (com.startips.xmusic.data.radio.RadioVibeMode) -> Unit,
   onTogglePrivateRadioPlay: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -1027,8 +1015,7 @@ private fun HomeTabContent(
         } else {
           savedRadioVibe
         },
-        privateRadioTrackName = playbackState.currentTrack?.name,
-        onOpenPrivateRadio = onOpenPrivateRadio,
+        onSelectPrivateRadioVibe = onSelectPrivateRadioVibe,
         onTogglePrivateRadioPlay = onTogglePrivateRadioPlay,
       )
     }

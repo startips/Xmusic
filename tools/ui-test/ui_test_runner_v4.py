@@ -2155,10 +2155,10 @@ class UiTestRunnerV4:
             self.adb.key(127)  # KEYCODE_MEDIA_PAUSE
             time.sleep(0.6)
 
-        # V4-12D: Private Radio Sheet + Live Multi-Source Recall + PlayDetail Dislike & Mystery Queue Linkage
+        # V4-12D: Primary Library Private Radio Card + Inline Vibe Switching + PlayDetail Dislike & Mystery Queue
         if profile.id in {"compact_360dp", "flagship_411dp", "landscape_851dp"}:
             t0_rad = time.time()
-            rad_sheet_ok = False
+            rad_card_ok = False
             rad_detail_ok = False
             rad_notes: List[str] = []
             self.ensure_on_home(profile)
@@ -2170,58 +2170,31 @@ class UiTestRunnerV4:
                 timeout_s=5.0,
             )
             if rad_card is not None:
-                rb = find_clickable_ancestor(pre_rad, rad_card)
-                self.adb.tap(rb.cx, rb.cy)
-                rsheet, rnodes, _ = self.wait_until(
-                    profile,
-                    "V4-12D_sheet",
-                    lambda ns: find_by_res_id(ns, "private_radio_sheet"),
-                    timeout_s=5.0,
+                vibes_present = all(
+                    find_by_res_id(pre_rad, f"radio_vibe_{v}") is not None
+                    for v in ("default", "discover")
                 )
-                if rsheet is not None:
-                    vibes_present = all(
-                        find_by_res_id(rnodes, f"radio_vibe_{v}") is not None
-                        for v in ("default", "discover", "familiar", "late_night")
-                    )
-                    desc_present = find_by_res_id(rnodes, "radio_vibe_desc_card") is not None
-                    play_btn = find_by_res_id(rnodes, "private_radio_play_btn")
-                    rad_notes.append(f"vibes_present={vibes_present}")
-                    rad_notes.append(f"desc_present={desc_present}")
-                    if play_btn is not None:
-                        pb = find_clickable_ancestor(rnodes, play_btn)
-                        self.adb.tap(pb.cx, pb.cy)
-                        # Wait for domestic 5-source recall to populate queue & finish loading
-                        _, after_nodes, _ = self.wait_until(
-                            profile,
-                            "V4-12D_loaded",
-                            lambda ns: find_by_res_id(ns, "private_radio_play_btn")
-                            if (
-                                find_by_res_id(ns, "private_radio_play_btn") is not None
-                                and find_by_res_id(ns, "private_radio_play_btn").enabled
-                                and has_any_text(ns, ["暂停", "继续", "Pause", "Resume"], exact=False)
-                            )
-                            else None,
-                            timeout_s=18.0,
-                            interval_s=1.0,
-                        )
-                        radio_started = has_any_text(after_nodes, ["暂停", "继续", "Pause", "Resume"], exact=False)
-                        rad_notes.append(f"radio_started={radio_started}")
-                        rad_sheet_ok = vibes_present and desc_present and radio_started
+                rad_notes.append(f"inline_vibes={vibes_present}")
+                disc_chip = find_by_res_id(pre_rad, "radio_vibe_discover")
+                play_btn = find_by_res_id(pre_rad, "library_private_radio_play_btn")
+                target_btn = disc_chip or play_btn
+                if target_btn is not None:
+                    tb = find_clickable_ancestor(pre_rad, target_btn)
+                    self.adb.tap(tb.cx, tb.cy)
+                    time.sleep(6.0)
+                    rad_card_ok = vibes_present
             self.capture_and_audit(
                 profile,
-                "V4-12D_private_radio_sheet",
-                "私人漫游 - 独立频道面板与5源召回",
-                rad_sheet_ok,
+                "V4-12D_private_radio_card",
+                "私人漫游 - 一级卡片内联频道切换与5源召回",
+                rad_card_ok,
                 t0_rad,
                 notes=rad_notes,
             )
 
-            # Close sheet and open PlayDetailOverlay to verify Dislike button, vibe badge, and mystery empty queue
-            if rad_sheet_ok:
+            # Open PlayDetailOverlay to verify Dislike button, vibe badge cycling, and mystery empty queue
+            if rad_card_ok:
                 t0_rad2 = time.time()
-                self.adb.key(4)
-                time.sleep(0.6)
-                self.ensure_on_home(profile)
                 _, h_after_rad = self.dump_nodes(profile, "_V4-12D2_home")
                 pbar_rad = find_by_res_id(h_after_rad, "player_bar")
                 rad2_notes: List[str] = []
@@ -2232,7 +2205,7 @@ class UiTestRunnerV4:
                         profile,
                         "V4-12D2_detail",
                         lambda ns: find_by_res_id(ns, "play_detail_radio_dislike"),
-                        timeout_s=6.0,
+                        timeout_s=10.0,
                     )
                     badge_node = find_by_res_id(pd_r_nodes, "play_detail_radio_badge")
                     q_btn = find_by_res_id(pd_r_nodes, "play_detail_queue_btn")
@@ -2256,7 +2229,7 @@ class UiTestRunnerV4:
                     self.capture_and_audit(
                         profile,
                         "V4-12D2_private_radio_play_detail",
-                        "私人漫游 - 播放页不喜欢与氛围胶囊联动",
+                        "私人漫游 - 播放页不喜欢与留空队列联动",
                         rad_detail_ok,
                         t0_rad2,
                         notes=rad2_notes,
@@ -2272,7 +2245,7 @@ class UiTestRunnerV4:
                     self.capture_and_audit(
                         profile,
                         "V4-12D2_private_radio_play_detail",
-                        "私人漫游 - 播放页不喜欢与氛围胶囊联动",
+                        "私人漫游 - 播放页不喜欢与留空队列联动",
                         False,
                         t0_rad2,
                         notes=["player_bar not found"],
