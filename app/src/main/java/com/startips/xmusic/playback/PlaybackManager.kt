@@ -24,8 +24,6 @@ import com.startips.xmusic.data.radio.CachedRadioChannel
 import com.startips.xmusic.data.radio.DislikedRadioTrack
 import com.startips.xmusic.data.radio.PrivateRadioChannelCache
 import com.startips.xmusic.data.radio.PrivateRadioEngine
-import com.startips.xmusic.data.radio.RadioTrackReason
-import com.startips.xmusic.data.radio.RadioVibeMode
 import com.startips.xmusic.data.radio.TasteProfileRepository
 import com.startips.xmusic.data.stats.ListeningStatsRepository
 import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
@@ -112,10 +110,8 @@ data class PlaybackUiState(
   val sleepTimerTotalMinutes: Int? = null,
   val sleepTimerWaitTrackEnd: Boolean = false,
   val isPrivateRadioActive: Boolean = false,
-  val privateRadioVibe: RadioVibeMode = RadioVibeMode.DEFAULT,
   val privateRadioLoading: Boolean = false,
   val privateRadioError: String? = null,
-  val privateRadioReasons: Map<String, RadioTrackReason> = emptyMap(),
 )
 
 sealed interface PlaybackNotice {
@@ -155,7 +151,6 @@ class PlaybackManager(
   internal data class MergedRadioQueue(
     val queue: List<MusicTrack>,
     val currentIndex: Int,
-    val reasons: Map<String, RadioTrackReason>,
   )
 
   companion object {
@@ -196,9 +191,7 @@ class PlaybackManager(
     internal fun mergeAndTrimRadioQueue(
       existingQueue: List<MusicTrack>,
       currentIndex: Int,
-      existingReasons: Map<String, RadioTrackReason>,
       incomingTracks: List<MusicTrack>,
-      incomingReasons: Map<String, RadioTrackReason>,
       maxHistoryBeforeCurrent: Int = MAX_RADIO_PLAYED_HISTORY,
     ): MergedRadioQueue {
       val seenIds = existingQueue.mapTo(HashSet(existingQueue.size)) { it.id }
@@ -213,15 +206,7 @@ class PlaybackManager(
       val dropCount = (safeIdx - maxHistoryBeforeCurrent).coerceAtLeast(0)
       val trimmedQueue = if (dropCount > 0) appended.drop(dropCount) else appended
       val trimmedIdx = (safeIdx - dropCount).coerceIn(0, (trimmedQueue.size - 1).coerceAtLeast(0))
-      val keepIds = trimmedQueue.mapTo(HashSet(trimmedQueue.size)) { it.id }
-      val mergedReasons = LinkedHashMap<String, RadioTrackReason>(trimmedQueue.size)
-      for ((id, reason) in existingReasons) {
-        if (id in keepIds) mergedReasons[id] = reason
-      }
-      for ((id, reason) in incomingReasons) {
-        if (id in keepIds) mergedReasons[id] = reason
-      }
-      return MergedRadioQueue(trimmedQueue, trimmedIdx, mergedReasons)
+      return MergedRadioQueue(trimmedQueue, trimmedIdx)
     }
 
     internal enum class AutoSkipStopReason {
@@ -890,9 +875,7 @@ class PlaybackManager(
     val st = _state.value
     if (!st.isPrivateRadioActive || st.queue.isEmpty()) return
     privateRadioChannelCache?.updateProgress(
-      vibe = st.privateRadioVibe,
       tracks = st.queue,
-      reasons = st.privateRadioReasons,
       currentIndex = st.currentIndex.coerceIn(0, st.queue.lastIndex),
     )
   }
@@ -907,7 +890,6 @@ class PlaybackManager(
           isPrivateRadioActive = false,
           privateRadioLoading = false,
           privateRadioError = null,
-          privateRadioReasons = emptyMap(),
         )
       }
     }
@@ -930,25 +912,19 @@ class PlaybackManager(
   }
 
   /**
-   * Starts (or switches into) an endless Private Radio session with the requested [vibe].
-   * Reuses the 2-hour cached playlist unless [forceRefresh] is true or the cache is absent/expired.
+   * Starts (or resumes) an endless Private Radio session.
+   * Reuses the 2-hour cached stream unless [forceRefresh] is true or the cache is absent/expired.
    */
-  fun startPrivateRadio(
-    vibe: RadioVibeMode = tasteProfileRepository?.lastVibeMode?.value ?: _state.value.privateRadioVibe,
-    forceRefresh: Boolean = false,
-  ) {
+  fun startPrivateRadio(forceRefresh: Boolean = false) {
     val engine = privateRadioEngine ?: return
     syncActiveRadioChannelCache()
-    tasteProfileRepository?.setLastVibeMode(vibe)
     if (!forceRefresh) {
-      val cached = privateRadioChannelCache?.getFresh(vibe)
+      val cached = privateRadioChannelCache?.getFresh()
       if (cached != null) {
         privateRadioJob?.cancel()
         privateRadioJob = null
         launchRadioBatch(
-          vibe = vibe,
           tracks = cached.tracks,
-          reasons = cached.reasons,
           startIndex = cached.currentIndex,
           persistNewCacheEntry = false,
         )
@@ -959,7 +935,7 @@ class PlaybackManager(
     val excludeIds = HashSet<String>(radioSessionSeenIds)
     val excludeKeys = HashSet<String>(radioSessionSeenTitleKeys)
     if (forceRefresh) {
-      privateRadioChannelCache?.channels?.value?.get(vibe)?.tracks?.forEach { t ->
+      privateRadioChannelCache?.getFresh()?.tracks?.forEach { t ->
         excludeIds.add(t.id)
         val tk = TasteProfileRepository.trackTitleKey(t)
         if (tk.isNotEmpty()) excludeKeys.add(tk)
@@ -967,7 +943,6 @@ class PlaybackManager(
     }
     _state.update {
       it.copy(
-        privateRadioVibe = vibe,
         privateRadioLoading = true,
         privateRadioError = null,
       )
@@ -975,7 +950,6 @@ class PlaybackManager(
     privateRadioJob = scope.launch {
       try {
         var batch = engine.generateBatch(
-          vibe = vibe,
           batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE,
           excludeTrackIds = excludeIds,
           excludeTitleKeys = excludeKeys,
@@ -983,7 +957,7 @@ class PlaybackManager(
         if (batch.tracks.isEmpty() && excludeIds.isNotEmpty()) {
           radioSessionSeenIds.clear()
           radioSessionSeenTitleKeys.clear()
-          batch = engine.generateBatch(vibe = vibe, batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE)
+          batch = engine.generateBatch(batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE)
         }
         if (batch.tracks.isEmpty()) {
           _state.update {
@@ -994,7 +968,7 @@ class PlaybackManager(
           }
           return@launch
         }
-        launchRadioBatch(vibe, batch.tracks, batch.reasons, startIndex = 0, persistNewCacheEntry = true)
+        launchRadioBatch(batch.tracks, startIndex = 0, persistNewCacheEntry = true)
       } catch (ce: CancellationException) {
         throw ce
       } catch (e: Exception) {
@@ -1009,9 +983,7 @@ class PlaybackManager(
   }
 
   private fun launchRadioBatch(
-    vibe: RadioVibeMode,
     tracks: List<MusicTrack>,
-    reasons: Map<String, RadioTrackReason>,
     startIndex: Int = 0,
     persistNewCacheEntry: Boolean = true,
   ) {
@@ -1020,66 +992,48 @@ class PlaybackManager(
     if (persistNewCacheEntry) {
       privateRadioChannelCache?.put(
         CachedRadioChannel(
-          vibe = vibe,
           tracks = tracks,
-          reasons = reasons,
           currentIndex = safeStart,
           generatedAtMs = System.currentTimeMillis(),
         ),
       )
     } else {
-      privateRadioChannelCache?.updateProgress(vibe, tracks, reasons, safeStart)
+      privateRadioChannelCache?.updateProgress(tracks, safeStart)
     }
     _state.update {
       it.copy(
         isPrivateRadioActive = true,
-        privateRadioVibe = vibe,
         privateRadioLoading = false,
         privateRadioError = null,
-        privateRadioReasons = reasons,
       )
     }
     playAtIndex(tracks, safeStart, forceRefreshUrl = false)
   }
 
   /**
-   * Handles tapping a vibe chip directly on the primary Library card:
-   * - If tapping the currently active vibe: resumes if paused, otherwise keeps playing uninterrupted.
-   * - Otherwise immediately tunes into [vibe] (0-latency via 2-hour cache when fresh, or fetches once).
+   * One-tap Private Radio toggle:
+   * - If Private Radio is already active: toggles play/pause immediately.
+   * - Otherwise starts Private Radio (0-latency via 2-hour cache when fresh, or generates a fresh batch).
    */
-  fun selectPrivateRadioVibe(vibe: RadioVibeMode) {
+  fun togglePrivateRadio() {
     val st = _state.value
-    tasteProfileRepository?.setLastVibeMode(vibe)
-    if (st.isPrivateRadioActive && st.privateRadioVibe == vibe) {
-      if (!st.isPlaying && !st.privateRadioLoading) {
-        togglePlayPause()
-      }
+    if (st.isPrivateRadioActive) {
+      togglePlayPause()
       return
     }
-    startPrivateRadio(vibe = vibe, forceRefresh = false)
+    if (st.privateRadioLoading) return
+    startPrivateRadio(forceRefresh = false)
   }
 
   /**
-   * Cycles to the next vibe mode (Default -> Discover -> Familiar -> Late Night -> Default)
-   * using the 2-hour per-vibe cache when fresh.
-   */
-  fun cyclePrivateRadioVibe(): RadioVibeMode {
-    val modes = RadioVibeMode.entries
-    val cur = _state.value.privateRadioVibe
-    val next = modes[(modes.indexOf(cur) + 1) % modes.size]
-    startPrivateRadio(vibe = next, forceRefresh = false)
-    return next
-  }
-
-  /**
-   * Explicitly dislikes the active Private Radio track (or a specific upcoming/preview track),
-   * records strong negative feedback, removes it from all cached vibes, and advances if playing.
+   * Explicitly dislikes the active Private Radio track (or a specific track),
+   * records strong negative feedback, removes it from the radio cache, and advances if playing.
    */
   fun dislikeRadioTrack(targetTrack: MusicTrack? = null): DislikedRadioTrack? {
     val st = _state.value
     val track = targetTrack ?: st.currentTrack ?: return null
     val entry = tasteProfileRepository?.recordDislike(track)
-    privateRadioChannelCache?.removeTrackFromAll(track.id, TasteProfileRepository.trackTitleKey(track))
+    privateRadioChannelCache?.removeTrack(track.id, TasteProfileRepository.trackTitleKey(track))
     if (!st.isPrivateRadioActive) return entry
 
     val removedIdx = st.queue.indexOfFirst { it.id == track.id }
@@ -1088,16 +1042,14 @@ class PlaybackManager(
     } else {
       st.queue
     }
-    val updatedReasons = st.privateRadioReasons.toMutableMap().apply { remove(track.id) }
     val isDislikingCurrent = st.currentTrack?.id == track.id
 
     if (isDislikingCurrent) {
       if (updatedQueue.isEmpty()) {
-        _state.update { it.copy(queue = emptyList(), currentIndex = -1, privateRadioReasons = emptyMap()) }
-        startPrivateRadio(st.privateRadioVibe, forceRefresh = true)
+        _state.update { it.copy(queue = emptyList(), currentIndex = -1) }
+        startPrivateRadio(forceRefresh = true)
       } else {
         val nextIdx = (if (removedIdx >= 0) removedIdx else st.currentIndex).coerceIn(0, updatedQueue.lastIndex)
-        _state.update { it.copy(privateRadioReasons = updatedReasons) }
         playAtIndex(updatedQueue, nextIdx, forceRefreshUrl = false)
       }
     } else if (removedIdx >= 0) {
@@ -1109,7 +1061,6 @@ class PlaybackManager(
         it.copy(
           queue = updatedQueue,
           currentIndex = adjustedCurrentIdx,
-          privateRadioReasons = updatedReasons,
         )
       }
       syncActiveRadioChannelCache()
@@ -1145,7 +1096,6 @@ class PlaybackManager(
       return
     }
     if (privateRadioJob?.isActive == true) return
-    val activeVibe = st.privateRadioVibe
     _state.update { it.copy(privateRadioLoading = true) }
     privateRadioJob = scope.launch {
       try {
@@ -1161,13 +1111,12 @@ class PlaybackManager(
           }
         }
         val batch = engine.generateBatch(
-          vibe = activeVibe,
           batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE,
           excludeTrackIds = excludeIds,
           excludeTitleKeys = excludeKeys,
         )
         val live = _state.value
-        if (!live.isPrivateRadioActive || live.privateRadioVibe != activeVibe) {
+        if (!live.isPrivateRadioActive) {
           _state.update { it.copy(privateRadioLoading = false) }
           return@launch
         }
@@ -1176,15 +1125,12 @@ class PlaybackManager(
           val merged = mergeAndTrimRadioQueue(
             existingQueue = live.queue,
             currentIndex = live.currentIndex,
-            existingReasons = live.privateRadioReasons,
             incomingTracks = batch.tracks,
-            incomingReasons = batch.reasons,
           )
           _state.update {
             it.copy(
               queue = merged.queue,
               currentIndex = merged.currentIndex,
-              privateRadioReasons = merged.reasons,
               privateRadioLoading = false,
             )
           }

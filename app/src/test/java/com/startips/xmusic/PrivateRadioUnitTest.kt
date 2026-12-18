@@ -13,9 +13,6 @@ import com.startips.xmusic.data.radio.DislikedRadioTrack
 import com.startips.xmusic.data.radio.PrivateRadioChannelCache
 import com.startips.xmusic.data.radio.PrivateRadioEngine
 import com.startips.xmusic.data.radio.RadioCatalogClient
-import com.startips.xmusic.data.radio.RadioReasonType
-import com.startips.xmusic.data.radio.RadioTrackReason
-import com.startips.xmusic.data.radio.RadioVibeMode
 import com.startips.xmusic.data.radio.TasteProfile
 import com.startips.xmusic.data.radio.TasteProfileRepository
 import com.startips.xmusic.playback.PlaybackManager
@@ -187,7 +184,6 @@ class PrivateRadioUnitTest {
     assertTrue(rules[2].matches("某个单曲名", "任意人"))
 
     val persisted = TasteProfileRepository.PersistedRadioProfile(
-      lastVibeMode = RadioVibeMode.LATE_NIGHT,
       seedGenreIds = mutableListOf("folk", "light"),
       dislikedTracks = mutableListOf(
         DislikedRadioTrack("tx_1", "bad::singer", "Bad Song", "Singer", 1_700_000_000_000L),
@@ -201,12 +197,15 @@ class PrivateRadioUnitTest {
     )
     val json = TasteProfileRepository.serializeProfileJson(persisted)
     val restored = TasteProfileRepository.parseProfileJson(json)
-    assertEquals(RadioVibeMode.LATE_NIGHT, restored.lastVibeMode)
     assertEquals(listOf("folk", "light"), restored.seedGenreIds)
     assertEquals(1, restored.dislikedTracks.size)
     assertEquals("Bad Song", restored.dislikedTracks[0].name)
     assertEquals(4.5, restored.artistFeedback["周杰伦"]?.delta ?: 0.0, 0.001)
     assertEquals(1, restored.recentSkips.size)
+
+    // Legacy JSON containing obsolete lastVibeMode field still parses cleanly
+    val legacyJson = """{"lastVibeMode":"late_night","seedGenreIds":["rock"]}"""
+    assertEquals(listOf("rock"), TasteProfileRepository.parseProfileJson(legacyJson).seedGenreIds)
 
     // Backup integration check
     val backupObj = BackupRepository.buildAllBackupObject(
@@ -221,19 +220,27 @@ class PrivateRadioUnitTest {
       rawRadioProfileJson = json,
     )
     assertNotNull(backupObj.optJSONObject("privateRadioProfile"))
-    assertEquals("late_night", backupObj.getJSONObject("privateRadioProfile").getString("lastVibeMode"))
+    assertEquals(2, backupObj.getJSONObject("privateRadioProfile").getJSONArray("seedGenreIds").length())
   }
 
   @Test
-  fun noiseFilterRejectsKaraokeDjShortClipsAndLateNightLoudTracks() {
-    assertTrue(PrivateRadioEngine.isNoiseTrack(track("1", name = "晴天 (伴奏)"), RadioVibeMode.DEFAULT))
-    assertTrue(PrivateRadioEngine.isNoiseTrack(track("2", name = "夜曲 DJ版"), RadioVibeMode.DEFAULT))
-    assertTrue(PrivateRadioEngine.isNoiseTrack(track("3", name = "片段", durationSec = 25.0), RadioVibeMode.DEFAULT))
-    assertFalse(PrivateRadioEngine.isNoiseTrack(track("4", name = "晴天", durationSec = 269.0), RadioVibeMode.DEFAULT))
+  fun noiseFilterAndAutomaticLateNightWindowWorkAsExpected() {
+    assertTrue(PrivateRadioEngine.isLateNightHour(23))
+    assertTrue(PrivateRadioEngine.isLateNightHour(0))
+    assertTrue(PrivateRadioEngine.isLateNightHour(4))
+    assertFalse(PrivateRadioEngine.isLateNightHour(5))
+    assertFalse(PrivateRadioEngine.isLateNightHour(14))
+    assertFalse(PrivateRadioEngine.isLateNightHour(22))
+
+    assertTrue(PrivateRadioEngine.isNoiseTrack(track("1", name = "晴天 (伴奏)"), isLateNight = false))
+    assertTrue(PrivateRadioEngine.isNoiseTrack(track("2", name = "夜曲 DJ版"), isLateNight = false))
+    assertTrue(PrivateRadioEngine.isNoiseTrack(track("3", name = "片段", durationSec = 25.0), isLateNight = false))
+    assertFalse(PrivateRadioEngine.isNoiseTrack(track("4", name = "晴天", durationSec = 269.0), isLateNight = false))
 
     val edm = track("5", name = "Night Club Remix", singer = "DJ Test")
-    assertTrue(PrivateRadioEngine.isNoiseTrack(edm, RadioVibeMode.LATE_NIGHT))
-    assertFalse(PrivateRadioEngine.isNoiseTrack(track("6", name = "晴天 (伴奏)"), RadioVibeMode.FAMILIAR, allowFromNostalgic = true))
+    assertFalse(PrivateRadioEngine.isNoiseTrack(edm, isLateNight = false))
+    assertTrue(PrivateRadioEngine.isNoiseTrack(edm, isLateNight = true))
+    assertFalse(PrivateRadioEngine.isNoiseTrack(track("6", name = "晴天 (伴奏)"), isLateNight = false, allowFromNostalgic = true))
   }
 
   @Test
@@ -314,7 +321,7 @@ class PrivateRadioUnitTest {
 
     val batch = engine.generateBatchForProfile(
       profile = profile,
-      vibe = RadioVibeMode.DEFAULT,
+      isLateNight = false,
       batchSize = 10,
       excludeTrackIds = emptySet(),
       excludeTitleKeys = emptySet(),
@@ -334,19 +341,16 @@ class PrivateRadioUnitTest {
     // Reasons should exist for every track
     assertEquals(batch.tracks.size, batch.reasons.size)
 
-    // DISCOVER mode must not pull nostalgic favorites
-    val discoverBatch = engine.generateBatchForProfile(
+    // Automatic late-night batch keeps results valid without loud tracks
+    val lateNightBatch = engine.generateBatchForProfile(
       profile = profile,
-      vibe = RadioVibeMode.DISCOVER,
+      isLateNight = true,
       batchSize = 10,
       excludeTrackIds = emptySet(),
       excludeTitleKeys = emptySet(),
       supportedSources = setOf("wy", "tx"),
     )
-    assertTrue(
-      "Discover mode should not emit NOSTALGIC_FAVORITE reasons",
-      discoverBatch.reasons.values.none { it.type == RadioReasonType.NOSTALGIC_FAVORITE },
-    )
+    assertTrue("Expected late-night tracks", lateNightBatch.tracks.size >= 4)
   }
 
   @Test
@@ -378,16 +382,12 @@ class PrivateRadioUnitTest {
 
     // Merge + trim queue keeps history bounded and adjusts currentIndex accurately
     val existing = (0 until 40).map { track("old_$it") }
-    val existingReasons = existing.associate { it.id to RadioTrackReason(RadioReasonType.STYLE_EXPLORE, "华语") }
     val incoming = listOf(existing[39], track("new_1"), track("new_2"))
-    val incomingReasons = incoming.associate { it.id to RadioTrackReason(RadioReasonType.SIMILAR_TRACK, "晴天") }
 
     val merged = PlaybackManager.mergeAndTrimRadioQueue(
       existingQueue = existing,
       currentIndex = 36,
-      existingReasons = existingReasons,
       incomingTracks = incoming,
-      incomingReasons = incomingReasons,
       maxHistoryBeforeCurrent = 30,
     )
     // Dropped 6 old tracks (36 - 30), added 2 unique new tracks -> 40 - 6 + 2 = 36
@@ -395,21 +395,14 @@ class PrivateRadioUnitTest {
     assertEquals(30, merged.currentIndex)
     assertEquals("tx_old_36", merged.queue[merged.currentIndex].id)
     assertEquals("tx_new_2", merged.queue.last().id)
-    assertEquals(RadioReasonType.SIMILAR_TRACK, merged.reasons["tx_new_1"]?.type)
   }
 
   @Test
   fun channelCacheTtlAndJsonRoundtripAndWindowing() {
     val t0 = 1_700_000_000_000L
     val tracks = (0 until 12).map { track("c$it", name = "Track $it", singer = "Singer $it") }
-    val reasons = mapOf(
-      tracks[0].id to RadioTrackReason(RadioReasonType.SIMILAR_TRACK, "晴天"),
-      tracks[5].id to RadioTrackReason(RadioReasonType.PLAYLIST_COOCCURRENCE, "3"),
-    )
     val channel = CachedRadioChannel(
-      vibe = RadioVibeMode.DISCOVER,
       tracks = tracks,
-      reasons = reasons,
       currentIndex = 5,
       generatedAtMs = t0,
     )
@@ -422,14 +415,11 @@ class PrivateRadioUnitTest {
     val nearEnd = channel.copy(currentIndex = 10)
     assertFalse(nearEnd.isFresh(t0 + 1_000L))
 
-    // Serialize / parse roundtrip preserves tracks, reasons, currentIndex, and timestamp
-    val raw = PrivateRadioChannelCache.serializeJson(mapOf(RadioVibeMode.DISCOVER to channel))
-    val parsed = PrivateRadioChannelCache.parseJson(raw)
-    val restored = parsed[RadioVibeMode.DISCOVER]
+    // Serialize / parse roundtrip preserves tracks, currentIndex, and timestamp
+    val raw = PrivateRadioChannelCache.serializeJson(channel)
+    val restored = PrivateRadioChannelCache.parseJson(raw)
     assertNotNull(restored)
     assertEquals(t0, restored!!.generatedAtMs)
     assertEquals(tracks[5].id, restored.tracks[restored.currentIndex].id)
-    assertEquals(RadioReasonType.PLAYLIST_COOCCURRENCE, restored.reasons[tracks[5].id]?.type)
-    assertEquals("3", restored.reasons[tracks[5].id]?.detail)
   }
 }

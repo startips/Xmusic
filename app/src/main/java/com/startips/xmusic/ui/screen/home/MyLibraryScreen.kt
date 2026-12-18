@@ -135,16 +135,12 @@ import com.startips.xmusic.data.download.DownloadStatus
 import com.startips.xmusic.data.download.DownloadTaskItem
 import com.startips.xmusic.data.local.LocalScanState
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
-import com.startips.xmusic.data.radio.RadioVibeMode
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.PlaylistSortField
 import com.startips.xmusic.data.storage.PlaylistSortOrder
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.data.storage.fetchOnlinePlaylistTracks
-import com.startips.xmusic.ui.components.m3e.ExpressiveChip
-import com.startips.xmusic.ui.theme.radioVibeIcon
-import com.startips.xmusic.ui.theme.radioVibeLabelRes
 import com.startips.xmusic.ui.components.list.SourceSelectorRow
 import com.startips.xmusic.ui.components.list.TrackListItem
 import com.startips.xmusic.ui.components.list.sourceDisplayNameRes
@@ -251,8 +247,6 @@ fun MyLibraryScreen(
   isPrivateRadioActive: Boolean = false,
   isPrivateRadioPlaying: Boolean = false,
   isPrivateRadioLoading: Boolean = false,
-  privateRadioVibe: RadioVibeMode = RadioVibeMode.DEFAULT,
-  onSelectPrivateRadioVibe: (RadioVibeMode) -> Unit = {},
   onTogglePrivateRadioPlay: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -823,8 +817,6 @@ fun MyLibraryScreen(
               isActive = isPrivateRadioActive,
               isPlaying = isPrivateRadioPlaying,
               isLoading = isPrivateRadioLoading,
-              vibe = privateRadioVibe,
-              onSelectVibe = onSelectPrivateRadioVibe,
               onTogglePlay = onTogglePrivateRadioPlay,
             )
             Spacer(Modifier.height(4.dp))
@@ -1110,14 +1102,12 @@ fun MyLibraryScreen(
               bottom = XmusicSpacing.md + LocalHomeBottomInset.current,
             ),
           ) {
-            // Section 0: Private Radio M3E Hero Card with inline vibe channels
+            // Section 0: Private Radio minimal one-tap entry
             item(key = "private_radio_hero") {
               PrivateRadioHeroCard(
                 isActive = isPrivateRadioActive,
                 isPlaying = isPrivateRadioPlaying,
                 isLoading = isPrivateRadioLoading,
-                vibe = privateRadioVibe,
-                onSelectVibe = onSelectPrivateRadioVibe,
                 onTogglePlay = onTogglePrivateRadioPlay,
               )
               Spacer(Modifier.height(10.dp))
@@ -2850,34 +2840,46 @@ private fun PrivateRadioHeroCard(
   isActive: Boolean,
   isPlaying: Boolean,
   isLoading: Boolean,
-  vibe: RadioVibeMode,
-  onSelectVibe: (RadioVibeMode) -> Unit,
   onTogglePlay: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (pressed) 0.975f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "radioCardScale",
+  )
+  val cardShape = RoundedCornerShape(XmusicRadius.md)
+  val showLoading = isLoading && !isActive
 
-  Column(
+  Surface(
+    shape = cardShape,
+    color = if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.72f),
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(22.dp))
-      .background(
-        if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.72f),
+      .graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+      }
+      .clip(cardShape)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = {
+          haptics.perform(HapticType.LIGHT)
+          onTogglePlay()
+        },
       )
-      .padding(horizontal = 14.dp, vertical = 12.dp)
       .testTag("library_private_radio_card"),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(14.dp))
-        .clickable {
-          haptics.perform(HapticType.LIGHT)
-          onTogglePlay()
-        },
+        .padding(horizontal = 12.dp, vertical = 11.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(11.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Box(
         modifier = Modifier
@@ -2897,16 +2899,18 @@ private fun PrivateRadioHeroCard(
       Text(
         text = stringResource(R.string.radio_title),
         color = scheme.onPrimaryContainer,
-        fontSize = 16.sp,
+        fontSize = 15.5.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
 
-      if (isLoading) {
+      if (showLoading) {
         Box(
-          modifier = Modifier.size(38.dp),
+          modifier = Modifier
+            .size(36.dp)
+            .testTag("library_private_radio_play_btn"),
           contentAlignment = Alignment.Center,
         ) {
           XmusicLoadingIndicator(size = 22.dp)
@@ -2917,41 +2921,16 @@ private fun PrivateRadioHeroCard(
             haptics.perform(HapticType.LIGHT)
             onTogglePlay()
           },
-          size = 38.dp,
+          size = 36.dp,
           backgroundColor = scheme.primary,
           contentColor = scheme.onPrimary,
           icon = if (isActive && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-          iconSize = 20.dp,
+          iconSize = 19.dp,
           iconMotion = ExpressiveIconMotion.Pop,
           contentDescription = stringResource(
             if (isActive && isPlaying) R.string.radio_pause_btn else R.string.radio_play_btn,
           ),
           modifier = Modifier.testTag("library_private_radio_play_btn"),
-        )
-      }
-    }
-
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      for (mode in RadioVibeMode.entries) {
-        val selected = mode == vibe
-        ExpressiveChip(
-          label = stringResource(radioVibeLabelRes(mode)),
-          selected = selected,
-          leadingIcon = radioVibeIcon(mode),
-          height = 30.dp,
-          horizontalPadding = 10.dp,
-          fontSize = 12.5.sp,
-          selectedContainerColor = scheme.primary,
-          selectedContentColor = scheme.onPrimary,
-          unselectedContainerColor = scheme.surface.copy(alpha = 0.56f),
-          unselectedContentColor = scheme.onPrimaryContainer.copy(alpha = 0.86f),
-          onClick = { onSelectVibe(mode) },
-          modifier = Modifier.testTag("radio_vibe_${mode.id}"),
         )
       }
     }
@@ -2963,32 +2942,44 @@ private fun PrivateRadioLandscapeCard(
   isActive: Boolean,
   isPlaying: Boolean,
   isLoading: Boolean,
-  vibe: RadioVibeMode,
-  onSelectVibe: (RadioVibeMode) -> Unit,
   onTogglePlay: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (pressed) 0.975f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "radioLandScale",
+  )
+  val cardShape = RoundedCornerShape(XmusicRadius.sm)
+  val showLoading = isLoading && !isActive
 
-  Column(
+  Surface(
+    shape = cardShape,
+    color = if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.68f),
     modifier = Modifier
       .fillMaxWidth()
-      .clip(RoundedCornerShape(XmusicRadius.md))
-      .background(
-        if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.68f),
+      .graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+      }
+      .clip(cardShape)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = {
+          haptics.perform(HapticType.LIGHT)
+          onTogglePlay()
+        },
       )
-      .padding(horizontal = 10.dp, vertical = 9.dp)
       .testTag("library_private_radio_card"),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(10.dp))
-        .clickable {
-          haptics.perform(HapticType.LIGHT)
-          onTogglePlay()
-        },
+        .padding(horizontal = 10.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -3015,8 +3006,15 @@ private fun PrivateRadioLandscapeCard(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-      if (isLoading) {
-        XmusicLoadingIndicator(size = 20.dp)
+      if (showLoading) {
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .testTag("library_private_radio_play_btn"),
+          contentAlignment = Alignment.Center,
+        ) {
+          XmusicLoadingIndicator(size = 20.dp)
+        }
       } else {
         ExpressiveIconButton(
           onClick = {
@@ -3032,30 +3030,6 @@ private fun PrivateRadioLandscapeCard(
             if (isActive && isPlaying) R.string.radio_pause_btn else R.string.radio_play_btn,
           ),
           modifier = Modifier.testTag("library_private_radio_play_btn"),
-        )
-      }
-    }
-
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      for (mode in RadioVibeMode.entries) {
-        val selected = mode == vibe
-        ExpressiveChip(
-          label = stringResource(radioVibeLabelRes(mode)),
-          selected = selected,
-          height = 26.dp,
-          horizontalPadding = 9.dp,
-          fontSize = 11.5.sp,
-          selectedContainerColor = scheme.primary,
-          selectedContentColor = scheme.onPrimary,
-          unselectedContainerColor = scheme.surface.copy(alpha = 0.56f),
-          unselectedContentColor = scheme.onPrimaryContainer.copy(alpha = 0.86f),
-          onClick = { onSelectVibe(mode) },
-          modifier = Modifier.testTag("radio_vibe_${mode.id}"),
         )
       }
     }

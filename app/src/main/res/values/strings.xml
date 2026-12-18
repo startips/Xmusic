@@ -165,13 +165,7 @@
   <string name="radio_title">Private Radio</string>
   <string name="radio_play_btn">Start Radio</string>
   <string name="radio_pause_btn">Pause</string>
-  <string name="radio_vibe_default">For You</string>
-  <string name="radio_vibe_discover">Discover</string>
-  <string name="radio_vibe_familiar">Familiar</string>
-  <string name="radio_vibe_late_night">Late Night</string>
-  <string name="radio_queue_mystery_title">Private Radio · %1$s</string>
   <string name="radio_queue_mystery_hint">Tracks are tuned on the fly — keep the next song a surprise</string>
-  <string name="radio_queue_switch_channel">Switch Channel</string>
   <string name="radio_dislike_btn">Dislike</string>
   <string name="radio_disliked_snackbar">Less like \"%1$s\"</string>
   <string name="radio_undo_action">Undo</string>

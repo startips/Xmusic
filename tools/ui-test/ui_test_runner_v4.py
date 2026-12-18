@@ -2155,7 +2155,7 @@ class UiTestRunnerV4:
             self.adb.key(127)  # KEYCODE_MEDIA_PAUSE
             time.sleep(0.6)
 
-        # V4-12D: Primary Library Private Radio Card + Inline Vibe Switching + PlayDetail Dislike & Mystery Queue
+        # V4-12D: Minimal One-Tap Private Radio Card + PlayDetail Dislike & Mystery Queue
         if profile.id in {"compact_360dp", "flagship_411dp", "landscape_851dp"}:
             t0_rad = time.time()
             rad_card_ok = False
@@ -2170,29 +2170,25 @@ class UiTestRunnerV4:
                 timeout_s=5.0,
             )
             if rad_card is not None:
-                vibes_present = all(
-                    find_by_res_id(pre_rad, f"radio_vibe_{v}") is not None
-                    for v in ("default", "discover")
-                )
-                rad_notes.append(f"inline_vibes={vibes_present}")
-                disc_chip = find_by_res_id(pre_rad, "radio_vibe_discover")
+                no_vibe_chips = find_by_res_id(pre_rad, "radio_vibe_default") is None
                 play_btn = find_by_res_id(pre_rad, "library_private_radio_play_btn")
-                target_btn = disc_chip or play_btn
-                if target_btn is not None:
-                    tb = find_clickable_ancestor(pre_rad, target_btn)
-                    self.adb.tap(tb.cx, tb.cy)
-                    time.sleep(6.0)
-                    rad_card_ok = vibes_present
+                rad_notes.append(f"minimal_single_line={no_vibe_chips}")
+                rad_notes.append(f"play_btn={play_btn is not None}")
+                target_btn = play_btn or rad_card
+                tb = find_clickable_ancestor(pre_rad, target_btn)
+                self.adb.tap(tb.cx, tb.cy)
+                time.sleep(6.0)
+                rad_card_ok = no_vibe_chips and play_btn is not None
             self.capture_and_audit(
                 profile,
                 "V4-12D_private_radio_card",
-                "私人漫游 - 一级卡片内联频道切换与5源召回",
+                "私人漫游 - 极简单行一键开播与5源召回",
                 rad_card_ok,
                 t0_rad,
                 notes=rad_notes,
             )
 
-            # Open PlayDetailOverlay to verify Dislike button, vibe badge cycling, and mystery empty queue
+            # Open PlayDetailOverlay to verify Dislike button, static badge, and clean mystery queue
             if rad_card_ok:
                 t0_rad2 = time.time()
                 _, h_after_rad = self.dump_nodes(profile, "_V4-12D2_home")
@@ -2219,12 +2215,16 @@ class UiTestRunnerV4:
                             lambda ns: find_by_res_id(ns, "radio_queue_mystery_empty"),
                             timeout_s=4.0,
                         )
-                        mystery_queue_ok = mq is not None and find_by_res_id(mq_nodes, "track_item_0") is None
+                        mystery_queue_ok = (
+                            mq is not None
+                            and find_by_res_id(mq_nodes, "track_item_0") is None
+                            and find_by_res_id(mq_nodes, "radio_queue_switch_btn") is None
+                        )
                         self.adb.key(4)
                         time.sleep(0.4)
                     rad_detail_ok = pd_r is not None and badge_node is not None and mystery_queue_ok
                     rad2_notes.append(f"dislike_btn={pd_r is not None}")
-                    rad2_notes.append(f"vibe_badge={badge_node is not None}")
+                    rad2_notes.append(f"static_badge={badge_node is not None}")
                     rad2_notes.append(f"mystery_queue={mystery_queue_ok}")
                     self.capture_and_audit(
                         profile,

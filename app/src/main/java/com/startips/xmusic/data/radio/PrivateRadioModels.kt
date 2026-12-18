@@ -3,19 +3,6 @@ package com.startips.xmusic.data.radio
 import androidx.compose.runtime.Immutable
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 
-enum class RadioVibeMode(val id: String) {
-  DEFAULT("default"),
-  DISCOVER("discover"),
-  FAMILIAR("familiar"),
-  LATE_NIGHT("late_night"),
-  ;
-
-  companion object {
-    fun fromId(raw: String?): RadioVibeMode =
-      entries.firstOrNull { it.id == raw } ?: DEFAULT
-  }
-}
-
 enum class RadioReasonType {
   SIMILAR_TRACK,
   PLAYLIST_COOCCURRENCE,

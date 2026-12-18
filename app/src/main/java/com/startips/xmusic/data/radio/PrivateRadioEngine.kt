@@ -13,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalTime
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.exp
@@ -153,10 +154,13 @@ class PrivateRadioEngine(
   private val supportedSourcesProvider: () -> Set<String> = { emptySet() },
   private val random: Random = Random.Default,
   private val clockMs: () -> Long = { System.currentTimeMillis() },
+  private val hourOfDayProvider: () -> Int = { LocalTime.now().hour },
 ) {
   companion object {
     const val DEFAULT_BATCH_SIZE = 16
     const val REFILL_THRESHOLD = 5
+
+    internal fun isLateNightHour(hourOfDay: Int): Boolean = hourOfDay >= 23 || hourOfDay < 5
 
     private val NOISE_VERSION_TOKENS = listOf(
       "伴奏", "伴唱", "卡拉ok", "无人声", "去人声", "消音", "纯伴奏",
@@ -184,45 +188,30 @@ class PrivateRadioEngine(
       val explore: Int,
     )
 
-    internal fun quotasForVibe(vibe: RadioVibeMode, batchSize: Int): ChannelQuotas {
+    internal fun defaultQuotas(batchSize: Int, isLateNight: Boolean = false): ChannelQuotas {
       val n = batchSize.coerceAtLeast(6)
-      return when (vibe) {
-        RadioVibeMode.DEFAULT -> {
-          val sim = (n * 0.31).toInt().coerceAtLeast(2)
-          val co = (n * 0.25).toInt().coerceAtLeast(2)
-          val art = (n * 0.19).toInt().coerceAtLeast(1)
-          val nos = (n * 0.18).toInt().coerceAtLeast(1)
-          val exp = (n - sim - co - art - nos).coerceAtLeast(1)
-          ChannelQuotas(sim, co, art, nos, exp)
-        }
-        RadioVibeMode.DISCOVER -> {
-          val sim = (n * 0.35).toInt().coerceAtLeast(2)
-          val co = (n * 0.35).toInt().coerceAtLeast(2)
-          val art = (n * 0.15).toInt().coerceAtLeast(1)
-          val exp = (n - sim - co - art).coerceAtLeast(2)
-          ChannelQuotas(sim, co, art, nostalgic = 0, explore = exp)
-        }
-        RadioVibeMode.FAMILIAR -> {
-          val nos = (n * 0.55).toInt().coerceAtLeast(3)
-          val art = (n * 0.25).toInt().coerceAtLeast(2)
-          val sim = (n - nos - art).coerceAtLeast(1)
-          ChannelQuotas(sim, cooccurrence = 1, artistDive = art, nostalgic = nos, explore = 0)
-        }
-        RadioVibeMode.LATE_NIGHT -> {
-          val co = (n * 0.40).toInt().coerceAtLeast(2)
-          val sim = (n * 0.25).toInt().coerceAtLeast(2)
-          val nos = (n * 0.20).toInt().coerceAtLeast(1)
-          val exp = (n - co - sim - nos).coerceAtLeast(1)
-          ChannelQuotas(sim, co, artistDive = 1, nostalgic = nos, explore = exp)
-        }
+      return if (isLateNight) {
+        val co = (n * 0.36).toInt().coerceAtLeast(2)
+        val sim = (n * 0.25).toInt().coerceAtLeast(2)
+        val nos = (n * 0.22).toInt().coerceAtLeast(1)
+        val art = (n * 0.11).toInt().coerceAtLeast(1)
+        val exp = (n - co - sim - nos - art).coerceAtLeast(1)
+        ChannelQuotas(sim, co, art, nos, exp)
+      } else {
+        val sim = (n * 0.31).toInt().coerceAtLeast(2)
+        val co = (n * 0.25).toInt().coerceAtLeast(2)
+        val art = (n * 0.19).toInt().coerceAtLeast(1)
+        val nos = (n * 0.18).toInt().coerceAtLeast(1)
+        val exp = (n - sim - co - art - nos).coerceAtLeast(1)
+        ChannelQuotas(sim, co, art, nos, exp)
       }
     }
 
-    internal fun isNoiseTrack(track: MusicTrack, vibe: RadioVibeMode, allowFromNostalgic: Boolean = false): Boolean {
+    internal fun isNoiseTrack(track: MusicTrack, isLateNight: Boolean = false, allowFromNostalgic: Boolean = false): Boolean {
       if (allowFromNostalgic) return false
       val combined = "${track.name} ${track.albumName}".lowercase(Locale.ROOT)
       if (NOISE_VERSION_TOKENS.any { combined.contains(it) }) return true
-      if (vibe == RadioVibeMode.LATE_NIGHT) {
+      if (isLateNight) {
         val withSinger = "$combined ${track.singer}".lowercase(Locale.ROOT)
         if (LATE_NIGHT_LOUD_TOKENS.any { withSinger.contains(it) }) return true
       }
@@ -275,7 +264,6 @@ class PrivateRadioEngine(
   )
 
   suspend fun generateBatch(
-    vibe: RadioVibeMode = RadioVibeMode.DEFAULT,
     batchSize: Int = DEFAULT_BATCH_SIZE,
     excludeTrackIds: Set<String> = emptySet(),
     excludeTitleKeys: Set<String> = emptySet(),
@@ -283,7 +271,7 @@ class PrivateRadioEngine(
     val profile = profileProvider()
     generateBatchForProfile(
       profile = profile,
-      vibe = vibe,
+      isLateNight = isLateNightHour(hourOfDayProvider()),
       batchSize = batchSize,
       excludeTrackIds = excludeTrackIds,
       excludeTitleKeys = excludeTitleKeys,
@@ -293,14 +281,14 @@ class PrivateRadioEngine(
 
   internal suspend fun generateBatchForProfile(
     profile: TasteProfile,
-    vibe: RadioVibeMode,
+    isLateNight: Boolean = false,
     batchSize: Int,
     excludeTrackIds: Set<String>,
     excludeTitleKeys: Set<String>,
     supportedSources: Set<String>,
   ): RadioBatchResult = coroutineScope {
     val now = clockMs()
-    val quotas = quotasForVibe(vibe, batchSize)
+    val quotas = defaultQuotas(batchSize, isLateNight)
 
     val blockedIds = HashSet<String>(profile.dislikedTrackIds.size + excludeTrackIds.size).apply {
       addAll(profile.dislikedTrackIds)
@@ -320,7 +308,7 @@ class PrivateRadioEngine(
       val tk = TasteProfileRepository.trackTitleKey(track)
       if (tk.isNotEmpty() && tk in blockedTitleKeys) return false
       if (profile.globalDislikeRules.any { it.matches(track.name, track.singer) }) return false
-      if (isNoiseTrack(track, vibe, allowFromNostalgic = fromNostalgic)) return false
+      if (isNoiseTrack(track, isLateNight = isLateNight, allowFromNostalgic = fromNostalgic)) return false
       return true
     }
 
@@ -405,7 +393,7 @@ class PrivateRadioEngine(
     }
 
     // Channel 5: Genre/leaderboard exploration + Genre playlist search
-    val activeGenres = if (vibe == RadioVibeMode.LATE_NIGHT) {
+    val activeGenres = if (isLateNight) {
       listOf("light", "folk") + profile.preferredGenres.take(2)
     } else {
       profile.preferredGenres.ifEmpty { listOf("mandopop") }
@@ -431,7 +419,7 @@ class PrivateRadioEngine(
       }
     }
 
-    val genrePlaylistKeyword = if (vibe == RadioVibeMode.LATE_NIGHT) {
+    val genrePlaylistKeyword = if (isLateNight) {
       LATE_NIGHT_KEYWORDS.random(random)
     } else {
       chosenGenreSpec.searchKeywords.random(random)
@@ -462,7 +450,7 @@ class PrivateRadioEngine(
         playlistTargets[key] = item
       }
     }
-    if (vibe == RadioVibeMode.LATE_NIGHT) {
+    if (isLateNight) {
       genrePlaylists.take(2).forEach(::addPlaylistTarget)
     }
     txRelations.flatMap { it.second.relatedPlaylists }.take(2).forEach(::addPlaylistTarget)
@@ -502,13 +490,8 @@ class PrivateRadioEngine(
       }
       val tk = TasteProfileRepository.trackTitleKey(track)
       val isNew = track.id !in profile.knownTrackIds && (tk.isEmpty() || tk !in profile.knownTitleKeys)
-      if (!fromNostalgic) {
-        s += when {
-          isNew && vibe == RadioVibeMode.DISCOVER -> 1.35
-          isNew && vibe != RadioVibeMode.FAMILIAR -> 0.75
-          !isNew && vibe == RadioVibeMode.DISCOVER -> -1.4
-          else -> 0.0
-        }
+      if (!fromNostalgic && isNew) {
+        s += 0.75
       }
       val playedAt = profile.lastPlayedAtByTrackId[track.id] ?: 0L
       val recencyPenalty = SmartShuffleEngine.computeRecencyPenalty(playedAt, now)
@@ -626,7 +609,7 @@ class PrivateRadioEngine(
     val picked = ArrayList<ScoredCandidate>(batchSize)
     val usedKeys = HashSet<String>()
     val artistCounts = HashMap<String, Int>()
-    val maxPerArtist = if (vibe == RadioVibeMode.FAMILIAR) 3 else 2
+    val maxPerArtist = 2
 
     fun takeFromPool(pool: List<ScoredCandidate>, quota: Int, temp: Double) {
       if (quota <= 0 || pool.isEmpty() || picked.size >= batchSize) return
@@ -650,11 +633,7 @@ class PrivateRadioEngine(
       }
     }
 
-    val sampleTemp = when (vibe) {
-      RadioVibeMode.DISCOVER -> 1.05
-      RadioVibeMode.FAMILIAR -> 0.70
-      else -> 0.85
-    }
+    val sampleTemp = 0.85
     takeFromPool(similarPool, quotas.similar, sampleTemp)
     takeFromPool(cooccurrencePool, quotas.cooccurrence, sampleTemp)
     takeFromPool(artistDivePool, quotas.artistDive, sampleTemp)

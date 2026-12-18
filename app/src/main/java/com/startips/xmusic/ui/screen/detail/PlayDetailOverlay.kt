@@ -160,7 +160,6 @@ import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.playback.lyric.LyricLine
 import com.startips.xmusic.ui.dialog.QualitySwitchSheet
 import com.startips.xmusic.ui.dialog.resolveDetailedFormatSummary
-import com.startips.xmusic.ui.theme.radioVibeLabelRes
 import com.startips.xmusic.ui.dialog.resolveEffectivePlaybackQuality
 import com.startips.xmusic.ui.components.list.QualityTagBadge
 import com.startips.xmusic.ui.components.list.SourceTagBadge
@@ -249,7 +248,6 @@ fun PlayDetailOverlay(
   onEditTrackTags: (MusicTrack) -> Unit = {},
   onOpenSettings: () -> Unit,
   onDislikeRadioTrack: () -> Unit = {},
-  onCyclePrivateRadioVibe: () -> Unit = {},
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
@@ -650,10 +648,6 @@ fun PlayDetailOverlay(
                   modifier = Modifier
                     .clip(CircleShape)
                     .background(scheme.primaryContainer.copy(alpha = 0.85f))
-                    .clickable {
-                      haptics.perform(HapticType.TICK)
-                      onCyclePrivateRadioVibe()
-                    }
                     .padding(horizontal = 7.dp, vertical = 2.dp)
                     .testTag("play_detail_radio_badge"),
                 ) {
@@ -664,7 +658,7 @@ fun PlayDetailOverlay(
                     modifier = Modifier.size(11.dp),
                   )
                   Text(
-                    text = stringResource(radioVibeLabelRes(state.privateRadioVibe)),
+                    text = stringResource(R.string.radio_title),
                     color = scheme.onPrimaryContainer,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -774,10 +768,6 @@ fun PlayDetailOverlay(
                     modifier = Modifier
                       .clip(CircleShape)
                       .background(scheme.primaryContainer.copy(alpha = 0.85f))
-                      .clickable {
-                        haptics.perform(HapticType.TICK)
-                        onCyclePrivateRadioVibe()
-                      }
                       .padding(horizontal = 7.dp, vertical = 2.dp)
                       .testTag("play_detail_radio_badge"),
                   ) {
@@ -788,7 +778,7 @@ fun PlayDetailOverlay(
                       modifier = Modifier.size(11.dp),
                     )
                     Text(
-                      text = stringResource(radioVibeLabelRes(state.privateRadioVibe)),
+                      text = stringResource(R.string.radio_title),
                       color = scheme.onPrimaryContainer,
                       fontSize = 10.5.sp,
                       fontWeight = FontWeight.SemiBold,
@@ -1563,10 +1553,7 @@ fun PlayDetailOverlay(
           ) {
             Text(
               text = if (state.isPrivateRadioActive) {
-                stringResource(
-                  R.string.radio_queue_mystery_title,
-                  stringResource(radioVibeLabelRes(state.privateRadioVibe)),
-                )
+                stringResource(R.string.radio_title)
               } else {
                 "${stringResource(R.string.queue_title)} ($totalCount)"
               },
@@ -1577,25 +1564,7 @@ fun PlayDetailOverlay(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f, fill = false),
             )
-            if (state.isPrivateRadioActive) {
-              Text(
-                text = stringResource(R.string.radio_queue_switch_channel),
-                color = scheme.primary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                  .clip(RoundedCornerShape(XmusicRadius.full))
-                  .background(scheme.primaryContainer.copy(alpha = 0.55f))
-                  .clickable {
-                    haptics.perform(HapticType.TICK)
-                    onCyclePrivateRadioVibe()
-                  }
-                  .testTag("radio_queue_switch_btn")
-                  .padding(horizontal = 10.dp, vertical = 5.dp),
-              )
-            } else if (state.currentIndex in state.queue.indices) {
+            if (!state.isPrivateRadioActive && state.currentIndex in state.queue.indices) {
               Text(
                 text = stringResource(R.string.queue_locate_current),
                 color = scheme.primary,

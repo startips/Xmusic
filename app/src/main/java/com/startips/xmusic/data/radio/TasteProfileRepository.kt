@@ -47,7 +47,6 @@ class TasteProfileRepository(
   )
 
   internal data class PersistedRadioProfile(
-    var lastVibeMode: RadioVibeMode = RadioVibeMode.DEFAULT,
     val seedGenreIds: MutableList<String> = mutableListOf(),
     val dislikedTracks: MutableList<DislikedRadioTrack> = mutableListOf(),
     val artistFeedback: MutableMap<String, ArtistFeedbackRecord> = linkedMapOf(),
@@ -87,9 +86,7 @@ class TasteProfileRepository(
       if (raw.isNullOrBlank()) return PersistedRadioProfile()
       return try {
         val root = JSONObject(raw)
-        val profile = PersistedRadioProfile(
-          lastVibeMode = RadioVibeMode.fromId(root.optString("lastVibeMode", "default")),
-        )
+        val profile = PersistedRadioProfile()
         root.optJSONArray("seedGenreIds")?.let { arr ->
           for (i in 0 until arr.length()) {
             val id = arr.optString(i, "").trim()
@@ -150,7 +147,6 @@ class TasteProfileRepository(
 
     internal fun serializeProfileJson(profile: PersistedRadioProfile): String {
       val root = JSONObject()
-      root.put("lastVibeMode", profile.lastVibeMode.id)
       root.put("seedGenreIds", JSONArray().apply { profile.seedGenreIds.forEach { put(it) } })
       root.put(
         "dislikedTracks",
@@ -217,9 +213,6 @@ class TasteProfileRepository(
   private val _summary = MutableStateFlow(TasteProfileSummary())
   val summary: StateFlow<TasteProfileSummary> = _summary.asStateFlow()
 
-  private val _lastVibeMode = MutableStateFlow(RadioVibeMode.DEFAULT)
-  val lastVibeMode: StateFlow<RadioVibeMode> = _lastVibeMode.asStateFlow()
-
   init {
     scope.launch(Dispatchers.IO) {
       reloadFromStorage()
@@ -231,22 +224,11 @@ class TasteProfileRepository(
     synchronized(lock) {
       persisted = parsed
     }
-    _lastVibeMode.value = parsed.lastVibeMode
     refreshSummary()
   }
 
   fun refreshSummary() {
     _summary.value = buildTasteProfile().toSummary()
-  }
-
-  fun setLastVibeMode(mode: RadioVibeMode) {
-    val changed = synchronized(lock) {
-      if (persisted.lastVibeMode == mode) return@synchronized false
-      persisted.lastVibeMode = mode
-      true
-    }
-    _lastVibeMode.value = mode
-    if (changed) persistAsync()
   }
 
   fun setSeedGenres(genreIds: List<String>) {

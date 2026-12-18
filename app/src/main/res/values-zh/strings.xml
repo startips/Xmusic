@@ -165,13 +165,7 @@
   <string name="radio_title">私人漫游</string>
   <string name="radio_play_btn">开始漫游</string>
   <string name="radio_pause_btn">暂停</string>
-  <string name="radio_vibe_default">默认漫游</string>
-  <string name="radio_vibe_discover">探索发现</string>
-  <string name="radio_vibe_familiar">熟悉回味</string>
-  <string name="radio_vibe_late_night">深夜舒缓</string>
-  <string name="radio_queue_mystery_title">私人漫游 · %1$s</string>
   <string name="radio_queue_mystery_hint">曲目已为你实时调频，留一点未知的惊喜</string>
-  <string name="radio_queue_switch_channel">切换频道</string>
   <string name="radio_dislike_btn">不喜欢</string>
   <string name="radio_disliked_snackbar">已减少「%1$s」类似推荐</string>
   <string name="radio_undo_action">撤销</string>

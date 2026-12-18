@@ -295,7 +295,6 @@ fun XmusicApp() {
   var showBackupSyncSheet by rememberSaveable { mutableStateOf(false) }
   var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
   var showRuntimeLogSheet by rememberSaveable { mutableStateOf(false) }
-  val savedRadioVibe by AppGraph.tasteProfileRepository.lastVibeMode.collectAsStateWithLifecycle()
 
   XmusicTheme(
     settings = settings,
@@ -358,16 +357,8 @@ fun XmusicApp() {
               pendingPlaylistRequest = PlaylistPickRequest(list, moveFromListId = selectedListId)
             },
             onOpenStats = { showStatsSheet = true },
-            savedRadioVibe = savedRadioVibe,
-            onSelectPrivateRadioVibe = { vibe ->
-              AppGraph.playbackManager.selectPrivateRadioVibe(vibe)
-            },
             onTogglePrivateRadioPlay = {
-              if (playbackState.isPrivateRadioActive) {
-                AppGraph.playbackManager.togglePlayPause()
-              } else {
-                AppGraph.playbackManager.startPrivateRadio(savedRadioVibe, forceRefresh = false)
-              }
+              AppGraph.playbackManager.togglePrivateRadio()
             },
             modifier = contentMod,
           )
@@ -597,11 +588,6 @@ fun XmusicApp() {
                 },
               )
             }
-          },
-          onCyclePrivateRadioVibe = {
-            val next = AppGraph.playbackManager.cyclePrivateRadioVibe()
-            val label = resources.getString(com.startips.xmusic.ui.theme.radioVibeLabelRes(next))
-            snackbarController.show(resources.getString(R.string.radio_queue_mystery_title, label))
           },
         )
       }
@@ -840,8 +826,6 @@ private fun HomeTabContent(
   onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
   onBatchMoveToPlaylist: (List<MusicTrack>) -> Unit,
   onOpenStats: () -> Unit,
-  savedRadioVibe: com.startips.xmusic.data.radio.RadioVibeMode,
-  onSelectPrivateRadioVibe: (com.startips.xmusic.data.radio.RadioVibeMode) -> Unit,
   onTogglePrivateRadioPlay: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -1010,12 +994,6 @@ private fun HomeTabContent(
         isPrivateRadioActive = playbackState.isPrivateRadioActive,
         isPrivateRadioPlaying = playbackState.isPlaying,
         isPrivateRadioLoading = playbackState.privateRadioLoading,
-        privateRadioVibe = if (playbackState.isPrivateRadioActive || playbackState.privateRadioLoading) {
-          playbackState.privateRadioVibe
-        } else {
-          savedRadioVibe
-        },
-        onSelectPrivateRadioVibe = onSelectPrivateRadioVibe,
         onTogglePrivateRadioPlay = onTogglePrivateRadioPlay,
       )
     }
