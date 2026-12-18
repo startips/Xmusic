@@ -88,7 +88,6 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
@@ -409,8 +408,6 @@ fun XmusicApp() {
                 activeTab = activeTab,
                 isHorizontal = true,
                 hasUpdate = updateState.hasUpdate,
-                isPrivateRadioActive = playbackState.isPrivateRadioActive,
-                onOpenPrivateRadio = { showPrivateRadioSheet = true },
                 onOpenSettings = { showSettingsSheet = true },
               )
               homeTabSlot(Modifier.weight(1f).fillMaxWidth(), true)
@@ -451,8 +448,6 @@ fun XmusicApp() {
                 activeTab = activeTab,
                 isHorizontal = false,
                 hasUpdate = updateState.hasUpdate,
-                isPrivateRadioActive = playbackState.isPrivateRadioActive,
-                onOpenPrivateRadio = { showPrivateRadioSheet = true },
                 onOpenSettings = { showSettingsSheet = true },
               )
               homeTabSlot(Modifier.weight(1f).fillMaxWidth(), false)
@@ -806,33 +801,15 @@ fun XmusicApp() {
       if (showPrivateRadioSheet) {
         PrivateRadioSheet(
           playbackState = playbackState,
-          favoriteIds = favoriteIds,
-          onStartOrToggleRadio = {
-            if (playbackState.isPrivateRadioActive) {
+          onStartOrToggleRadio = { vibe ->
+            if (playbackState.isPrivateRadioActive && playbackState.privateRadioVibe == vibe) {
               AppGraph.playbackManager.togglePlayPause()
             } else {
-              AppGraph.playbackManager.startPrivateRadio(savedRadioVibe)
+              AppGraph.playbackManager.startPrivateRadio(vibe, forceRefresh = false)
             }
           },
-          onSelectVibe = { vibe -> AppGraph.playbackManager.switchPrivateRadioVibe(vibe) },
-          onRefreshMix = { AppGraph.playbackManager.refreshPrivateRadioQueue() },
-          onPlayQueueIndex = { idx -> AppGraph.playbackManager.playFromQueueIndex(idx) },
-          onToggleFavorite = { t ->
-            val nowFav = AppGraph.playlistRepository.toggleFavorite(t)
-            AppGraph.playbackManager.onTrackFavoritedInUi(t, nowFav)
-          },
-          onDislikeTrack = { t ->
-            val disliked = AppGraph.playbackManager.dislikeRadioTrack(t)
-            if (disliked != null) {
-              snackbarController.show(
-                message = resources.getString(R.string.radio_disliked_snackbar, disliked.name),
-                actionLabel = resources.getString(R.string.radio_undo_action),
-                onAction = {
-                  AppGraph.tasteProfileRepository.removeDislike(disliked.trackId, disliked.titleKey)
-                },
-              )
-            }
-          },
+          onSelectVibe = { vibe -> AppGraph.playbackManager.selectPrivateRadioVibe(vibe) },
+          onRefreshMix = { vibe -> AppGraph.playbackManager.refreshPrivateRadioQueue(vibe) },
           onDismiss = { showPrivateRadioSheet = false },
         )
       }
@@ -1063,8 +1040,6 @@ private fun HomeTopBar(
   activeTab: HomeTab,
   isHorizontal: Boolean,
   hasUpdate: Boolean,
-  isPrivateRadioActive: Boolean,
-  onOpenPrivateRadio: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -1131,18 +1106,6 @@ private fun HomeTopBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      ExpressiveIconButton(
-        onClick = onOpenPrivateRadio,
-        active = isPrivateRadioActive,
-        size = 40.dp,
-        backgroundColor = if (isPrivateRadioActive) scheme.primaryContainer else XmusicGlass.cardContainerHigh(),
-        contentColor = if (isPrivateRadioActive) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-        icon = Icons.Rounded.Radio,
-        iconSize = 19.dp,
-        iconMotion = ExpressiveIconMotion.Pop,
-        contentDescription = stringResource(R.string.radio_entry_desc),
-        modifier = Modifier.testTag("btn_private_radio"),
-      )
       BadgedBox(
         badge = {
           if (hasUpdate) {

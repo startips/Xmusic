@@ -20,7 +20,9 @@ import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.radio.CachedRadioChannel
 import com.startips.xmusic.data.radio.DislikedRadioTrack
+import com.startips.xmusic.data.radio.PrivateRadioChannelCache
 import com.startips.xmusic.data.radio.PrivateRadioEngine
 import com.startips.xmusic.data.radio.RadioTrackReason
 import com.startips.xmusic.data.radio.RadioVibeMode
@@ -142,6 +144,7 @@ class PlaybackManager(
   private val appLogRepository: AppLogRepository? = null,
   private val tasteProfileRepository: TasteProfileRepository? = null,
   private val privateRadioEngine: PrivateRadioEngine? = null,
+  private val privateRadioChannelCache: PrivateRadioChannelCache? = null,
 ) {
   internal enum class RadioImplicitFeedback {
     COMPLETION,
@@ -883,7 +886,19 @@ class PlaybackManager(
   private fun effectivePlayMode(state: PlaybackUiState): PlayMode =
     if (state.isPrivateRadioActive) PlayMode.LIST_LOOP else state.playMode
 
+  private fun syncActiveRadioChannelCache() {
+    val st = _state.value
+    if (!st.isPrivateRadioActive || st.queue.isEmpty()) return
+    privateRadioChannelCache?.updateProgress(
+      vibe = st.privateRadioVibe,
+      tracks = st.queue,
+      reasons = st.privateRadioReasons,
+      currentIndex = st.currentIndex.coerceIn(0, st.queue.lastIndex),
+    )
+  }
+
   private fun exitPrivateRadioMode() {
+    syncActiveRadioChannelCache()
     privateRadioJob?.cancel()
     privateRadioJob = null
     if (_state.value.isPrivateRadioActive || _state.value.privateRadioLoading) {
@@ -915,19 +930,41 @@ class PlaybackManager(
   }
 
   /**
-   * Starts (or restarts) an endless Private Radio session with the requested [vibe].
+   * Starts (or switches into) an endless Private Radio session with the requested [vibe].
+   * Reuses the 2-hour cached playlist unless [forceRefresh] is true or the cache is absent/expired.
    */
   fun startPrivateRadio(
     vibe: RadioVibeMode = tasteProfileRepository?.lastVibeMode?.value ?: _state.value.privateRadioVibe,
-    resetSession: Boolean = false,
+    forceRefresh: Boolean = false,
   ) {
     val engine = privateRadioEngine ?: return
+    syncActiveRadioChannelCache()
     tasteProfileRepository?.setLastVibeMode(vibe)
-    if (resetSession) {
-      radioSessionSeenIds.clear()
-      radioSessionSeenTitleKeys.clear()
+    if (!forceRefresh) {
+      val cached = privateRadioChannelCache?.getFresh(vibe)
+      if (cached != null) {
+        privateRadioJob?.cancel()
+        privateRadioJob = null
+        launchRadioBatch(
+          vibe = vibe,
+          tracks = cached.tracks,
+          reasons = cached.reasons,
+          startIndex = cached.currentIndex,
+          persistNewCacheEntry = false,
+        )
+        return
+      }
     }
     privateRadioJob?.cancel()
+    val excludeIds = HashSet<String>(radioSessionSeenIds)
+    val excludeKeys = HashSet<String>(radioSessionSeenTitleKeys)
+    if (forceRefresh) {
+      privateRadioChannelCache?.channels?.value?.get(vibe)?.tracks?.forEach { t ->
+        excludeIds.add(t.id)
+        val tk = TasteProfileRepository.trackTitleKey(t)
+        if (tk.isNotEmpty()) excludeKeys.add(tk)
+      }
+    }
     _state.update {
       it.copy(
         privateRadioVibe = vibe,
@@ -937,34 +974,27 @@ class PlaybackManager(
     }
     privateRadioJob = scope.launch {
       try {
-        val batch = engine.generateBatch(
+        var batch = engine.generateBatch(
           vibe = vibe,
           batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE,
-          excludeTrackIds = radioSessionSeenIds.toSet(),
-          excludeTitleKeys = radioSessionSeenTitleKeys.toSet(),
+          excludeTrackIds = excludeIds,
+          excludeTitleKeys = excludeKeys,
         )
-        if (batch.tracks.isEmpty()) {
-          // Retry once without session exclusions in case the session exhausted candidates
-          val fallbackBatch = if (radioSessionSeenIds.isNotEmpty()) {
-            radioSessionSeenIds.clear()
-            radioSessionSeenTitleKeys.clear()
-            engine.generateBatch(vibe = vibe, batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE)
-          } else {
-            batch
-          }
-          if (fallbackBatch.tracks.isEmpty()) {
-            _state.update {
-              it.copy(
-                privateRadioLoading = false,
-                privateRadioError = "empty",
-              )
-            }
-            return@launch
-          }
-          launchRadioBatch(vibe, fallbackBatch.tracks, fallbackBatch.reasons)
-        } else {
-          launchRadioBatch(vibe, batch.tracks, batch.reasons)
+        if (batch.tracks.isEmpty() && excludeIds.isNotEmpty()) {
+          radioSessionSeenIds.clear()
+          radioSessionSeenTitleKeys.clear()
+          batch = engine.generateBatch(vibe = vibe, batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE)
         }
+        if (batch.tracks.isEmpty()) {
+          _state.update {
+            it.copy(
+              privateRadioLoading = false,
+              privateRadioError = "empty",
+            )
+          }
+          return@launch
+        }
+        launchRadioBatch(vibe, batch.tracks, batch.reasons, startIndex = 0, persistNewCacheEntry = true)
       } catch (ce: CancellationException) {
         throw ce
       } catch (e: Exception) {
@@ -982,8 +1012,24 @@ class PlaybackManager(
     vibe: RadioVibeMode,
     tracks: List<MusicTrack>,
     reasons: Map<String, RadioTrackReason>,
+    startIndex: Int = 0,
+    persistNewCacheEntry: Boolean = true,
   ) {
+    val safeStart = startIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0))
     rememberRadioSessionTracks(tracks)
+    if (persistNewCacheEntry) {
+      privateRadioChannelCache?.put(
+        CachedRadioChannel(
+          vibe = vibe,
+          tracks = tracks,
+          reasons = reasons,
+          currentIndex = safeStart,
+          generatedAtMs = System.currentTimeMillis(),
+        ),
+      )
+    } else {
+      privateRadioChannelCache?.updateProgress(vibe, tracks, reasons, safeStart)
+    }
     _state.update {
       it.copy(
         isPrivateRadioActive = true,
@@ -993,29 +1039,48 @@ class PlaybackManager(
         privateRadioReasons = reasons,
       )
     }
-    playAtIndex(tracks, 0, forceRefreshUrl = false)
-  }
-
-  fun switchPrivateRadioVibe(vibe: RadioVibeMode) {
-    if (_state.value.isPrivateRadioActive && _state.value.privateRadioVibe == vibe && !_state.value.privateRadioLoading) {
-      return
-    }
-    startPrivateRadio(vibe = vibe, resetSession = true)
-  }
-
-  fun refreshPrivateRadioQueue() {
-    val vibe = _state.value.privateRadioVibe
-    startPrivateRadio(vibe = vibe, resetSession = false)
+    playAtIndex(tracks, safeStart, forceRefreshUrl = false)
   }
 
   /**
-   * Explicitly dislikes the active Private Radio track (or a specific upcoming track in the radio queue),
-   * records strong negative feedback, removes it from the queue, and immediately advances if it was playing.
+   * Handles tapping a vibe chip in Private Radio:
+   * - If already playing Private Radio: switches immediately using the 2-hour cached channel (or loads once if uncached/expired).
+   * - If NOT playing Private Radio: updates the selected channel only (zero network, zero playback interruption).
+   */
+  fun selectPrivateRadioVibe(vibe: RadioVibeMode) {
+    val st = _state.value
+    tasteProfileRepository?.setLastVibeMode(vibe)
+    if (st.isPrivateRadioActive) {
+      if (st.privateRadioVibe == vibe && !st.privateRadioLoading) return
+      startPrivateRadio(vibe = vibe, forceRefresh = false)
+    } else {
+      _state.update {
+        it.copy(
+          privateRadioVibe = vibe,
+          privateRadioError = null,
+        )
+      }
+    }
+  }
+
+  fun switchPrivateRadioVibe(vibe: RadioVibeMode) = selectPrivateRadioVibe(vibe)
+
+  /**
+   * Explicit user-triggered "Refresh Mix": bypasses cache, generates a brand-new batch, and starts playing.
+   */
+  fun refreshPrivateRadioQueue(vibe: RadioVibeMode = _state.value.privateRadioVibe) {
+    startPrivateRadio(vibe = vibe, forceRefresh = true)
+  }
+
+  /**
+   * Explicitly dislikes the active Private Radio track (or a specific upcoming/preview track),
+   * records strong negative feedback, removes it from all cached vibes, and advances if playing.
    */
   fun dislikeRadioTrack(targetTrack: MusicTrack? = null): DislikedRadioTrack? {
     val st = _state.value
     val track = targetTrack ?: st.currentTrack ?: return null
     val entry = tasteProfileRepository?.recordDislike(track)
+    privateRadioChannelCache?.removeTrackFromAll(track.id, TasteProfileRepository.trackTitleKey(track))
     if (!st.isPrivateRadioActive) return entry
 
     val removedIdx = st.queue.indexOfFirst { it.id == track.id }
@@ -1030,7 +1095,7 @@ class PlaybackManager(
     if (isDislikingCurrent) {
       if (updatedQueue.isEmpty()) {
         _state.update { it.copy(queue = emptyList(), currentIndex = -1, privateRadioReasons = emptyMap()) }
-        startPrivateRadio(st.privateRadioVibe, resetSession = false)
+        startPrivateRadio(st.privateRadioVibe, forceRefresh = true)
       } else {
         val nextIdx = (if (removedIdx >= 0) removedIdx else st.currentIndex).coerceIn(0, updatedQueue.lastIndex)
         _state.update { it.copy(privateRadioReasons = updatedReasons) }
@@ -1048,6 +1113,7 @@ class PlaybackManager(
           privateRadioReasons = updatedReasons,
         )
       }
+      syncActiveRadioChannelCache()
       scheduleNextTrackPrefetch()
       maybeRefillPrivateRadioQueue()
     }
@@ -1123,6 +1189,7 @@ class PlaybackManager(
               privateRadioLoading = false,
             )
           }
+          syncActiveRadioChannelCache()
           scheduleNextTrackPrefetch()
         } else {
           _state.update { it.copy(privateRadioLoading = false) }
@@ -1631,6 +1698,7 @@ class PlaybackManager(
       bufferedSec = 0.0,
     )
     persistPlaybackSnapshot(sync = false, forcePositionSec = initialPos)
+    syncActiveRadioChannelCache()
     maybeRefillPrivateRadioQueue()
 
     lyricJob = scope.launch(Dispatchers.IO) {
@@ -2316,6 +2384,7 @@ class PlaybackManager(
       syncWidgetState(partialOnly = false)
     }
     scheduleNextTrackPrefetch()
+    syncActiveRadioChannelCache()
     maybeRefillPrivateRadioQueue()
   }
 

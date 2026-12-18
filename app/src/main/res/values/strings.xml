@@ -175,6 +175,13 @@
   <string name="radio_vibe_discover">Discover</string>
   <string name="radio_vibe_familiar">Familiar</string>
   <string name="radio_vibe_late_night">Late Night</string>
+  <string name="radio_vibe_desc_default">Blends your favorites and listening history into an effortless flow.</string>
+  <string name="radio_vibe_desc_discover">Steps outside your library to uncover fresh tracks via similar songs and playlists.</string>
+  <string name="radio_vibe_desc_familiar">Revisits cherished favorites and beloved artists you haven\'t heard in a while.</string>
+  <string name="radio_vibe_desc_late_night">Filters out loud beats for soft vocals and mellow late-night vibes.</string>
+  <string name="radio_queue_mystery_title">Private Radio · %1$s</string>
+  <string name="radio_queue_mystery_hint">Tracks are tuned on the fly — keep the next song a surprise</string>
+  <string name="radio_queue_switch_channel">Switch Channel</string>
   <string name="radio_reason_similar">Similar to %1$s</string>
   <string name="radio_reason_cooccurrence_count">In %1$s playlists</string>
   <string name="radio_reason_cooccurrence_playlist">From %1$s</string>

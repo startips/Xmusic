@@ -12,6 +12,7 @@ import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
 import com.startips.xmusic.data.radio.CachedMusicSdkRadioClient
+import com.startips.xmusic.data.radio.PrivateRadioChannelCache
 import com.startips.xmusic.data.radio.PrivateRadioEngine
 import com.startips.xmusic.data.radio.TasteProfileRepository
 import com.startips.xmusic.data.script.UserApiStatus
@@ -90,6 +91,8 @@ object AppGraph {
     private set
   lateinit var tasteProfileRepository: TasteProfileRepository
     private set
+  lateinit var privateRadioChannelCache: PrivateRadioChannelCache
+    private set
   lateinit var privateRadioEngine: PrivateRadioEngine
     private set
   lateinit var backupRepository: BackupRepository
@@ -142,6 +145,7 @@ object AppGraph {
         scope = appScope,
       )
       val radioCatalogClient = CachedMusicSdkRadioClient(musicSdkRegistry)
+      privateRadioChannelCache = PrivateRadioChannelCache(storageEngine, appScope)
       cacheManagerRepository = CacheManagerRepository(
         context = ctx,
         storageEngine = storageEngine,
@@ -150,6 +154,7 @@ object AppGraph {
         onClearExtraCaches = {
           browseCacheRepository.clearMemory()
           radioCatalogClient.clearCache()
+          privateRadioChannelCache.clearAll()
         },
       )
       permissionHelper = DevicePermissionHelper(ctx)
@@ -225,6 +230,7 @@ object AppGraph {
         appLogRepository = appLogRepository,
         tasteProfileRepository = tasteProfileRepository,
         privateRadioEngine = privateRadioEngine,
+        privateRadioChannelCache = privateRadioChannelCache,
       )
       trackDownloadManager.onDownloadedTracksRemoved = { deletedIds ->
         playbackManager.clearDownloadedLocalFilePaths(deletedIds)

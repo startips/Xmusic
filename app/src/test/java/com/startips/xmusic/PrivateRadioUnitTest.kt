@@ -7,8 +7,10 @@ import com.startips.xmusic.data.musicsdk.tx.TxMusicSdk
 import com.startips.xmusic.data.musicsdk.tx.TxTrackRelationResult
 import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
 import com.startips.xmusic.data.radio.ArtistAffinity
+import com.startips.xmusic.data.radio.CachedRadioChannel
 import com.startips.xmusic.data.radio.DislikeRule
 import com.startips.xmusic.data.radio.DislikedRadioTrack
+import com.startips.xmusic.data.radio.PrivateRadioChannelCache
 import com.startips.xmusic.data.radio.PrivateRadioEngine
 import com.startips.xmusic.data.radio.RadioCatalogClient
 import com.startips.xmusic.data.radio.RadioReasonType
@@ -394,5 +396,40 @@ class PrivateRadioUnitTest {
     assertEquals("tx_old_36", merged.queue[merged.currentIndex].id)
     assertEquals("tx_new_2", merged.queue.last().id)
     assertEquals(RadioReasonType.SIMILAR_TRACK, merged.reasons["tx_new_1"]?.type)
+  }
+
+  @Test
+  fun channelCacheTtlAndJsonRoundtripAndWindowing() {
+    val t0 = 1_700_000_000_000L
+    val tracks = (0 until 12).map { track("c$it", name = "Track $it", singer = "Singer $it") }
+    val reasons = mapOf(
+      tracks[0].id to RadioTrackReason(RadioReasonType.SIMILAR_TRACK, "晴天"),
+      tracks[5].id to RadioTrackReason(RadioReasonType.PLAYLIST_COOCCURRENCE, "3"),
+    )
+    val channel = CachedRadioChannel(
+      vibe = RadioVibeMode.DISCOVER,
+      tracks = tracks,
+      reasons = reasons,
+      currentIndex = 5,
+      generatedAtMs = t0,
+    )
+
+    // Fresh within 2h TTL when >= 3 tracks remain
+    assertTrue(channel.isFresh(t0 + PrivateRadioChannelCache.TTL_MS - 1_000L))
+    // Expired past 2h TTL
+    assertFalse(channel.isFresh(t0 + PrivateRadioChannelCache.TTL_MS + 1_000L))
+    // Stale when fewer than 3 tracks remain at the tail
+    val nearEnd = channel.copy(currentIndex = 10)
+    assertFalse(nearEnd.isFresh(t0 + 1_000L))
+
+    // Serialize / parse roundtrip preserves tracks, reasons, currentIndex, and timestamp
+    val raw = PrivateRadioChannelCache.serializeJson(mapOf(RadioVibeMode.DISCOVER to channel))
+    val parsed = PrivateRadioChannelCache.parseJson(raw)
+    val restored = parsed[RadioVibeMode.DISCOVER]
+    assertNotNull(restored)
+    assertEquals(t0, restored!!.generatedAtMs)
+    assertEquals(tracks[5].id, restored.tracks[restored.currentIndex].id)
+    assertEquals(RadioReasonType.PLAYLIST_COOCCURRENCE, restored.reasons[tracks[5].id]?.type)
+    assertEquals("3", restored.reasons[tracks[5].id]?.detail)
   }
 }

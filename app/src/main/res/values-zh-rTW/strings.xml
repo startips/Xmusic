@@ -175,6 +175,13 @@
   <string name="radio_vibe_discover">探索發現</string>
   <string name="radio_vibe_familiar">熟悉回味</string>
   <string name="radio_vibe_late_night">深夜舒緩</string>
+  <string name="radio_vibe_desc_default">循著你的收藏與聽歌足跡，在熟悉與驚喜之間自由穿梭。</string>
+  <string name="radio_vibe_desc_discover">跳出已知曲庫，從相似單曲與高共現歌單中發掘陌生好歌。</string>
+  <string name="radio_vibe_desc_familiar">重逢久違的紅心與心頭好，把記憶裡的旋律輕輕放回來。</string>
+  <string name="radio_vibe_desc_late_night">濾去喧囂與躁動，用輕緩人聲與治癒旋律陪你靜靜入夜。</string>
+  <string name="radio_queue_mystery_title">私人漫遊 · %1$s</string>
+  <string name="radio_queue_mystery_hint">曲目已為你即時調頻，留一點未知的驚喜</string>
+  <string name="radio_queue_switch_channel">切換頻道</string>
   <string name="radio_reason_similar">與《%1$s》相似</string>
   <string name="radio_reason_cooccurrence_count">%1$s 張歌單共現</string>
   <string name="radio_reason_cooccurrence_playlist">來自「%1$s」</string>

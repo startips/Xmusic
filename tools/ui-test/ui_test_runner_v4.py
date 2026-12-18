@@ -1231,13 +1231,11 @@ class UiTestRunnerV4:
         )
         lib_import_ok = find_by_res_id(lib_nodes, "library_import_btn") is not None
         lib_radio_card_ok = find_by_res_id(lib_nodes, "library_private_radio_card") is not None
-        top_radio_btn_ok = find_by_res_id(lib_nodes, "btn_private_radio") is not None
         lib_hub_ok = (
             love_tile is not None
             and find_by_res_id(lib_nodes, "library_create_playlist_btn") is not None
             and find_by_res_id(lib_nodes, "library_stats_btn") is not None
             and lib_radio_card_ok
-            and top_radio_btn_ok
         )
         if lib_import_ok and profile.id in {"compact_360dp", "xiaomi14u_2k"}:
             ibtn = find_by_res_id(lib_nodes, "library_import_btn")
@@ -1267,7 +1265,6 @@ class UiTestRunnerV4:
             notes=[
                 f"hub_ok={lib_hub_ok}",
                 f"radio_card={lib_radio_card_ok}",
-                f"top_radio_btn={top_radio_btn_ok}",
                 f"import_sheet={lib_import_ok}",
             ],
         )
@@ -2158,17 +2155,22 @@ class UiTestRunnerV4:
             self.adb.key(127)  # KEYCODE_MEDIA_PAUSE
             time.sleep(0.6)
 
-        # V4-12D: Private Radio Sheet + Live Multi-Source Recall + PlayDetail Dislike Linkage
+        # V4-12D: Private Radio Sheet + Live Multi-Source Recall + PlayDetail Dislike & Mystery Queue Linkage
         if profile.id in {"compact_360dp", "flagship_411dp", "landscape_851dp"}:
             t0_rad = time.time()
             rad_sheet_ok = False
             rad_detail_ok = False
             rad_notes: List[str] = []
             self.ensure_on_home(profile)
-            _, pre_rad = self.dump_nodes(profile, "_V4-12D_pre")
-            rad_btn = find_by_res_id(pre_rad, "btn_private_radio")
-            if rad_btn is not None:
-                rb = find_clickable_ancestor(pre_rad, rad_btn)
+            self.tap_nav(profile, "nav_love")
+            rad_card, pre_rad, _ = self.wait_until(
+                profile,
+                "V4-12D_card",
+                lambda ns: find_by_res_id(ns, "library_private_radio_card"),
+                timeout_s=5.0,
+            )
+            if rad_card is not None:
+                rb = find_clickable_ancestor(pre_rad, rad_card)
                 self.adb.tap(rb.cx, rb.cy)
                 rsheet, rnodes, _ = self.wait_until(
                     profile,
@@ -2181,8 +2183,10 @@ class UiTestRunnerV4:
                         find_by_res_id(rnodes, f"radio_vibe_{v}") is not None
                         for v in ("default", "discover", "familiar", "late_night")
                     )
+                    desc_present = find_by_res_id(rnodes, "radio_vibe_desc_card") is not None
                     play_btn = find_by_res_id(rnodes, "private_radio_play_btn")
                     rad_notes.append(f"vibes_present={vibes_present}")
+                    rad_notes.append(f"desc_present={desc_present}")
                     if play_btn is not None:
                         pb = find_clickable_ancestor(rnodes, play_btn)
                         self.adb.tap(pb.cx, pb.cy)
@@ -2202,7 +2206,7 @@ class UiTestRunnerV4:
                         )
                         radio_started = has_any_text(after_nodes, ["暂停", "继续", "Pause", "Resume"], exact=False)
                         rad_notes.append(f"radio_started={radio_started}")
-                        rad_sheet_ok = vibes_present and radio_started
+                        rad_sheet_ok = vibes_present and desc_present and radio_started
             self.capture_and_audit(
                 profile,
                 "V4-12D_private_radio_sheet",
@@ -2212,7 +2216,7 @@ class UiTestRunnerV4:
                 notes=rad_notes,
             )
 
-            # Close sheet and open PlayDetailOverlay to verify Dislike button & vibe badge
+            # Close sheet and open PlayDetailOverlay to verify Dislike button, vibe badge, and mystery empty queue
             if rad_sheet_ok:
                 t0_rad2 = time.time()
                 self.adb.key(4)
@@ -2231,9 +2235,24 @@ class UiTestRunnerV4:
                         timeout_s=6.0,
                     )
                     badge_node = find_by_res_id(pd_r_nodes, "play_detail_radio_badge")
-                    rad_detail_ok = pd_r is not None and badge_node is not None
+                    q_btn = find_by_res_id(pd_r_nodes, "play_detail_queue_btn")
+                    mystery_queue_ok = False
+                    if q_btn is not None:
+                        qb = find_clickable_ancestor(pd_r_nodes, q_btn)
+                        self.adb.tap(qb.cx, qb.cy)
+                        mq, mq_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-12D2_mystery_queue",
+                            lambda ns: find_by_res_id(ns, "radio_queue_mystery_empty"),
+                            timeout_s=4.0,
+                        )
+                        mystery_queue_ok = mq is not None and find_by_res_id(mq_nodes, "track_item_0") is None
+                        self.adb.key(4)
+                        time.sleep(0.4)
+                    rad_detail_ok = pd_r is not None and badge_node is not None and mystery_queue_ok
                     rad2_notes.append(f"dislike_btn={pd_r is not None}")
                     rad2_notes.append(f"vibe_badge={badge_node is not None}")
+                    rad2_notes.append(f"mystery_queue={mystery_queue_ok}")
                     self.capture_and_audit(
                         profile,
                         "V4-12D2_private_radio_play_detail",
@@ -2243,9 +2262,12 @@ class UiTestRunnerV4:
                         notes=rad2_notes,
                     )
                     if pd_r is not None:
-                        dl_click = find_clickable_ancestor(pd_r_nodes, pd_r)
-                        self.adb.tap(dl_click.cx, dl_click.cy)
-                        time.sleep(1.0)
+                        _, pd_now = self.dump_nodes(profile, "_V4-12D2_dislike_now")
+                        dl_now = find_by_res_id(pd_now, "play_detail_radio_dislike")
+                        if dl_now is not None:
+                            dl_click = find_clickable_ancestor(pd_now, dl_now)
+                            self.adb.tap(dl_click.cx, dl_click.cy)
+                            time.sleep(1.0)
                 else:
                     self.capture_and_audit(
                         profile,

@@ -1542,7 +1542,7 @@ fun PlayDetailOverlay(
         val totalCount = state.playLaterQueue.size + state.queue.size
 
         LaunchedEffect(showQueueSheet) {
-          if (!hasPlayLater && !hasActivePlayLater && state.currentIndex in state.queue.indices) {
+          if (!state.isPrivateRadioActive && !hasPlayLater && !hasActivePlayLater && state.currentIndex in state.queue.indices) {
             queueListState.scrollToItem((state.currentIndex - 1).coerceAtLeast(0))
           }
         }
@@ -1562,12 +1562,40 @@ fun PlayDetailOverlay(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Text(
-              text = "${stringResource(R.string.queue_title)} ($totalCount)",
+              text = if (state.isPrivateRadioActive) {
+                stringResource(
+                  R.string.radio_queue_mystery_title,
+                  stringResource(radioVibeLabelRes(state.privateRadioVibe)),
+                )
+              } else {
+                "${stringResource(R.string.queue_title)} ($totalCount)"
+              },
               color = scheme.onSurface,
               fontSize = 18.5.sp,
               fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
             )
-            if (state.currentIndex in state.queue.indices) {
+            if (state.isPrivateRadioActive) {
+              Text(
+                text = stringResource(R.string.radio_queue_switch_channel),
+                color = scheme.primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                  .clip(RoundedCornerShape(XmusicRadius.full))
+                  .background(scheme.primaryContainer.copy(alpha = 0.55f))
+                  .clickable {
+                    haptics.perform(HapticType.TICK)
+                    sheetScope.dismissThen { onOpenPrivateRadio() }
+                  }
+                  .testTag("radio_queue_switch_btn")
+                  .padding(horizontal = 10.dp, vertical = 5.dp),
+              )
+            } else if (state.currentIndex in state.queue.indices) {
               Text(
                 text = stringResource(R.string.queue_locate_current),
                 color = scheme.primary,
@@ -1713,42 +1741,80 @@ fun PlayDetailOverlay(
                   }
                 }
               }
-              item(key = "main_queue_header") {
-                Column(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 4.dp),
-                ) {
-                  HorizontalDivider(
-                    color = scheme.outlineVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(bottom = 8.dp),
-                  )
-                  Text(
-                    text = "${stringResource(R.string.queue_empty_list)} (${state.queue.size})",
-                    color = scheme.onSurfaceVariant,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                  )
+              if (!state.isPrivateRadioActive) {
+                item(key = "main_queue_header") {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(top = 6.dp, bottom = 4.dp),
+                  ) {
+                    HorizontalDivider(
+                      color = scheme.outlineVariant.copy(alpha = 0.45f),
+                      modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    Text(
+                      text = "${stringResource(R.string.queue_empty_list)} (${state.queue.size})",
+                      color = scheme.onSurfaceVariant,
+                      fontSize = 12.5.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                  }
                 }
               }
             }
-            itemsIndexed(
-              items = state.queue,
-              key = { idx, t -> "q_${t.id}_$idx" },
-            ) { idx, qTrack ->
-              TrackListItem(
-                track = qTrack,
-                index = idx,
-                isPlayingTrack = !state.isPlayingPlayLater && idx == state.currentIndex,
-                isFavorite = qTrack.id in favoriteIds,
-                onClick = {
-                  onPlayQueueIndex(idx)
-                  sheetScope.dismiss()
-                },
-                onToggleFavorite = { onToggleTrackFavorite(qTrack) },
-                showCover = true,
-              )
+            if (state.isPrivateRadioActive) {
+              item(key = "radio_mystery_empty") {
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 36.dp, horizontal = 16.dp)
+                    .testTag("radio_queue_mystery_empty"),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(48.dp)
+                      .clip(CircleShape)
+                      .background(scheme.primaryContainer.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Radio,
+                      contentDescription = null,
+                      tint = scheme.onPrimaryContainer,
+                      modifier = Modifier.size(22.dp),
+                    )
+                  }
+                  Text(
+                    text = stringResource(R.string.radio_queue_mystery_hint),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 13.5.sp,
+                    fontWeight = XmusicSecondaryWeight,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp,
+                  )
+                }
+              }
+            } else {
+              itemsIndexed(
+                items = state.queue,
+                key = { idx, t -> "q_${t.id}_$idx" },
+              ) { idx, qTrack ->
+                TrackListItem(
+                  track = qTrack,
+                  index = idx,
+                  isPlayingTrack = !state.isPlayingPlayLater && idx == state.currentIndex,
+                  isFavorite = qTrack.id in favoriteIds,
+                  onClick = {
+                    onPlayQueueIndex(idx)
+                    sheetScope.dismiss()
+                  },
+                  onToggleFavorite = { onToggleTrackFavorite(qTrack) },
+                  showCover = true,
+                )
+              }
             }
           }
         }
