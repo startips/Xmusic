@@ -515,6 +515,27 @@ class WyMusicSdk : MusicPlatformSdk {
     )
   }
 
+  /**
+   * Fetches anonymous related playlists containing similar tracks for a NetEase song ID.
+   */
+  suspend fun getRelatedPlaylists(track: MusicTrack, limit: Int = 5): List<SongListItem> {
+    val cleanId = track.songId.trim()
+    if (cleanId.isEmpty() || cleanId.toLongOrNull() == null) return emptyList()
+    val safeLimit = limit.coerceIn(1, 10)
+    val resp = SdkHttp.getText(
+      url = "https://music.163.com/api/discovery/simiPlaylist?songid=$cleanId&limit=$safeLimit",
+      headers = WEAPI_HEADERS,
+    )
+    val body = JSONObject(resp.body)
+    if (resp.statusCode != 200 || body.optInt("code", -1) != 200) return emptyList()
+    return parseSimiPlaylistsResponse(body)
+  }
+
+  internal fun parseSimiPlaylistsResponse(body: JSONObject): List<SongListItem> {
+    val playlists = body.optJSONArray("playlists") ?: return emptyList()
+    return parsePlaylistArray(playlists).filter { it.id.isNotBlank() && it.name.isNotBlank() }
+  }
+
   private fun parsePlaylistArray(arr: JSONArray): List<SongListItem> {
     return List(arr.length()) { idx ->
       val item = arr.optJSONObject(idx) ?: return@List null

@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
@@ -91,6 +92,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -157,6 +159,7 @@ import kotlinx.coroutines.flow.StateFlow
 import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.playback.lyric.LyricLine
 import com.startips.xmusic.ui.dialog.QualitySwitchSheet
+import com.startips.xmusic.ui.dialog.radioVibeLabelRes
 import com.startips.xmusic.ui.dialog.resolveDetailedFormatSummary
 import com.startips.xmusic.ui.dialog.resolveEffectivePlaybackQuality
 import com.startips.xmusic.ui.components.list.QualityTagBadge
@@ -245,6 +248,8 @@ fun PlayDetailOverlay(
   onSwitchTrackSource: (original: MusicTrack, target: MusicTrack) -> Unit = { _, _ -> },
   onEditTrackTags: (MusicTrack) -> Unit = {},
   onOpenSettings: () -> Unit,
+  onDislikeRadioTrack: () -> Unit = {},
+  onOpenPrivateRadio: () -> Unit = {},
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
@@ -456,30 +461,48 @@ fun PlayDetailOverlay(
           )
         }
 
-        ExpressiveIconButton(
-          onClick = {
-            haptics.perform(HapticType.TICK)
-            onCyclePlayMode()
-          },
-          size = if (isLandscape) 36.dp else 40.dp,
-          backgroundColor = Color.Transparent,
-          contentColor = scheme.onSurfaceVariant,
-          modifier = Modifier.testTag("play_detail_mode"),
-        ) {
-          AnimatedContent(
-            targetState = state.playMode,
-            transitionSpec = {
-              (scaleIn(initialScale = 0.65f, animationSpec = XmusicMotion.expressiveBounce()) + fadeIn(tween(150)))
-                .togetherWith(scaleOut(targetScale = 0.65f, animationSpec = tween(110)) + fadeOut(tween(110)))
+        if (state.isPrivateRadioActive) {
+          ExpressiveIconButton(
+            onClick = {
+              haptics.perform(HapticType.LIGHT)
+              onDislikeRadioTrack()
             },
-            label = "playModeIconMorph",
-          ) { mode ->
-            Icon(
-              imageVector = playModeIcon(mode),
-              contentDescription = null,
-              tint = scheme.onSurfaceVariant,
-              modifier = Modifier.size(if (isLandscape) 20.dp else 22.dp),
-            )
+            enabled = track != null,
+            size = if (isLandscape) 36.dp else 40.dp,
+            backgroundColor = Color.Transparent,
+            contentColor = scheme.onSurfaceVariant,
+            icon = Icons.Rounded.ThumbDownOffAlt,
+            iconSize = if (isLandscape) 20.dp else 22.dp,
+            iconMotion = ExpressiveIconMotion.Pop,
+            contentDescription = stringResource(R.string.radio_dislike_btn),
+            modifier = Modifier.testTag("play_detail_radio_dislike"),
+          )
+        } else {
+          ExpressiveIconButton(
+            onClick = {
+              haptics.perform(HapticType.TICK)
+              onCyclePlayMode()
+            },
+            size = if (isLandscape) 36.dp else 40.dp,
+            backgroundColor = Color.Transparent,
+            contentColor = scheme.onSurfaceVariant,
+            modifier = Modifier.testTag("play_detail_mode"),
+          ) {
+            AnimatedContent(
+              targetState = state.playMode,
+              transitionSpec = {
+                (scaleIn(initialScale = 0.65f, animationSpec = XmusicMotion.expressiveBounce()) + fadeIn(tween(150)))
+                  .togetherWith(scaleOut(targetScale = 0.65f, animationSpec = tween(110)) + fadeOut(tween(110)))
+              },
+              label = "playModeIconMorph",
+            ) { mode ->
+              Icon(
+                imageVector = playModeIcon(mode),
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(if (isLandscape) 20.dp else 22.dp),
+              )
+            }
           }
         }
 
@@ -607,14 +630,51 @@ fun PlayDetailOverlay(
             overflow = TextOverflow.Ellipsis,
           )
           if (!track?.singer.isNullOrBlank()) {
-            Text(
-              text = track?.singer.orEmpty(),
-              color = scheme.onSurfaceVariant,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = track?.singer.orEmpty(),
+                color = scheme.onSurfaceVariant,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+              if (state.isPrivateRadioActive) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+                  modifier = Modifier
+                    .clip(CircleShape)
+                    .background(scheme.primaryContainer.copy(alpha = 0.85f))
+                    .clickable {
+                      haptics.perform(HapticType.TICK)
+                      onOpenPrivateRadio()
+                    }
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                    .testTag("play_detail_radio_badge"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Radio,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                    modifier = Modifier.size(11.dp),
+                  )
+                  Text(
+                    text = stringResource(radioVibeLabelRes(state.privateRadioVibe)),
+                    color = scheme.onPrimaryContainer,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
           }
         }
 
@@ -687,18 +747,58 @@ fun PlayDetailOverlay(
               overflow = TextOverflow.Ellipsis,
               modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             )
-            if (!track?.singer.isNullOrBlank()) {
+            if (!track?.singer.isNullOrBlank() || state.isPrivateRadioActive) {
               Spacer(Modifier.height(3.dp))
-              Text(
-                text = track?.singer.orEmpty(),
-                color = scheme.onSurfaceVariant,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 8.dp),
+              ) {
+                if (!track?.singer.isNullOrBlank()) {
+                  Text(
+                    text = track?.singer.orEmpty(),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                  )
+                }
+                if (state.isPrivateRadioActive) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                      .clip(CircleShape)
+                      .background(scheme.primaryContainer.copy(alpha = 0.85f))
+                      .clickable {
+                        haptics.perform(HapticType.TICK)
+                        onOpenPrivateRadio()
+                      }
+                      .padding(horizontal = 7.dp, vertical = 2.dp)
+                      .testTag("play_detail_radio_badge"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Radio,
+                      contentDescription = null,
+                      tint = scheme.onPrimaryContainer,
+                      modifier = Modifier.size(11.dp),
+                    )
+                    Text(
+                      text = stringResource(radioVibeLabelRes(state.privateRadioVibe)),
+                      color = scheme.onPrimaryContainer,
+                      fontSize = 10.5.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 1,
+                      softWrap = false,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
             }
           }
         }

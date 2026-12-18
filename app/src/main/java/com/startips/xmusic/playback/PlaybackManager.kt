@@ -20,6 +20,11 @@ import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.radio.DislikedRadioTrack
+import com.startips.xmusic.data.radio.PrivateRadioEngine
+import com.startips.xmusic.data.radio.RadioTrackReason
+import com.startips.xmusic.data.radio.RadioVibeMode
+import com.startips.xmusic.data.radio.TasteProfileRepository
 import com.startips.xmusic.data.stats.ListeningStatsRepository
 import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
 import com.startips.xmusic.data.storage.PlaylistRepository
@@ -104,6 +109,11 @@ data class PlaybackUiState(
   val sleepTimerRemainingSec: Int? = null,
   val sleepTimerTotalMinutes: Int? = null,
   val sleepTimerWaitTrackEnd: Boolean = false,
+  val isPrivateRadioActive: Boolean = false,
+  val privateRadioVibe: RadioVibeMode = RadioVibeMode.DEFAULT,
+  val privateRadioLoading: Boolean = false,
+  val privateRadioError: String? = null,
+  val privateRadioReasons: Map<String, RadioTrackReason> = emptyMap(),
 )
 
 sealed interface PlaybackNotice {
@@ -130,13 +140,86 @@ class PlaybackManager(
   private val listeningStatsRepository: ListeningStatsRepository,
   private val desktopLyricOverlay: DesktopLyricOverlay,
   private val appLogRepository: AppLogRepository? = null,
+  private val tasteProfileRepository: TasteProfileRepository? = null,
+  private val privateRadioEngine: PrivateRadioEngine? = null,
 ) {
+  internal enum class RadioImplicitFeedback {
+    COMPLETION,
+    EARLY_SKIP,
+    NEUTRAL,
+  }
+
+  internal data class MergedRadioQueue(
+    val queue: List<MusicTrack>,
+    val currentIndex: Int,
+    val reasons: Map<String, RadioTrackReason>,
+  )
+
   companion object {
     const val KEY_PLAY_SESSION = "@play_info_v4"
     private const val MAX_PERSISTED_QUEUE = 200
     private const val NEXT_TRACK_PREFETCH_DELAY_MS = 2_500L
     private const val AUTO_SKIP_DELAY_MS = 1_500L
     internal const val MAX_CONSECUTIVE_AUTO_SKIPS = 5
+    private const val MAX_RADIO_PLAYED_HISTORY = 30
+
+    internal fun shouldRefillRadioQueue(
+      isActive: Boolean,
+      isLoading: Boolean,
+      queueSize: Int,
+      currentIndex: Int,
+      threshold: Int = PrivateRadioEngine.REFILL_THRESHOLD,
+    ): Boolean {
+      if (!isActive || isLoading || queueSize <= 0) return false
+      val remaining = (queueSize - 1) - currentIndex.coerceIn(0, queueSize - 1)
+      return remaining <= threshold
+    }
+
+    internal fun classifyRadioFeedback(
+      fromTrackEnd: Boolean,
+      positionSec: Double,
+      durationSec: Double,
+    ): RadioImplicitFeedback {
+      if (fromTrackEnd) return RadioImplicitFeedback.COMPLETION
+      if (durationSec > 30.0 && positionSec / durationSec >= 0.70) {
+        return RadioImplicitFeedback.COMPLETION
+      }
+      if (positionSec in 1.0..20.0) {
+        return RadioImplicitFeedback.EARLY_SKIP
+      }
+      return RadioImplicitFeedback.NEUTRAL
+    }
+
+    internal fun mergeAndTrimRadioQueue(
+      existingQueue: List<MusicTrack>,
+      currentIndex: Int,
+      existingReasons: Map<String, RadioTrackReason>,
+      incomingTracks: List<MusicTrack>,
+      incomingReasons: Map<String, RadioTrackReason>,
+      maxHistoryBeforeCurrent: Int = MAX_RADIO_PLAYED_HISTORY,
+    ): MergedRadioQueue {
+      val seenIds = existingQueue.mapTo(HashSet(existingQueue.size)) { it.id }
+      val appended = ArrayList<MusicTrack>(existingQueue.size + incomingTracks.size)
+      appended.addAll(existingQueue)
+      for (t in incomingTracks) {
+        if (seenIds.add(t.id)) {
+          appended.add(t)
+        }
+      }
+      val safeIdx = currentIndex.coerceIn(0, (appended.size - 1).coerceAtLeast(0))
+      val dropCount = (safeIdx - maxHistoryBeforeCurrent).coerceAtLeast(0)
+      val trimmedQueue = if (dropCount > 0) appended.drop(dropCount) else appended
+      val trimmedIdx = (safeIdx - dropCount).coerceIn(0, (trimmedQueue.size - 1).coerceAtLeast(0))
+      val keepIds = trimmedQueue.mapTo(HashSet(trimmedQueue.size)) { it.id }
+      val mergedReasons = LinkedHashMap<String, RadioTrackReason>(trimmedQueue.size)
+      for ((id, reason) in existingReasons) {
+        if (id in keepIds) mergedReasons[id] = reason
+      }
+      for ((id, reason) in incomingReasons) {
+        if (id in keepIds) mergedReasons[id] = reason
+      }
+      return MergedRadioQueue(trimmedQueue, trimmedIdx, mergedReasons)
+    }
 
     internal enum class AutoSkipStopReason {
       NONE,
@@ -576,6 +659,9 @@ class PlaybackManager(
   private var paletteJob: Job? = null
   private var pollJob: Job? = null
   private var sleepTimerJob: Job? = null
+  private var privateRadioJob: Job? = null
+  private val radioSessionSeenIds = LinkedHashSet<String>()
+  private val radioSessionSeenTitleKeys = LinkedHashSet<String>()
   private val shuffleEngine = SmartShuffleEngine()
   private var consecutiveAutoSkips: Int = 0
   private val failedTrackIdsInStreak = LinkedHashSet<String>()
@@ -788,9 +874,265 @@ class PlaybackManager(
   }
 
   fun playTrack(track: MusicTrack, queue: List<MusicTrack> = listOf(track)) {
+    exitPrivateRadioMode()
     val normalizedQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
     val idx = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
     playAtIndex(normalizedQueue, idx, forceRefreshUrl = false)
+  }
+
+  private fun effectivePlayMode(state: PlaybackUiState): PlayMode =
+    if (state.isPrivateRadioActive) PlayMode.LIST_LOOP else state.playMode
+
+  private fun exitPrivateRadioMode() {
+    privateRadioJob?.cancel()
+    privateRadioJob = null
+    if (_state.value.isPrivateRadioActive || _state.value.privateRadioLoading) {
+      _state.update {
+        it.copy(
+          isPrivateRadioActive = false,
+          privateRadioLoading = false,
+          privateRadioError = null,
+          privateRadioReasons = emptyMap(),
+        )
+      }
+    }
+  }
+
+  private fun rememberRadioSessionTracks(tracks: List<MusicTrack>) {
+    for (t in tracks) {
+      radioSessionSeenIds.add(t.id)
+      val tk = TasteProfileRepository.trackTitleKey(t)
+      if (tk.isNotEmpty()) radioSessionSeenTitleKeys.add(tk)
+    }
+    while (radioSessionSeenIds.size > 160) {
+      val first = radioSessionSeenIds.firstOrNull() ?: break
+      radioSessionSeenIds.remove(first)
+    }
+    while (radioSessionSeenTitleKeys.size > 160) {
+      val first = radioSessionSeenTitleKeys.firstOrNull() ?: break
+      radioSessionSeenTitleKeys.remove(first)
+    }
+  }
+
+  /**
+   * Starts (or restarts) an endless Private Radio session with the requested [vibe].
+   */
+  fun startPrivateRadio(
+    vibe: RadioVibeMode = tasteProfileRepository?.lastVibeMode?.value ?: _state.value.privateRadioVibe,
+    resetSession: Boolean = false,
+  ) {
+    val engine = privateRadioEngine ?: return
+    tasteProfileRepository?.setLastVibeMode(vibe)
+    if (resetSession) {
+      radioSessionSeenIds.clear()
+      radioSessionSeenTitleKeys.clear()
+    }
+    privateRadioJob?.cancel()
+    _state.update {
+      it.copy(
+        privateRadioVibe = vibe,
+        privateRadioLoading = true,
+        privateRadioError = null,
+      )
+    }
+    privateRadioJob = scope.launch {
+      try {
+        val batch = engine.generateBatch(
+          vibe = vibe,
+          batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE,
+          excludeTrackIds = radioSessionSeenIds.toSet(),
+          excludeTitleKeys = radioSessionSeenTitleKeys.toSet(),
+        )
+        if (batch.tracks.isEmpty()) {
+          // Retry once without session exclusions in case the session exhausted candidates
+          val fallbackBatch = if (radioSessionSeenIds.isNotEmpty()) {
+            radioSessionSeenIds.clear()
+            radioSessionSeenTitleKeys.clear()
+            engine.generateBatch(vibe = vibe, batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE)
+          } else {
+            batch
+          }
+          if (fallbackBatch.tracks.isEmpty()) {
+            _state.update {
+              it.copy(
+                privateRadioLoading = false,
+                privateRadioError = "empty",
+              )
+            }
+            return@launch
+          }
+          launchRadioBatch(vibe, fallbackBatch.tracks, fallbackBatch.reasons)
+        } else {
+          launchRadioBatch(vibe, batch.tracks, batch.reasons)
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        _state.update {
+          it.copy(
+            privateRadioLoading = false,
+            privateRadioError = e.message ?: "error",
+          )
+        }
+      }
+    }
+  }
+
+  private fun launchRadioBatch(
+    vibe: RadioVibeMode,
+    tracks: List<MusicTrack>,
+    reasons: Map<String, RadioTrackReason>,
+  ) {
+    rememberRadioSessionTracks(tracks)
+    _state.update {
+      it.copy(
+        isPrivateRadioActive = true,
+        privateRadioVibe = vibe,
+        privateRadioLoading = false,
+        privateRadioError = null,
+        privateRadioReasons = reasons,
+      )
+    }
+    playAtIndex(tracks, 0, forceRefreshUrl = false)
+  }
+
+  fun switchPrivateRadioVibe(vibe: RadioVibeMode) {
+    if (_state.value.isPrivateRadioActive && _state.value.privateRadioVibe == vibe && !_state.value.privateRadioLoading) {
+      return
+    }
+    startPrivateRadio(vibe = vibe, resetSession = true)
+  }
+
+  fun refreshPrivateRadioQueue() {
+    val vibe = _state.value.privateRadioVibe
+    startPrivateRadio(vibe = vibe, resetSession = false)
+  }
+
+  /**
+   * Explicitly dislikes the active Private Radio track (or a specific upcoming track in the radio queue),
+   * records strong negative feedback, removes it from the queue, and immediately advances if it was playing.
+   */
+  fun dislikeRadioTrack(targetTrack: MusicTrack? = null): DislikedRadioTrack? {
+    val st = _state.value
+    val track = targetTrack ?: st.currentTrack ?: return null
+    val entry = tasteProfileRepository?.recordDislike(track)
+    if (!st.isPrivateRadioActive) return entry
+
+    val removedIdx = st.queue.indexOfFirst { it.id == track.id }
+    val updatedQueue = if (removedIdx >= 0) {
+      st.queue.toMutableList().apply { removeAt(removedIdx) }
+    } else {
+      st.queue
+    }
+    val updatedReasons = st.privateRadioReasons.toMutableMap().apply { remove(track.id) }
+    val isDislikingCurrent = st.currentTrack?.id == track.id
+
+    if (isDislikingCurrent) {
+      if (updatedQueue.isEmpty()) {
+        _state.update { it.copy(queue = emptyList(), currentIndex = -1, privateRadioReasons = emptyMap()) }
+        startPrivateRadio(st.privateRadioVibe, resetSession = false)
+      } else {
+        val nextIdx = (if (removedIdx >= 0) removedIdx else st.currentIndex).coerceIn(0, updatedQueue.lastIndex)
+        _state.update { it.copy(privateRadioReasons = updatedReasons) }
+        playAtIndex(updatedQueue, nextIdx, forceRefreshUrl = false)
+      }
+    } else if (removedIdx >= 0) {
+      val adjustedCurrentIdx = when {
+        removedIdx < st.currentIndex -> (st.currentIndex - 1).coerceAtLeast(0)
+        else -> st.currentIndex.coerceIn(0, (updatedQueue.size - 1).coerceAtLeast(0))
+      }
+      _state.update {
+        it.copy(
+          queue = updatedQueue,
+          currentIndex = adjustedCurrentIdx,
+          privateRadioReasons = updatedReasons,
+        )
+      }
+      scheduleNextTrackPrefetch()
+      maybeRefillPrivateRadioQueue()
+    }
+    return entry
+  }
+
+  fun onTrackFavoritedInUi(track: MusicTrack, nowFavorite: Boolean) {
+    if (nowFavorite && _state.value.isPrivateRadioActive) {
+      tasteProfileRepository?.recordPositiveSignal(track, strong = true)
+    }
+  }
+
+  private fun reportRadioImplicitFeedback(previousTrack: MusicTrack?, fromTrackEnd: Boolean) {
+    val repo = tasteProfileRepository ?: return
+    val st = _state.value
+    if (!st.isPrivateRadioActive || st.isPlayingPlayLater || previousTrack == null) return
+    val prog = _progress.value
+    val dur = if (prog.durationSec > 0.0) prog.durationSec else previousTrack.durationSec
+    when (classifyRadioFeedback(fromTrackEnd, prog.positionSec, dur)) {
+      RadioImplicitFeedback.COMPLETION -> repo.recordPositiveSignal(previousTrack, strong = false)
+      RadioImplicitFeedback.EARLY_SKIP -> repo.recordEarlySkip(previousTrack)
+      RadioImplicitFeedback.NEUTRAL -> Unit
+    }
+  }
+
+  private fun maybeRefillPrivateRadioQueue() {
+    val engine = privateRadioEngine ?: return
+    val st = _state.value
+    if (!shouldRefillRadioQueue(st.isPrivateRadioActive, st.privateRadioLoading, st.queue.size, st.currentIndex)) {
+      return
+    }
+    if (privateRadioJob?.isActive == true) return
+    val activeVibe = st.privateRadioVibe
+    _state.update { it.copy(privateRadioLoading = true) }
+    privateRadioJob = scope.launch {
+      try {
+        val excludeIds = HashSet<String>(radioSessionSeenIds.size + st.queue.size).apply {
+          addAll(radioSessionSeenIds)
+          st.queue.forEach { add(it.id) }
+        }
+        val excludeKeys = HashSet<String>(radioSessionSeenTitleKeys.size + st.queue.size).apply {
+          addAll(radioSessionSeenTitleKeys)
+          st.queue.forEach { t ->
+            val tk = TasteProfileRepository.trackTitleKey(t)
+            if (tk.isNotEmpty()) add(tk)
+          }
+        }
+        val batch = engine.generateBatch(
+          vibe = activeVibe,
+          batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE,
+          excludeTrackIds = excludeIds,
+          excludeTitleKeys = excludeKeys,
+        )
+        val live = _state.value
+        if (!live.isPrivateRadioActive || live.privateRadioVibe != activeVibe) {
+          _state.update { it.copy(privateRadioLoading = false) }
+          return@launch
+        }
+        if (batch.tracks.isNotEmpty()) {
+          rememberRadioSessionTracks(batch.tracks)
+          val merged = mergeAndTrimRadioQueue(
+            existingQueue = live.queue,
+            currentIndex = live.currentIndex,
+            existingReasons = live.privateRadioReasons,
+            incomingTracks = batch.tracks,
+            incomingReasons = batch.reasons,
+          )
+          _state.update {
+            it.copy(
+              queue = merged.queue,
+              currentIndex = merged.currentIndex,
+              privateRadioReasons = merged.reasons,
+              privateRadioLoading = false,
+            )
+          }
+          scheduleNextTrackPrefetch()
+        } else {
+          _state.update { it.copy(privateRadioLoading = false) }
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        _state.update { it.copy(privateRadioLoading = false) }
+      }
+    }
   }
 
   fun playFromQueueIndex(index: Int) {
@@ -1031,7 +1373,8 @@ class PlaybackManager(
     failedTrackIdsInStreak.add(failedTrack.id)
 
     val st = _state.value
-    val preferredRandomProbe = if (st.playMode == PlayMode.RANDOM) {
+    val effMode = effectivePlayMode(st)
+    val preferredRandomProbe = if (effMode == PlayMode.RANDOM) {
       shuffleEngine.peekNextValidIndex(
         queue = st.queue,
         currentIndex = st.currentIndex,
@@ -1047,7 +1390,7 @@ class PlaybackManager(
       currentTrack = failedTrack,
       isPlayingPlayLater = st.isPlayingPlayLater,
       playLaterQueue = st.playLaterQueue,
-      playMode = st.playMode,
+      playMode = effMode,
       consecutiveAutoSkips = consecutiveAutoSkips,
       failedTrackIds = failedTrackIdsInStreak,
       maxConsecutiveAutoSkips = MAX_CONSECUTIVE_AUTO_SKIPS,
@@ -1086,7 +1429,8 @@ class PlaybackManager(
         val live = _state.value
         if (!isActive || live.currentTrack?.id != failedTrack.id || !live.isAutoSkipping) return@launch
         val lastPlayedSnapshot = currentLastPlayedAtMap()
-        val preferredRandomSkip = if (live.playMode == PlayMode.RANDOM) {
+        val liveEffMode = effectivePlayMode(live)
+        val preferredRandomSkip = if (liveEffMode == PlayMode.RANDOM) {
           shuffleEngine.peekNextValidIndex(
             queue = live.queue,
             currentIndex = live.currentIndex,
@@ -1102,7 +1446,7 @@ class PlaybackManager(
           currentTrack = failedTrack,
           isPlayingPlayLater = live.isPlayingPlayLater,
           playLaterQueue = live.playLaterQueue,
-          playMode = live.playMode,
+          playMode = liveEffMode,
           consecutiveAutoSkips = consecutiveAutoSkips,
           failedTrackIds = failedTrackIdsInStreak,
           maxConsecutiveAutoSkips = MAX_CONSECUTIVE_AUTO_SKIPS,
@@ -1123,7 +1467,7 @@ class PlaybackManager(
           return@launch
         }
         consecutiveAutoSkips += 1
-        val syncedRandom = !target.fromPlayLater && live.playMode == PlayMode.RANDOM
+        val syncedRandom = !target.fromPlayLater && liveEffMode == PlayMode.RANDOM
         if (syncedRandom) {
           shuffleEngine.commitAdvanceTo(
             queue = live.queue,
@@ -1287,6 +1631,7 @@ class PlaybackManager(
       bufferedSec = 0.0,
     )
     persistPlaybackSnapshot(sync = false, forcePositionSec = initialPos)
+    maybeRefillPrivateRadioQueue()
 
     lyricJob = scope.launch(Dispatchers.IO) {
       loadLyricsForTrack(track)
@@ -1698,7 +2043,9 @@ class PlaybackManager(
 
   fun playNext(fromTrackEnd: Boolean = false) {
     val s = _state.value
-    val willAdvanceRandom = s.playLaterQueue.isEmpty() && s.playMode == PlayMode.RANDOM && s.queue.isNotEmpty()
+    reportRadioImplicitFeedback(s.currentTrack, fromTrackEnd = fromTrackEnd)
+    val effMode = effectivePlayMode(s)
+    val willAdvanceRandom = s.playLaterQueue.isEmpty() && effMode == PlayMode.RANDOM && s.queue.isNotEmpty()
     val nextRandomIdx = if (willAdvanceRandom) {
       shuffleEngine.advanceNext(s.queue, s.currentIndex, currentLastPlayedAtMap())
     } else {
@@ -1710,7 +2057,7 @@ class PlaybackManager(
       currentTrack = s.currentTrack,
       isPlayingPlayLater = s.isPlayingPlayLater,
       playLaterQueue = s.playLaterQueue,
-      playMode = s.playMode,
+      playMode = effMode,
       fromTrackEnd = fromTrackEnd,
       plannedRandomIndex = nextRandomIdx,
     ) ?: return
@@ -1761,11 +2108,12 @@ class PlaybackManager(
       isFromPlayLater = true
     } else {
       if (st.queue.isEmpty()) return
-      if (st.playMode == PlayMode.SINGLE_LOOP) {
+      val effMode = effectivePlayMode(st)
+      if (effMode == PlayMode.SINGLE_LOOP) {
         // Single-loop replays the current track from SimpleCache on playback-track-ended
         return
       }
-      val plannedNext = if (st.playMode == PlayMode.RANDOM) {
+      val plannedNext = if (effMode == PlayMode.RANDOM) {
         shuffleEngine.peekNextIndex(st.queue, st.currentIndex, currentLastPlayedAtMap())
       } else {
         null
@@ -1774,7 +2122,7 @@ class PlaybackManager(
       val computed = computeNextQueueIndex(
         queueSize = st.queue.size,
         currentIndex = st.currentIndex,
-        playMode = st.playMode,
+        playMode = effMode,
         fromTrackEnd = true,
         plannedRandomIndex = plannedNext,
       )
@@ -1859,6 +2207,7 @@ class PlaybackManager(
 
   private fun handleAutoAdvanced(nextTrackId: String) {
     val st = _state.value
+    reportRadioImplicitFeedback(st.currentTrack, fromTrackEnd = true)
     val prepared = preparedNextTrack?.takeIf { it.track.id == nextTrackId }
     val matchingLaterIdx = st.playLaterQueue.indexOfFirst { it.id == nextTrackId }
     val fromPlayLater = when {
@@ -1967,6 +2316,7 @@ class PlaybackManager(
       syncWidgetState(partialOnly = false)
     }
     scheduleNextTrackPrefetch()
+    maybeRefillPrivateRadioQueue()
   }
 
   fun playPrevious() {
@@ -1979,6 +2329,14 @@ class PlaybackManager(
         forceRefreshUrl = false,
         shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
       )
+      return
+    }
+    if (s.isPrivateRadioActive) {
+      if (s.currentIndex > 0) {
+        playAtIndex(s.queue, s.currentIndex - 1, forceRefreshUrl = false)
+      } else {
+        seekTo(0.0)
+      }
       return
     }
     if (s.playMode == PlayMode.RANDOM) {
@@ -2046,6 +2404,9 @@ class PlaybackManager(
   fun toggleCurrentFavorite() {
     val track = _state.value.currentTrack ?: return
     val fav = playlistRepository.toggleFavorite(track)
+    if (fav && _state.value.isPrivateRadioActive) {
+      tasteProfileRepository?.recordPositiveSignal(track, strong = true)
+    }
     scope.launch(Dispatchers.Main) {
       binder?.controller?.setFavoriteState(fav)
     }

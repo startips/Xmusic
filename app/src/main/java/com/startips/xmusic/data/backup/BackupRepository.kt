@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Environment
 import com.startips.xmusic.data.dsp.AudioEffectsRepository
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.radio.TasteProfileRepository
 import com.startips.xmusic.data.stats.ListeningStatsRepository
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SettingsRepository
@@ -37,6 +38,7 @@ class BackupRepository(
   private val playlistRepository: PlaylistRepository,
   private val audioEffectsRepository: AudioEffectsRepository,
   private val listeningStatsRepository: ListeningStatsRepository,
+  private val tasteProfileRepository: TasteProfileRepository? = null,
 ) {
   private val appContext = context.applicationContext
   companion object {
@@ -52,6 +54,7 @@ class BackupRepository(
       rawDislike: String?,
       rawStatsJson: String?,
       rawEqProfilesJson: String?,
+      rawRadioProfileJson: String? = null,
       exportedAtMs: Long = System.currentTimeMillis(),
     ): JSONObject {
       val playListObj = JSONObject().apply {
@@ -69,6 +72,7 @@ class BackupRepository(
       val settingObj = rawSettingsJson?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
       val statsObj = rawStatsJson?.let { runCatching { JSONObject(it) }.getOrNull() }
       val eqObj = rawEqProfilesJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+      val radioObj = rawRadioProfileJson?.let { runCatching { JSONObject(it) }.getOrNull() }
 
       return JSONObject().apply {
         put("type", TYPE_ALL)
@@ -79,6 +83,7 @@ class BackupRepository(
         put("dislikeRules", rawDislike ?: "")
         if (statsObj != null) put("listeningStats", statsObj)
         if (eqObj != null) put("eqProfiles", eqObj)
+        if (radioObj != null) put("privateRadioProfile", radioObj)
       }
     }
 
@@ -170,6 +175,7 @@ class BackupRepository(
     val rawDislike = storageEngine.getItem(KEY_DISLIKE)
     val rawStats = storageEngine.getItem(ListeningStatsRepository.KEY_STATS)
     val rawEq = storageEngine.getItem(AudioEffectsRepository.KEY_PROFILES)
+    val rawRadio = storageEngine.getItem(TasteProfileRepository.KEY_RADIO_PROFILE)
     return buildAllBackupObject(
       defaultTracks = defaultTracks,
       loveTracks = loveTracks,
@@ -179,6 +185,7 @@ class BackupRepository(
       rawDislike = rawDislike,
       rawStatsJson = rawStats,
       rawEqProfilesJson = rawEq,
+      rawRadioProfileJson = rawRadio,
     ).toString(2)
   }
 
@@ -280,6 +287,10 @@ class BackupRepository(
     root.optJSONObject("eqProfiles")?.let { eqObj ->
       storageEngine.setItem(AudioEffectsRepository.KEY_PROFILES, eqObj.toString())
       audioEffectsRepository.reloadFromStorage()
+    }
+    root.optJSONObject("privateRadioProfile")?.let { radioObj ->
+      storageEngine.setItem(TasteProfileRepository.KEY_RADIO_PROFILE, radioObj.toString())
+      tasteProfileRepository?.reloadFromStorage()
     }
 
     val restoredPlaylistCount = (if (hasDefault) 1 else 0) +

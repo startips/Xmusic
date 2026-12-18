@@ -11,6 +11,10 @@ import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
+import com.startips.xmusic.data.radio.CachedMusicSdkRadioClient
+import com.startips.xmusic.data.radio.PrivateRadioEngine
+import com.startips.xmusic.data.radio.TasteProfileRepository
+import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.playback.PlaybackManager
 import com.startips.xmusic.data.stats.ListeningStatsRepository
 import com.startips.xmusic.data.storage.BrowseCacheRepository
@@ -84,6 +88,10 @@ object AppGraph {
     private set
   lateinit var listeningStatsRepository: ListeningStatsRepository
     private set
+  lateinit var tasteProfileRepository: TasteProfileRepository
+    private set
+  lateinit var privateRadioEngine: PrivateRadioEngine
+    private set
   lateinit var backupRepository: BackupRepository
     private set
   lateinit var webDavRepository: WebDavRepository
@@ -133,18 +141,37 @@ object AppGraph {
         settingsRepository = settingsRepository,
         scope = appScope,
       )
+      val radioCatalogClient = CachedMusicSdkRadioClient(musicSdkRegistry)
       cacheManagerRepository = CacheManagerRepository(
         context = ctx,
         storageEngine = storageEngine,
         downloadsDirProvider = { TrackDownloadManager.resolveDownloadsDir(ctx) },
         scope = appScope,
-        onClearExtraCaches = { browseCacheRepository.clearMemory() },
+        onClearExtraCaches = {
+          browseCacheRepository.clearMemory()
+          radioCatalogClient.clearCache()
+        },
       )
       permissionHelper = DevicePermissionHelper(ctx)
       posterShareHelper = PosterShareHelper(ctx)
       systemUiHelper = SystemUiHelper(ctx)
       audioEffectsRepository = AudioEffectsRepository(storageEngine, settingsRepository, appScope)
       listeningStatsRepository = ListeningStatsRepository(storageEngine, playlistRepository, appScope)
+      tasteProfileRepository = TasteProfileRepository(
+        storageEngine = storageEngine,
+        playlistRepository = playlistRepository,
+        listeningStatsRepository = listeningStatsRepository,
+        searchHistoryRepository = searchHistoryRepository,
+        scope = appScope,
+      )
+      privateRadioEngine = PrivateRadioEngine(
+        catalogClient = radioCatalogClient,
+        profileProvider = { tasteProfileRepository.buildTasteProfile() },
+        supportedSourcesProvider = {
+          val st = userApiRepository.status.value
+          if (st is UserApiStatus.Ready) st.sources.keys else emptySet()
+        },
+      )
       backupRepository = BackupRepository(
         context = ctx,
         storageEngine = storageEngine,
@@ -152,6 +179,7 @@ object AppGraph {
         playlistRepository = playlistRepository,
         audioEffectsRepository = audioEffectsRepository,
         listeningStatsRepository = listeningStatsRepository,
+        tasteProfileRepository = tasteProfileRepository,
       )
       webDavRepository = WebDavRepository(storageEngine, backupRepository, appScope, appLogRepository)
       lxSyncClient = LxSyncClient(storageEngine, playlistRepository, permissionHelper, appScope, appLogRepository)
@@ -195,6 +223,8 @@ object AppGraph {
         listeningStatsRepository = listeningStatsRepository,
         desktopLyricOverlay = desktopLyricOverlay,
         appLogRepository = appLogRepository,
+        tasteProfileRepository = tasteProfileRepository,
+        privateRadioEngine = privateRadioEngine,
       )
       trackDownloadManager.onDownloadedTracksRemoved = { deletedIds ->
         playbackManager.clearDownloadedLocalFilePaths(deletedIds)

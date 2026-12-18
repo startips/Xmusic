@@ -33,6 +33,11 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 
+data class TxTrackRelationResult(
+  val similarSongs: List<MusicTrack>,
+  val relatedPlaylists: List<SongListItem>,
+)
+
 /**
  * Pure Kotlin QQ Music (`tx`) SDK ported 1:1 from `dev:src/utils/musicSdk/tx/`.
  */
@@ -269,6 +274,56 @@ class TxMusicSdk : MusicPlatformSdk {
         res = res.replace("[em]$code[/em]", emoji)
       }
       return res
+    }
+
+    internal fun parseSimilarSongsResponse(body: JSONObject): List<MusicTrack> {
+      val simi = body.optJSONObject("simiSongs") ?: return emptyList()
+      if (simi.optInt("code", -1) != 0) return emptyList()
+      val data = simi.optJSONObject("data") ?: return emptyList()
+      val vec = data.optJSONArray("vecSong") ?: return emptyList()
+      val seen = HashSet<String>(vec.length())
+      val tracks = ArrayList<MusicTrack>(vec.length())
+      for (i in 0 until vec.length()) {
+        val entry = vec.optJSONObject(i) ?: continue
+        val trackObj = entry.optJSONObject("track") ?: entry
+        val parsed = parseTrackItem(trackObj) ?: continue
+        if (seen.add(parsed.id)) {
+          tracks.add(parsed)
+        }
+      }
+      return tracks
+    }
+
+    internal fun parseRelatedPlaylistsResponse(body: JSONObject): List<SongListItem> {
+      val rel = body.optJSONObject("relPlaylists") ?: return emptyList()
+      if (rel.optInt("code", -1) != 0) return emptyList()
+      val data = rel.optJSONObject("data") ?: return emptyList()
+      val vec = data.optJSONArray("vecPlaylist") ?: return emptyList()
+      val seen = HashSet<String>(vec.length())
+      val playlists = ArrayList<SongListItem>(vec.length())
+      for (i in 0 until vec.length()) {
+        val item = vec.optJSONObject(i) ?: continue
+        val tid = item.opt("tid")?.takeIf { it !== JSONObject.NULL }?.toString()?.trim().orEmpty()
+        if (tid.isEmpty() || tid == "0" || !seen.add(tid)) continue
+        val title = SdkCryptoUtils.decodeHtmlEntities(item.optString("title", "").trim())
+        if (title.isEmpty()) continue
+        val cover = item.optString("cover", "").trim()
+          .replace("http://", "https://")
+          .takeIf { it.isNotBlank() }
+        val playCntRaw = item.optString("playCnt", "").trim().takeIf { it.isNotBlank() }
+        playlists.add(
+          SongListItem(
+            id = tid,
+            name = title,
+            author = SdkCryptoUtils.decodeHtmlEntities(item.optString("creator", "").trim()),
+            img = cover,
+            playCount = playCntRaw,
+            total = item.optInt("songNum", 0),
+            source = "tx",
+          ),
+        )
+      }
+      return playlists
     }
   }
 
@@ -709,6 +764,62 @@ class TxMusicSdk : MusicPlatformSdk {
     numericSongIdCache[track.songId] = idStr
     return idStr
   }
+
+  /**
+   * Fetches similar tracks and related playlists for a QQ Music track in a single anonymous RPC call.
+   */
+  suspend fun getTrackRelations(
+    track: MusicTrack,
+    songNum: Int = 15,
+    playlistNum: Int = 5,
+  ): TxTrackRelationResult {
+    val numSongId = resolveNumericSongId(track).toLongOrNull()
+      ?: return TxTrackRelationResult(emptyList(), emptyList())
+    val payload = JSONObject().apply {
+      put("comm", JSONObject().apply {
+        put("ct", 24)
+        put("cv", 0)
+        put("uin", "0")
+      })
+      put("simiSongs", JSONObject().apply {
+        put("module", "music.recommend.TrackRelationServer")
+        put("method", "GetSimilarSongs")
+        put("param", JSONObject().apply {
+          put("songid", numSongId)
+          put("songtype", 0)
+          put("num", songNum.coerceIn(1, 30))
+        })
+      })
+      put("relPlaylists", JSONObject().apply {
+        put("module", "music.recommend.TrackRelationServer")
+        put("method", "GetRelatedPlaylist")
+        put("param", JSONObject().apply {
+          put("songid", numSongId)
+          put("songtype", 0)
+          put("num", playlistNum.coerceIn(1, 10))
+        })
+      })
+    }.toString()
+    val resp = SdkHttp.postJson(
+      url = "https://u.y.qq.com/cgi-bin/musicu.fcg",
+      jsonBody = payload,
+      headers = mapOf(
+        "Referer" to "https://y.qq.com/",
+        "User-Agent" to WIN_UA,
+      ),
+    )
+    val body = JSONObject(resp.body)
+    return TxTrackRelationResult(
+      similarSongs = parseSimilarSongsResponse(body),
+      relatedPlaylists = parseRelatedPlaylistsResponse(body),
+    )
+  }
+
+  suspend fun getSimilarSongs(track: MusicTrack, num: Int = 15): List<MusicTrack> =
+    getTrackRelations(track, songNum = num, playlistNum = 1).similarSongs
+
+  suspend fun getRelatedPlaylists(track: MusicTrack, num: Int = 5): List<SongListItem> =
+    getTrackRelations(track, songNum = 1, playlistNum = num).relatedPlaylists
 
   override suspend fun getLyric(track: MusicTrack): LyricInfo {
     val numSongId = resolveNumericSongId(track).toLongOrNull() ?: throw IllegalStateException("Invalid tx songId")

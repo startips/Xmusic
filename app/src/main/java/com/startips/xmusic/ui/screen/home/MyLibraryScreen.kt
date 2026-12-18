@@ -75,7 +75,9 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
@@ -133,12 +135,14 @@ import com.startips.xmusic.data.download.DownloadStatus
 import com.startips.xmusic.data.download.DownloadTaskItem
 import com.startips.xmusic.data.local.LocalScanState
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.radio.RadioVibeMode
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.PlaylistSortField
 import com.startips.xmusic.data.storage.PlaylistSortOrder
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.data.storage.fetchOnlinePlaylistTracks
+import com.startips.xmusic.ui.dialog.radioVibeLabelRes
 import com.startips.xmusic.ui.components.list.SourceSelectorRow
 import com.startips.xmusic.ui.components.list.TrackListItem
 import com.startips.xmusic.ui.components.list.sourceDisplayNameRes
@@ -242,6 +246,13 @@ fun MyLibraryScreen(
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
   onOpenStats: () -> Unit = {},
+  isPrivateRadioActive: Boolean = false,
+  isPrivateRadioPlaying: Boolean = false,
+  isPrivateRadioLoading: Boolean = false,
+  privateRadioVibe: RadioVibeMode = RadioVibeMode.DEFAULT,
+  privateRadioTrackName: String? = null,
+  onOpenPrivateRadio: () -> Unit = {},
+  onTogglePrivateRadioPlay: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -806,6 +817,19 @@ fun MyLibraryScreen(
           ),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+          item(key = "landscape_private_radio") {
+            PrivateRadioLandscapeCard(
+              isActive = isPrivateRadioActive,
+              isPlaying = isPrivateRadioPlaying,
+              isLoading = isPrivateRadioLoading,
+              vibe = privateRadioVibe,
+              trackName = privateRadioTrackName,
+              onOpen = onOpenPrivateRadio,
+              onTogglePlay = onTogglePrivateRadioPlay,
+            )
+            Spacer(Modifier.height(4.dp))
+          }
+
           itemsIndexed(builtinSpecs, key = { _, spec -> spec.id }) { _, spec ->
             val selected = selectedListId == spec.id
             val isDragged = dragState.draggingId == spec.id
@@ -1086,6 +1110,20 @@ fun MyLibraryScreen(
               bottom = XmusicSpacing.md + LocalHomeBottomInset.current,
             ),
           ) {
+            // Section 0: Private Radio M3E Hero Card (forms 1 Hero + 2x2 Bento layout)
+            item(key = "private_radio_hero") {
+              PrivateRadioHeroCard(
+                isActive = isPrivateRadioActive,
+                isPlaying = isPrivateRadioPlaying,
+                isLoading = isPrivateRadioLoading,
+                vibe = privateRadioVibe,
+                trackName = privateRadioTrackName,
+                onOpen = onOpenPrivateRadio,
+                onTogglePlay = onTogglePrivateRadioPlay,
+              )
+              Spacer(Modifier.height(10.dp))
+            }
+
             // Section 1: 2x2 Built-in Bento Grid (long-press drag-to-reorder)
             item(key = "builtin_grid") {
               Column(
@@ -2804,6 +2842,236 @@ private fun DownloadTasksSection(
           else -> Unit
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun PrivateRadioHeroCard(
+  isActive: Boolean,
+  isPlaying: Boolean,
+  isLoading: Boolean,
+  vibe: RadioVibeMode,
+  trackName: String?,
+  onOpen: () -> Unit,
+  onTogglePlay: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
+  val context = LocalContext.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (pressed && !reducedMotion) 0.975f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "radioHeroScale",
+  )
+
+  val subtitle = when {
+    isLoading -> stringResource(R.string.radio_hero_subtitle_loading)
+    isActive && !trackName.isNullOrBlank() -> stringResource(
+      R.string.radio_hero_subtitle_playing,
+      stringResource(radioVibeLabelRes(vibe)),
+      trackName,
+    )
+    else -> stringResource(R.string.radio_hero_subtitle_idle)
+  }
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+      }
+      .clip(RoundedCornerShape(22.dp))
+      .background(
+        if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.72f),
+      )
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+      ) {
+        haptics.perform(HapticType.LIGHT)
+        onOpen()
+      }
+      .padding(horizontal = 14.dp, vertical = 14.dp)
+      .testTag("library_private_radio_card"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .size(44.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(scheme.primary.copy(alpha = if (isActive) 0.22f else 0.14f)),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Radio,
+        contentDescription = null,
+        tint = scheme.primary,
+        modifier = Modifier.size(23.dp),
+      )
+    }
+
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.radio_title),
+          color = scheme.onPrimaryContainer,
+          fontSize = 16.sp,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        Box(
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(scheme.primary.copy(alpha = 0.16f))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        ) {
+          Text(
+            text = stringResource(radioVibeLabelRes(vibe)),
+            color = scheme.primary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      Text(
+        text = subtitle,
+        color = scheme.onPrimaryContainer.copy(alpha = 0.80f),
+        fontSize = 12.5.sp,
+        fontWeight = XmusicSecondaryWeight,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+
+    if (isLoading) {
+      Box(
+        modifier = Modifier.size(42.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        XmusicLoadingIndicator(size = 24.dp)
+      }
+    } else {
+      ExpressiveIconButton(
+        onClick = {
+          haptics.perform(HapticType.LIGHT)
+          onTogglePlay()
+        },
+        size = 42.dp,
+        backgroundColor = scheme.primary,
+        contentColor = scheme.onPrimary,
+        icon = if (isActive && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+        iconSize = 22.dp,
+        iconMotion = ExpressiveIconMotion.Pop,
+        contentDescription = stringResource(
+          if (isActive && isPlaying) R.string.radio_pause_btn else R.string.radio_play_btn,
+        ),
+        modifier = Modifier.testTag("library_private_radio_play_btn"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun PrivateRadioLandscapeCard(
+  isActive: Boolean,
+  isPlaying: Boolean,
+  isLoading: Boolean,
+  vibe: RadioVibeMode,
+  trackName: String?,
+  onOpen: () -> Unit,
+  onTogglePlay: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
+  val subtitle = when {
+    isLoading -> stringResource(R.string.radio_hero_subtitle_loading)
+    isActive && !trackName.isNullOrBlank() -> trackName
+    else -> stringResource(radioVibeLabelRes(vibe))
+  }
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(XmusicRadius.md))
+      .background(
+        if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.68f),
+      )
+      .clickable {
+        haptics.perform(HapticType.LIGHT)
+        onOpen()
+      }
+      .padding(horizontal = 10.dp, vertical = 10.dp)
+      .testTag("library_private_radio_card"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .size(32.dp)
+        .clip(RoundedCornerShape(9.dp))
+        .background(scheme.primary.copy(alpha = 0.18f)),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Radio,
+        contentDescription = null,
+        tint = scheme.primary,
+        modifier = Modifier.size(17.dp),
+      )
+    }
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = stringResource(R.string.radio_title),
+        color = scheme.onPrimaryContainer,
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = subtitle,
+        color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+        fontSize = 11.5.sp,
+        fontWeight = XmusicSecondaryWeight,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+    if (isLoading) {
+      XmusicLoadingIndicator(size = 20.dp)
+    } else {
+      ExpressiveIconButton(
+        onClick = {
+          haptics.perform(HapticType.LIGHT)
+          onTogglePlay()
+        },
+        size = 34.dp,
+        backgroundColor = scheme.primary,
+        contentColor = scheme.onPrimary,
+        icon = if (isActive && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+        iconSize = 18.dp,
+        contentDescription = stringResource(
+          if (isActive && isPlaying) R.string.radio_pause_btn else R.string.radio_play_btn,
+        ),
+        modifier = Modifier.testTag("library_private_radio_play_btn"),
+      )
     }
   }
 }

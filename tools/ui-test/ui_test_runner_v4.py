@@ -1230,10 +1230,14 @@ class UiTestRunnerV4:
             timeout_s=6.0,
         )
         lib_import_ok = find_by_res_id(lib_nodes, "library_import_btn") is not None
+        lib_radio_card_ok = find_by_res_id(lib_nodes, "library_private_radio_card") is not None
+        top_radio_btn_ok = find_by_res_id(lib_nodes, "btn_private_radio") is not None
         lib_hub_ok = (
             love_tile is not None
             and find_by_res_id(lib_nodes, "library_create_playlist_btn") is not None
             and find_by_res_id(lib_nodes, "library_stats_btn") is not None
+            and lib_radio_card_ok
+            and top_radio_btn_ok
         )
         if lib_import_ok and profile.id in {"compact_360dp", "xiaomi14u_2k"}:
             ibtn = find_by_res_id(lib_nodes, "library_import_btn")
@@ -1260,7 +1264,12 @@ class UiTestRunnerV4:
             "首页 - 我的列表（曲库总览）",
             nav_love and lib_hub_ok and lib_import_ok,
             t0,
-            notes=[f"hub_ok={lib_hub_ok}", f"import_sheet={lib_import_ok}"],
+            notes=[
+                f"hub_ok={lib_hub_ok}",
+                f"radio_card={lib_radio_card_ok}",
+                f"top_radio_btn={top_radio_btn_ok}",
+                f"import_sheet={lib_import_ok}",
+            ],
         )
 
         # Verify entering L2 Detail (portrait) or right pane (landscape) shows tracks
@@ -2148,6 +2157,107 @@ class UiTestRunnerV4:
             # Pause playback before settings & dark theme checks
             self.adb.key(127)  # KEYCODE_MEDIA_PAUSE
             time.sleep(0.6)
+
+        # V4-12D: Private Radio Sheet + Live Multi-Source Recall + PlayDetail Dislike Linkage
+        if profile.id in {"compact_360dp", "flagship_411dp", "landscape_851dp"}:
+            t0_rad = time.time()
+            rad_sheet_ok = False
+            rad_detail_ok = False
+            rad_notes: List[str] = []
+            self.ensure_on_home(profile)
+            _, pre_rad = self.dump_nodes(profile, "_V4-12D_pre")
+            rad_btn = find_by_res_id(pre_rad, "btn_private_radio")
+            if rad_btn is not None:
+                rb = find_clickable_ancestor(pre_rad, rad_btn)
+                self.adb.tap(rb.cx, rb.cy)
+                rsheet, rnodes, _ = self.wait_until(
+                    profile,
+                    "V4-12D_sheet",
+                    lambda ns: find_by_res_id(ns, "private_radio_sheet"),
+                    timeout_s=5.0,
+                )
+                if rsheet is not None:
+                    vibes_present = all(
+                        find_by_res_id(rnodes, f"radio_vibe_{v}") is not None
+                        for v in ("default", "discover", "familiar", "late_night")
+                    )
+                    play_btn = find_by_res_id(rnodes, "private_radio_play_btn")
+                    rad_notes.append(f"vibes_present={vibes_present}")
+                    if play_btn is not None:
+                        pb = find_clickable_ancestor(rnodes, play_btn)
+                        self.adb.tap(pb.cx, pb.cy)
+                        # Wait for domestic 5-source recall to populate queue & finish loading
+                        _, after_nodes, _ = self.wait_until(
+                            profile,
+                            "V4-12D_loaded",
+                            lambda ns: find_by_res_id(ns, "private_radio_play_btn")
+                            if (
+                                find_by_res_id(ns, "private_radio_play_btn") is not None
+                                and find_by_res_id(ns, "private_radio_play_btn").enabled
+                                and has_any_text(ns, ["暂停", "继续", "Pause", "Resume"], exact=False)
+                            )
+                            else None,
+                            timeout_s=18.0,
+                            interval_s=1.0,
+                        )
+                        radio_started = has_any_text(after_nodes, ["暂停", "继续", "Pause", "Resume"], exact=False)
+                        rad_notes.append(f"radio_started={radio_started}")
+                        rad_sheet_ok = vibes_present and radio_started
+            self.capture_and_audit(
+                profile,
+                "V4-12D_private_radio_sheet",
+                "私人漫游 - 独立频道面板与5源召回",
+                rad_sheet_ok,
+                t0_rad,
+                notes=rad_notes,
+            )
+
+            # Close sheet and open PlayDetailOverlay to verify Dislike button & vibe badge
+            if rad_sheet_ok:
+                t0_rad2 = time.time()
+                self.adb.key(4)
+                time.sleep(0.6)
+                self.ensure_on_home(profile)
+                _, h_after_rad = self.dump_nodes(profile, "_V4-12D2_home")
+                pbar_rad = find_by_res_id(h_after_rad, "player_bar")
+                rad2_notes: List[str] = []
+                if pbar_rad is not None:
+                    pr = find_clickable_ancestor(h_after_rad, pbar_rad)
+                    self.adb.tap(pr.cx, pr.cy)
+                    pd_r, pd_r_nodes, _ = self.wait_until(
+                        profile,
+                        "V4-12D2_detail",
+                        lambda ns: find_by_res_id(ns, "play_detail_radio_dislike"),
+                        timeout_s=6.0,
+                    )
+                    badge_node = find_by_res_id(pd_r_nodes, "play_detail_radio_badge")
+                    rad_detail_ok = pd_r is not None and badge_node is not None
+                    rad2_notes.append(f"dislike_btn={pd_r is not None}")
+                    rad2_notes.append(f"vibe_badge={badge_node is not None}")
+                    self.capture_and_audit(
+                        profile,
+                        "V4-12D2_private_radio_play_detail",
+                        "私人漫游 - 播放页不喜欢与氛围胶囊联动",
+                        rad_detail_ok,
+                        t0_rad2,
+                        notes=rad2_notes,
+                    )
+                    if pd_r is not None:
+                        dl_click = find_clickable_ancestor(pd_r_nodes, pd_r)
+                        self.adb.tap(dl_click.cx, dl_click.cy)
+                        time.sleep(1.0)
+                else:
+                    self.capture_and_audit(
+                        profile,
+                        "V4-12D2_private_radio_play_detail",
+                        "私人漫游 - 播放页不喜欢与氛围胶囊联动",
+                        False,
+                        t0_rad2,
+                        notes=["player_bar not found"],
+                    )
+                self.adb.key(127)  # Pause radio before V4-13 Settings
+                time.sleep(0.5)
+                self.ensure_on_home(profile)
 
         # V4-13: Settings (FLAC quality + Dark Theme + Restore System Theme)
         t0 = time.time()
