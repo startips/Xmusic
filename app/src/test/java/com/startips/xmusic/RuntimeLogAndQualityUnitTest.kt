@@ -57,6 +57,46 @@ class RuntimeLogAndQualityUnitTest {
   }
 
   @Test
+  fun appLogRepositoryRoundTripsAllEightCategories() {
+    assertEquals(8, LogCategory.entries.size)
+    for (category in LogCategory.entries) {
+      val entry = LogEntry(
+        id = 1L,
+        timestampMs = 1_765_000_000_000L,
+        level = LogLevel.INFO,
+        category = category,
+        tag = "UnitTag",
+        message = "check ${category.name}",
+      )
+      val line = AppLogRepository.formatEntryLine(entry)
+      val parsed = AppLogRepository.parseLogLine(line, id = 2L)
+      assertNotNull("Failed to parse line for $category: $line", parsed)
+      assertEquals(category, parsed!!.category)
+      assertEquals("UnitTag", parsed.tag)
+      assertEquals("check ${category.name}", parsed.message)
+    }
+  }
+
+  @Test
+  fun appLogRepositoryRedactsSensitiveCredentialsAndTokens() {
+    val raw = buildString {
+      append("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret ")
+      append("https://alice:hunter2@dav.example.com/xmusic?vkey=998877&token=tok_abc&page=1 ")
+      append("""{"syncKey":"super-secret","password":"my_pw","host":"ok"}""")
+    }
+    val redacted = AppLogRepository.redactSensitive(raw)
+    assertFalse("Bearer token must be redacted", redacted.contains("eyJhbGciOiJIUzI1NiJ9"))
+    assertFalse("URL password must be redacted", redacted.contains("hunter2"))
+    assertFalse("Query vkey must be redacted", redacted.contains("998877"))
+    assertFalse("Query token must be redacted", redacted.contains("tok_abc"))
+    assertFalse("JSON syncKey must be redacted", redacted.contains("super-secret"))
+    assertFalse("JSON password must be redacted", redacted.contains("my_pw"))
+    assertTrue("Non-sensitive host should remain", redacted.contains("dav.example.com/xmusic"))
+    assertTrue("Non-sensitive query param should remain", redacted.contains("page=1"))
+    assertTrue("Non-sensitive JSON field should remain", redacted.contains("\"host\":\"ok\""))
+  }
+
+  @Test
   fun settingsRepositoryPersistsRuntimeLogSwitches() {
     val saved = SettingsRepository.mergeSettingsJson(
       existingRawJson = "{}",

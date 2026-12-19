@@ -228,6 +228,13 @@ class UserApiRepository(
       )
     }
     activateApi(info.id)
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.USER_API,
+      info.name,
+      "Imported custom source v${info.version.ifBlank { "?" }} (author=${info.author.ifBlank { "unknown" }})",
+      alwaysRecord = true,
+    )
     onLocalApisMutated?.invoke()
     info
   }
@@ -242,6 +249,13 @@ class UserApiRepository(
     cancelAllPendingRequests("API source changed")
 
     _status.value = UserApiStatus.Initializing(target.id, target.name)
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.USER_API,
+      target.name,
+      "Activating custom source (id=${target.id})",
+      alwaysRecord = true,
+    )
     initWaiter?.cancel()
     val waiter = CompletableDeferred<UserApiStatus>()
     initWaiter = waiter
@@ -277,6 +291,13 @@ class UserApiRepository(
       _apis.value = filtered
       filtered
     }
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.USER_API,
+      "UserApi",
+      "Removed custom source (id=$apiId)",
+      alwaysRecord = true,
+    )
     scope.launch(storageEngine.ioWriteDispatcher) {
       storageEngine.setItem(KEY_USER_API_LIST, serializeApiList(next))
       storageEngine.removeItem("$KEY_USER_API_LIST$apiId")
@@ -423,6 +444,7 @@ class UserApiRepository(
       })
     }.toString()
 
+    val startNs = System.nanoTime()
     try {
       quickJsEngine.sendAction("request", payload)
       val result = withTimeout(22_000L) { deferred.await() }
@@ -434,6 +456,13 @@ class UserApiRepository(
       synchronized(urlCache) {
         urlCache[cacheKey] = CachedMusicUrl(resolved = resolved, cachedAtMs = System.currentTimeMillis())
       }
+      val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.USER_API,
+        ready.name,
+        "Resolved [${track.source}] ${track.name} ($quality, ${elapsedMs}ms)",
+      )
       return resolved
     } finally {
       if (pendingRequests.remove(requestKey) != null) {
@@ -532,6 +561,13 @@ class UserApiRepository(
       sources = parsedSources,
     )
     _status.value = ready
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.USER_API,
+      currentName,
+      "Ready: sources=[${parsedSources.keys.joinToString(",")}]",
+      alwaysRecord = true,
+    )
     initWaiter?.complete(ready)
   }
 

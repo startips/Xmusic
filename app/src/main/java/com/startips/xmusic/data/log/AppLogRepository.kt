@@ -3,8 +3,10 @@ package com.startips.xmusic.data.log
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
+import com.startips.xmusic.BuildConfig
 import com.startips.xmusic.data.storage.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +41,10 @@ enum class LogLevel(val code: String) {
 enum class LogCategory(val id: String) {
   APP("APP"),
   PLAYBACK("PLAY"),
+  SDK("SDK"),
   USER_API("API"),
+  RADIO("RADIO"),
+  DATA("DATA"),
   SYNC("SYNC"),
   CRASH("CRASH"),
   ;
@@ -47,7 +52,10 @@ enum class LogCategory(val id: String) {
   companion object {
     fun fromToken(token: String): LogCategory = when (token.trim().uppercase(Locale.ROOT)) {
       "PLAY", "PLAYBACK" -> PLAYBACK
+      "SDK", "PLATFORM" -> SDK
       "API", "USER_API" -> USER_API
+      "RADIO", "ROAM" -> RADIO
+      "DATA", "DOWNLOAD", "LOCAL", "BACKUP", "UPDATE" -> DATA
       "SYNC", "WEBDAV" -> SYNC
       "CRASH" -> CRASH
       else -> APP
@@ -81,6 +89,19 @@ class AppLogRepository(
     private val LINE_REGEX = Regex(
       """^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) \[([IWE])] \[([A-Z_]+)/([^\]]+)] (.*)$""",
     )
+    private val AUTH_HEADER_REGEX = Regex("""(?i)\b(Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,;]+""")
+    private val URL_USERINFO_REGEX = Regex("""(https?://[^/\s:@]+:)[^@\s/]+(@)""")
+    private val QUERY_SECRET_REGEX = Regex("""(?i)([?&](?:password|passwd|pass|token|access_token|authKey|syncKey|pairCode|secret|cookie|vkey|key)=)[^&\s]+""")
+    private val JSON_SECRET_REGEX = Regex("""(?i)("(?:password|passwd|pass|token|access_token|authKey|syncKey|pairCode|secret|cookie)"\s*:\s*")[^"]+(")""")
+
+    internal fun redactSensitive(text: String): String {
+      if (text.isBlank()) return text
+      var out = AUTH_HEADER_REGEX.replace(text, "$1***")
+      out = URL_USERINFO_REGEX.replace(out, "$1***$2")
+      out = QUERY_SECRET_REGEX.replace(out, "$1***")
+      out = JSON_SECRET_REGEX.replace(out, "$1***$2")
+      return out
+    }
 
     internal fun trimLogBytesIfNeeded(
       bytes: ByteArray,
@@ -187,15 +208,18 @@ class AppLogRepository(
     tag: String,
     message: String,
     throwable: Throwable? = null,
+    alwaysRecord: Boolean = false,
   ) {
-    if (!shouldRecord(level, category)) return
-    val fullMsg = buildString {
-      append(message.trim())
-      if (throwable != null) {
-        if (isNotEmpty()) append('\n')
-        append(throwable.stackTraceToString().trim().take(2400))
-      }
-    }.ifBlank { return }
+    if (!alwaysRecord && !shouldRecord(level, category)) return
+    val fullMsg = redactSensitive(
+      buildString {
+        append(message.trim())
+        if (throwable != null) {
+          if (isNotEmpty()) append('\n')
+          append(throwable.stackTraceToString().trim().take(2400))
+        }
+      },
+    ).ifBlank { return }
 
     val entry = LogEntry(
       id = idSeq.getAndIncrement(),
@@ -261,23 +285,66 @@ class AppLogRepository(
     }
   }
 
-  fun buildExportText(items: List<LogEntry> = _entries.value): String {
-    if (items.isEmpty()) return ""
-    return items.joinToString("\n") { formatEntryLine(it) }
+  fun buildDiagnosticsHeader(activeApiSummary: String? = null): String {
+    val st = settingsRepository.settings.value
+    val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+    return buildString {
+      appendLine("=== Xmusic Runtime Diagnostics ===")
+      appendLine("Exported: $ts")
+      appendLine("App: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+      appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+      appendLine("Locale: ${st.langId ?: "system"} · Theme: ${st.themeMode}/${st.themeSeedId} · Quality: ${st.playQuality}")
+      appendLine("CarMode: ${st.carMode} (scale=${st.carUiScalePercent}%, keepScreenOn=${st.carKeepScreenOn}, ignoreAudioFocus=${st.carIgnoreAudioFocus})")
+      if (!activeApiSummary.isNullOrBlank()) {
+        appendLine("UserApi: $activeApiSummary")
+      }
+      append("==================================")
+    }
   }
 
-  fun shareLogFile(context: Context, title: String) {
+  fun logStartupEnvironment(activeApiSummary: String? = null) {
+    val st = settingsRepository.settings.value
+    val apiPart = activeApiSummary?.takeIf { it.isNotBlank() }?.let { " · api=$it" }.orEmpty()
+    log(
+      LogLevel.INFO,
+      LogCategory.APP,
+      "App",
+      "Xmusic v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) initialized · " +
+        "${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
+        "lang=${st.langId ?: "system"} · quality=${st.playQuality} · carMode=${st.carMode}(${st.carUiScalePercent}%)$apiPart",
+    )
+  }
+
+  fun buildExportText(
+    items: List<LogEntry> = _entries.value,
+    includeHeader: Boolean = true,
+    activeApiSummary: String? = null,
+  ): String {
+    val body = items.joinToString("\n") { formatEntryLine(it) }
+    if (!includeHeader) return body
+    val header = buildDiagnosticsHeader(activeApiSummary)
+    return if (body.isBlank()) header else "$header\n$body"
+  }
+
+  fun shareLogFile(context: Context, title: String, activeApiSummary: String? = null) {
     scope.launch(Dispatchers.IO) {
-      val fileToShare = synchronized(fileLock) {
-        logFile.parentFile?.mkdirs()
-        if (!logFile.exists()) {
-          runCatching { logFile.writeText(buildExportText(), Charsets.UTF_8) }
+      val exportFile = File(File(appContext.cacheDir, "logs"), "xmusic-runtime-log.txt")
+      synchronized(fileLock) {
+        exportFile.parentFile?.mkdirs()
+        val diskBody = if (logFile.exists()) {
+          runCatching { logFile.readText(Charsets.UTF_8) }.getOrDefault("")
+        } else {
+          buildExportText(includeHeader = false)
         }
-        logFile
+        val content = buildString {
+          appendLine(buildDiagnosticsHeader(activeApiSummary))
+          if (diskBody.isNotBlank()) append(diskBody)
+        }
+        runCatching { exportFile.writeText(content, Charsets.UTF_8) }
       }
-      if (!fileToShare.exists()) return@launch
+      if (!exportFile.exists()) return@launch
       val authority = "${appContext.packageName}.provider"
-      val uri = runCatching { FileProvider.getUriForFile(appContext, authority, fileToShare) }.getOrNull()
+      val uri = runCatching { FileProvider.getUriForFile(appContext, authority, exportFile) }.getOrNull()
         ?: return@launch
       val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
@@ -294,12 +361,15 @@ class AppLogRepository(
   }
 
   private fun shouldRecord(level: LogLevel, category: LogCategory): Boolean {
-    if (level == LogLevel.ERROR || category == LogCategory.CRASH) return true
+    if (level == LogLevel.ERROR || level == LogLevel.WARN || category == LogCategory.CRASH) return true
     val st = settingsRepository.settings.value
     return when (category) {
       LogCategory.USER_API -> st.enableUserApiLog
       LogCategory.SYNC -> st.enableSyncLog
       LogCategory.PLAYBACK -> true
+      LogCategory.SDK -> true
+      LogCategory.RADIO -> true
+      LogCategory.DATA -> true
       LogCategory.APP -> true
       LogCategory.CRASH -> true
     }

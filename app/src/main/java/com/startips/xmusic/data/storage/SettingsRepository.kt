@@ -94,7 +94,11 @@ class SettingsRepository(
 
     val PLATFORM_SOURCE_IDS: List<String> = listOf("wy", "kw", "tx", "kg", "mg")
     val ALL_SOURCE_IDS: List<String> = listOf("all") + PLATFORM_SOURCE_IDS
+    const val TILE_ID_RADIO = "__radio__"
+    const val TILE_ID_STATS = "__stats__"
     val DEFAULT_BUILTIN_TILE_ORDER: List<String> = listOf(
+      TILE_ID_RADIO,
+      TILE_ID_STATS,
       PlaylistRepository.LIST_ID_LOVE,
       PlaylistRepository.LIST_ID_DEFAULT,
       PlaylistRepository.LIST_ID_LOCAL,
@@ -138,10 +142,14 @@ class SettingsRepository(
       for (id in raw) {
         if (id in valid) seen.add(id)
       }
+      val leadingMissing = listOf(TILE_ID_RADIO, TILE_ID_STATS).filter { it !in seen }
+      val result = ArrayList<String>(DEFAULT_BUILTIN_TILE_ORDER.size)
+      result.addAll(leadingMissing)
+      result.addAll(seen)
       for (id in DEFAULT_BUILTIN_TILE_ORDER) {
-        seen.add(id)
+        if (id !in result) result.add(id)
       }
-      return seen.toList()
+      return result
     }
 
     internal fun applyTagOrder(

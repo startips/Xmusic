@@ -178,4 +178,8 @@
   <string name="settings_car_ignore_audio_focus">忽略導航/語音音訊中斷</string>
   <string name="settings_car_ignore_audio_focus_desc">若車機導航播報後音樂暫停不恢復，可開啟混音不斷播</string>
   <string name="settings_car_display_diag">目前視窗：%1$d×%2$d px · %3$d×%4$d dp · %5$d dpi · 縮放 %6$d%%</string>
+  <string name="runtime_log_filter_sdk">平台介面</string>
+  <string name="runtime_log_filter_radio">漫遊</string>
+  <string name="runtime_log_filter_data">下載與本地</string>
+  <string name="runtime_log_search_hint">搜尋關鍵字（如 tx、400、AudioFocus）…</string>
 </resources>

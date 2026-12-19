@@ -615,6 +615,7 @@ class PlaybackManager(
   private var lastStatsTickMs: Long = 0L
   private var lastThemeAccentKey: Pair<String, Boolean>? = null
   private var lastAppliedCacheMb: Int? = null
+  private var lastAppliedHandleAudioFocus: Boolean? = null
   private var lastSyncedFavState: Pair<String, Boolean>? = null
   private val sessionWriteLock = Any()
   private val snapshotSeq = AtomicLong(0L)
@@ -668,6 +669,13 @@ class PlaybackManager(
       val cacheMb = currentSettings.cacheMaxSizeMb.coerceIn(0, 65_536)
       val handleFocus = !(currentSettings.carMode && currentSettings.carIgnoreAudioFocus)
       lastAppliedCacheMb = cacheMb
+      lastAppliedHandleAudioFocus = handleFocus
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.PLAYBACK,
+        "Service",
+        "PlaybackService connected (cache=${cacheMb}MB, handleAudioFocus=$handleFocus)",
+      )
       if (!ctrl.hasPlayer()) {
         ctrl.setupPlayer(
           maxCacheSizeKb = cacheMb.toLong() * 1024L,
@@ -716,6 +724,15 @@ class PlaybackManager(
         }
         lastAppliedCacheMb = cacheMb
         val handleFocus = !(s.carMode && s.carIgnoreAudioFocus)
+        if (lastAppliedHandleAudioFocus != null && lastAppliedHandleAudioFocus != handleFocus) {
+          appLogRepository?.log(
+            LogLevel.INFO,
+            LogCategory.PLAYBACK,
+            "AudioFocus",
+            "Audio focus policy changed: handleAudioFocus=$handleFocus (carMode=${s.carMode}, ignoreFocus=${s.carIgnoreAudioFocus})",
+          )
+        }
+        lastAppliedHandleAudioFocus = handleFocus
         binder?.controller?.let { ctrl ->
           scope.launch(Dispatchers.Main) {
             ctrl.setAudioTransitionConfig(
@@ -931,6 +948,12 @@ class PlaybackManager(
       if (cached != null) {
         privateRadioJob?.cancel()
         privateRadioJob = null
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.RADIO,
+          "Radio",
+          "Resumed cached Private Radio (${cached.tracks.size} tracks, index=${cached.currentIndex})",
+        )
         launchRadioBatch(
           tracks = cached.tracks,
           startIndex = cached.currentIndex,
@@ -956,6 +979,7 @@ class PlaybackManager(
       )
     }
     privateRadioJob = scope.launch {
+      val startNs = System.nanoTime()
       try {
         var batch = engine.generateBatch(
           batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE,
@@ -967,7 +991,14 @@ class PlaybackManager(
           radioSessionSeenTitleKeys.clear()
           batch = engine.generateBatch(batchSize = PrivateRadioEngine.DEFAULT_BATCH_SIZE)
         }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
         if (batch.tracks.isEmpty()) {
+          appLogRepository?.log(
+            LogLevel.WARN,
+            LogCategory.RADIO,
+            "Radio",
+            "Private Radio returned empty batch (${elapsedMs}ms)",
+          )
           _state.update {
             it.copy(
               privateRadioLoading = false,
@@ -976,10 +1007,24 @@ class PlaybackManager(
           }
           return@launch
         }
+        val srcMix = batch.tracks.groupingBy { it.source }.eachCount()
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.RADIO,
+          "Radio",
+          "Started Private Radio (${batch.tracks.size} tracks, sources=$srcMix, ${elapsedMs}ms)",
+        )
         launchRadioBatch(batch.tracks, startIndex = 0, persistNewCacheEntry = true)
       } catch (ce: CancellationException) {
         throw ce
       } catch (e: Exception) {
+        appLogRepository?.log(
+          LogLevel.ERROR,
+          LogCategory.RADIO,
+          "Radio",
+          "Private Radio start failed: ${e.message ?: e.javaClass.simpleName}",
+          e,
+        )
         _state.update {
           it.copy(
             privateRadioLoading = false,
@@ -1042,6 +1087,12 @@ class PlaybackManager(
     val track = targetTrack ?: st.currentTrack ?: return null
     val entry = tasteProfileRepository?.recordDislike(track)
     privateRadioChannelCache?.removeTrack(track.id, TasteProfileRepository.trackTitleKey(track))
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.RADIO,
+      "Radio",
+      "Disliked [${track.source}] ${track.name} (activeRadio=${st.isPrivateRadioActive})",
+    )
     if (!st.isPrivateRadioActive) return entry
 
     val removedIdx = st.queue.indexOfFirst { it.id == track.id }
@@ -1144,12 +1195,25 @@ class PlaybackManager(
           }
           syncActiveRadioChannelCache()
           scheduleNextTrackPrefetch()
+          appLogRepository?.log(
+            LogLevel.INFO,
+            LogCategory.RADIO,
+            "Radio",
+            "Refilled Private Radio queue (+${batch.tracks.size}, total=${merged.queue.size})",
+          )
         } else {
           _state.update { it.copy(privateRadioLoading = false) }
         }
       } catch (ce: CancellationException) {
         throw ce
-      } catch (_: Exception) {
+      } catch (e: Exception) {
+        appLogRepository?.log(
+          LogLevel.WARN,
+          LogCategory.RADIO,
+          "Radio",
+          "Private Radio refill failed: ${e.message ?: e.javaClass.simpleName}",
+          e,
+        )
         _state.update { it.copy(privateRadioLoading = false) }
       }
     }
@@ -1204,6 +1268,12 @@ class PlaybackManager(
   }
 
   fun switchTrackSource(originalTrack: MusicTrack, targetTrack: MusicTrack) {
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.PLAYBACK,
+      "Source",
+      "Manual source switch: [${originalTrack.source}] ${originalTrack.name} -> [${targetTrack.source}]",
+    )
     val s = _state.value
     val cur = s.currentTrack
     if (cur != null && cur.id == originalTrack.id) {
@@ -1244,6 +1314,7 @@ class PlaybackManager(
     cancelAutoSkip(clearUiFlag = true)
     _state.update { it.copy(isSwitchingQuality = true) }
     playJob = scope.launch {
+      val loadStartNs = System.nanoTime()
       try {
         val ctrl = awaitController()
         val (resolved, effectiveTrack) = resolveWithCrossSourceFallback(
@@ -1281,9 +1352,22 @@ class PlaybackManager(
               errorMessage = null,
             )
           }
+          val elapsedMs = (System.nanoTime() - loadStartNs) / 1_000_000L
+          appLogRepository?.log(
+            LogLevel.INFO,
+            LogCategory.PLAYBACK,
+            "Quality",
+            "Switched quality for [${effectiveTrack.source}] ${track.name}: ${st.activeQuality ?: "?"} -> ${resolved.actualQuality} (${elapsedMs}ms)",
+          )
         }
         scheduleNextTrackPrefetch()
       } catch (e: TimeoutCancellationException) {
+        appLogRepository?.log(
+          LogLevel.WARN,
+          LogCategory.PLAYBACK,
+          "Quality",
+          "Quality switch ($targetQuality) timeout for ${track.name}: ${e.message}",
+        )
         _state.update {
           it.copy(
             isSwitchingQuality = false,
@@ -1293,7 +1377,13 @@ class PlaybackManager(
       } catch (ce: CancellationException) {
         _state.update { it.copy(isSwitchingQuality = false) }
         throw ce
-      } catch (_: Exception) {
+      } catch (e: Exception) {
+        appLogRepository?.log(
+          LogLevel.WARN,
+          LogCategory.PLAYBACK,
+          "Quality",
+          "Quality switch ($targetQuality) failed for ${track.name}: ${e.message ?: e.javaClass.simpleName}",
+        )
         _state.update { it.copy(isSwitchingQuality = false) }
       }
     }
@@ -1662,6 +1752,7 @@ class PlaybackManager(
     }
 
     playJob = scope.launch {
+      val loadStartNs = System.nanoTime()
       try {
         val ctrl = awaitController()
         val preferredQuality = settingsRepository.settings.value.playQuality
@@ -1745,6 +1836,20 @@ class PlaybackManager(
               errorMessage = null,
             )
           }
+          val elapsedMs = (System.nanoTime() - loadStartNs) / 1_000_000L
+          val srcDesc = if (localPlayable != null) {
+            if (track.isLocal) "local" else "${track.source}/offline"
+          } else if (effectiveTrack.source != track.source) {
+            "${track.source}->${effectiveTrack.source}"
+          } else {
+            effectiveTrack.source
+          }
+          appLogRepository?.log(
+            LogLevel.INFO,
+            LogCategory.PLAYBACK,
+            "Play",
+            "Loaded [$srcDesc] ${track.name} (${resolved.actualQuality}, ${elapsedMs}ms)",
+          )
           syncWidgetState(partialOnly = false)
         }
         scheduleNextTrackPrefetch()
@@ -1901,7 +2006,15 @@ class PlaybackManager(
           it.copy(lyrics = parsed, lyricOffsetMs = offsetMs, romaLyrics = romaMap, activeLyricIndex = activeIdx)
         }
       }
-    } catch (_: Exception) {
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.WARN,
+        LogCategory.PLAYBACK,
+        "Lyric",
+        "Failed to load lyric for [${track.source}] ${track.name}: ${e.message ?: e.javaClass.simpleName}",
+      )
     }
   }
 
@@ -2604,7 +2717,14 @@ class PlaybackManager(
           }
         }
       }
-      is XmusicPlayerEvent.RemoteDuck -> Unit
+      is XmusicPlayerEvent.RemoteDuck -> {
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.PLAYBACK,
+          "AudioFocus",
+          "RemoteDuck: permanent=${event.permanent}, paused=${event.paused}, ducking=${event.ducking}",
+        )
+      }
       is XmusicPlayerEvent.AutoAdvanced -> handleAutoAdvanced(event.trackId)
     }
   }

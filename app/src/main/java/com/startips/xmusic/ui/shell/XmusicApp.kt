@@ -1153,6 +1153,7 @@ private fun HomeTopBar(
           icon = Icons.Rounded.Settings,
           iconSize = if (carMode) 21.dp else 19.dp,
           iconMotion = ExpressiveIconMotion.SpinGear,
+          actionDelayMs = 190L,
           contentDescription = stringResource(R.string.nav_setting),
           modifier = Modifier.testTag("btn_settings"),
         )

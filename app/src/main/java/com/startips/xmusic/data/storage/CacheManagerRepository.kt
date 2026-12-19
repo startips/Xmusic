@@ -6,6 +6,9 @@ import androidx.compose.runtime.Immutable
 import androidx.media3.common.util.UnstableApi
 import com.startips.xmusic.core.util.CacheUtils
 import com.startips.xmusic.data.download.TrackDownloadManager
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.playback.cache.PlayerMediaCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,7 @@ class CacheManagerRepository(
   private val downloadsDirProvider: () -> File,
   private val scope: CoroutineScope,
   private val onClearExtraCaches: () -> Unit = {},
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   private val appContext = context.applicationContext
 
@@ -70,6 +74,7 @@ class CacheManagerRepository(
       val preservedBytes = CacheUtils.getDirSize(File(appContext.cacheDir, "local_covers")) +
         CacheUtils.getDirSize(File(appContext.cacheDir, "updates")) +
         CacheUtils.getDirSize(File(appContext.cacheDir, "download_staging")) +
+        CacheUtils.getDirSize(File(appContext.cacheDir, "logs")) +
         File(appContext.cacheDir, "widget_cover.png").let { if (it.isFile) it.length() else 0L }
       val appOtherBytes = (internalCache + externalCache - preservedBytes).coerceAtLeast(0L)
 
@@ -97,13 +102,14 @@ class CacheManagerRepository(
 
   fun clearAllCaches() {
     if (_stats.value.isClearing) return
+    val beforeStats = _stats.value
     _stats.update { it.copy(isClearing = true) }
     scope.launch(Dispatchers.IO) {
       try {
         PlayerMediaCache.clearCache(appContext)
         clearDirectoryChildren(
           appContext.cacheDir,
-          preserveNames = setOf("widget_cover.png", "local_covers", "updates", "download_staging"),
+          preserveNames = setOf("widget_cover.png", "local_covers", "updates", "download_staging", "logs"),
         )
         appContext.externalCacheDir?.let { ext ->
           clearDirectoryChildren(ext, preserveNames = emptySet())
@@ -118,7 +124,20 @@ class CacheManagerRepository(
           storageEngine.multiRemove(metaKeys)
         }
         onClearExtraCaches()
-      } catch (_: Exception) {
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.DATA,
+          "Cache",
+          "Cleared caches: media=${formatBytes(beforeStats.mediaCacheBytes)}, app=${formatBytes(beforeStats.appCacheBytes)}, metaKeys=${metaKeys.size}",
+        )
+      } catch (e: Exception) {
+        appLogRepository?.log(
+          LogLevel.ERROR,
+          LogCategory.DATA,
+          "Cache",
+          "Clear caches failed: ${e.message ?: e.javaClass.simpleName}",
+          e,
+        )
       }
       refreshStats()
     }

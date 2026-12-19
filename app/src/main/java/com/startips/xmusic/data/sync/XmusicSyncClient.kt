@@ -610,7 +610,14 @@ class XmusicSyncClient(
         }
         updateConfig { it.copy(serverName = serverName, lastSyncAt = System.currentTimeMillis()) }
         _state.update { it.copy(isSyncing = false, lastError = null, statusMessage = "Synced") }
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.SYNC,
+          "CloudSync",
+          "Sync completed (server=$serverName, devices=$deviceCount)",
+        )
       } catch (e: UnauthorizedException) {
+        appLogRepository?.log(LogLevel.WARN, LogCategory.SYNC, "CloudSync", "Sync rejected: unauthorized token")
         handleUnauthorized()
       } catch (e: Exception) {
         appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "CloudSync", "Sync failed: ${e.message}", e)

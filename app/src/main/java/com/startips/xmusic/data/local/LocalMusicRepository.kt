@@ -9,6 +9,9 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.compose.runtime.Immutable
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.QualityInfo
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
@@ -47,6 +50,7 @@ class LocalMusicRepository(
   private val playlistRepository: PlaylistRepository,
   private val downloadsDirProvider: () -> File,
   private val scope: CoroutineScope,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   companion object {
     const val KEY_MANAGED_FOLDERS = "@selected_managed_folder"
@@ -126,6 +130,7 @@ class LocalMusicRepository(
 
   suspend fun scanLocalAudio(extraDirectories: List<File> = emptyList()): Int = withContext(Dispatchers.IO) {
     if (_scanState.value.isScanning) return@withContext 0
+    val startNs = System.nanoTime()
     _scanState.update { it.copy(isScanning = true, errorMessage = null) }
     try {
       val candidates = LinkedHashMap<String, String>() // canonicalKey -> playablePathOrUri
@@ -172,6 +177,7 @@ class LocalMusicRepository(
         atTop = true,
       )
       val totalCount = playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_LOCAL).size
+      val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
       _scanState.update {
         it.copy(
           isScanning = false,
@@ -179,8 +185,21 @@ class LocalMusicRepository(
           lastSummary = "scanned=${discovered.size}, added=$added, total=$totalCount",
         )
       }
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Local",
+        "Scan finished: scanned=${discovered.size}, added=$added, total=$totalCount (${elapsedMs}ms)",
+      )
       discovered.size
     } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.DATA,
+        "Local",
+        "Scan failed: ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
       _scanState.update {
         it.copy(
           isScanning = false,
@@ -192,6 +211,7 @@ class LocalMusicRepository(
   }
 
   suspend fun scanTreeUri(treeUri: Uri): Int = withContext(Dispatchers.IO) {
+    val startNs = System.nanoTime()
     try {
       val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
       appContext.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
@@ -212,17 +232,24 @@ class LocalMusicRepository(
     for ((canonicalKey, playable) in candidates) {
       buildTrackFromAudio(canonicalKey, playable)?.let { discovered.add(it) }
     }
-    playlistRepository.addTracksToPlaylist(
+    val added = playlistRepository.addTracksToPlaylist(
       listId = PlaylistRepository.LIST_ID_LOCAL,
       tracks = discovered,
       atTop = true,
     )
+    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
     _scanState.update {
       it.copy(
         scannedCount = discovered.size,
         lastSummary = "folder scanned=${discovered.size}",
       )
     }
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.DATA,
+      "Local",
+      "SAF folder scan finished: scanned=${discovered.size}, added=$added (${elapsedMs}ms)",
+    )
     discovered.size
   }
 
@@ -260,6 +287,12 @@ class LocalMusicRepository(
       localLyric = cleanLyric.ifBlank { null },
     )
     playlistRepository.updateTrackMetadata(updatedTrack)
+    appLogRepository?.log(
+      if (writeRes.fileUpdated) LogLevel.INFO else LogLevel.WARN,
+      LogCategory.DATA,
+      "Local",
+      "Tag edit [${cleanTitle}]: fileUpdated=${writeRes.fileUpdated} (${writeRes.message})",
+    )
     writeRes
   }
 

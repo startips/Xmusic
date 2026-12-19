@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import com.startips.xmusic.data.dsp.AudioEffectsRepository
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.radio.TasteProfileRepository
 import com.startips.xmusic.data.stats.ListeningStatsRepository
@@ -39,6 +42,7 @@ class BackupRepository(
   private val audioEffectsRepository: AudioEffectsRepository,
   private val listeningStatsRepository: ListeningStatsRepository,
   private val tasteProfileRepository: TasteProfileRepository? = null,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   private val appContext = context.applicationContext
   companion object {
@@ -190,40 +194,104 @@ class BackupRepository(
   }
 
   suspend fun exportAllToFile(): File = withContext(Dispatchers.IO) {
-    val rootDir = File(
-      Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-      "Xmusic/Backups",
-    )
-    if (!rootDir.exists() && !rootDir.mkdirs()) {
-      val fallbackDir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
-      return@withContext writeBackupFile(fallbackDir)
-    }
-    runCatching { writeBackupFile(rootDir) }.getOrElse {
-      val fallbackDir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
-      writeBackupFile(fallbackDir)
+    try {
+      val rootDir = File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+        "Xmusic/Backups",
+      )
+      val file = if (!rootDir.exists() && !rootDir.mkdirs()) {
+        val fallbackDir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
+        writeBackupFile(fallbackDir)
+      } else {
+        runCatching { writeBackupFile(rootDir) }.getOrElse {
+          val fallbackDir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "Backups").apply { mkdirs() }
+          writeBackupFile(fallbackDir)
+        }
+      }
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Backup",
+        "Exported backup file ${file.name} (${AppLogRepository.formatByteSize(file.length())})",
+      )
+      file
+    } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.DATA,
+        "Backup",
+        "Export backup file failed: ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
+      throw e
     }
   }
 
   suspend fun exportAllToUri(uri: Uri) = withContext(Dispatchers.IO) {
-    val json = exportAllBackupJson()
-    appContext.contentResolver.openOutputStream(uri)?.use { out ->
-      out.write(json.toByteArray(Charsets.UTF_8))
-      out.flush()
-    } ?: error("Cannot open output stream for backup URI")
+    try {
+      val bytes = exportAllBackupJson().toByteArray(Charsets.UTF_8)
+      appContext.contentResolver.openOutputStream(uri)?.use { out ->
+        out.write(bytes)
+        out.flush()
+      } ?: error("Cannot open output stream for backup URI")
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Backup",
+        "Exported backup to URI (${AppLogRepository.formatByteSize(bytes.size.toLong())})",
+      )
+    } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.DATA,
+        "Backup",
+        "Export backup to URI failed: ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
+      throw e
+    }
   }
 
   suspend fun importBackupFromUri(uri: Uri): BackupRestoreSummary = withContext(Dispatchers.IO) {
-    val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-      ?: error("Cannot read backup file")
-    restoreAllBackupJson(raw)
+    try {
+      val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        ?: error("Cannot read backup file")
+      restoreAllBackupJson(raw)
+    } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.DATA,
+        "Backup",
+        "Import backup failed: ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
+      throw e
+    }
   }
 
   suspend fun importSinglePlaylistFromUri(uri: Uri): Pair<UserPlaylistInfo, Int> = withContext(Dispatchers.IO) {
-    val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-      ?: error("Cannot read playlist file")
-    val (name, tracks) = parseSinglePlaylistBytes(bytes)
-    val created = playlistRepository.createUserPlaylist(name = name, initialTracks = tracks)
-    created to tracks.size
+    try {
+      val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        ?: error("Cannot read playlist file")
+      val (name, tracks) = parseSinglePlaylistBytes(bytes)
+      val created = playlistRepository.createUserPlaylist(name = name, initialTracks = tracks)
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Backup",
+        "Imported playlist '$name' (${tracks.size} tracks)",
+      )
+      created to tracks.size
+    } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.DATA,
+        "Backup",
+        "Import single playlist failed: ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
+      throw e
+    }
   }
 
   suspend fun exportSinglePlaylistToUri(listId: String, name: String, uri: Uri) = withContext(Dispatchers.IO) {
@@ -297,6 +365,12 @@ class BackupRepository(
       (if (hasLove) 1 else 0) +
       (if (hasUserList) userLists.size else 0)
 
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.DATA,
+      "Backup",
+      "Restored backup: playlists=$restoredPlaylistCount, tracks=$trackCount, settings=$restoredSettings",
+    )
     return BackupRestoreSummary(
       restoredPlaylistCount = restoredPlaylistCount,
       restoredTrackCount = trackCount,

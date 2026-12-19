@@ -1,8 +1,18 @@
 package com.startips.xmusic.data.musicsdk
 
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
+import com.startips.xmusic.data.musicsdk.common.CommentPageResult
+import com.startips.xmusic.data.musicsdk.common.LeaderboardDetailResult
+import com.startips.xmusic.data.musicsdk.common.LeaderboardItem
+import com.startips.xmusic.data.musicsdk.common.LyricInfo
 import com.startips.xmusic.data.musicsdk.common.MusicPlatformSdk
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SearchMusicResult
+import com.startips.xmusic.data.musicsdk.common.SongListDetailResult
+import com.startips.xmusic.data.musicsdk.common.SongListPageResult
+import com.startips.xmusic.data.musicsdk.common.SongListTagsResult
 import com.startips.xmusic.data.musicsdk.kg.KgMusicSdk
 import com.startips.xmusic.data.musicsdk.kw.KwMusicSdk
 import com.startips.xmusic.data.musicsdk.mg.MgMusicSdk
@@ -12,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -201,7 +212,9 @@ object CrossSourceMatcher {
  * Central registry owning all 5 built-in music platform SDKs (`wy`, `kw`, `tx`, `kg`, `mg`),
  * aggregated search, and cross-source track matching.
  */
-class MusicSdkRegistry {
+class MusicSdkRegistry(
+  private val appLogRepository: AppLogRepository? = null,
+) {
   val wy = WyMusicSdk()
   val kw = KwMusicSdk()
   val tx = TxMusicSdk()
@@ -209,22 +222,28 @@ class MusicSdkRegistry {
   val mg = MgMusicSdk()
 
   val orderedSources: List<String> = listOf("wy", "kw", "tx", "kg", "mg")
-  val allSdks: List<MusicPlatformSdk> = listOf(wy, kw, tx, kg, mg)
 
-  fun get(sourceId: String): MusicPlatformSdk? = when (sourceId) {
-    "wy" -> wy
-    "kw" -> kw
-    "tx" -> tx
-    "kg" -> kg
-    "mg" -> mg
-    else -> null
-  }
+  private val wrappedBySource: Map<String, MusicPlatformSdk> = mapOf(
+    "wy" to wrap(wy),
+    "kw" to wrap(kw),
+    "tx" to wrap(tx),
+    "kg" to wrap(kg),
+    "mg" to wrap(mg),
+  )
+
+  val allSdks: List<MusicPlatformSdk> = orderedSources.mapNotNull { wrappedBySource[it] }
+
+  fun get(sourceId: String): MusicPlatformSdk? = wrappedBySource[sourceId]
+
+  private fun wrap(sdk: MusicPlatformSdk): MusicPlatformSdk =
+    if (appLogRepository != null) LoggingMusicPlatformSdk(sdk, appLogRepository) else sdk
 
   /**
    * Fetches search keyword suggestions from the single fixed Kugou (`kg`) endpoint
    * to avoid fan-out requests across multiple providers on every keystroke.
    */
-  suspend fun getSearchTips(keyword: String): List<String> = kg.getSearchTips(keyword)
+  suspend fun getSearchTips(keyword: String): List<String> =
+    (wrappedBySource["kg"] ?: kg).getSearchTips(keyword)
 
   /**
    * Concurrently searches all 5 sources and interleaves results round-robin.
@@ -301,5 +320,93 @@ class MusicSdkRegistry {
     }.awaitAll().filterNotNull()
 
     CrossSourceMatcher.findMatchingTracks(track, results)
+  }
+
+  private class LoggingMusicPlatformSdk(
+    private val delegate: MusicPlatformSdk,
+    private val logger: AppLogRepository,
+  ) : MusicPlatformSdk {
+    override val sourceId: String
+      get() = delegate.sourceId
+
+    private val tag: String = delegate.sourceId.uppercase(Locale.ROOT)
+
+    private suspend inline fun <T> trace(
+      op: String,
+      detail: String = "",
+      block: suspend () -> T,
+    ): T {
+      val startNs = System.nanoTime()
+      try {
+        val result = block()
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        if (elapsedMs >= SLOW_CALL_WARN_MS) {
+          val suffix = if (detail.isNotEmpty()) " ($detail)" else ""
+          logger.log(
+            LogLevel.WARN,
+            LogCategory.SDK,
+            tag,
+            "Slow $op$suffix (${elapsedMs}ms)",
+          )
+        }
+        return result
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        val suffix = if (detail.isNotEmpty()) " ($detail)" else ""
+        logger.log(
+          LogLevel.ERROR,
+          LogCategory.SDK,
+          tag,
+          "$op$suffix failed (${elapsedMs}ms): ${e.message ?: e.javaClass.simpleName}",
+          e,
+        )
+        throw e
+      }
+    }
+
+    override suspend fun searchMusic(keyword: String, page: Int, limit: Int): SearchMusicResult =
+      trace("searchMusic", "q=${keyword.take(32)}, p=$page") { delegate.searchMusic(keyword, page, limit) }
+
+    override suspend fun getHotSearch(): List<String> =
+      trace("getHotSearch") { delegate.getHotSearch() }
+
+    override suspend fun getSearchTips(keyword: String): List<String> =
+      trace("getSearchTips", "q=${keyword.take(24)}") { delegate.getSearchTips(keyword) }
+
+    override suspend fun getLeaderboards(): List<LeaderboardItem> =
+      trace("getLeaderboards") { delegate.getLeaderboards() }
+
+    override suspend fun getLeaderboardDetail(bangId: String, page: Int): LeaderboardDetailResult =
+      trace("getLeaderboardDetail", "id=$bangId, p=$page") { delegate.getLeaderboardDetail(bangId, page) }
+
+    override suspend fun getSongListTags(): SongListTagsResult =
+      trace("getSongListTags") { delegate.getSongListTags() }
+
+    override suspend fun getSongLists(sortId: String, tagId: String, page: Int): SongListPageResult =
+      trace("getSongLists", "sort=$sortId, tag=$tagId, p=$page") { delegate.getSongLists(sortId, tagId, page) }
+
+    override suspend fun getSongListDetail(id: String, page: Int): SongListDetailResult =
+      trace("getSongListDetail", "id=$id, p=$page") { delegate.getSongListDetail(id, page) }
+
+    override suspend fun searchSongLists(keyword: String, page: Int, limit: Int): SongListPageResult =
+      trace("searchSongLists", "q=${keyword.take(32)}, p=$page") { delegate.searchSongLists(keyword, page, limit) }
+
+    override suspend fun getLyric(track: MusicTrack): LyricInfo =
+      trace("getLyric", track.name.take(32)) { delegate.getLyric(track) }
+
+    override suspend fun getComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult =
+      trace("getComments", "${track.name.take(32)}, p=$page") { delegate.getComments(track, page, limit) }
+
+    override suspend fun getHotComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult =
+      trace("getHotComments", "${track.name.take(32)}, p=$page") { delegate.getHotComments(track, page, limit) }
+
+    override suspend fun getPicUrl(track: MusicTrack): String? =
+      trace("getPicUrl", track.name.take(32)) { delegate.getPicUrl(track) }
+
+    companion object {
+      private const val SLOW_CALL_WARN_MS = 3_000L
+    }
   }
 }

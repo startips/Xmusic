@@ -1,7 +1,11 @@
 package com.startips.xmusic.ui.components.m3e
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -24,7 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +50,9 @@ import androidx.compose.ui.unit.sp
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.core.util.PowerSaveMonitor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -199,20 +209,26 @@ fun ExpressiveIconButton(
   icon: ImageVector? = null,
   iconSize: Dp = 18.dp,
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
+  actionDelayMs: Long = 0L,
   contentDescription: String? = null,
   content: (@Composable BoxScope.() -> Unit)? = null,
 ) {
+  val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
+  val scope = rememberCoroutineScope()
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   var motionTrigger by remember { mutableIntStateOf(0) }
+  var isActionPending by remember { mutableStateOf(false) }
+  val clickKick = remember { Animatable(1f) }
   val iconMotionModifier = rememberIconMotionModifier(iconMotion, motionTrigger)
 
   val circleRadius = size / 2f
   val squircleRadius = max(8, (size.value * 0.36f).roundToInt()).dp
 
   val animRadius by animateDpAsState(
-    targetValue = if ((active || pressed) && enabled) squircleRadius else circleRadius,
+    targetValue = if ((active || pressed || isActionPending) && enabled) squircleRadius else circleRadius,
     animationSpec = XmusicMotion.shapeMorph(),
     label = "iconBtnRadius",
   )
@@ -234,9 +250,29 @@ fun ExpressiveIconButton(
         role = Role.Button,
         onClickLabel = contentDescription,
         onClick = {
-          motionTrigger++
-          haptics.perform(HapticType.LIGHT)
-          onClick()
+          if (actionDelayMs > 0L && !reducedMotion) {
+            if (isActionPending) return@combinedClickable
+            isActionPending = true
+            motionTrigger++
+            haptics.perform(HapticType.LIGHT)
+            scope.launch {
+              try {
+                launch {
+                  clickKick.snapTo(1f)
+                  clickKick.animateTo(0.85f, tween(durationMillis = 65, easing = FastOutSlowInEasing))
+                  clickKick.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 420f))
+                }
+                delay(actionDelayMs)
+                onClick()
+              } finally {
+                isActionPending = false
+              }
+            }
+          } else {
+            motionTrigger++
+            haptics.perform(HapticType.LIGHT)
+            onClick()
+          }
         },
         onLongClick = onLongClick?.let { longAction ->
           {
@@ -251,8 +287,9 @@ fun ExpressiveIconButton(
       modifier = Modifier
         .size(size)
         .graphicsLayer {
-          scaleX = animScale
-          scaleY = animScale
+          val s = animScale * clickKick.value
+          scaleX = s
+          scaleY = s
         }
         .clip(shape)
         .background(backgroundColor),

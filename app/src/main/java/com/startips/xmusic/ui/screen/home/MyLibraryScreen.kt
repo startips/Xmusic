@@ -16,9 +16,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -96,6 +98,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -177,6 +180,7 @@ import com.startips.xmusic.ui.theme.XmusicSpacing
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -204,8 +208,13 @@ private data class BuiltinPlaylistTileSpec(
   val icon: ImageVector,
   val iconBg: Color,
   val iconTint: Color,
-  val count: Int,
+  val testTag: String,
+  val iconMotion: ExpressiveIconMotion,
+  val count: Int? = null,
   val activeTaskBadge: Int = 0,
+  val isHighlighted: Boolean = false,
+  val isPlaying: Boolean = false,
+  val isLoading: Boolean = false,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -616,12 +625,37 @@ fun MyLibraryScreen(
   val unifiedTileIconBg = scheme.primaryContainer.copy(alpha = 0.85f)
   val unifiedTileIconTint = scheme.onPrimaryContainer
   val builtinSpecsById = mapOf(
+    SettingsRepository.TILE_ID_RADIO to BuiltinPlaylistTileSpec(
+      id = SettingsRepository.TILE_ID_RADIO,
+      title = stringResource(R.string.radio_title),
+      icon = Icons.Rounded.Radio,
+      iconBg = unifiedTileIconBg,
+      iconTint = unifiedTileIconTint,
+      testTag = "library_private_radio_card",
+      iconMotion = ExpressiveIconMotion.Wiggle,
+      count = null,
+      isHighlighted = isPrivateRadioActive,
+      isPlaying = isPrivateRadioPlaying,
+      isLoading = isPrivateRadioLoading && !isPrivateRadioActive,
+    ),
+    SettingsRepository.TILE_ID_STATS to BuiltinPlaylistTileSpec(
+      id = SettingsRepository.TILE_ID_STATS,
+      title = stringResource(R.string.library_action_stats),
+      icon = XmusicIcons.Footprint,
+      iconBg = unifiedTileIconBg,
+      iconTint = unifiedTileIconTint,
+      testTag = "library_stats_btn",
+      iconMotion = ExpressiveIconMotion.Pop,
+      count = null,
+    ),
     PlaylistRepository.LIST_ID_LOVE to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_LOVE,
       title = stringResource(R.string.list_name_love),
       icon = Icons.Rounded.Favorite,
       iconBg = unifiedTileIconBg,
       iconTint = unifiedTileIconTint,
+      testTag = "library_tab_${PlaylistRepository.LIST_ID_LOVE}",
+      iconMotion = ExpressiveIconMotion.Pop,
       count = playlistCounts[PlaylistRepository.LIST_ID_LOVE] ?: 0,
     ),
     PlaylistRepository.LIST_ID_DEFAULT to BuiltinPlaylistTileSpec(
@@ -630,6 +664,8 @@ fun MyLibraryScreen(
       icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
       iconBg = unifiedTileIconBg,
       iconTint = unifiedTileIconTint,
+      testTag = "library_tab_${PlaylistRepository.LIST_ID_DEFAULT}",
+      iconMotion = ExpressiveIconMotion.NudgeRight,
       count = playlistCounts[PlaylistRepository.LIST_ID_DEFAULT] ?: 0,
     ),
     PlaylistRepository.LIST_ID_LOCAL to BuiltinPlaylistTileSpec(
@@ -638,6 +674,8 @@ fun MyLibraryScreen(
       icon = Icons.Rounded.FolderOpen,
       iconBg = unifiedTileIconBg,
       iconTint = unifiedTileIconTint,
+      testTag = "library_tab_${PlaylistRepository.LIST_ID_LOCAL}",
+      iconMotion = ExpressiveIconMotion.Wiggle,
       count = playlistCounts[PlaylistRepository.LIST_ID_LOCAL] ?: 0,
     ),
     PlaylistRepository.LIST_ID_DOWNLOAD to BuiltinPlaylistTileSpec(
@@ -646,6 +684,8 @@ fun MyLibraryScreen(
       icon = Icons.Rounded.Download,
       iconBg = unifiedTileIconBg,
       iconTint = unifiedTileIconTint,
+      testTag = "library_tab_${PlaylistRepository.LIST_ID_DOWNLOAD}",
+      iconMotion = ExpressiveIconMotion.NudgeDown,
       count = playlistCounts[PlaylistRepository.LIST_ID_DOWNLOAD] ?: 0,
       activeTaskBadge = visibleDownloadTasks.size,
     ),
@@ -662,6 +702,14 @@ fun MyLibraryScreen(
     onSelectPlaylist(id)
     if (!isHorizontal) {
       isInDetail = true
+    }
+  }
+
+  val openBuiltinTileAction: (String) -> Unit = { id ->
+    when (id) {
+      SettingsRepository.TILE_ID_RADIO -> onTogglePrivateRadioPlay()
+      SettingsRepository.TILE_ID_STATS -> onOpenStats()
+      else -> openPlaylistAction(id)
     }
   }
 
@@ -787,15 +835,6 @@ fun MyLibraryScreen(
             iconMotion = ExpressiveIconMotion.NudgeDown,
             onClick = { showImportSheet = true },
           )
-          LibraryCompactIconPill(
-            icon = XmusicIcons.Footprint,
-            contentDescription = stringResource(R.string.stats_entry_btn),
-            containerColor = XmusicGlass.cardContainerHigh(),
-            contentColor = scheme.onSurfaceVariant,
-            testTag = "library_stats_btn",
-            iconMotion = ExpressiveIconMotion.Pop,
-            onClick = onOpenStats,
-          )
         }
 
         Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
@@ -815,86 +854,20 @@ fun MyLibraryScreen(
           ),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-          item(key = "landscape_private_radio") {
-            PrivateRadioLandscapeItem(
-              isActive = isPrivateRadioActive,
-              isPlaying = isPrivateRadioPlaying,
-              isLoading = isPrivateRadioLoading,
-              onTogglePlay = onTogglePrivateRadioPlay,
-            )
-          }
-
           itemsIndexed(builtinSpecs, key = { _, spec -> spec.id }) { _, spec ->
-            val selected = selectedListId == spec.id
+            val selected = spec.count != null && selectedListId == spec.id
             val isDragged = dragState.draggingId == spec.id
-            val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "bDragScaleLand")
-            val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bDragElevLand")
-            val itemShape = RoundedCornerShape(XmusicRadius.sm)
-            Row(
+            LandscapeBuiltinRow(
+              spec = spec,
+              selected = selected,
+              isDragged = isDragged,
+              dragDeltaY = if (isDragged) dragState.dragDeltaY else 0f,
+              enabled = !dragState.isDragging,
+              onClick = { openBuiltinTileAction(spec.id) },
               modifier = Modifier
                 .fillMaxWidth()
-                .then(if (!isDragged) Modifier.animateItem() else Modifier)
-                .zIndex(if (isDragged) 1f else 0f)
-                .graphicsLayer {
-                  translationY = if (isDragged) dragState.dragDeltaY else 0f
-                  scaleX = dragScale
-                  scaleY = dragScale
-                  shape = itemShape
-                  clip = false
-                  shadowElevation = dragElevation.toPx()
-                }
-                .testTag("library_tab_${spec.id}")
-                .clip(itemShape)
-                .background(
-                  when {
-                    isDragged -> scheme.surfaceContainerHighest
-                    selected -> scheme.secondaryContainer
-                    else -> Color.Transparent
-                  },
-                )
-                .clickable(enabled = !dragState.isDragging) { openPlaylistAction(spec.id) }
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(30.dp)
-                  .clip(RoundedCornerShape(8.dp))
-                  .background(spec.iconBg),
-                contentAlignment = Alignment.Center,
-              ) {
-                Icon(
-                  imageVector = spec.icon,
-                  contentDescription = null,
-                  tint = spec.iconTint,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
-              Text(
-                text = spec.title,
-                color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
-                fontSize = 13.5.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              if (spec.activeTaskBadge > 0) {
-                Box(
-                  modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primary),
-                )
-              }
-              Text(
-                text = "${spec.count}",
-                color = if (selected) scheme.onSecondaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-              )
-            }
+                .then(if (!isDragged) Modifier.animateItem() else Modifier),
+            )
           }
 
           item(key = "landscape_user_header") {
@@ -1065,50 +1038,22 @@ fun MyLibraryScreen(
               bottom = XmusicSpacing.md + LocalHomeBottomInset.current,
             ),
           ) {
-            // Section 0: Top Bento Row (Private Radio + Listening Footprint, unified 2x3 grid)
-            item(key = "private_radio_and_stats_row") {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                LibraryQuickBentoTile(
-                  title = stringResource(R.string.radio_title),
-                  icon = Icons.Rounded.Radio,
-                  isHighlighted = isPrivateRadioActive,
-                  isPlaying = isPrivateRadioPlaying,
-                  isLoading = isPrivateRadioLoading && !isPrivateRadioActive,
-                  testTag = "library_private_radio_card",
-                  onClick = onTogglePrivateRadioPlay,
-                  modifier = Modifier.weight(1f),
-                )
-                LibraryQuickBentoTile(
-                  title = stringResource(R.string.library_action_stats),
-                  icon = XmusicIcons.Footprint,
-                  isHighlighted = false,
-                  isPlaying = false,
-                  isLoading = false,
-                  testTag = "library_stats_btn",
-                  onClick = onOpenStats,
-                  modifier = Modifier.weight(1f),
-                )
-              }
-              Spacer(Modifier.height(10.dp))
-            }
-
-            // Section 1: 2x2 Built-in Bento Grid (long-press drag-to-reorder)
+            // Section 1: Unified 2x3 Built-in Bento Grid (all 6 tiles long-press drag-to-reorder)
             item(key = "builtin_grid") {
+              val rowCount = (builtinSpecs.size + 1) / 2
               Column(
                 modifier = Modifier
                   .fillMaxWidth()
                   .onSizeChanged { builtinGridSize = it }
-                  .pointerInput(Unit) {
+                  .pointerInput(rowCount) {
                     detectDragGesturesAfterLongPress(
                       onDragStart = { offset ->
                         val w = builtinGridSize.width.toFloat()
                         val h = builtinGridSize.height.toFloat()
-                        if (w <= 0f || h <= 0f) return@detectDragGesturesAfterLongPress
+                        if (w <= 0f || h <= 0f || rowCount <= 0) return@detectDragGesturesAfterLongPress
                         val col = if (offset.x < w / 2f) 0 else 1
-                        val row = if (offset.y < h / 2f) 0 else 1
+                        val cellH = (h - builtinGapPx * (rowCount - 1)) / rowCount.toFloat()
+                        val row = (offset.y / (cellH + builtinGapPx)).toInt().coerceIn(0, rowCount - 1)
                         val idx = (row * 2 + col).coerceIn(0, latestWorkingBuiltinOrder.lastIndex)
                         draggingBuiltinId = latestWorkingBuiltinOrder[idx]
                         builtinDragOffset = Offset.Zero
@@ -1120,20 +1065,20 @@ fun MyLibraryScreen(
                         builtinDragOffset += dragAmount
                         val w = builtinGridSize.width.toFloat()
                         val h = builtinGridSize.height.toFloat()
-                        if (w <= 0f || h <= 0f) return@detectDragGesturesAfterLongPress
+                        if (w <= 0f || h <= 0f || rowCount <= 0) return@detectDragGesturesAfterLongPress
                         val cellW = (w - builtinGapPx) / 2f
-                        val cellH = (h - builtinGapPx) / 2f
+                        val cellH = (h - builtinGapPx * (rowCount - 1)) / rowCount.toFloat()
                         val order = latestWorkingBuiltinOrder
                         val fromIdx = order.indexOf(activeId)
-                        if (fromIdx !in 0..3) return@detectDragGesturesAfterLongPress
+                        if (fromIdx !in order.indices) return@detectDragGesturesAfterLongPress
                         val fromCol = fromIdx % 2
                         val fromRow = fromIdx / 2
                         val centerX = fromCol * (cellW + builtinGapPx) + cellW / 2f + builtinDragOffset.x
                         val centerY = fromRow * (cellH + builtinGapPx) + cellH / 2f + builtinDragOffset.y
                         val targetCol = if (centerX < w / 2f) 0 else 1
-                        val targetRow = if (centerY < h / 2f) 0 else 1
-                        val toIdx = targetRow * 2 + targetCol
-                        if (toIdx != fromIdx && toIdx in order.indices) {
+                        val targetRow = (centerY / (cellH + builtinGapPx)).toInt().coerceIn(0, rowCount - 1)
+                        val toIdx = (targetRow * 2 + targetCol).coerceIn(0, order.lastIndex)
+                        if (toIdx != fromIdx) {
                           val mutable = order.toMutableList()
                           val tmp = mutable[fromIdx]
                           mutable[fromIdx] = mutable[toIdx]
@@ -1169,38 +1114,28 @@ fun MyLibraryScreen(
                   .testTag("library_builtin_grid"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
               ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  for (slot in 0..1) {
-                    val spec = builtinSpecs[slot]
-                    val isDragged = draggingBuiltinId == spec.id
-                    BuiltinPlaylistTile(
-                      spec = spec,
-                      isDragged = isDragged,
-                      dragOffset = if (isDragged) builtinDragOffset else Offset.Zero,
-                      enabled = draggingBuiltinId == null && !dragState.isDragging,
-                      onClick = { openPlaylistAction(spec.id) },
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
-                }
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  for (slot in 2..3) {
-                    val spec = builtinSpecs[slot]
-                    val isDragged = draggingBuiltinId == spec.id
-                    BuiltinPlaylistTile(
-                      spec = spec,
-                      isDragged = isDragged,
-                      dragOffset = if (isDragged) builtinDragOffset else Offset.Zero,
-                      enabled = draggingBuiltinId == null && !dragState.isDragging,
-                      onClick = { openPlaylistAction(spec.id) },
-                      modifier = Modifier.weight(1f),
-                    )
+                for (row in 0 until rowCount) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    for (col in 0..1) {
+                      val slot = row * 2 + col
+                      val spec = builtinSpecs.getOrNull(slot)
+                      if (spec != null) {
+                        val isDragged = draggingBuiltinId == spec.id
+                        BuiltinPlaylistTile(
+                          spec = spec,
+                          isDragged = isDragged,
+                          dragOffset = if (isDragged) builtinDragOffset else Offset.Zero,
+                          enabled = draggingBuiltinId == null && !dragState.isDragging,
+                          onClick = { openBuiltinTileAction(spec.id) },
+                          modifier = Modifier.weight(1f),
+                        )
+                      } else {
+                        Spacer(Modifier.weight(1f))
+                      }
+                    }
                   }
                 }
               }
@@ -2517,40 +2452,105 @@ private fun BuiltinPlaylistTile(
   enabled: Boolean = true,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val haptics = LocalXmusicHaptics.current
+  val scope = rememberCoroutineScope()
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  var motionTrigger by remember { mutableIntStateOf(0) }
+  var isClickPending by remember { mutableStateOf(false) }
+  val clickScale = remember { Animatable(1f) }
+  val iconBoxScale = remember { Animatable(1f) }
+  val iconMotionMod = rememberIconMotionModifier(spec.iconMotion, motionTrigger)
+
   val dragScale by animateFloatAsState(
     targetValue = when {
       isDragged -> 1.04f
-      pressed && enabled -> 0.97f
+      pressed && enabled -> 0.96f
       else -> 1f
     },
     animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "bTileScale",
   )
   val dragElev by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bTileElev")
+  val cardColor by animateColorAsState(
+    targetValue = when {
+      isDragged -> scheme.surfaceContainerHighest
+      spec.isHighlighted && spec.isPlaying -> scheme.primaryContainer
+      spec.isHighlighted -> scheme.primaryContainer.copy(alpha = 0.78f)
+      else -> scheme.surfaceContainerHigh.copy(alpha = 0.72f)
+    },
+    label = "bTileCardColor",
+  )
+  val iconBg by animateColorAsState(
+    targetValue = when {
+      spec.isHighlighted && spec.isPlaying -> scheme.primary
+      spec.isHighlighted -> scheme.primary.copy(alpha = 0.82f)
+      else -> spec.iconBg
+    },
+    label = "bTileIconBg",
+  )
+  val iconTint by animateColorAsState(
+    targetValue = if (spec.isHighlighted) scheme.onPrimary else spec.iconTint,
+    label = "bTileIconTint",
+  )
+  val titleColor by animateColorAsState(
+    targetValue = if (spec.isHighlighted) scheme.onPrimaryContainer else scheme.onSurface,
+    label = "bTileTitleColor",
+  )
   val tileShape = RoundedCornerShape(XmusicRadius.md)
+
   Surface(
     shape = tileShape,
-    color = if (isDragged) scheme.surfaceContainerHighest else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+    color = cardColor,
     modifier = modifier
       .zIndex(if (isDragged) 1f else 0f)
       .graphicsLayer {
+        val totalScale = dragScale * clickScale.value
         translationX = dragOffset.x
         translationY = dragOffset.y
-        scaleX = dragScale
-        scaleY = dragScale
+        scaleX = totalScale
+        scaleY = totalScale
         shape = tileShape
         clip = false
         shadowElevation = dragElev.toPx()
       }
-      .testTag("library_tab_${spec.id}")
+      .testTag(spec.testTag)
       .clip(tileShape)
       .clickable(
         enabled = enabled,
         interactionSource = interactionSource,
         indication = null,
-        onClick = onClick,
+        onClick = {
+          if (reducedMotion) {
+            haptics.perform(HapticType.LIGHT)
+            onClick()
+            return@clickable
+          }
+          if (isClickPending) return@clickable
+          isClickPending = true
+          motionTrigger++
+          haptics.perform(HapticType.LIGHT)
+          scope.launch {
+            try {
+              launch {
+                clickScale.snapTo(1f)
+                clickScale.animateTo(0.91f, tween(durationMillis = 65, easing = FastOutSlowInEasing))
+                clickScale.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 440f))
+              }
+              launch {
+                iconBoxScale.snapTo(1f)
+                iconBoxScale.animateTo(1.14f, tween(durationMillis = 75, easing = FastOutSlowInEasing))
+                iconBoxScale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 420f))
+              }
+              delay(175L)
+              onClick()
+            } finally {
+              isClickPending = false
+            }
+          }
+        },
       ),
   ) {
     Row(
@@ -2564,61 +2564,219 @@ private fun BuiltinPlaylistTile(
       Box(
         modifier = Modifier
           .size(38.dp)
+          .graphicsLayer {
+            scaleX = iconBoxScale.value
+            scaleY = iconBoxScale.value
+          }
           .clip(RoundedCornerShape(12.dp))
-          .background(spec.iconBg),
+          .background(iconBg),
         contentAlignment = Alignment.Center,
       ) {
+        if (spec.isLoading) {
+          XmusicLoadingIndicator(size = 20.dp)
+        } else {
+          Icon(
+            imageVector = spec.icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier
+              .size(20.dp)
+              .then(iconMotionMod),
+          )
+        }
+      }
+      if (spec.count == null) {
+        Text(
+          text = spec.title,
+          color = titleColor,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+      } else {
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Text(
+              text = spec.title,
+              color = titleColor,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            if (spec.activeTaskBadge > 0) {
+              Box(
+                modifier = Modifier
+                  .clip(RoundedCornerShape(XmusicRadius.full))
+                  .background(scheme.primary)
+                  .padding(horizontal = 5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "${spec.activeTaskBadge}",
+                  color = scheme.onPrimary,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+          Text(
+            text = stringResource(R.string.library_track_count, spec.count),
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            fontWeight = XmusicSecondaryWeight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LandscapeBuiltinRow(
+  spec: BuiltinPlaylistTileSpec,
+  selected: Boolean,
+  isDragged: Boolean,
+  dragDeltaY: Float,
+  enabled: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val haptics = LocalXmusicHaptics.current
+  val scope = rememberCoroutineScope()
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  var motionTrigger by remember { mutableIntStateOf(0) }
+  var isClickPending by remember { mutableStateOf(false) }
+  val clickScale = remember { Animatable(1f) }
+  val iconMotionMod = rememberIconMotionModifier(spec.iconMotion, motionTrigger)
+  val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "bDragScaleLand")
+  val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bDragElevLand")
+  val rowColor by animateColorAsState(
+    targetValue = when {
+      isDragged -> scheme.surfaceContainerHighest
+      spec.isHighlighted && spec.isPlaying -> scheme.primaryContainer
+      spec.isHighlighted -> scheme.primaryContainer.copy(alpha = 0.72f)
+      selected -> scheme.secondaryContainer
+      else -> Color.Transparent
+    },
+    label = "bLandRowColor",
+  )
+  val iconBg by animateColorAsState(
+    targetValue = if (spec.isHighlighted) scheme.primary else spec.iconBg,
+    label = "bLandIconBg",
+  )
+  val iconTint by animateColorAsState(
+    targetValue = if (spec.isHighlighted) scheme.onPrimary else spec.iconTint,
+    label = "bLandIconTint",
+  )
+  val itemShape = RoundedCornerShape(XmusicRadius.sm)
+
+  Row(
+    modifier = modifier
+      .zIndex(if (isDragged) 1f else 0f)
+      .graphicsLayer {
+        val totalScale = dragScale * clickScale.value
+        translationY = dragDeltaY
+        scaleX = totalScale
+        scaleY = totalScale
+        shape = itemShape
+        clip = false
+        shadowElevation = dragElevation.toPx()
+      }
+      .testTag(spec.testTag)
+      .clip(itemShape)
+      .background(rowColor)
+      .clickable(enabled = enabled) {
+        if (reducedMotion) {
+          haptics.perform(HapticType.LIGHT)
+          onClick()
+          return@clickable
+        }
+        if (isClickPending) return@clickable
+        isClickPending = true
+        motionTrigger++
+        haptics.perform(HapticType.LIGHT)
+        scope.launch {
+          try {
+            launch {
+              clickScale.snapTo(1f)
+              clickScale.animateTo(0.93f, tween(durationMillis = 60, easing = FastOutSlowInEasing))
+              clickScale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 440f))
+            }
+            delay(175L)
+            onClick()
+          } finally {
+            isClickPending = false
+          }
+        }
+      }
+      .padding(horizontal = 10.dp, vertical = 9.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .size(30.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .background(iconBg),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (spec.isLoading) {
+        XmusicLoadingIndicator(size = 16.dp)
+      } else {
         Icon(
           imageVector = spec.icon,
           contentDescription = null,
-          tint = spec.iconTint,
-          modifier = Modifier.size(20.dp),
+          tint = iconTint,
+          modifier = Modifier
+            .size(16.dp)
+            .then(iconMotionMod),
         )
       }
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-          Text(
-            text = spec.title,
-            color = scheme.onSurface,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          if (spec.activeTaskBadge > 0) {
-            Box(
-              modifier = Modifier
-                .clip(RoundedCornerShape(XmusicRadius.full))
-                .background(scheme.primary)
-                .padding(horizontal = 5.dp, vertical = 1.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(
-                text = "${spec.activeTaskBadge}",
-                color = scheme.onPrimary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-              )
-            }
-          }
-        }
-        Text(
-          text = stringResource(R.string.library_track_count, spec.count),
-          color = scheme.onSurfaceVariant,
-          fontSize = 12.sp,
-          fontWeight = XmusicSecondaryWeight,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
+    }
+    Text(
+      text = spec.title,
+      color = when {
+        spec.isHighlighted -> scheme.onPrimaryContainer
+        selected -> scheme.onSecondaryContainer
+        else -> scheme.onSurface
+      },
+      fontSize = 13.5.sp,
+      fontWeight = if (selected || spec.isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (spec.activeTaskBadge > 0) {
+      Box(
+        modifier = Modifier
+          .size(7.dp)
+          .clip(CircleShape)
+          .background(scheme.primary),
+      )
+    }
+    if (spec.count != null) {
+      Text(
+        text = "${spec.count}",
+        color = if (selected) scheme.onSecondaryContainer.copy(alpha = 0.8f) else scheme.onSurfaceVariant,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+      )
     }
   }
 }
@@ -2840,181 +2998,5 @@ private fun DownloadTasksSection(
         }
       }
     }
-  }
-}
-
-@Composable
-private fun LibraryQuickBentoTile(
-  title: String,
-  icon: ImageVector,
-  isHighlighted: Boolean,
-  isPlaying: Boolean,
-  isLoading: Boolean,
-  testTag: String,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val scheme = MaterialTheme.colorScheme
-  val haptics = LocalXmusicHaptics.current
-  val interactionSource = remember { MutableInteractionSource() }
-  val pressed by interactionSource.collectIsPressedAsState()
-  val scale by animateFloatAsState(
-    targetValue = if (pressed) 0.97f else 1f,
-    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
-    label = "quickBentoScale",
-  )
-  val cardColor by animateColorAsState(
-    targetValue = when {
-      isHighlighted && isPlaying -> scheme.primaryContainer
-      isHighlighted -> scheme.primaryContainer.copy(alpha = 0.78f)
-      else -> scheme.surfaceContainerHigh.copy(alpha = 0.72f)
-    },
-    label = "quickBentoCardColor",
-  )
-  val iconBg by animateColorAsState(
-    targetValue = when {
-      isHighlighted && isPlaying -> scheme.primary
-      isHighlighted -> scheme.primary.copy(alpha = 0.82f)
-      else -> scheme.primaryContainer.copy(alpha = 0.85f)
-    },
-    label = "quickBentoIconBg",
-  )
-  val iconTint by animateColorAsState(
-    targetValue = if (isHighlighted) scheme.onPrimary else scheme.onPrimaryContainer,
-    label = "quickBentoIconTint",
-  )
-  val titleColor by animateColorAsState(
-    targetValue = if (isHighlighted) scheme.onPrimaryContainer else scheme.onSurface,
-    label = "quickBentoTitleColor",
-  )
-  val tileShape = RoundedCornerShape(XmusicRadius.md)
-
-  Surface(
-    shape = tileShape,
-    color = cardColor,
-    modifier = modifier
-      .graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-      }
-      .testTag(testTag)
-      .clip(tileShape)
-      .clickable(
-        interactionSource = interactionSource,
-        indication = null,
-        onClick = {
-          haptics.perform(HapticType.LIGHT)
-          onClick()
-        },
-      ),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 64.dp)
-        .padding(horizontal = 12.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Box(
-        modifier = Modifier
-          .size(38.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(iconBg),
-        contentAlignment = Alignment.Center,
-      ) {
-        if (isLoading) {
-          XmusicLoadingIndicator(size = 20.dp)
-        } else {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-      }
-      Text(
-        text = title,
-        color = titleColor,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-    }
-  }
-}
-
-@Composable
-private fun PrivateRadioLandscapeItem(
-  isActive: Boolean,
-  isPlaying: Boolean,
-  isLoading: Boolean,
-  onTogglePlay: () -> Unit,
-) {
-  val scheme = MaterialTheme.colorScheme
-  val haptics = LocalXmusicHaptics.current
-  val showLoading = isLoading && !isActive
-  val rowColor by animateColorAsState(
-    targetValue = when {
-      isActive && isPlaying -> scheme.primaryContainer
-      isActive -> scheme.primaryContainer.copy(alpha = 0.72f)
-      else -> Color.Transparent
-    },
-    label = "radioLandRowColor",
-  )
-  val iconBg by animateColorAsState(
-    targetValue = if (isActive) scheme.primary else scheme.primaryContainer.copy(alpha = 0.85f),
-    label = "radioLandIconBg",
-  )
-  val iconTint by animateColorAsState(
-    targetValue = if (isActive) scheme.onPrimary else scheme.onPrimaryContainer,
-    label = "radioLandIconTint",
-  )
-  val itemShape = RoundedCornerShape(XmusicRadius.sm)
-
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .testTag("library_private_radio_card")
-      .clip(itemShape)
-      .background(rowColor)
-      .clickable {
-        haptics.perform(HapticType.LIGHT)
-        onTogglePlay()
-      }
-      .padding(horizontal = 10.dp, vertical = 9.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    Box(
-      modifier = Modifier
-        .size(30.dp)
-        .clip(RoundedCornerShape(9.dp))
-        .background(iconBg),
-      contentAlignment = Alignment.Center,
-    ) {
-      if (showLoading) {
-        XmusicLoadingIndicator(size = 16.dp)
-      } else {
-        Icon(
-          imageVector = Icons.Rounded.Radio,
-          contentDescription = null,
-          tint = iconTint,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-    }
-    Text(
-      text = stringResource(R.string.radio_title),
-      color = if (isActive) scheme.onPrimaryContainer else scheme.onSurface,
-      fontSize = 14.sp,
-      fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f),
-    )
   }
 }

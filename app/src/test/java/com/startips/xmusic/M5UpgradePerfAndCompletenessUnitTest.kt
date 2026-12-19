@@ -1218,7 +1218,7 @@ class M5UpgradePerfAndCompletenessUnitTest {
       leaderboardIdBySource = mapOf("kg" to "kg__8888"),
       sourceOrder = listOf("tx", "all", "kw", "wy", "mg", "kg"),
       songListTagOrderBySource = mapOf("kw" to listOf("t2", "t1")),
-      builtinTileOrder = listOf("download", "love", "local", "default"),
+      builtinTileOrder = listOf("download", SettingsRepository.TILE_ID_STATS, "love", SettingsRepository.TILE_ID_RADIO, "local", "default"),
     )
     val json = SettingsRepository.mergeSettingsJson(null, custom)
     val parsed = SettingsRepository.parseSettingsJson(json)
@@ -1230,7 +1230,15 @@ class M5UpgradePerfAndCompletenessUnitTest {
     assertEquals(mapOf("kg" to "kg__8888"), parsed.leaderboardIdBySource)
     assertEquals(listOf("tx", "all", "kw", "wy", "mg", "kg"), parsed.sourceOrder)
     assertEquals(mapOf("kw" to listOf("t2", "t1")), parsed.songListTagOrderBySource)
-    assertEquals(listOf("download", "love", "local", "default"), parsed.builtinTileOrder)
+    assertEquals(
+      listOf("download", SettingsRepository.TILE_ID_STATS, "love", SettingsRepository.TILE_ID_RADIO, "local", "default"),
+      parsed.builtinTileOrder,
+    )
+    // Legacy 4-tile saved order upgrades by prepending radio + stats ahead of existing tiles
+    assertEquals(
+      listOf(SettingsRepository.TILE_ID_RADIO, SettingsRepository.TILE_ID_STATS, "download", "love", "local", "default"),
+      SettingsRepository.normalizeBuiltinTileOrder(listOf("download", "love", "local", "default")),
+    )
 
     // Normalization & mergePlatformSourceOrder preserve "all" slot
     assertEquals(

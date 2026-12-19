@@ -228,6 +228,10 @@ class WebDavRepository(
           error("HTTP ${resp.code}")
         }
       }
+      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "WebDAV", "Connection test succeeded")
+      Unit
+    }.onFailure { e ->
+      appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "WebDAV", "Connection test failed: ${e.message}", e)
     }
   }
 
@@ -296,6 +300,15 @@ class WebDavRepository(
           resp.body?.string().orEmpty()
         }
         backupRepository.restoreAllBackupJson(body)
+      }.onSuccess { summary ->
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.SYNC,
+          "WebDAV",
+          "Restored snapshot ${snapshot.name} (playlists=${summary.restoredPlaylistCount}, tracks=${summary.restoredTrackCount})",
+        )
+      }.onFailure { e ->
+        appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "WebDAV", "Restore snapshot ${snapshot.name} failed: ${e.message}", e)
       }
     }
 

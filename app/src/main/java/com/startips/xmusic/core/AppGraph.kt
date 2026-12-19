@@ -10,6 +10,7 @@ import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
+import com.startips.xmusic.data.musicsdk.common.SdkHttp
 import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
 import com.startips.xmusic.data.radio.CachedMusicSdkRadioClient
 import com.startips.xmusic.data.radio.PrivateRadioChannelCache
@@ -119,13 +120,22 @@ object AppGraph {
       settingsRepository = SettingsRepository(storageEngine, appScope)
       appLogRepository = AppLogRepository(ctx, settingsRepository, appScope).apply {
         installCrashHandler()
-        log(LogLevel.INFO, LogCategory.APP, "App", "Xmusic initialized")
+        logStartupEnvironment()
+      }
+      SdkHttp.onDiagnostic = { isError, tag, message, err ->
+        appLogRepository.log(
+          level = if (isError) LogLevel.ERROR else LogLevel.WARN,
+          category = LogCategory.SDK,
+          tag = tag,
+          message = message,
+          throwable = err,
+        )
       }
       playlistRepository = PlaylistRepository(storageEngine, appScope)
       searchHistoryRepository = SearchHistoryRepository(storageEngine, appScope)
       quickJsEngine = QuickJsEngine(ctx)
       userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope, appLogRepository)
-      musicSdkRegistry = MusicSdkRegistry()
+      musicSdkRegistry = MusicSdkRegistry(appLogRepository)
       browseCacheRepository = BrowseCacheRepository(storageEngine, musicSdkRegistry, appScope)
       downloadHelper = NativeDownloadHelper()
       localMusicRepository = LocalMusicRepository(
@@ -134,6 +144,7 @@ object AppGraph {
         playlistRepository = playlistRepository,
         downloadsDirProvider = { TrackDownloadManager.resolveDownloadsDir(ctx) },
         scope = appScope,
+        appLogRepository = appLogRepository,
       )
       trackDownloadManager = TrackDownloadManager(
         context = ctx,
@@ -143,6 +154,7 @@ object AppGraph {
         playlistRepository = playlistRepository,
         settingsRepository = settingsRepository,
         scope = appScope,
+        appLogRepository = appLogRepository,
       )
       val radioCatalogClient = CachedMusicSdkRadioClient(musicSdkRegistry)
       privateRadioChannelCache = PrivateRadioChannelCache(storageEngine, appScope)
@@ -156,6 +168,7 @@ object AppGraph {
           radioCatalogClient.clearCache()
           privateRadioChannelCache.clearAll()
         },
+        appLogRepository = appLogRepository,
       )
       permissionHelper = DevicePermissionHelper(ctx)
       posterShareHelper = PosterShareHelper(ctx)
@@ -185,6 +198,7 @@ object AppGraph {
         audioEffectsRepository = audioEffectsRepository,
         listeningStatsRepository = listeningStatsRepository,
         tasteProfileRepository = tasteProfileRepository,
+        appLogRepository = appLogRepository,
       )
       webDavRepository = WebDavRepository(storageEngine, backupRepository, appScope, appLogRepository)
       lxSyncClient = LxSyncClient(storageEngine, playlistRepository, permissionHelper, appScope, appLogRepository)
@@ -215,7 +229,7 @@ object AppGraph {
         xmusicSyncClient.markDirty(XmusicSyncClient.MODULE_USER_APIS)
       }
       desktopLyricOverlay = DesktopLyricOverlay(ctx)
-      appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper, appScope)
+      appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper, appScope, appLogRepository)
       playbackManager = PlaybackManager(
         context = ctx,
         scope = appScope,

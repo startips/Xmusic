@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -69,6 +70,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
 import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicRadius
@@ -82,7 +84,10 @@ private enum class LogFilterKey(val id: String) {
   ALL("all"),
   ERROR("error"),
   PLAYBACK("playback"),
+  SDK("sdk"),
   USER_API("user_api"),
+  RADIO("radio"),
+  DATA("data"),
   SYNC("sync"),
 }
 
@@ -98,23 +103,54 @@ fun RuntimeLogSheet(
 
   val entries by AppGraph.appLogRepository.entries.collectAsState()
   val fileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsState()
+  val userApis by AppGraph.userApiRepository.apis.collectAsState()
+  val userApiStatus by AppGraph.userApiRepository.status.collectAsState()
 
   var selectedFilter by remember { mutableStateOf(LogFilterKey.ALL) }
+  var searchQuery by remember { mutableStateOf("") }
   var feedbackMsg by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
     AppGraph.appLogRepository.refreshFromDisk()
   }
 
-  val filteredEntries = remember(entries, selectedFilter) {
-    val base = when (selectedFilter) {
+  val activeApiSummary = remember(userApis, userApiStatus, settings.apiSource) {
+    val active = userApis.firstOrNull { it.id == settings.apiSource }
+    when (val st = userApiStatus) {
+      is com.startips.xmusic.data.script.UserApiStatus.Ready ->
+        "${active?.name ?: st.name} (Ready: ${st.sources.keys.joinToString(",")})"
+      is com.startips.xmusic.data.script.UserApiStatus.Failed ->
+        "${active?.name ?: st.name} (Failed: ${st.error})"
+      is com.startips.xmusic.data.script.UserApiStatus.Initializing ->
+        "${active?.name ?: st.name} (Initializing)"
+      else -> active?.let { "${it.name} (Idle)" } ?: "none"
+    }
+  }
+
+  val filteredEntries = remember(entries, selectedFilter, searchQuery) {
+    val byCat = when (selectedFilter) {
       LogFilterKey.ALL -> entries
-      LogFilterKey.ERROR -> entries.filter { it.level == LogLevel.ERROR || it.category == LogCategory.CRASH }
+      LogFilterKey.ERROR -> entries.filter {
+        it.level == LogLevel.ERROR || it.level == LogLevel.WARN || it.category == LogCategory.CRASH
+      }
       LogFilterKey.PLAYBACK -> entries.filter { it.category == LogCategory.PLAYBACK }
+      LogFilterKey.SDK -> entries.filter { it.category == LogCategory.SDK }
       LogFilterKey.USER_API -> entries.filter { it.category == LogCategory.USER_API }
+      LogFilterKey.RADIO -> entries.filter { it.category == LogCategory.RADIO }
+      LogFilterKey.DATA -> entries.filter { it.category == LogCategory.DATA }
       LogFilterKey.SYNC -> entries.filter { it.category == LogCategory.SYNC }
     }
-    base.asReversed()
+    val q = searchQuery.trim()
+    val byQuery = if (q.isEmpty()) {
+      byCat
+    } else {
+      byCat.filter { e ->
+        e.tag.contains(q, ignoreCase = true) ||
+          e.category.id.contains(q, ignoreCase = true) ||
+          e.message.contains(q, ignoreCase = true)
+      }
+    }
+    byQuery.asReversed()
   }
 
   val copiedTip = stringResource(R.string.runtime_log_copied_tip)
@@ -135,9 +171,14 @@ fun RuntimeLogSheet(
         .padding(horizontal = XmusicSpacing.md),
     ) {
       // Header
+      val countSuffix = if (filteredEntries.size != entries.size) {
+        "${filteredEntries.size}/${entries.size}"
+      } else {
+        "${entries.size}"
+      }
       XmusicSheetHeader(
         title = stringResource(R.string.runtime_log_title),
-        subtitle = "${AppLogRepository.formatByteSize(fileSizeBytes)} / 5 MB · ${entries.size}",
+        subtitle = "${AppLogRepository.formatByteSize(fileSizeBytes)} / 5 MB · $countSuffix",
         subtitleTnum = true,
         onClose = { sheetScope.dismiss() },
         modifier = Modifier.padding(bottom = 10.dp),
@@ -204,7 +245,10 @@ fun RuntimeLogSheet(
         LogFilterKey.ALL to stringResource(R.string.runtime_log_filter_all),
         LogFilterKey.ERROR to stringResource(R.string.runtime_log_filter_error),
         LogFilterKey.PLAYBACK to stringResource(R.string.runtime_log_filter_playback),
+        LogFilterKey.SDK to stringResource(R.string.runtime_log_filter_sdk),
         LogFilterKey.USER_API to stringResource(R.string.runtime_log_filter_source),
+        LogFilterKey.RADIO to stringResource(R.string.runtime_log_filter_radio),
+        LogFilterKey.DATA to stringResource(R.string.runtime_log_filter_data),
         LogFilterKey.SYNC to stringResource(R.string.runtime_log_filter_sync),
       )
       LazyRow(
@@ -236,6 +280,47 @@ fun RuntimeLogSheet(
         }
       }
 
+      Spacer(Modifier.height(8.dp))
+
+      // Quick keyword search
+      XmusicFilledTextField(
+        value = searchQuery,
+        onValueChange = { searchQuery = it },
+        placeholder = {
+          Text(
+            text = stringResource(R.string.runtime_log_search_hint),
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        },
+        leadingIcon = {
+          Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+        },
+        trailingIcon = if (searchQuery.isNotEmpty()) {
+          {
+            IconButton(onClick = { searchQuery = "" }) {
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        } else null,
+        singleLine = true,
+        textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("runtime_log_search"),
+      )
+
       Spacer(Modifier.height(10.dp))
 
       // Actions
@@ -250,7 +335,11 @@ fun RuntimeLogSheet(
           size = ExpressiveButtonSize.Sm,
           enabled = filteredEntries.isNotEmpty(),
           onClick = {
-            val text = AppGraph.appLogRepository.buildExportText(filteredEntries.asReversed())
+            val text = AppGraph.appLogRepository.buildExportText(
+              items = filteredEntries.asReversed(),
+              includeHeader = true,
+              activeApiSummary = activeApiSummary,
+            )
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("Xmusic Logs", text))
             feedbackMsg = copiedTip
@@ -264,7 +353,7 @@ fun RuntimeLogSheet(
           size = ExpressiveButtonSize.Sm,
           enabled = entries.isNotEmpty(),
           onClick = {
-            AppGraph.appLogRepository.shareLogFile(context, shareTitle)
+            AppGraph.appLogRepository.shareLogFile(context, shareTitle, activeApiSummary)
           },
           modifier = Modifier.weight(1f).testTag("runtime_log_share_btn"),
         )

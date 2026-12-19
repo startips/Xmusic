@@ -7,6 +7,9 @@ import com.startips.xmusic.core.network.XmusicHttpClients
 import com.startips.xmusic.core.util.DevicePermissionHelper
 import com.startips.xmusic.core.util.DownloadRequest
 import com.startips.xmusic.core.util.NativeDownloadHelper
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +48,7 @@ class AppUpdateRepository(
   private val downloadHelper: NativeDownloadHelper,
   private val permissionHelper: DevicePermissionHelper,
   private val scope: CoroutineScope,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   private val appContext = context.applicationContext
   companion object {
@@ -173,9 +177,22 @@ class AppUpdateRepository(
         if (channel == "dev") fetchDevRelease() else fetchStableRelease()
       }
       _state.value = result
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Update",
+        "Checked updates (channel=$channel): current=${result.currentVersion}, latest=${result.latestVersion}, hasUpdate=${result.hasUpdate}",
+      )
     } catch (ce: CancellationException) {
       throw ce
     } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.WARN,
+        LogCategory.DATA,
+        "Update",
+        "Update check failed (channel=$channel): ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
       _state.update {
         it.copy(
           isChecking = false,
@@ -214,11 +231,24 @@ class AppUpdateRepository(
           downloadedApkPath = outFile.absolutePath,
         )
       }
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Update",
+        "Downloaded update APK v${cur.latestVersion} (${AppLogRepository.formatByteSize(outFile.length())})",
+      )
       permissionHelper.installApk(outFile.absolutePath)
     } catch (ce: CancellationException) {
       _state.update { it.copy(isDownloading = false) }
       throw ce
     } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.DATA,
+        "Update",
+        "Update APK download failed (v${cur.latestVersion}): ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
       _state.update {
         it.copy(
           isDownloading = false,

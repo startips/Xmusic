@@ -80,10 +80,10 @@ fun rememberIconMotionModifier(
     when (motion) {
       ExpressiveIconMotion.None -> Unit
       ExpressiveIconMotion.SpinGear -> {
-        val target = rotation.value + 90f
+        val target = rotation.value + 120f
         rotation.animateTo(
           targetValue = target,
-          animationSpec = spring(dampingRatio = 0.52f, stiffness = 280f),
+          animationSpec = spring(dampingRatio = 0.45f, stiffness = 340f),
         )
       }
       ExpressiveIconMotion.SpinFull -> {
@@ -161,8 +161,8 @@ fun rememberIconMotionModifier(
         )
       }
       ExpressiveIconMotion.Pop -> {
-        scale.animateTo(1.18f, animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing))
-        scale.animateTo(1f, animationSpec = XmusicMotion.expressiveBounce())
+        scale.animateTo(1.22f, animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing))
+        scale.animateTo(1f, animationSpec = spring(dampingRatio = 0.38f, stiffness = 420f))
       }
     }
   }

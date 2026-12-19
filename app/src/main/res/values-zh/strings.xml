@@ -178,4 +178,8 @@
   <string name="settings_car_ignore_audio_focus">忽略导航/语音音频打断</string>
   <string name="settings_car_ignore_audio_focus_desc">若车机导航播报后音乐暂停不恢复，可开启混音不断播</string>
   <string name="settings_car_display_diag">当前窗口：%1$d×%2$d px · %3$d×%4$d dp · %5$d dpi · 缩放 %6$d%%</string>
+  <string name="runtime_log_filter_sdk">平台接口</string>
+  <string name="runtime_log_filter_radio">漫游</string>
+  <string name="runtime_log_filter_data">下载与本地</string>
+  <string name="runtime_log_search_hint">搜索关键词（如 tx、400、AudioFocus）…</string>
 </resources>

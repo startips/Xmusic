@@ -35,6 +35,7 @@ data class HttpBytesResponse(
  */
 object SdkHttp {
   private const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+  private const val SLOW_REQUEST_WARN_MS = 3_500L
   private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
   private val client: OkHttpClient by lazy {
     XmusicHttpClients.baseClient.newBuilder()
@@ -42,6 +43,16 @@ object SdkHttp {
       .readTimeout(15_000L, TimeUnit.MILLISECONDS)
       .build()
   }
+
+  /**
+   * Optional diagnostic callback wired by [com.startips.xmusic.core.AppGraph] to surface
+   * HTTP failures, non-2xx responses, and slow requests into the runtime log without logging query secrets.
+   */
+  @Volatile
+  var onDiagnostic: ((isError: Boolean, tag: String, message: String, err: Throwable?) -> Unit)? = null
+
+  private fun sanitizeEndpoint(request: Request): String =
+    "${request.url.host}${request.url.encodedPath}"
 
   suspend fun getText(
     url: String,
@@ -86,10 +97,20 @@ object SdkHttp {
   }
 
   private suspend fun execute(request: Request): HttpResponseData = suspendCancellableCoroutine { cont ->
+    val startNs = System.nanoTime()
     val call = client.newCall(request)
     cont.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
       override fun onFailure(call: Call, e: IOException) {
+        if (!call.isCanceled()) {
+          val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+          onDiagnostic?.invoke(
+            true,
+            "HTTP",
+            "${request.method} ${sanitizeEndpoint(request)} failed (${elapsedMs}ms): ${e.message ?: e.javaClass.simpleName}",
+            e,
+          )
+        }
         if (cont.isActive) cont.resumeWithException(e)
       }
 
@@ -105,8 +126,33 @@ object SdkHttp {
               String(bytes, charset)
             }
           } catch (e: IOException) {
+            if (!call.isCanceled()) {
+              val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+              onDiagnostic?.invoke(
+                true,
+                "HTTP",
+                "${request.method} ${sanitizeEndpoint(request)} read failed (${elapsedMs}ms): ${e.message ?: e.javaClass.simpleName}",
+                e,
+              )
+            }
             if (cont.isActive) cont.resumeWithException(e)
             return
+          }
+          val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+          if (resp.code !in 200..299) {
+            onDiagnostic?.invoke(
+              false,
+              "HTTP",
+              "${request.method} ${sanitizeEndpoint(request)} -> HTTP ${resp.code} (${elapsedMs}ms)",
+              null,
+            )
+          } else if (elapsedMs >= SLOW_REQUEST_WARN_MS) {
+            onDiagnostic?.invoke(
+              false,
+              "HTTP",
+              "Slow ${request.method} ${sanitizeEndpoint(request)} -> HTTP ${resp.code} (${elapsedMs}ms)",
+              null,
+            )
           }
           if (cont.isActive) {
             cont.resume(
@@ -123,10 +169,20 @@ object SdkHttp {
   }
 
   private suspend fun executeBytes(request: Request): HttpBytesResponse = suspendCancellableCoroutine { cont ->
+    val startNs = System.nanoTime()
     val call = client.newCall(request)
     cont.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
       override fun onFailure(call: Call, e: IOException) {
+        if (!call.isCanceled()) {
+          val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+          onDiagnostic?.invoke(
+            true,
+            "HTTP",
+            "${request.method} ${sanitizeEndpoint(request)} failed (${elapsedMs}ms): ${e.message ?: e.javaClass.simpleName}",
+            e,
+          )
+        }
         if (cont.isActive) cont.resumeWithException(e)
       }
 
@@ -135,8 +191,33 @@ object SdkHttp {
           val bytes = try {
             resp.body?.byteStream()?.use { readCappedBytes(it, MAX_RESPONSE_BYTES) } ?: ByteArray(0)
           } catch (e: IOException) {
+            if (!call.isCanceled()) {
+              val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+              onDiagnostic?.invoke(
+                true,
+                "HTTP",
+                "${request.method} ${sanitizeEndpoint(request)} read failed (${elapsedMs}ms): ${e.message ?: e.javaClass.simpleName}",
+                e,
+              )
+            }
             if (cont.isActive) cont.resumeWithException(e)
             return
+          }
+          val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+          if (resp.code !in 200..299) {
+            onDiagnostic?.invoke(
+              false,
+              "HTTP",
+              "${request.method} ${sanitizeEndpoint(request)} -> HTTP ${resp.code} (${elapsedMs}ms)",
+              null,
+            )
+          } else if (elapsedMs >= SLOW_REQUEST_WARN_MS) {
+            onDiagnostic?.invoke(
+              false,
+              "HTTP",
+              "Slow ${request.method} ${sanitizeEndpoint(request)} -> HTTP ${resp.code} (${elapsedMs}ms)",
+              null,
+            )
           }
           if (cont.isActive) {
             cont.resume(

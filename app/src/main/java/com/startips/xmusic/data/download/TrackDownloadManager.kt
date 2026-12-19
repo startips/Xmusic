@@ -14,6 +14,9 @@ import android.provider.OpenableColumns
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Immutable
 import com.startips.xmusic.data.local.LocalAudioTagEditor
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.storage.PlaylistRepository
@@ -76,6 +79,7 @@ class TrackDownloadManager(
   private val playlistRepository: PlaylistRepository,
   private val settingsRepository: SettingsRepository,
   private val scope: CoroutineScope,
+  private val appLogRepository: AppLogRepository? = null,
 ) {
   companion object {
     private val INVALID_FILENAME_CHARS = Regex("""[\\/:*?"<>|\r\n\t\u0000]""")
@@ -451,6 +455,15 @@ class TrackDownloadManager(
   }
 
   fun enqueueBatch(tracks: List<MusicTrack>) {
+    val nonLocalCount = tracks.count { it.source != "local" }
+    if (nonLocalCount > 0) {
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Download",
+        "Enqueued batch download: $nonLocalCount track(s)",
+      )
+    }
     for (t in tracks) {
       if (t.source != "local") {
         enqueueDownload(t)
@@ -510,6 +523,12 @@ class TrackDownloadManager(
     playlistRepository.clearDownloadedLocalFilePaths(ids)
     _tasks.update { list -> list.filterNot { it.taskId in idSet } }
     onDownloadedTracksRemoved?.invoke(ids)
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.DATA,
+      "Download",
+      "Removed ${distinctTracks.size} downloaded track(s) (deleteFile=$deleteFile)",
+    )
 
     if (deleteFile) {
       val rootDir = resolveDownloadsDir(appContext)
@@ -701,11 +720,29 @@ class TrackDownloadManager(
           errorMessage = null,
         )
       }
+      val srcTag = if (effectiveTrack.source != track.source) {
+        "${track.source}->${effectiveTrack.source}"
+      } else {
+        track.source
+      }
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.DATA,
+        "Download",
+        "Completed [$srcTag] ${track.name} (${resolved.actualQuality}, ${AppLogRepository.formatByteSize(finalBytes)})",
+      )
       onDownloadFilesChanged?.invoke()
     } catch (ce: CancellationException) {
       updateTask(track.id) { it.copy(status = DownloadStatus.CANCELLED) }
       throw ce
     } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.DATA,
+        "Download",
+        "Failed [${track.source}] ${track.name} ($preferredQuality): ${e.message ?: e.javaClass.simpleName}",
+        e,
+      )
       updateTask(track.id) {
         it.copy(
           status = DownloadStatus.FAILED,
