@@ -6,6 +6,13 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [4.1.1](https://github.com/startips/Xmusic/compare/v4.1.0...v4.1.1) - 2026-12-19
+
+### 修复
+
+- 修复在设置页面开启/关闭车机模式或调节车机 UI 缩放比例时，弹窗因密度变更被销毁重建导致的闪屏抖动与滚动位置重置问题，并优化车机选项展开动画使其平稳无过冲
+- 修复正式版有新版本发布时主页与车机侧栏设置按钮红点无法主动显示的问题：新增应用启动及长期后台返回前台后的静默自动更新检测（内置防重复节流与失败重试冷却），并在设置页「软件更新」行同步显示红点与新版本号提示，点开更新弹窗即刻展示详情
+
 ## [4.1.0](https://github.com/startips/Xmusic/compare/v4.0.2...v4.1.0) - 2026-12-19
 
 ### 新增
