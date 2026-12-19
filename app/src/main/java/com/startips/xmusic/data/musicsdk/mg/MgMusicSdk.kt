@@ -580,7 +580,7 @@ class MgMusicSdk : MusicPlatformSdk {
       "&queryType=1&resourceId=$rid&resourceType=2&commentId=$lastId"
     val body = JSONObject(SdkHttp.getText(url, mapOf("User-Agent" to IOS_HEADERS_UA)).body)
     if (body.optString("code") != "000000") throw IllegalStateException("获取评论失败")
-    val data = body.getJSONObject("data")
+    val data = body.optJSONObject("data") ?: JSONObject()
     val total = data.optString("commentNums", "0").toIntOrNull() ?: 0
     val list = mapComments(data.optJSONArray("comments"))
     if (list.isNotEmpty()) {
@@ -597,7 +597,7 @@ class MgMusicSdk : MusicPlatformSdk {
       "&queryType=2&resourceId=$rid&resourceType=2&hotCommentStart=$start"
     val body = JSONObject(SdkHttp.getText(url, mapOf("User-Agent" to IOS_HEADERS_UA)).body)
     if (body.optString("code") != "000000") throw IllegalStateException("获取热门评论失败")
-    val data = body.getJSONObject("data")
+    val data = body.optJSONObject("data") ?: JSONObject()
     val total = data.optString("cfgHotCount", "0").toIntOrNull() ?: 0
     val list = mapComments(data.optJSONArray("hotComments"))
     return CommentPageResult("mg", list, total, page, limit, ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1))

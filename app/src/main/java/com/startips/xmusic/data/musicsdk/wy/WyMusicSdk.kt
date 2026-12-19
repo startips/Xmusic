@@ -40,6 +40,7 @@ class WyMusicSdk : MusicPlatformSdk {
 
   companion object {
     private const val EAPI_BATCH_URL = "https://interface.music.163.com/eapi/batch"
+    private const val EAPI_CLOUDSEARCH_URL = "https://interface.music.163.com/eapi/cloudsearch/pc"
     private const val EAPI_LYRIC_URL = "https://interface3.music.163.com/eapi/song/lyric/v1"
     private const val WEAPI_BASE = "https://music.163.com/weapi"
 
@@ -108,6 +109,27 @@ class WyMusicSdk : MusicPlatformSdk {
         parseSongObject(songObj, privilege)?.let { list.add(it) }
       }
       val total = data.optInt("totalCount", list.size)
+      val allPage = ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+      return SearchMusicResult(
+        source = "wy",
+        list = list,
+        total = total,
+        page = page,
+        limit = limit,
+        allPage = allPage,
+      )
+    }
+
+    internal fun parseCloudSearchResponse(body: JSONObject, page: Int, limit: Int): SearchMusicResult {
+      val result = body.optJSONObject("result") ?: JSONObject()
+      val songs = result.optJSONArray("songs") ?: JSONArray()
+      val list = ArrayList<MusicTrack>(songs.length())
+      for (i in 0 until songs.length()) {
+        val songObj = songs.optJSONObject(i) ?: continue
+        val privilege = songObj.optJSONObject("privilege")
+        parseSongObject(songObj, privilege)?.let { list.add(it) }
+      }
+      val total = result.optInt("songCount", list.size)
       val allPage = ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1)
       return SearchMusicResult(
         source = "wy",
@@ -192,7 +214,9 @@ class WyMusicSdk : MusicPlatformSdk {
       }
 
       val albumId = al?.opt("id")?.takeIf { it !== JSONObject.NULL }?.toString()?.takeIf { it.isNotBlank() && it != "0" }
-      val picUrl = al?.optString("picUrl", "")?.takeIf { it.isNotBlank() }
+      val picUrl = al?.optString("picUrl", "")
+        ?.replace("http://", "https://")
+        ?.takeIf { it.isNotBlank() }
 
       return MusicTrack(
         id = "wy_$songId",
@@ -269,28 +293,28 @@ class WyMusicSdk : MusicPlatformSdk {
   private val commentCursors = ConcurrentHashMap<String, CursorState>()
 
   override suspend fun searchMusic(keyword: String, page: Int, limit: Int): SearchMusicResult {
-    val payload = JSONObject().apply {
-      put("keyword", keyword)
-      put("needCorrect", "1")
-      put("channel", "typing")
-      put("offset", limit * (page - 1))
-      put("scene", "normal")
-      put("total", page == 1)
-      put("limit", limit)
+    val safePage = page.coerceAtLeast(1)
+    val safeLimit = limit.coerceIn(1, 50)
+    val cloudPayload = JSONObject().apply {
+      put("s", keyword)
+      put("type", 1)
+      put("limit", safeLimit)
+      put("offset", safeLimit * (safePage - 1))
+      put("total", true)
     }.toString()
 
     var lastErr: Exception? = null
-    repeat(3) {
+    repeat(2) {
       try {
         val resp = SdkHttp.postForm(
-          url = EAPI_BATCH_URL,
-          form = WyCrypto.eapi("/api/search/song/list/page", payload),
+          url = EAPI_CLOUDSEARCH_URL,
+          form = WyCrypto.eapi("/api/cloudsearch/pc", cloudPayload),
           headers = EAPI_HEADERS,
         )
         if (resp.statusCode == 200) {
           val json = JSONObject(resp.body)
           if (json.optInt("code") == 200) {
-            return parseSearchResponse(json, page, limit)
+            return parseCloudSearchResponse(json, safePage, safeLimit)
           }
         }
       } catch (ce: CancellationException) {
@@ -298,6 +322,34 @@ class WyMusicSdk : MusicPlatformSdk {
       } catch (e: Exception) {
         lastErr = e
       }
+    }
+
+    // Fallback to legacy /api/search/song/list/page if cloudsearch/pc is unavailable
+    val legacyPayload = JSONObject().apply {
+      put("keyword", keyword)
+      put("needCorrect", "1")
+      put("channel", "typing")
+      put("offset", safeLimit * (safePage - 1))
+      put("scene", "normal")
+      put("total", safePage == 1)
+      put("limit", safeLimit)
+    }.toString()
+    try {
+      val resp = SdkHttp.postForm(
+        url = EAPI_BATCH_URL,
+        form = WyCrypto.eapi("/api/search/song/list/page", legacyPayload),
+        headers = EAPI_HEADERS,
+      )
+      if (resp.statusCode == 200) {
+        val json = JSONObject(resp.body)
+        if (json.optInt("code") == 200) {
+          return parseSearchResponse(json, safePage, safeLimit)
+        }
+      }
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (e: Exception) {
+      lastErr = e
     }
     throw lastErr ?: IllegalStateException("wy searchMusic failed")
   }

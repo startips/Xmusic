@@ -50,6 +50,31 @@ class TxMusicSdk : MusicPlatformSdk {
   companion object {
     private const val QQ_SIGN_UA = "QQMusic 14090508(android 12)"
     private const val WIN_UA = "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)"
+    // QQ Music music.globalComment.CommentRead rejects PageSize > 25 with req.code = 10000
+    internal const val MAX_COMMENT_PAGE_SIZE = 25
+
+    internal fun clampCommentPageSize(limit: Int): Int = limit.coerceIn(1, MAX_COMMENT_PAGE_SIZE)
+
+    internal fun buildHotCommentsPayload(songId: String, page: Int, limit: Int): String {
+      val effectiveLimit = clampCommentPageSize(limit)
+      val safePage = page.coerceAtLeast(1)
+      return JSONObject().apply {
+        put("comm", JSONObject().apply {
+          put("cv", 4747474); put("ct", 24); put("format", "json")
+          put("inCharset", "utf-8"); put("outCharset", "utf-8")
+          put("notice", 0); put("platform", "yqq.json"); put("needNewCode", 1); put("uin", 0)
+        })
+        put("req", JSONObject().apply {
+          put("module", "music.globalComment.CommentRead")
+          put("method", "GetHotCommentList")
+          put("param", JSONObject().apply {
+            put("BizType", 1); put("BizId", songId); put("LastCommentSeqNo", "")
+            put("PageSize", effectiveLimit); put("PageNum", safePage - 1)
+            put("HotType", 1); put("WithAirborne", 0); put("PicEnable", 1)
+          })
+        })
+      }.toString()
+    }
     private val PERIOD_LIST_RXP = Regex("""<i class="play_cover__btn c_tx_link js_icon_play" data-listkey=".+?" data-listname=".+?" data-tid=".+?" data-date=".+?" .+?<\/i>""")
     private val PERIOD_ITEM_RXP = Regex("""data-listname="(.+?)" data-tid=".*?\/(.+?)" data-date="(.+?)" .+?<\/i>""")
     private val HOT_TAG_HTML_RXP = Regex("""class="c_bg_link js_tag_item" data-id="\w+">.+?</a>""")
@@ -747,7 +772,7 @@ class TxMusicSdk : MusicPlatformSdk {
   }
 
   private suspend fun resolveNumericSongId(track: MusicTrack): String {
-    track.txSongId?.takeIf { it.toLongOrNull() != null }?.let { return it }
+    track.txSongId?.takeIf { (it.toLongOrNull() ?: 0L) > 0L }?.let { return it }
     numericSongIdCache[track.songId]?.let { return it }
     val payload = JSONObject().apply {
       put("comm", JSONObject().apply { put("ct", "19"); put("cv", "1859"); put("uin", "0") })
@@ -760,6 +785,7 @@ class TxMusicSdk : MusicPlatformSdk {
     val resp = SdkHttp.postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", payload, mapOf("User-Agent" to WIN_UA))
     val body = JSONObject(resp.body)
     val idStr = body.optJSONObject("req")?.optJSONObject("data")?.optJSONObject("track_info")?.opt("id")?.toString()
+      ?.takeIf { (it.toLongOrNull() ?: 0L) > 0L }
       ?: throw IllegalStateException("获取歌曲信息失败")
     numericSongIdCache[track.songId] = idStr
     return idStr
@@ -861,11 +887,19 @@ class TxMusicSdk : MusicPlatformSdk {
 
   override suspend fun getComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult {
     val songId = resolveNumericSongId(track)
-    val url = "http://c.y.qq.com/base/fcgi-bin/fcg_global_comment_h5.fcg?g_tk_new_20200303=5381" +
-      "&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=GB2312&notice=0&platform=yqq.json" +
+    val effectiveLimit = clampCommentPageSize(limit)
+    val safePage = page.coerceAtLeast(1)
+    val url = "https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_h5.fcg?g_tk_new_20200303=5381" +
+      "&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json" +
       "&needNewCode=0&cid=205360772&reqtype=2&biztype=1&topid=$songId&cmd=8&needmusiccrit=0" +
-      "&pagenum=${page - 1}&pagesize=$limit&lasthotcommentid=&domain=qq.com&ct=24&cv=101010"
-    val resp = SdkHttp.getText(url, mapOf("User-Agent" to WIN_UA))
+      "&pagenum=${safePage - 1}&pagesize=$effectiveLimit&lasthotcommentid=&domain=qq.com&ct=24&cv=101010"
+    val resp = SdkHttp.getText(
+      url,
+      mapOf(
+        "User-Agent" to WIN_UA,
+        "Referer" to "https://y.qq.com/",
+      ),
+    )
     val body = JSONObject(resp.body)
     if (resp.statusCode != 200 || body.optInt("code", -1) != 0) throw IllegalStateException("获取评论失败")
     val commentObj = body.optJSONObject("comment") ?: JSONObject()
@@ -906,27 +940,21 @@ class TxMusicSdk : MusicPlatformSdk {
         reply = replies,
       )
     }.filterNotNull()
-    return CommentPageResult("tx", comments, total, page, limit, ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1))
+    return CommentPageResult(
+      "tx",
+      comments,
+      total,
+      safePage,
+      effectiveLimit,
+      ceil(total.toDouble() / effectiveLimit).toInt().coerceAtLeast(1),
+    )
   }
 
   override suspend fun getHotComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult {
     val songId = resolveNumericSongId(track)
-    val payload = JSONObject().apply {
-      put("comm", JSONObject().apply {
-        put("cv", 4747474); put("ct", 24); put("format", "json")
-        put("inCharset", "utf-8"); put("outCharset", "utf-8")
-        put("notice", 0); put("platform", "yqq.json"); put("needNewCode", 1); put("uin", 0)
-      })
-      put("req", JSONObject().apply {
-        put("module", "music.globalComment.CommentRead")
-        put("method", "GetHotCommentList")
-        put("param", JSONObject().apply {
-          put("BizType", 1); put("BizId", songId); put("LastCommentSeqNo", "")
-          put("PageSize", limit); put("PageNum", page - 1)
-          put("HotType", 1); put("WithAirborne", 0); put("PicEnable", 1)
-        })
-      })
-    }.toString()
+    val effectiveLimit = clampCommentPageSize(limit)
+    val safePage = page.coerceAtLeast(1)
+    val payload = buildHotCommentsPayload(songId, safePage, effectiveLimit)
     val resp = SdkHttp.postJson(
       url = "https://u.y.qq.com/cgi-bin/musicu.fcg",
       jsonBody = payload,
@@ -941,7 +969,7 @@ class TxMusicSdk : MusicPlatformSdk {
     if (resp.statusCode != 200 || body.optInt("code", -1) != 0 || req == null || req.optInt("code", -1) != 0) {
       throw IllegalStateException("获取热门评论失败")
     }
-    val cl = req.getJSONObject("data").getJSONObject("CommentList")
+    val cl = req.optJSONObject("data")?.optJSONObject("CommentList") ?: JSONObject()
     val total = cl.optInt("Total", 0)
     val arr = cl.optJSONArray("Comments") ?: JSONArray()
     val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
@@ -966,7 +994,14 @@ class TxMusicSdk : MusicPlatformSdk {
       }.filterNotNull()
     }
 
-    return CommentPageResult("tx", parseHotArr(arr), total, page, limit, ceil(total.toDouble() / limit.coerceAtLeast(1)).toInt().coerceAtLeast(1))
+    return CommentPageResult(
+      "tx",
+      parseHotArr(arr),
+      total,
+      safePage,
+      effectiveLimit,
+      ceil(total.toDouble() / effectiveLimit).toInt().coerceAtLeast(1),
+    )
   }
 
   override suspend fun getPicUrl(track: MusicTrack): String? {

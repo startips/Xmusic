@@ -140,4 +140,40 @@ class WyMusicSdkUnitTest {
     assertEquals("Startips", meta.author)
     assertEquals("https://example.com", meta.homepage)
   }
+
+  @Test
+  fun wyMusicSdk_parsesCloudSearchPcResponseAndNormalizesHttpsCover() {
+    val rawJson = """
+      {
+        "code": 200,
+        "result": {
+          "songCount": 305,
+          "songs": [
+            {
+              "id": 327089,
+              "name": "隐形的翅膀",
+              "dt": 225000,
+              "ar": [{ "id": 10562, "name": "张韶涵" }],
+              "al": { "id": 32333, "name": "潘朵拉", "picUrl": "http://p1.music.126.net/test.jpg" },
+              "sq": { "size": 25165824 },
+              "h": { "size": 9000000 },
+              "l": { "size": 3600000 },
+              "privilege": { "id": 327089, "maxBrLevel": "lossless", "maxbr": 999000 }
+            }
+          ]
+        }
+      }
+    """.trimIndent()
+
+    val res = WyMusicSdk.parseCloudSearchResponse(JSONObject(rawJson), page = 1, limit = 20)
+    assertEquals(305, res.total)
+    assertEquals(16, res.allPage)
+    assertEquals(1, res.list.size)
+    val track = res.list[0]
+    assertEquals("wy_327089", track.id)
+    assertEquals("隐形的翅膀", track.name)
+    assertEquals("张韶涵", track.singer)
+    assertEquals("https://p1.music.126.net/test.jpg", track.img)
+    assertEquals(listOf("128k", "320k", "flac"), track.qualities.map { it.type })
+  }
 }

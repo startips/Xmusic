@@ -184,7 +184,7 @@ fun LeaderboardScreen(
               Text(errorMsg.orEmpty(), color = scheme.error, fontSize = 13.sp)
               Spacer(Modifier.height(XmusicSpacing.xs))
               ExpressiveButton(
-                text = stringResource(R.string.lyric__retry),
+                text = stringResource(R.string.common_retry),
                 onClick = { vm.retry() },
                 size = ExpressiveButtonSize.Sm,
               )

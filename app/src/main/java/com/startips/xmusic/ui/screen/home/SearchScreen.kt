@@ -494,7 +494,7 @@ fun SearchScreen(
               modifier = Modifier.padding(bottom = XmusicSpacing.sm),
             )
             ExpressiveButton(
-              text = stringResource(R.string.lyric__retry),
+              text = stringResource(R.string.common_retry),
               onClick = { submit(submittedQuery, 1) },
               size = ExpressiveButtonSize.Sm,
             )

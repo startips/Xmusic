@@ -13,6 +13,7 @@ import com.startips.xmusic.data.musicsdk.mg.MgCrypto
 import com.startips.xmusic.data.musicsdk.tx.QrcDecoder
 import com.startips.xmusic.data.musicsdk.tx.TxCrypto
 import com.startips.xmusic.data.musicsdk.tx.TxMusicSdk
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -257,5 +258,20 @@ class MultiSourceSdkUnitTest {
     assertEquals("tx_exact", matched[0].id)
     assertEquals("kg_loose", matched[1].id)
     assertFalse(matched.any { it.id == "tx_live" || it.id == "wy_short" })
+  }
+
+  @Test
+  fun txHotCommentsPayloadClampsPageSizeToServerLimit25() {
+    assertEquals(1, TxMusicSdk.clampCommentPageSize(0))
+    assertEquals(20, TxMusicSdk.clampCommentPageSize(20))
+    assertEquals(25, TxMusicSdk.clampCommentPageSize(25))
+    assertEquals(25, TxMusicSdk.clampCommentPageSize(30))
+    assertEquals(25, TxMusicSdk.clampCommentPageSize(100))
+
+    val payload = JSONObject(TxMusicSdk.buildHotCommentsPayload("125879535", page = 1, limit = 30))
+    val param = payload.getJSONObject("req").getJSONObject("param")
+    assertEquals("125879535", param.getString("BizId"))
+    assertEquals(25, param.getInt("PageSize"))
+    assertEquals(0, param.getInt("PageNum"))
   }
 }

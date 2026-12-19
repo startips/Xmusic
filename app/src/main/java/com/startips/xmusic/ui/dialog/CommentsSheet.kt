@@ -117,7 +117,7 @@ fun CommentsSheet(
         val sdk = AppGraph.musicSdkRegistry.get(track.source)
           ?: throw IllegalStateException("Unsupported source")
         val res = if (tab == CommentTab.HOT) {
-          sdk.getHotComments(track, page = targetPage, limit = 30)
+          sdk.getHotComments(track, page = targetPage, limit = 25)
         } else {
           sdk.getComments(track, page = targetPage, limit = 20)
         }
@@ -274,7 +274,7 @@ fun CommentsSheet(
                 fontWeight = FontWeight.Medium,
               )
               ExpressiveButton(
-                text = stringResource(R.string.lyric__retry),
+                text = stringResource(R.string.common_retry),
                 onClick = { loadPage(activeTab, 1) },
                 size = ExpressiveButtonSize.Sm,
               )
