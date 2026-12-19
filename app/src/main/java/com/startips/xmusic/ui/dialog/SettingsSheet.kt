@@ -13,6 +13,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -25,6 +26,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -215,9 +218,35 @@ internal fun SettingsSheetContent(
   var batteryUnrestricted by remember { mutableStateOf(false) }
   var overlayGranted by remember { mutableStateOf(false) }
   var contentReady by remember { mutableStateOf(false) }
+  val listState = rememberLazyListState()
+  var lastKnownCarCardIndex by remember { mutableStateOf<Int?>(null) }
+  var prevCarMode by remember { mutableStateOf(settings.carMode) }
   val logFileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsState()
   val logEntries by AppGraph.appLogRepository.entries.collectAsState()
+  val updateState by AppGraph.appUpdateRepository.state.collectAsState()
   val lifecycleOwner = LocalLifecycleOwner.current
+
+  LaunchedEffect(settings.carMode) {
+    val turnedOn = !prevCarMode && settings.carMode
+    prevCarMode = settings.carMode
+    if (!turnedOn) return@LaunchedEffect
+    // Wait for the critically-damped expand animation to settle, then only glide down
+    // if the expanded Car Mode controls extend below the viewport.
+    delay(220L)
+    val layout = listState.layoutInfo
+    val carItem = layout.visibleItemsInfo.firstOrNull { it.key == "car_mode_card" }
+    if (carItem != null) {
+      val overflow = (carItem.offset + carItem.size) - layout.viewportEndOffset
+      if (overflow > 0) {
+        listState.animateScrollBy(overflow.toFloat())
+      }
+    } else {
+      val targetIdx = lastKnownCarCardIndex
+      if (targetIdx != null && targetIdx in 0 until layout.totalItemsCount) {
+        listState.animateScrollToItem((targetIdx - 1).coerceAtLeast(0))
+      }
+    }
+  }
 
   fun refreshPermissions() {
     scope.launch {
@@ -329,6 +358,7 @@ internal fun SettingsSheetContent(
     (if (overlayGranted) 1 else 0)
 
   LazyColumn(
+    state = listState,
     modifier = Modifier
       .fillMaxWidth()
       .fillMaxHeight(0.88f)
@@ -966,14 +996,16 @@ internal fun SettingsSheetContent(
               subtitle = stringResource(R.string.settings_car_mode_desc),
               checked = settings.carMode,
               onCheckedChange = { enabled ->
+                lastKnownCarCardIndex = listState.layoutInfo.visibleItemsInfo
+                  .firstOrNull { it.key == "car_mode_card" }?.index
                 AppGraph.settingsRepository.update { it.copy(carMode = enabled) }
               },
               switchTestTag = "settings_car_mode_switch",
             )
             AnimatedVisibility(
               visible = settings.carMode,
-              enter = expandVertically(XmusicMotion.spatialSmooth()) + fadeIn(tween(150)),
-              exit = shrinkVertically(XmusicMotion.spatialSmooth()) + fadeOut(tween(110)),
+              enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(150)),
+              exit = shrinkVertically(tween(160, easing = FastOutSlowInEasing)) + fadeOut(tween(110)),
             ) {
               Column(
                 modifier = Modifier
@@ -1578,6 +1610,11 @@ internal fun SettingsSheetContent(
 
       item(key = "general_update") {
         SegmentedCardItem(index = 4, count = 6, modifier = Modifier.fillMaxWidth()) {
+          val updateLabel = if (updateState.hasUpdate && updateState.latestVersion.isNotBlank()) {
+            "v${updateState.latestVersion}"
+          } else {
+            stringResource(R.string.version_check_btn)
+          }
           SettingsNavRow(
             icon = Icons.Rounded.SystemUpdate,
             title = stringResource(R.string.setting_version),
@@ -1585,7 +1622,10 @@ internal fun SettingsSheetContent(
               if (settings.updateChannel == "dev") R.string.setting_version_channel_dev
               else R.string.setting_version_channel_stable,
             ),
-            trailingValue = stringResource(R.string.version_check_btn),
+            trailingValue = updateLabel,
+            trailingHighlight = updateState.hasUpdate,
+            showBadgeDot = updateState.hasUpdate,
+            badgeTestTag = "settings_update_row_dot",
             onClick = {
               haptics.perform(HapticType.TICK)
               onOpenUpdate()
@@ -1734,10 +1774,13 @@ private fun SettingsNavRow(
   subtitle: String? = null,
   trailingValue: String? = null,
   trailingHighlight: Boolean = false,
+  showBadgeDot: Boolean = false,
+  badgeTestTag: String? = null,
   expandableExpanded: Boolean? = null,
   testTag: String? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val extra = LocalXmusicExtraColors.current
   val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
@@ -1818,6 +1861,16 @@ private fun SettingsNavRow(
           overflow = TextOverflow.Ellipsis,
         )
       }
+    }
+
+    if (showBadgeDot) {
+      Box(
+        modifier = Modifier
+          .size(8.dp)
+          .clip(CircleShape)
+          .background(extra.updateDot)
+          .then(if (badgeTestTag != null) Modifier.testTag(badgeTestTag) else Modifier),
+      )
     }
 
     if (!trailingValue.isNullOrBlank()) {

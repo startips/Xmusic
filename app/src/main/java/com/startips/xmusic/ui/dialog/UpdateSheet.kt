@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
+import com.startips.xmusic.data.update.AppUpdateRepository
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
@@ -64,7 +65,12 @@ fun UpdateSheet(
   val updateState by AppGraph.appUpdateRepository.state.collectAsState()
 
   LaunchedEffect(Unit) {
-    AppGraph.appUpdateRepository.startCheckForUpdates(settings.updateChannel)
+    AppGraph.appUpdateRepository.startCheckForUpdatesIfStale(
+      channel = settings.updateChannel,
+      minIntervalMs = AppUpdateRepository.SHEET_OPEN_STALE_INTERVAL_MS,
+      failureCooldownMs = 0L,
+      silent = false,
+    )
   }
 
   XmusicBottomSheet(

@@ -24,6 +24,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 @Immutable
 data class UpdateCheckResult(
@@ -61,6 +62,27 @@ class AppUpdateRepository(
     private const val GITHUB_RELEASES_LIST =
       "https://api.github.com/repos/startips/Xmusic/releases?per_page=15"
     private val SEMVER_TAG_REGEX = Regex("""^\d+\.\d+""")
+    private val USER_AGENT = "Xmusic/${BuildConfig.VERSION_NAME}"
+    internal const val AUTO_CHECK_STALE_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    internal const val SHEET_OPEN_STALE_INTERVAL_MS = 5L * 60L * 1000L
+    internal const val FAILURE_RETRY_COOLDOWN_MS = 60L * 1000L
+
+    internal fun shouldSkipCheck(
+      requestedChannel: String,
+      activeCheckChannel: String?,
+      lastCheckedChannel: String?,
+      lastCheckedAtMs: Long,
+      lastCheckSucceeded: Boolean,
+      nowMs: Long,
+      minIntervalMs: Long,
+      failureCooldownMs: Long = FAILURE_RETRY_COOLDOWN_MS,
+    ): Boolean {
+      if (activeCheckChannel == requestedChannel) return true
+      if (lastCheckedChannel != requestedChannel || lastCheckedAtMs <= 0L) return false
+      val elapsed = (nowMs - lastCheckedAtMs).coerceAtLeast(0L)
+      val effectiveWindow = if (lastCheckSucceeded) minIntervalMs else minOf(minIntervalMs, failureCooldownMs)
+      return elapsed < effectiveWindow
+    }
 
     /**
      * Compares semver strings (including optional `-dev.N` / `-alpha.N` suffix).
@@ -147,13 +169,66 @@ class AppUpdateRepository(
   private val _state = MutableStateFlow(UpdateCheckResult())
   val state: StateFlow<UpdateCheckResult> = _state.asStateFlow()
 
+  private val updateHttpClient by lazy {
+    XmusicHttpClients.baseClient.newBuilder()
+      .connectTimeout(8_000L, TimeUnit.MILLISECONDS)
+      .readTimeout(8_000L, TimeUnit.MILLISECONDS)
+      .build()
+  }
+
+  private val checkLock = Any()
   private var checkJob: Job? = null
   private var downloadJob: Job? = null
+  private var activeCheckChannel: String? = null
+  private var lastCheckedChannel: String? = null
+  private var lastCheckedAtMs: Long = 0L
+  private var lastCheckSucceeded: Boolean = false
 
   fun startCheckForUpdates(channel: String) {
-    checkJob?.cancel()
-    checkJob = scope.launch {
-      checkForUpdates(channel)
+    val normalizedChannel = if (channel == "dev") "dev" else "stable"
+    synchronized(checkLock) {
+      checkJob?.cancel()
+      activeCheckChannel = normalizedChannel
+      checkJob = scope.launch {
+        checkForUpdates(normalizedChannel, silent = false)
+      }
+    }
+  }
+
+  /**
+   * Runs a background or sheet-open update check unless the same channel is already being checked
+   * or was checked recently within [minIntervalMs] (or [failureCooldownMs] after a failed check).
+   */
+  fun startCheckForUpdatesIfStale(
+    channel: String,
+    minIntervalMs: Long = AUTO_CHECK_STALE_INTERVAL_MS,
+    failureCooldownMs: Long = FAILURE_RETRY_COOLDOWN_MS,
+    silent: Boolean = true,
+  ): Boolean {
+    val normalizedChannel = if (channel == "dev") "dev" else "stable"
+    synchronized(checkLock) {
+      val nowMs = System.currentTimeMillis()
+      val inFlightChannel = if (checkJob?.isActive == true) activeCheckChannel else null
+      if (
+        shouldSkipCheck(
+          requestedChannel = normalizedChannel,
+          activeCheckChannel = inFlightChannel,
+          lastCheckedChannel = lastCheckedChannel,
+          lastCheckedAtMs = lastCheckedAtMs,
+          lastCheckSucceeded = lastCheckSucceeded,
+          nowMs = nowMs,
+          minIntervalMs = minIntervalMs,
+          failureCooldownMs = failureCooldownMs,
+        )
+      ) {
+        return false
+      }
+      checkJob?.cancel()
+      activeCheckChannel = normalizedChannel
+      checkJob = scope.launch {
+        checkForUpdates(normalizedChannel, silent = silent)
+      }
+      return true
     }
   }
 
@@ -164,40 +239,66 @@ class AppUpdateRepository(
     }
   }
 
-  suspend fun checkForUpdates(channel: String) {
-    _state.update {
-      it.copy(
-        currentVersion = BuildConfig.VERSION_NAME,
-        isChecking = true,
-        errorMessage = null,
-      )
+  suspend fun checkForUpdates(channel: String, silent: Boolean = false) {
+    val normalizedChannel = if (channel == "dev") "dev" else "stable"
+    if (!silent) {
+      _state.update {
+        it.copy(
+          currentVersion = BuildConfig.VERSION_NAME,
+          isChecking = true,
+          errorMessage = null,
+        )
+      }
     }
     try {
       val result = withContext(Dispatchers.IO) {
-        if (channel == "dev") fetchDevRelease() else fetchStableRelease()
+        if (normalizedChannel == "dev") fetchDevRelease() else fetchStableRelease()
       }
-      _state.value = result
+      synchronized(checkLock) {
+        lastCheckedChannel = normalizedChannel
+        lastCheckedAtMs = System.currentTimeMillis()
+        lastCheckSucceeded = true
+        if (activeCheckChannel == normalizedChannel) activeCheckChannel = null
+      }
+      _state.update { prev ->
+        result.copy(
+          isDownloading = prev.isDownloading,
+          downloadProgress = prev.downloadProgress,
+          downloadedApkPath = prev.downloadedApkPath,
+        )
+      }
       appLogRepository?.log(
         LogLevel.INFO,
         LogCategory.DATA,
         "Update",
-        "Checked updates (channel=$channel): current=${result.currentVersion}, latest=${result.latestVersion}, hasUpdate=${result.hasUpdate}",
+        "Checked updates (channel=$normalizedChannel, silent=$silent): current=${result.currentVersion}, latest=${result.latestVersion}, hasUpdate=${result.hasUpdate}",
       )
     } catch (ce: CancellationException) {
+      synchronized(checkLock) {
+        if (activeCheckChannel == normalizedChannel) activeCheckChannel = null
+      }
       throw ce
     } catch (e: Exception) {
+      synchronized(checkLock) {
+        lastCheckedChannel = normalizedChannel
+        lastCheckedAtMs = System.currentTimeMillis()
+        lastCheckSucceeded = false
+        if (activeCheckChannel == normalizedChannel) activeCheckChannel = null
+      }
       appLogRepository?.log(
         LogLevel.WARN,
         LogCategory.DATA,
         "Update",
-        "Update check failed (channel=$channel): ${e.message ?: e.javaClass.simpleName}",
+        "Update check failed (channel=$normalizedChannel, silent=$silent): ${e.message ?: e.javaClass.simpleName}",
         e,
       )
-      _state.update {
-        it.copy(
-          isChecking = false,
-          errorMessage = e.message ?: "Network error",
-        )
+      if (!silent) {
+        _state.update {
+          it.copy(
+            isChecking = false,
+            errorMessage = e.message ?: "Network error",
+          )
+        }
       }
     }
   }
@@ -292,12 +393,13 @@ class AppUpdateRepository(
     val abis = permissionHelper.getSupportedAbis()
     val req = Request.Builder()
       .url(GITHUB_RELEASES_LIST)
+      .header("User-Agent", USER_AGENT)
       .header("Accept", "application/vnd.github+json")
       .header("Cache-Control", "no-cache, no-store, max-age=0")
       .header("Pragma", "no-cache")
       .get()
       .build()
-    val arr = XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
+    val arr = updateHttpClient.newCall(req).execute().use { resp ->
       if (!resp.isSuccessful) error("HTTP ${resp.code}")
       JSONArray(resp.body?.string().orEmpty())
     }
@@ -325,12 +427,13 @@ class AppUpdateRepository(
     }
     val req = Request.Builder()
       .url(targetUrl)
+      .header("User-Agent", USER_AGENT)
       .header("Accept", "application/json")
       .header("Cache-Control", "no-cache, no-store, max-age=0")
       .header("Pragma", "no-cache")
       .get()
       .build()
-    return XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
+    return updateHttpClient.newCall(req).execute().use { resp ->
       if (!resp.isSuccessful) error("HTTP ${resp.code}")
       JSONObject(resp.body?.string().orEmpty())
     }

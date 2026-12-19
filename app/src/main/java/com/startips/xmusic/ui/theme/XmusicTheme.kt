@@ -38,6 +38,13 @@ import com.startips.xmusic.ui.splash.SplashThemeStore
 
 val LocalShowAlbumName = staticCompositionLocalOf { false }
 val LocalCarMode = staticCompositionLocalOf { false }
+/**
+ * Unscaled system [Density] captured before Car Mode / adaptive boosts.
+ * Used by modal Dialog hosts (e.g., [com.startips.xmusic.ui.components.m3e.XmusicBottomSheet])
+ * so Material 3's `remember(view, density)` dialog window is never torn down and recreated
+ * when toggling Car Mode or adjusting Car UI scale live.
+ */
+val LocalBaseDensity = staticCompositionLocalOf<Density?> { null }
 
 /**
  * Optical secondary weight (450): visibly fuller than wispy MiSans 400 on HyperOS,
@@ -296,6 +303,7 @@ fun XmusicTheme(
   CompositionLocalProvider(
     LocalContext provides localizedContext,
     LocalConfiguration provides localizedConfig,
+    LocalBaseDensity provides baseDensity,
     LocalDensity provides effectiveDensity,
     LocalShowAlbumName provides settings.showAlbumName,
     LocalCarMode provides settings.carMode,

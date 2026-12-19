@@ -246,6 +246,7 @@ import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
 import com.startips.xmusic.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -302,6 +303,35 @@ fun XmusicApp() {
   var showBackupSyncSheet by rememberSaveable { mutableStateOf(false) }
   var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
   var showRuntimeLogSheet by rememberSaveable { mutableStateOf(false) }
+
+  val latestUpdateChannel by rememberUpdatedState(settings.updateChannel)
+  LaunchedEffect(settings.updateChannel) {
+    // Delay slightly after cold launch so UI first-frame & playback restore finish first,
+    // and coalesce with SettingsRepository's async hydration if updateChannel updates quickly.
+    delay(2_500L)
+    AppGraph.appUpdateRepository.startCheckForUpdatesIfStale(
+      channel = settings.updateChannel,
+      silent = true,
+    )
+  }
+  val appLifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(appLifecycleOwner) {
+    var firstStartHandled = false
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_START) {
+        if (firstStartHandled) {
+          AppGraph.appUpdateRepository.startCheckForUpdatesIfStale(
+            channel = latestUpdateChannel,
+            silent = true,
+          )
+        } else {
+          firstStartHandled = true
+        }
+      }
+    }
+    appLifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { appLifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   XmusicTheme(
     settings = settings,
@@ -1141,7 +1171,9 @@ private fun HomeTopBar(
               containerColor = extra.updateDot,
               modifier = Modifier
                 .offset(x = (-6).dp, y = 6.dp)
-                .size(8.dp),
+                .size(9.dp)
+                .border(1.5.dp, scheme.background, CircleShape)
+                .testTag("btn_settings_update_dot"),
             )
           }
         },
@@ -1971,7 +2003,9 @@ private fun FloatingNavRail(
                     containerColor = extra.updateDot,
                     modifier = Modifier
                       .offset(x = (-6).dp, y = 6.dp)
-                      .size(8.dp),
+                      .size(9.dp)
+                      .border(1.5.dp, scheme.surfaceContainerHigh, CircleShape)
+                      .testTag("car_rail_settings_update_dot"),
                   )
                 }
               },

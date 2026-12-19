@@ -249,6 +249,116 @@ class M4AdvancedFeaturesUnitTest {
       put(JSONObject().put("tag_name", "v3.2.1").put("draft", false).put("prerelease", false))
     }
     assertEquals("v4.0.0", AppUpdateRepository.pickHighestRelease(stableAfterDev)?.getString("tag_name"))
+    assertTrue(AppUpdateRepository.compareVersions("4.1.0", "4.0.2") > 0)
+    assertTrue(AppUpdateRepository.compareVersions("4.1.0", "4.1.0-dev.5") > 0)
+  }
+
+  @Test
+  fun appUpdaterAutoCheckStaleAndCooldown() {
+    val sixHours = AppUpdateRepository.AUTO_CHECK_STALE_INTERVAL_MS
+    val fiveMin = AppUpdateRepository.SHEET_OPEN_STALE_INTERVAL_MS
+    val oneMin = AppUpdateRepository.FAILURE_RETRY_COOLDOWN_MS
+
+    // Never checked before -> must run on startup
+    assertFalse(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "stable",
+        activeCheckChannel = null,
+        lastCheckedChannel = null,
+        lastCheckedAtMs = 0L,
+        lastCheckSucceeded = false,
+        nowMs = 10_000L,
+        minIntervalMs = sixHours,
+      ),
+    )
+
+    // Same channel already in-flight -> skip duplicate request
+    assertTrue(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "stable",
+        activeCheckChannel = "stable",
+        lastCheckedChannel = null,
+        lastCheckedAtMs = 0L,
+        lastCheckSucceeded = false,
+        nowMs = 10_000L,
+        minIntervalMs = fiveMin,
+      ),
+    )
+
+    // Different channel requested while another channel is in-flight -> do not skip
+    assertFalse(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "dev",
+        activeCheckChannel = "stable",
+        lastCheckedChannel = "stable",
+        lastCheckedAtMs = 9_000L,
+        lastCheckSucceeded = true,
+        nowMs = 10_000L,
+        minIntervalMs = sixHours,
+      ),
+    )
+
+    // Succeeded recently within window -> skip; once window expires -> run again
+    assertTrue(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "stable",
+        activeCheckChannel = null,
+        lastCheckedChannel = "stable",
+        lastCheckedAtMs = 1_000L,
+        lastCheckSucceeded = true,
+        nowMs = 1_000L + sixHours - 1L,
+        minIntervalMs = sixHours,
+      ),
+    )
+    assertFalse(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "stable",
+        activeCheckChannel = null,
+        lastCheckedChannel = "stable",
+        lastCheckedAtMs = 1_000L,
+        lastCheckSucceeded = true,
+        nowMs = 1_000L + sixHours,
+        minIntervalMs = sixHours,
+      ),
+    )
+
+    // Failed earlier (e.g. offline at startup) -> short cooldown on background retry, immediate retry on sheet open
+    assertTrue(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "stable",
+        activeCheckChannel = null,
+        lastCheckedChannel = "stable",
+        lastCheckedAtMs = 10_000L,
+        lastCheckSucceeded = false,
+        nowMs = 10_000L + oneMin - 1L,
+        minIntervalMs = sixHours,
+        failureCooldownMs = oneMin,
+      ),
+    )
+    assertFalse(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "stable",
+        activeCheckChannel = null,
+        lastCheckedChannel = "stable",
+        lastCheckedAtMs = 10_000L,
+        lastCheckSucceeded = false,
+        nowMs = 10_000L + oneMin,
+        minIntervalMs = sixHours,
+        failureCooldownMs = oneMin,
+      ),
+    )
+    assertFalse(
+      AppUpdateRepository.shouldSkipCheck(
+        requestedChannel = "stable",
+        activeCheckChannel = null,
+        lastCheckedChannel = "stable",
+        lastCheckedAtMs = 10_000L,
+        lastCheckSucceeded = false,
+        nowMs = 12_000L,
+        minIntervalMs = fiveMin,
+        failureCooldownMs = 0L,
+      ),
+    )
   }
 
   @Test

@@ -21,6 +21,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.startips.xmusic.ui.theme.LocalBaseDensity
 import com.startips.xmusic.ui.theme.LocalCarMode
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicMotion
@@ -158,34 +160,13 @@ fun XmusicBottomSheet(
   dragHandle: @Composable (() -> Unit)? = null,
   content: @Composable ColumnScope.(XmusicBottomSheetScope) -> Unit,
 ) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
-  var hasExpandedOnce by remember(sheetState) { mutableStateOf(false) }
-  LaunchedEffect(sheetState.currentValue) {
-    if (sheetState.currentValue != SheetValue.Hidden) {
-      hasExpandedOnce = true
-    }
-  }
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
-  val density = LocalDensity.current
+  val activeDensity = LocalDensity.current
+  val stableDialogDensity = LocalBaseDensity.current ?: activeDensity
   val carMode = LocalCarMode.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   var dismissing by remember { mutableStateOf(false) }
-
-  val sheetScope = remember(sheetState, onDismissRequest) {
-    XmusicBottomSheetScope { afterDismiss ->
-      if (dismissing) return@XmusicBottomSheetScope
-      dismissing = true
-      scope.launch {
-        try {
-          sheetState.hide()
-        } finally {
-          onDismissRequest()
-          afterDismiss?.invoke()
-        }
-      }
-    }
-  }
 
   val enterProgress = remember(reducedMotion) { Animatable(if (reducedMotion) 1f else 0f) }
   LaunchedEffect(reducedMotion) {
@@ -196,67 +177,105 @@ fun XmusicBottomSheet(
       )
     }
   }
-  val enterOffsetPx = with(density) { 16.dp.toPx() }
-  val resolvedDragHandle: @Composable (() -> Unit) = dragHandle ?: {
-    val isSheetMoving = sheetState.currentValue != sheetState.targetValue
-    val handleWidth by animateDpAsState(
-      targetValue = if (isSheetMoving && !reducedMotion) 44.dp else 32.dp,
-      animationSpec = XmusicMotion.expressiveBounce(),
-      label = "sheetDragHandleW",
-    )
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(top = 12.dp, bottom = 8.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Box(
-        modifier = Modifier
-          .size(width = handleWidth, height = 4.dp)
-          .clip(CircleShape)
-          .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
-      )
-    }
-  }
-  val platformOverscroll = rememberOverscrollEffect()
-  val activeOverscroll = if (reducedMotion) null else platformOverscroll
-  val flingGuard = remember(sheetState, activeOverscroll) {
-    BottomSheetFlingGuardNestedScrollConnection(activeOverscroll)
-  }
+  val enterOffsetPx = with(activeDensity) { 16.dp.toPx() }
 
-  ModalBottomSheet(
-    onDismissRequest = {
-      if (!dismissing) {
-        dismissing = true
-        onDismissRequest()
+  // Material 3's ModalBottomSheetDialog keys its Dialog window on remember(view, density).
+  // Providing the unscaled base density to ModalBottomSheet keeps the Dialog window alive
+  // when toggling Car Mode or adjusting Car UI scale, preventing window teardown flicker and
+  // scroll-position resets, while re-providing activeDensity inside the sheet scales content live.
+  CompositionLocalProvider(LocalDensity provides stableDialogDensity) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+    var hasExpandedOnce by remember(sheetState) { mutableStateOf(false) }
+    LaunchedEffect(sheetState.currentValue) {
+      if (sheetState.currentValue != SheetValue.Hidden) {
+        hasExpandedOnce = true
       }
-    },
-    modifier = modifier,
-    sheetState = sheetState,
-    sheetMaxWidth = if (carMode) 720.dp else BottomSheetDefaults.SheetMaxWidth,
-    sheetGesturesEnabled = shouldEnableSheetGestures(
-      currentValue = sheetState.currentValue,
-      hasExpandedOnce = hasExpandedOnce,
-      requestedEnabled = sheetGesturesEnabled,
-    ),
-    containerColor = containerColor,
-    scrimColor = scrimColor,
-    shape = shape,
-    dragHandle = resolvedDragHandle,
-  ) {
-    SyncDialogSystemBars()
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .then(if (activeOverscroll != null) Modifier.overscroll(activeOverscroll) else Modifier)
-        .nestedScroll(flingGuard)
-        .graphicsLayer {
-          val p = enterProgress.value
-          alpha = 0.72f + 0.28f * p
-          translationY = (1f - p) * enterOffsetPx
-        },
+    }
+
+    val sheetScope = remember(sheetState, onDismissRequest) {
+      XmusicBottomSheetScope { afterDismiss ->
+        if (dismissing) return@XmusicBottomSheetScope
+        dismissing = true
+        scope.launch {
+          try {
+            sheetState.hide()
+          } finally {
+            onDismissRequest()
+            afterDismiss?.invoke()
+          }
+        }
+      }
+    }
+
+    val resolvedDragHandle: @Composable (() -> Unit) = {
+      CompositionLocalProvider(LocalDensity provides activeDensity) {
+        if (dragHandle != null) {
+          dragHandle()
+        } else {
+          val isSheetMoving = sheetState.currentValue != sheetState.targetValue
+          val handleWidth by animateDpAsState(
+            targetValue = if (isSheetMoving && !reducedMotion) 44.dp else 32.dp,
+            animationSpec = XmusicMotion.expressiveBounce(),
+            label = "sheetDragHandleW",
+          )
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 12.dp, bottom = 8.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Box(
+              modifier = Modifier
+                .size(width = handleWidth, height = 4.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+            )
+          }
+        }
+      }
+    }
+    val platformOverscroll = rememberOverscrollEffect()
+    val activeOverscroll = if (reducedMotion) null else platformOverscroll
+    val flingGuard = remember(sheetState, activeOverscroll) {
+      BottomSheetFlingGuardNestedScrollConnection(activeOverscroll)
+    }
+
+    ModalBottomSheet(
+      onDismissRequest = {
+        if (!dismissing) {
+          dismissing = true
+          onDismissRequest()
+        }
+      },
+      modifier = modifier,
+      sheetState = sheetState,
+      sheetMaxWidth = if (carMode) 720.dp else BottomSheetDefaults.SheetMaxWidth,
+      sheetGesturesEnabled = shouldEnableSheetGestures(
+        currentValue = sheetState.currentValue,
+        hasExpandedOnce = hasExpandedOnce,
+        requestedEnabled = sheetGesturesEnabled,
+      ),
+      containerColor = containerColor,
+      scrimColor = scrimColor,
+      shape = shape,
+      dragHandle = resolvedDragHandle,
     ) {
-      content(sheetScope)
+      CompositionLocalProvider(LocalDensity provides activeDensity) {
+        SyncDialogSystemBars()
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .then(if (activeOverscroll != null) Modifier.overscroll(activeOverscroll) else Modifier)
+            .nestedScroll(flingGuard)
+            .graphicsLayer {
+              val p = enterProgress.value
+              alpha = 0.72f + 0.28f * p
+              translationY = (1f - p) * enterOffsetPx
+            },
+        ) {
+          content(sheetScope)
+        }
+      }
     }
   }
 }
