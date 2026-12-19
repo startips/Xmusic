@@ -666,15 +666,17 @@ class PlaybackManager(
       val ctrl = localBinder.controller
       val currentSettings = settingsRepository.settings.value
       val cacheMb = currentSettings.cacheMaxSizeMb.coerceIn(0, 65_536)
+      val handleFocus = !(currentSettings.carMode && currentSettings.carIgnoreAudioFocus)
       lastAppliedCacheMb = cacheMb
       if (!ctrl.hasPlayer()) {
         ctrl.setupPlayer(
           maxCacheSizeKb = cacheMb.toLong() * 1024L,
           maxBufferSec = 300.0,
-          handleAudioFocus = true,
+          handleAudioFocus = handleFocus,
           audioOffload = false,
         )
       } else {
+        ctrl.setHandleAudioFocus(handleFocus)
         PlaybackRecoveryStore.saveCacheSizeKb(appContext, cacheMb.toLong() * 1024L)
         scope.launch(Dispatchers.IO) {
           PlayerMediaCache.updateMaxCacheSize(appContext, cacheMb.toLong() * 1024L * 1024L)
@@ -713,10 +715,16 @@ class PlaybackManager(
           }
         }
         lastAppliedCacheMb = cacheMb
-        binder?.controller?.setAudioTransitionConfig(
-          softPlayPause = s.softPlayPause,
-          crossfadeMs = s.crossfadeDurationSec * 1000,
-        )
+        val handleFocus = !(s.carMode && s.carIgnoreAudioFocus)
+        binder?.controller?.let { ctrl ->
+          scope.launch(Dispatchers.Main) {
+            ctrl.setAudioTransitionConfig(
+              softPlayPause = s.softPlayPause,
+              crossfadeMs = s.crossfadeDurationSec * 1000,
+            )
+            ctrl.setHandleAudioFocus(handleFocus)
+          }
+        }
         syncDesktopLyricOverlay()
         val accentKey = s.themeSeedId to s.dynamicCoverColor
         if (lastThemeAccentKey != null && lastThemeAccentKey != accentKey) {

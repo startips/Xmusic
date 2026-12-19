@@ -69,6 +69,10 @@ data class AppSettings(
   val builtinTileOrder: List<String> = SettingsRepository.DEFAULT_BUILTIN_TILE_ORDER,
   val enableUserApiLog: Boolean = false,
   val enableSyncLog: Boolean = false,
+  val carMode: Boolean = false,
+  val carUiScalePercent: Int = SettingsRepository.CAR_UI_SCALE_DEFAULT_PERCENT,
+  val carKeepScreenOn: Boolean = true,
+  val carIgnoreAudioFocus: Boolean = false,
 )
 
 /**
@@ -81,6 +85,10 @@ class SettingsRepository(
 ) {
   companion object {
     const val KEY_SETTING = "@setting_v1"
+    const val CAR_UI_SCALE_MIN_PERCENT = 85
+    const val CAR_UI_SCALE_MAX_PERCENT = 160
+    const val CAR_UI_SCALE_DEFAULT_PERCENT = 125
+    const val CAR_UI_SCALE_STEP_PERCENT = 5
     private const val PREFS_FAST_CACHE = "xmusic_settings_fast_cache"
     private const val KEY_FAST_RAW = "raw_setting_v1"
 
@@ -268,6 +276,11 @@ class SettingsRepository(
         builtinTileOrder = normalizeBuiltinTileOrder(parseStringList(obj.optJSONArray("library.builtinTileOrder"))),
         enableUserApiLog = obj.optBoolean("common.isEnableUserApiLog", false),
         enableSyncLog = obj.optBoolean("common.isEnableSyncLog", false),
+        carMode = obj.optBoolean("car.mode", false),
+        carUiScalePercent = obj.optInt("car.uiScalePercent", CAR_UI_SCALE_DEFAULT_PERCENT)
+          .coerceIn(CAR_UI_SCALE_MIN_PERCENT, CAR_UI_SCALE_MAX_PERCENT),
+        carKeepScreenOn = obj.optBoolean("car.keepScreenOn", true),
+        carIgnoreAudioFocus = obj.optBoolean("car.ignoreAudioFocus", false),
       )
     }
 
@@ -342,6 +355,13 @@ class SettingsRepository(
       })
       obj.put("common.isEnableUserApiLog", settings.enableUserApiLog)
       obj.put("common.isEnableSyncLog", settings.enableSyncLog)
+      obj.put("car.mode", settings.carMode)
+      obj.put(
+        "car.uiScalePercent",
+        settings.carUiScalePercent.coerceIn(CAR_UI_SCALE_MIN_PERCENT, CAR_UI_SCALE_MAX_PERCENT),
+      )
+      obj.put("car.keepScreenOn", settings.carKeepScreenOn)
+      obj.put("car.ignoreAudioFocus", settings.carIgnoreAudioFocus)
       return obj.toString()
     }
 
@@ -351,6 +371,10 @@ class SettingsRepository(
       "player.cacheSize",
       "common.isEnableUserApiLog",
       "common.isEnableSyncLog",
+      "car.mode",
+      "car.uiScalePercent",
+      "car.keepScreenOn",
+      "car.ignoreAudioFocus",
     )
 
     internal fun exportSyncableSettingsJson(rawJson: String?, includeApiSource: Boolean): JSONObject {

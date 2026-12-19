@@ -163,10 +163,19 @@
   <string name="settings_perm_summary">Granted %1$d / 3</string>
   <string name="settings_perm_all_ready">All ready</string>
   <string name="radio_title">Private Radio</string>
-  <string name="radio_play_btn">Start Radio</string>
-  <string name="radio_pause_btn">Pause</string>
   <string name="radio_queue_mystery_hint">Tracks are tuned on the fly — keep the next song a surprise</string>
   <string name="radio_dislike_btn">Dislike</string>
   <string name="radio_disliked_snackbar">Less like \"%1$s\"</string>
   <string name="radio_undo_action">Undo</string>
+  <string name="settings_section_car">Car Display</string>
+  <string name="car_mode_badge">Car Mode</string>
+  <string name="car_mode_open_player">Now Playing</string>
+  <string name="settings_car_mode">Car Mode</string>
+  <string name="settings_car_mode_desc">Driver-side controls, large touch targets &amp; immersive lyrics for car screens</string>
+  <string name="settings_car_ui_scale">Display Scale</string>
+  <string name="settings_car_keep_screen_on">Keep Screen On</string>
+  <string name="settings_car_keep_screen_on_desc">Prevent screen timeout while running in car head-unit container</string>
+  <string name="settings_car_ignore_audio_focus">Ignore Audio Focus Interrupts</string>
+  <string name="settings_car_ignore_audio_focus_desc">Keep playing through navigation prompts if head-unit pauses playback</string>
+  <string name="settings_car_display_diag">Window: %1$d×%2$d px · %3$d×%4$d dp · %5$d dpi · %6$d%%</string>
 </resources>

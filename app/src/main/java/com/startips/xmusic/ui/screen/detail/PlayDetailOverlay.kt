@@ -185,12 +185,14 @@ import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.player.WavyProgressBar
+import com.startips.xmusic.ui.theme.LocalCarMode
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
+import com.startips.xmusic.ui.theme.resolveHorizontalLayout
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.ui.view.SpectrumView
@@ -290,9 +292,11 @@ fun PlayDetailOverlay(
       .testTag("play_detail_root")
       .background(scheme.background),
   ) {
+    val carMode = LocalCarMode.current
     val screenWidth = maxWidth
     val screenHeight = maxHeight
-    val isLandscape = screenWidth >= 600.dp && (screenWidth / screenHeight) > 1.15f
+    val isLandscape = resolveHorizontalLayout(screenWidth.value, screenHeight.value, carMode)
+    val isCarLandscape = carMode && isLandscape
     val isLyricsPage = !isLandscape && pagerState.currentPage == 1
 
     BackHandler(enabled = true) {
@@ -434,6 +438,21 @@ fun PlayDetailOverlay(
         }
 
         val detailFavTint = if (isFavorite) scheme.primary else scheme.onSurfaceVariant
+        val actionBtnSize = when {
+          isCarLandscape -> 46.dp
+          isLandscape -> 36.dp
+          else -> 40.dp
+        }
+        val actionIconSize = when {
+          isCarLandscape -> 24.dp
+          isLandscape -> 20.dp
+          else -> 22.dp
+        }
+        val commentIconSize = when {
+          isCarLandscape -> 23.dp
+          isLandscape -> 19.dp
+          else -> 21.dp
+        }
         ExpressiveIconButton(
           onClick = {
             haptics.perform(HapticType.HEART)
@@ -446,15 +465,15 @@ fun PlayDetailOverlay(
           },
           enabled = track != null,
           active = isFavorite,
-          size = if (isLandscape) 36.dp else 40.dp,
-          backgroundColor = Color.Transparent,
+          size = actionBtnSize,
+          backgroundColor = if (isCarLandscape) scheme.surfaceContainerHighest.copy(alpha = 0.56f) else Color.Transparent,
           contentColor = detailFavTint,
           modifier = Modifier.testTag("play_detail_fav"),
         ) {
           AnimatedFavoriteIcon(
             isFavorite = isFavorite,
             tint = detailFavTint,
-            iconSize = if (isLandscape) 20.dp else 22.dp,
+            iconSize = actionIconSize,
             burstColor = scheme.primary,
           )
         }
@@ -466,11 +485,11 @@ fun PlayDetailOverlay(
               onDislikeRadioTrack()
             },
             enabled = track != null,
-            size = if (isLandscape) 36.dp else 40.dp,
-            backgroundColor = Color.Transparent,
+            size = actionBtnSize,
+            backgroundColor = if (isCarLandscape) scheme.surfaceContainerHighest.copy(alpha = 0.56f) else Color.Transparent,
             contentColor = scheme.onSurfaceVariant,
             icon = Icons.Rounded.ThumbDownOffAlt,
-            iconSize = if (isLandscape) 20.dp else 22.dp,
+            iconSize = actionIconSize,
             iconMotion = ExpressiveIconMotion.Pop,
             contentDescription = stringResource(R.string.radio_dislike_btn),
             modifier = Modifier.testTag("play_detail_radio_dislike"),
@@ -481,8 +500,8 @@ fun PlayDetailOverlay(
               haptics.perform(HapticType.TICK)
               onCyclePlayMode()
             },
-            size = if (isLandscape) 36.dp else 40.dp,
-            backgroundColor = Color.Transparent,
+            size = actionBtnSize,
+            backgroundColor = if (isCarLandscape) scheme.surfaceContainerHighest.copy(alpha = 0.56f) else Color.Transparent,
             contentColor = scheme.onSurfaceVariant,
             modifier = Modifier.testTag("play_detail_mode"),
           ) {
@@ -498,7 +517,7 @@ fun PlayDetailOverlay(
                 imageVector = playModeIcon(mode),
                 contentDescription = null,
                 tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(if (isLandscape) 20.dp else 22.dp),
+                modifier = Modifier.size(actionIconSize),
               )
             }
           }
@@ -506,29 +525,29 @@ fun PlayDetailOverlay(
 
         ExpressiveIconButton(
           onClick = onOpenComments,
-          size = if (isLandscape) 36.dp else 40.dp,
-          backgroundColor = Color.Transparent,
+          size = actionBtnSize,
+          backgroundColor = if (isCarLandscape) scheme.surfaceContainerHighest.copy(alpha = 0.56f) else Color.Transparent,
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.AutoMirrored.Rounded.Chat,
-          iconSize = if (isLandscape) 19.dp else 21.dp,
+          iconSize = commentIconSize,
           iconMotion = ExpressiveIconMotion.Wiggle,
           modifier = Modifier.testTag("play_detail_comments_btn"),
         )
 
         ExpressiveIconButton(
           onClick = { showQueueSheet = true },
-          size = if (isLandscape) 36.dp else 40.dp,
-          backgroundColor = Color.Transparent,
+          size = actionBtnSize,
+          backgroundColor = if (isCarLandscape) scheme.surfaceContainerHighest.copy(alpha = 0.56f) else Color.Transparent,
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.AutoMirrored.Rounded.QueueMusic,
-          iconSize = if (isLandscape) 20.dp else 22.dp,
+          iconSize = actionIconSize,
           iconMotion = ExpressiveIconMotion.Pop,
           modifier = Modifier.testTag("play_detail_queue_btn"),
         )
       }
     }
 
-    val progressAndTransportSection: @Composable (Modifier, Boolean) -> Unit = { secModifier, compact ->
+    val progressAndTransportSection: @Composable (Modifier, Boolean, Boolean) -> Unit = { secModifier, compact, largeCar ->
       Column(modifier = secModifier.fillMaxWidth()) {
         PlayDetailProgressBlock(
           trackId = track?.id,
@@ -546,7 +565,14 @@ fun PlayDetailOverlay(
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(if (compact) 20.dp else 24.dp, Alignment.CenterHorizontally),
+          horizontalArrangement = Arrangement.spacedBy(
+            when {
+              largeCar -> 26.dp
+              compact -> 20.dp
+              else -> 24.dp
+            },
+            Alignment.CenterHorizontally,
+          ),
         ) {
           WingTransportButton(
             icon = Icons.Rounded.SkipPrevious,
@@ -554,6 +580,7 @@ fun PlayDetailOverlay(
             rightRadius = if (compact) 15.dp else 18.dp,
             onClick = onPrev,
             compact = compact,
+            largeCar = largeCar,
             iconMotion = ExpressiveIconMotion.NudgeLeft,
             modifier = Modifier.testTag("play_detail_prev"),
           )
@@ -561,6 +588,7 @@ fun PlayDetailOverlay(
             isPlaying = state.isPlaying,
             onClick = onTogglePlayPause,
             compact = compact,
+            largeCar = largeCar,
           )
           WingTransportButton(
             icon = Icons.Rounded.SkipNext,
@@ -568,6 +596,7 @@ fun PlayDetailOverlay(
             rightRadius = XmusicRadius.full,
             onClick = onNext,
             compact = compact,
+            largeCar = largeCar,
             iconMotion = ExpressiveIconMotion.NudgeRight,
             modifier = Modifier.testTag("play_detail_next"),
           )
@@ -686,7 +715,237 @@ fun PlayDetailOverlay(
       }
     }
 
-    if (isLandscape) {
+    if (isCarLandscape) {
+      // Left-hand-drive cockpit immersive 2-column layout (e.g. ZEEKR 7X 16" 3.5K):
+      // Left (45%, driver side): Return + Cover + Track info + Large Progress + XL Transport + Action Row
+      // Right (55%): Full-height high-contrast large synced lyrics stage + Settings button
+      val compactCarHeader = screenHeight < 510.dp
+      val useLargeCarTransport = screenHeight >= 450.dp
+      Row(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(
+            start = landscapeStartPad.coerceAtLeast(20.dp),
+            end = landscapeEndPad.coerceAtLeast(20.dp),
+            top = statusBarTop + 10.dp,
+            bottom = bottomPadding + 4.dp,
+          ),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(
+          modifier = Modifier
+            .weight(0.45f)
+            .fillMaxHeight(),
+          verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            ExpressiveIconButton(
+              onClick = onDismiss,
+              size = 46.dp,
+              backgroundColor = XmusicGlass.cardContainerHigh(),
+              contentColor = scheme.onSurface,
+              icon = Icons.Rounded.KeyboardArrowDown,
+              iconSize = 28.dp,
+              iconMotion = ExpressiveIconMotion.NudgeDown,
+              modifier = Modifier.testTag("play_detail_close"),
+            )
+            if (state.isPrivateRadioActive) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                  .clip(CircleShape)
+                  .background(scheme.primaryContainer.copy(alpha = 0.85f))
+                  .padding(horizontal = 10.dp, vertical = 4.dp)
+                  .testTag("play_detail_radio_badge"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Radio,
+                  contentDescription = null,
+                  tint = scheme.onPrimaryContainer,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  text = stringResource(R.string.radio_title),
+                  color = scheme.onPrimaryContainer,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+
+          if (compactCarHeader) {
+            val coverSize = (screenHeight * 0.24f).coerceIn(84.dp, 120.dp)
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              AlbumArtCard(
+                imgUrl = track?.img,
+                title = track?.name.orEmpty(),
+                isPlaying = artworkActive,
+                modifier = Modifier.size(coverSize),
+              )
+              Column(
+                modifier = Modifier
+                  .weight(1f)
+                  .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = track != null,
+                    onClick = {},
+                    onLongClick = copyTrackName,
+                  ),
+              ) {
+                Text(
+                  text = track?.name ?: "Xmusic",
+                  color = scheme.onSurface,
+                  fontSize = 19.sp,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                if (!track?.singer.isNullOrBlank()) {
+                  Spacer(Modifier.height(4.dp))
+                  Text(
+                    text = track?.singer.orEmpty(),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+              }
+            }
+          } else {
+            val coverSize = (screenHeight - 340.dp).coerceIn(136.dp, 240.dp)
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+            ) {
+              AlbumArtCard(
+                imgUrl = track?.img,
+                title = track?.name.orEmpty(),
+                isPlaying = artworkActive,
+                modifier = Modifier.size(coverSize),
+              )
+              Spacer(Modifier.height(12.dp))
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = track != null,
+                    onClick = {},
+                    onLongClick = copyTrackName,
+                  ),
+              ) {
+                Text(
+                  text = track?.name ?: "Xmusic",
+                  color = scheme.onSurface,
+                  fontSize = 20.sp,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                )
+                if (!track?.singer.isNullOrBlank()) {
+                  Spacer(Modifier.height(4.dp))
+                  Text(
+                    text = track?.singer.orEmpty(),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                  )
+                }
+              }
+            }
+          }
+
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(if (compactCarHeader) 4.dp else 8.dp),
+          ) {
+            actionIconsRow(Modifier)
+            progressAndTransportSection(Modifier, false, useLargeCarTransport)
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .weight(0.55f)
+            .fillMaxHeight(),
+        ) {
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(top = 8.dp, bottom = 8.dp, end = 48.dp)
+              .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+              .drawWithContent {
+                drawContent()
+                drawRect(
+                  brush = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.12f to Color.Black,
+                    0.88f to Color.Black,
+                    1.00f to Color.Transparent,
+                  ),
+                  blendMode = BlendMode.DstIn,
+                )
+              },
+          ) {
+            SyncedLyricList(
+              lyrics = state.lyrics,
+              romaLyrics = state.romaLyrics,
+              activeIndex = state.activeLyricIndex,
+              showTranslation = showTranslation,
+              showRoma = showRoma,
+              onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
+              onLongPressLine = { onOpenLyricPoster() },
+              verticalContentPadding = 56.dp,
+              carMode = true,
+              modifier = Modifier
+                .fillMaxSize()
+                .testTag("play_detail_lyrics_list"),
+            )
+          }
+          ExpressiveIconButton(
+            onClick = { showPlaySettingsSheet = true },
+            active = timerActive || visualizerMode != "off",
+            size = 46.dp,
+            backgroundColor = XmusicGlass.cardContainerHigh(),
+            contentColor = if (timerActive) scheme.primary else scheme.onSurface,
+            icon = Icons.Rounded.Tune,
+            iconSize = 23.dp,
+            iconMotion = ExpressiveIconMotion.Wiggle,
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .testTag("play_detail_settings_btn"),
+          )
+        }
+      }
+    } else if (isLandscape) {
       // Redesigned 2-column immersive landscape layout:
       // Left (42%): Cover + Track Title + Singer
       // Right (58%): Edge-faded Lyrics + 5-item Action Row + Right-Column Progress Bar + Compact Transport
@@ -834,7 +1093,7 @@ fun PlayDetailOverlay(
           }
 
           actionIconsRow(Modifier.padding(vertical = 2.dp))
-          progressAndTransportSection(Modifier, true)
+          progressAndTransportSection(Modifier, true, false)
         }
       }
 
@@ -1132,7 +1391,7 @@ fun PlayDetailOverlay(
             .padding(horizontal = 22.dp),
         ) {
           actionIconsRow(Modifier.padding(horizontal = 2.dp, vertical = 4.dp))
-          progressAndTransportSection(Modifier, false)
+          progressAndTransportSection(Modifier, false, false)
         }
       }
 
@@ -2024,6 +2283,7 @@ private fun SyncedLyricList(
   onSeekLine: (LyricLine) -> Unit,
   onLongPressLine: (LyricLine) -> Unit = {},
   verticalContentPadding: Dp = 80.dp,
+  carMode: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -2068,7 +2328,7 @@ private fun SyncedLyricList(
     state = listState,
     modifier = modifier,
     contentPadding = PaddingValues(vertical = verticalContentPadding, horizontal = XmusicSpacing.xs),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    verticalArrangement = Arrangement.spacedBy(if (carMode) 16.dp else 12.dp),
   ) {
     itemsIndexed(
       items = lyrics,
@@ -2083,14 +2343,24 @@ private fun SyncedLyricList(
             onClick = { onSeekLine(line) },
             onLongClick = { onLongPressLine(line) },
           )
-          .padding(vertical = 4.dp, horizontal = 8.dp),
+          .padding(vertical = if (carMode) 6.dp else 4.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         Text(
           text = line.text,
-          color = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.8f),
-          fontSize = if (active) 21.sp else 16.sp,
-          lineHeight = if (active) 29.sp else 23.sp,
+          color = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = if (carMode) 0.72f else 0.8f),
+          fontSize = when {
+            carMode && active -> 26.sp
+            carMode -> 18.sp
+            active -> 21.sp
+            else -> 16.sp
+          },
+          lineHeight = when {
+            carMode && active -> 35.sp
+            carMode -> 26.sp
+            active -> 29.sp
+            else -> 23.sp
+          },
           fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
           letterSpacing = 0.sp,
           textAlign = TextAlign.Center,
@@ -2101,7 +2371,12 @@ private fun SyncedLyricList(
           Text(
             text = ext,
             color = if (active) scheme.onSurface.copy(alpha = 0.9f) else scheme.onSurfaceVariant.copy(alpha = 0.65f),
-            fontSize = if (active) 14.5.sp else 13.sp,
+            fontSize = when {
+              carMode && active -> 16.5.sp
+              carMode -> 14.5.sp
+              active -> 14.5.sp
+              else -> 13.sp
+            },
             fontWeight = XmusicSecondaryWeight,
             textAlign = TextAlign.Center,
           )
@@ -2112,7 +2387,12 @@ private fun SyncedLyricList(
           Text(
             text = roma,
             color = if (active) scheme.onSurface.copy(alpha = 0.8f) else scheme.onSurfaceVariant.copy(alpha = 0.55f),
-            fontSize = if (active) 13.sp else 12.sp,
+            fontSize = when {
+              carMode && active -> 14.5.sp
+              carMode -> 13.sp
+              active -> 13.sp
+              else -> 12.sp
+            },
             fontWeight = XmusicSecondaryWeight,
             textAlign = TextAlign.Center,
           )
@@ -2129,6 +2409,7 @@ private fun WingTransportButton(
   rightRadius: Dp,
   onClick: () -> Unit,
   compact: Boolean = false,
+  largeCar: Boolean = false,
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
   modifier: Modifier = Modifier,
 ) {
@@ -2139,7 +2420,16 @@ private fun WingTransportButton(
   var motionTrigger by remember { mutableStateOf(0) }
   val iconMotionMod = rememberIconMotionModifier(iconMotion, motionTrigger)
 
-  val btnHeight = if (compact) 46.dp else 56.dp
+  val btnHeight = when {
+    largeCar -> 58.dp
+    compact -> 46.dp
+    else -> 56.dp
+  }
+  val btnWidth = when {
+    largeCar -> 70.dp
+    compact -> 56.dp
+    else -> 64.dp
+  }
   val maxRestRadius = btnHeight / 2f
   val clampedLeft = minOf(leftRadius, maxRestRadius).coerceAtLeast(0.dp)
   val clampedRight = minOf(rightRadius, maxRestRadius).coerceAtLeast(0.dp)
@@ -2157,7 +2447,7 @@ private fun WingTransportButton(
 
   Box(
     modifier = modifier
-      .size(width = if (compact) 56.dp else 64.dp, height = btnHeight)
+      .size(width = btnWidth, height = btnHeight)
       .graphicsLayer {
         scaleX = animScale
         scaleY = animScale
@@ -2186,7 +2476,13 @@ private fun WingTransportButton(
       contentDescription = null,
       tint = scheme.onSecondaryContainer,
       modifier = Modifier
-        .size(if (compact) 24.dp else 28.dp)
+        .size(
+          when {
+            largeCar -> 30.dp
+            compact -> 24.dp
+            else -> 28.dp
+          },
+        )
         .then(iconMotionMod),
     )
   }
@@ -2197,6 +2493,7 @@ private fun TogglePlayMorphButton(
   isPlaying: Boolean,
   onClick: () -> Unit,
   compact: Boolean = false,
+  largeCar: Boolean = false,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
@@ -2217,7 +2514,18 @@ private fun TogglePlayMorphButton(
 
   Box(
     modifier = Modifier
-      .size(width = if (compact) 72.dp else 84.dp, height = if (compact) 52.dp else 66.dp)
+      .size(
+        width = when {
+          largeCar -> 92.dp
+          compact -> 72.dp
+          else -> 84.dp
+        },
+        height = when {
+          largeCar -> 66.dp
+          compact -> 52.dp
+          else -> 66.dp
+        },
+      )
       .graphicsLayer {
         scaleX = animScale
         scaleY = animScale
@@ -2237,7 +2545,11 @@ private fun TogglePlayMorphButton(
     AnimatedPlayPauseIcon(
       isPlaying = isPlaying,
       tint = scheme.onPrimary,
-      iconSize = if (compact) 28.dp else 34.dp,
+      iconSize = when {
+        largeCar -> 36.dp
+        compact -> 28.dp
+        else -> 34.dp
+      },
     )
   }
 }

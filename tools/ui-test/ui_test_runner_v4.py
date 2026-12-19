@@ -2171,18 +2171,17 @@ class UiTestRunnerV4:
             )
             if rad_card is not None:
                 no_vibe_chips = find_by_res_id(pre_rad, "radio_vibe_default") is None
-                play_btn = find_by_res_id(pre_rad, "library_private_radio_play_btn")
-                rad_notes.append(f"minimal_single_line={no_vibe_chips}")
-                rad_notes.append(f"play_btn={play_btn is not None}")
-                target_btn = play_btn or rad_card
-                tb = find_clickable_ancestor(pre_rad, target_btn)
+                no_play_btn = find_by_res_id(pre_rad, "library_private_radio_play_btn") is None
+                rad_notes.append(f"minimal_bento={no_vibe_chips}")
+                rad_notes.append(f"no_extra_play_btn={no_play_btn}")
+                tb = find_clickable_ancestor(pre_rad, rad_card)
                 self.adb.tap(tb.cx, tb.cy)
                 time.sleep(6.0)
-                rad_card_ok = no_vibe_chips and play_btn is not None
+                rad_card_ok = no_vibe_chips and no_play_btn
             self.capture_and_audit(
                 profile,
                 "V4-12D_private_radio_card",
-                "私人漫游 - 极简单行一键开播与5源召回",
+                "私人漫游 - 2x3统一宫格无按钮直触开播",
                 rad_card_ok,
                 t0_rad,
                 notes=rad_notes,

@@ -132,9 +132,9 @@
   <string name="library_moved_to_playlist_toast">已移動到「%1$s」</string>
   <string name="library_my_playlists">我的歌單</string>
   <string name="library_track_count">%1$d 首</string>
-  <string name="library_action_new">新增歌單</string>
+  <string name="library_action_new">新增</string>
   <string name="library_action_import">匯入</string>
-  <string name="library_action_stats">足跡</string>
+  <string name="library_action_stats">聽歌足跡</string>
   <string name="library_playlists_empty_tip">新增或匯入歌單，按心情與場景整理音樂</string>
   <string name="library_playlist_refresh">重新整理歌單</string>
   <string name="library_playlist_refresh_success">「%1$s」已更新（共 %2$d 首）</string>
@@ -163,10 +163,19 @@
   <string name="settings_perm_summary">已授權 %1$d / 3</string>
   <string name="settings_perm_all_ready">全部就緒</string>
   <string name="radio_title">私人漫遊</string>
-  <string name="radio_play_btn">開始漫遊</string>
-  <string name="radio_pause_btn">暫停</string>
   <string name="radio_queue_mystery_hint">曲目已為你即時調頻，留一點未知的驚喜</string>
   <string name="radio_dislike_btn">不喜歡</string>
   <string name="radio_disliked_snackbar">已減少「%1$s」類似推薦</string>
   <string name="radio_undo_action">復原</string>
+  <string name="settings_section_car">車機適配</string>
+  <string name="car_mode_badge">車機模式</string>
+  <string name="car_mode_open_player">正在播放</string>
+  <string name="settings_car_mode">車機模式</string>
+  <string name="settings_car_mode_desc">適配大螢幕橫向車機，主駕左側播控、大觸控熱區與大字沉浸歌詞</string>
+  <string name="settings_car_ui_scale">介面顯示縮放</string>
+  <string name="settings_car_keep_screen_on">車機模式下保持螢幕恆亮</string>
+  <string name="settings_car_keep_screen_on_desc">防止在車機或擴充容器聽歌時自動熄滅螢幕</string>
+  <string name="settings_car_ignore_audio_focus">忽略導航/語音音訊中斷</string>
+  <string name="settings_car_ignore_audio_focus_desc">若車機導航播報後音樂暫停不恢復，可開啟混音不斷播</string>
+  <string name="settings_car_display_diag">目前視窗：%1$d×%2$d px · %3$d×%4$d dp · %5$d dpi · 縮放 %6$d%%</string>
 </resources>

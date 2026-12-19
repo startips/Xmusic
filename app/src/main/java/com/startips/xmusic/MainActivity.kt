@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -19,6 +20,7 @@ import com.startips.xmusic.core.LocaleManager
 import com.startips.xmusic.data.local.LocalAudioTagEditor
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
+import com.startips.xmusic.playback.XmusicPlayerEventBus
 import com.startips.xmusic.ui.splash.XmusicSplashController
 import com.startips.xmusic.ui.shell.XmusicApp
 import kotlinx.coroutines.CancellationException
@@ -45,6 +47,17 @@ class MainActivity : AppCompatActivity() {
     private const val MAX_SCRIPT_BYTES = 2 * 1024 * 1024
     private const val MAX_BACKUP_BYTES = 24 * 1024 * 1024
     private val AUDIO_EXTS = setOf("mp3", "flac", "m4a", "ogg", "wav", "aac", "opus", "ape")
+
+    internal fun resolveMediaKeyAction(keyCode: Int): String? = when (keyCode) {
+      KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+      KeyEvent.KEYCODE_HEADSETHOOK -> "toggle"
+      KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+      KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
+      KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
+      KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
+      else -> null
+    }
 
     internal fun classifyIncomingUri(
       uriString: String?,
@@ -263,6 +276,30 @@ class MainActivity : AppCompatActivity() {
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val action = resolveMediaKeyAction(event.keyCode)
+    if (action != null) {
+      if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+        when (action) {
+          "toggle" -> {
+            if (AppGraph.playbackManager.state.value.currentTrack == null) {
+              XmusicPlayerEventBus.emit("remote-play")
+            } else {
+              AppGraph.playbackManager.togglePlayPause()
+            }
+          }
+          "play" -> XmusicPlayerEventBus.emit("remote-play")
+          "pause" -> XmusicPlayerEventBus.emit("remote-pause")
+          "stop" -> XmusicPlayerEventBus.emit("remote-stop")
+          "next" -> XmusicPlayerEventBus.emit("remote-next")
+          "previous" -> XmusicPlayerEventBus.emit("remote-previous")
+        }
+      }
+      return true
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   override fun onStart() {

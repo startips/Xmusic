@@ -58,10 +58,12 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
@@ -91,6 +93,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -120,12 +123,14 @@ import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.data.storage.AppSettings
 import com.startips.xmusic.data.storage.CacheManagerRepository
 import com.startips.xmusic.data.storage.CacheStats
+import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.ThemeMode
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
+import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
@@ -936,6 +941,238 @@ internal fun SettingsSheetContent(
       }
 
       // ================================================================
+      // Section 3.5: Car Display (车机适配)
+      // ================================================================
+      item(key = "hdr_car") {
+        SettingsSectionLabel(title = stringResource(R.string.settings_section_car))
+      }
+
+      item(key = "car_mode_card") {
+        val cfg = LocalConfiguration.current
+        val dm = context.resources.displayMetrics
+        val scalePresets = listOf(100, 115, 125, 140, 155)
+        SegmentedCardItem(
+          index = 0,
+          count = 1,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_car_section"),
+        ) {
+          Column(modifier = Modifier.fillMaxWidth()) {
+            SettingsSwitchRow(
+              title = stringResource(R.string.settings_car_mode),
+              subtitle = stringResource(R.string.settings_car_mode_desc),
+              checked = settings.carMode,
+              onCheckedChange = { enabled ->
+                AppGraph.settingsRepository.update { it.copy(carMode = enabled) }
+              },
+              switchTestTag = "settings_car_mode_switch",
+            )
+            AnimatedVisibility(
+              visible = settings.carMode,
+              enter = expandVertically(XmusicMotion.spatialSmooth()) + fadeIn(tween(150)),
+              exit = shrinkVertically(XmusicMotion.spatialSmooth()) + fadeOut(tween(110)),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = XmusicSpacing.md, end = XmusicSpacing.md, bottom = XmusicSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(scheme.outlineVariant.copy(alpha = 0.35f)),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = stringResource(R.string.settings_car_ui_scale),
+                      color = scheme.onSurface,
+                      fontSize = 14.5.sp,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      ExpressiveIconButton(
+                        onClick = {
+                          haptics.perform(HapticType.TICK)
+                          AppGraph.settingsRepository.update { cur ->
+                            cur.copy(
+                              carUiScalePercent = (cur.carUiScalePercent - SettingsRepository.CAR_UI_SCALE_STEP_PERCENT)
+                                .coerceIn(
+                                  SettingsRepository.CAR_UI_SCALE_MIN_PERCENT,
+                                  SettingsRepository.CAR_UI_SCALE_MAX_PERCENT,
+                                ),
+                            )
+                          }
+                        },
+                        enabled = settings.carUiScalePercent > SettingsRepository.CAR_UI_SCALE_MIN_PERCENT,
+                        size = 32.dp,
+                        backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        contentColor = scheme.onSurface,
+                        icon = Icons.Rounded.Remove,
+                        iconSize = 16.dp,
+                        modifier = Modifier.testTag("settings_car_scale_minus"),
+                      )
+                      Text(
+                        text = "${settings.carUiScalePercent}%",
+                        color = scheme.primary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("settings_car_scale_value"),
+                      )
+                      ExpressiveIconButton(
+                        onClick = {
+                          haptics.perform(HapticType.TICK)
+                          AppGraph.settingsRepository.update { cur ->
+                            cur.copy(
+                              carUiScalePercent = (cur.carUiScalePercent + SettingsRepository.CAR_UI_SCALE_STEP_PERCENT)
+                                .coerceIn(
+                                  SettingsRepository.CAR_UI_SCALE_MIN_PERCENT,
+                                  SettingsRepository.CAR_UI_SCALE_MAX_PERCENT,
+                                ),
+                            )
+                          }
+                        },
+                        enabled = settings.carUiScalePercent < SettingsRepository.CAR_UI_SCALE_MAX_PERCENT,
+                        size = 32.dp,
+                        backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                        contentColor = scheme.onSurface,
+                        icon = Icons.Rounded.Add,
+                        iconSize = 16.dp,
+                        modifier = Modifier.testTag("settings_car_scale_plus"),
+                      )
+                    }
+                  }
+                  ExpressiveButtonGroup(
+                    options = scalePresets.map { pct ->
+                      ExpressiveGroupOption(pct, "$pct%", testTag = "car_scale_$pct")
+                    },
+                    selectedId = settings.carUiScalePercent,
+                    onSelect = { pct ->
+                      AppGraph.settingsRepository.update { it.copy(carUiScalePercent = pct) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                }
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+                    Text(
+                      text = stringResource(R.string.settings_car_keep_screen_on),
+                      color = scheme.onSurface,
+                      fontSize = 14.5.sp,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = stringResource(R.string.settings_car_keep_screen_on_desc),
+                      color = scheme.onSurfaceVariant,
+                      fontSize = 12.sp,
+                      fontWeight = XmusicSecondaryWeight,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  ExpressiveSwitch(
+                    checked = settings.carKeepScreenOn,
+                    onCheckedChange = { keep ->
+                      AppGraph.settingsRepository.update { it.copy(carKeepScreenOn = keep) }
+                    },
+                    modifier = Modifier.testTag("settings_car_keep_screen_on_switch"),
+                  )
+                }
+
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
+                    Text(
+                      text = stringResource(R.string.settings_car_ignore_audio_focus),
+                      color = scheme.onSurface,
+                      fontSize = 14.5.sp,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = stringResource(R.string.settings_car_ignore_audio_focus_desc),
+                      color = scheme.onSurfaceVariant,
+                      fontSize = 12.sp,
+                      fontWeight = XmusicSecondaryWeight,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  ExpressiveSwitch(
+                    checked = settings.carIgnoreAudioFocus,
+                    onCheckedChange = { ignore ->
+                      AppGraph.settingsRepository.update { it.copy(carIgnoreAudioFocus = ignore) }
+                    },
+                    modifier = Modifier.testTag("settings_car_ignore_audio_focus_switch"),
+                  )
+                }
+
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(XmusicRadius.sm))
+                    .background(scheme.surfaceContainerHigh.copy(alpha = 0.52f))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .testTag("settings_car_display_diag"),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.DirectionsCar,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = stringResource(
+                      R.string.settings_car_display_diag,
+                      dm.widthPixels,
+                      dm.heightPixels,
+                      cfg.screenWidthDp,
+                      cfg.screenHeightDp,
+                      dm.densityDpi,
+                      settings.carUiScalePercent,
+                    ),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                    fontWeight = XmusicSecondaryWeight,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // ================================================================
       // Section 4: Storage & Data (存储与数据)
       // ================================================================
       item(key = "hdr_storage") {
@@ -1474,7 +1711,7 @@ private fun SettingsSwitchRow(
           color = if (subtitleHighlight) scheme.primary else scheme.onSurfaceVariant,
           fontSize = 12.sp,
           fontWeight = XmusicSecondaryWeight,
-          maxLines = 1,
+          maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
       }

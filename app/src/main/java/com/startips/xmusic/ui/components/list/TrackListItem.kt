@@ -55,6 +55,7 @@ import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
+import com.startips.xmusic.ui.theme.LocalCarMode
 import com.startips.xmusic.ui.theme.LocalShowAlbumName
 import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
@@ -114,6 +115,7 @@ fun TrackListItem(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val carMode = LocalCarMode.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
   val interactionSource = remember(track.id) { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
@@ -136,7 +138,7 @@ fun TrackListItem(
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .defaultMinSize(minHeight = 58.dp)
+      .defaultMinSize(minHeight = if (carMode) 68.dp else 58.dp)
       .testTag("track_item_$index")
       .graphicsLayer {
         scaleX = pressScale
@@ -160,7 +162,7 @@ fun TrackListItem(
           )
         },
       )
-      .padding(horizontal = 6.dp, vertical = 6.dp),
+      .padding(horizontal = if (carMode) 10.dp else 6.dp, vertical = if (carMode) 8.dp else 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     if (selectionMode) {
@@ -176,8 +178,8 @@ fun TrackListItem(
     if (showCover) {
       Box(
         modifier = Modifier
-          .size(44.dp)
-          .clip(RoundedCornerShape(10.dp))
+          .size(if (carMode) 50.dp else 44.dp)
+          .clip(RoundedCornerShape(if (carMode) 12.dp else 10.dp))
           .background(scheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
       ) {
@@ -185,7 +187,7 @@ fun TrackListItem(
           imageVector = Icons.Rounded.MusicNote,
           contentDescription = null,
           tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-          modifier = Modifier.size(20.dp),
+          modifier = Modifier.size(if (carMode) 22.dp else 20.dp),
         )
         if (!track.img.isNullOrBlank()) {
           AsyncImage(
@@ -196,7 +198,7 @@ fun TrackListItem(
           )
         }
       }
-      Spacer(Modifier.width(10.dp))
+      Spacer(Modifier.width(if (carMode) 12.dp else 10.dp))
     } else {
       Text(
         text = "${index + 1}",
@@ -218,7 +220,7 @@ fun TrackListItem(
       Text(
         text = track.name,
         color = titleColor,
-        fontSize = 16.sp,
+        fontSize = if (carMode) 17.sp else 16.sp,
         fontWeight = if (isPlayingTrack) FontWeight.SemiBold else FontWeight.Medium,
         letterSpacing = 0.sp,
         maxLines = 1,
@@ -250,7 +252,7 @@ fun TrackListItem(
         Text(
           text = subtitle,
           color = subColor,
-          fontSize = 13.sp,
+          fontSize = if (carMode) 14.sp else 13.sp,
           fontWeight = XmusicSecondaryWeight,
           letterSpacing = 0.sp,
           maxLines = 1,
@@ -285,13 +287,15 @@ fun TrackListItem(
 
     if (!selectionMode) {
       val favColor = if (isFavorite) scheme.primary else subColor.copy(alpha = 0.72f)
+      val rowBtnSize = if (carMode) 42.dp else 34.dp
+      val rowIconSize = if (carMode) 21.dp else 18.dp
       ExpressiveIconButton(
         onClick = {
           haptics.perform(HapticType.HEART)
           onToggleFavorite()
         },
         active = isFavorite,
-        size = 34.dp,
+        size = rowBtnSize,
         backgroundColor = if (isFavorite) scheme.primaryContainer.copy(alpha = 0.45f) else androidx.compose.ui.graphics.Color.Transparent,
         contentColor = favColor,
         modifier = Modifier.testTag("track_fav_$index"),
@@ -299,19 +303,19 @@ fun TrackListItem(
         AnimatedFavoriteIcon(
           isFavorite = isFavorite,
           tint = favColor,
-          iconSize = 18.dp,
+          iconSize = rowIconSize,
           burstColor = scheme.primary,
         )
       }
       if (onMoreClick != null) {
         ExpressiveIconButton(
           onClick = onMoreClick,
-          size = 34.dp,
-          minTouchSize = 38.dp,
+          size = rowBtnSize,
+          minTouchSize = if (carMode) 46.dp else 38.dp,
           backgroundColor = Color.Transparent,
           contentColor = subColor.copy(alpha = 0.78f),
           icon = Icons.Rounded.MoreVert,
-          iconSize = 18.dp,
+          iconSize = rowIconSize,
           iconMotion = ExpressiveIconMotion.Pop,
           modifier = Modifier.testTag("track_more_$index"),
         )

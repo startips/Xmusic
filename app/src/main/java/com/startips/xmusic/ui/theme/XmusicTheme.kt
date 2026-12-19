@@ -2,6 +2,7 @@ package com.startips.xmusic.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
@@ -12,6 +13,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -30,10 +32,12 @@ import androidx.core.view.WindowCompat
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.LocaleManager
 import com.startips.xmusic.data.storage.AppSettings
+import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.ThemeMode
 import com.startips.xmusic.ui.splash.SplashThemeStore
 
 val LocalShowAlbumName = staticCompositionLocalOf { false }
+val LocalCarMode = staticCompositionLocalOf { false }
 
 /**
  * Optical secondary weight (450): visibly fuller than wispy MiSans 400 on HyperOS,
@@ -45,6 +49,28 @@ internal fun computeAdaptiveFontBoost(smallestWidthDp: Int, systemFontScale: Flo
   if (systemFontScale > 1.15f || smallestWidthDp <= 380) return 1.0f
   val ratio = ((smallestWidthDp - 380f) / 50f).coerceIn(0f, 1f)
   return 1.0f + ratio * 0.05f
+}
+
+internal fun computeCarDisplayScale(carMode: Boolean, scalePercent: Int): Float {
+  if (!carMode) return 1.0f
+  return scalePercent.coerceIn(
+    SettingsRepository.CAR_UI_SCALE_MIN_PERCENT,
+    SettingsRepository.CAR_UI_SCALE_MAX_PERCENT,
+  ) / 100f
+}
+
+internal fun resolveHorizontalLayout(
+  maxWidthDp: Float,
+  maxHeightDp: Float,
+  carMode: Boolean,
+): Boolean {
+  if (maxHeightDp <= 0f) return false
+  val aspect = maxWidthDp / maxHeightDp
+  return if (carMode) {
+    maxWidthDp >= 420f && aspect > 1.05f
+  } else {
+    maxWidthDp >= 600f && aspect > 1.15f
+  }
 }
 
 private val XmusicPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
@@ -214,6 +240,21 @@ fun XmusicTheme(
     controller.isAppearanceLightNavigationBars = !isDark
   }
 
+  val keepScreenOn = settings.carMode && settings.carKeepScreenOn
+  DisposableEffect(keepScreenOn, view) {
+    val window = (view.context as? Activity)?.window
+    if (window != null && keepScreenOn) {
+      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    onDispose {
+      if (keepScreenOn) {
+        window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      }
+    }
+  }
+
   val hapticsDispatcher = remember(settings.enableHaptics, view) {
     XmusicHapticsDispatcher { hapticType ->
       if (settings.enableHaptics) {
@@ -235,10 +276,21 @@ fun XmusicTheme(
   ) {
     LocaleManager.createLocalizedContext(context, settings.langId)
   }
-  val effectiveDensity = remember(baseConfig.smallestScreenWidthDp, baseConfig.screenWidthDp, baseConfig.screenHeightDp, baseDensity.density, baseDensity.fontScale) {
+  val carScale = remember(settings.carMode, settings.carUiScalePercent) {
+    computeCarDisplayScale(settings.carMode, settings.carUiScalePercent)
+  }
+  val effectiveDensity = remember(
+    baseConfig.smallestScreenWidthDp,
+    baseConfig.screenWidthDp,
+    baseConfig.screenHeightDp,
+    baseDensity.density,
+    baseDensity.fontScale,
+    settings.carMode,
+    carScale,
+  ) {
     val smallestWidth = baseConfig.smallestScreenWidthDp.takeIf { it > 0 } ?: minOf(baseConfig.screenWidthDp, baseConfig.screenHeightDp)
-    val boost = computeAdaptiveFontBoost(smallestWidth, baseDensity.fontScale)
-    Density(baseDensity.density, baseDensity.fontScale * boost)
+    val boost = if (settings.carMode) 1.0f else computeAdaptiveFontBoost(smallestWidth, baseDensity.fontScale)
+    Density(baseDensity.density * carScale, baseDensity.fontScale * boost)
   }
 
   CompositionLocalProvider(
@@ -246,6 +298,7 @@ fun XmusicTheme(
     LocalConfiguration provides localizedConfig,
     LocalDensity provides effectiveDensity,
     LocalShowAlbumName provides settings.showAlbumName,
+    LocalCarMode provides settings.carMode,
     LocalXmusicExtraColors provides palette.extra,
     LocalXmusicHaptics provides hapticsDispatcher,
   ) {

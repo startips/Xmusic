@@ -14,6 +14,7 @@ import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.startips.xmusic.ui.theme.LocalCarMode
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
@@ -166,6 +168,7 @@ fun XmusicBottomSheet(
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val density = LocalDensity.current
+  val carMode = LocalCarMode.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   var dismissing by remember { mutableStateOf(false) }
 
@@ -230,6 +233,7 @@ fun XmusicBottomSheet(
     },
     modifier = modifier,
     sheetState = sheetState,
+    sheetMaxWidth = if (carMode) 720.dp else BottomSheetDefaults.SheetMaxWidth,
     sheetGesturesEnabled = shouldEnableSheetGestures(
       currentValue = sheetState.currentValue,
       hasExpandedOnce = hasExpandedOnce,

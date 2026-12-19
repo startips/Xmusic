@@ -52,6 +52,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,6 +82,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Leaderboard
@@ -91,6 +94,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
@@ -140,6 +144,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -233,6 +238,7 @@ import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import com.startips.xmusic.ui.theme.XmusicTheme
 import com.startips.xmusic.ui.theme.XmusicThemeSeeds
+import com.startips.xmusic.ui.theme.resolveHorizontalLayout
 import com.startips.xmusic.core.util.BatteryOptimizationUtil
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
@@ -330,7 +336,8 @@ fun XmusicApp() {
         .background(scheme.background)
         .semantics { testTagsAsResourceId = true },
     ) {
-      val isHorizontal = maxWidth >= 600.dp && (maxWidth / maxHeight) > 1.15f
+      val isHorizontal = resolveHorizontalLayout(maxWidth.value, maxHeight.value, settings.carMode)
+      val isCarLayout = settings.carMode && isHorizontal
 
       val homeTabSlot = remember {
         movableContentOf<Modifier, Boolean> { contentMod, horizontal ->
@@ -387,17 +394,37 @@ fun XmusicApp() {
       ) {
         if (isHorizontal) {
           val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
+          val layoutDirection = LocalLayoutDirection.current
+          val startInset = safeInsets.calculateStartPadding(layoutDirection)
+          val endInset = safeInsets.calculateEndPadding(layoutDirection)
           Row(modifier = Modifier.fillMaxSize()) {
             FloatingNavRail(
               activeTab = activeTab,
               onSelectTab = { activeTab = it },
               topInset = safeInsets.calculateTopPadding(),
               bottomInset = navBottom,
+              startInset = startInset,
+              carMode = isCarLayout,
+              hasActiveTrack = playbackState.currentTrack != null,
+              currentTrackImg = playbackState.currentTrack?.img,
+              isPlaying = playbackState.isPlaying,
+              hasUpdate = updateState.hasUpdate,
+              onOpenPlayDetail = {
+                if (playbackState.currentTrack != null) showPlayDetail = true
+              },
+              onOpenSettings = { showSettingsSheet = true },
             )
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            Column(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(end = endInset),
+            ) {
               HomeTopBar(
                 activeTab = activeTab,
                 isHorizontal = true,
+                carMode = isCarLayout,
+                carUiScalePercent = settings.carUiScalePercent,
                 hasUpdate = updateState.hasUpdate,
                 onOpenSettings = { showSettingsSheet = true },
               )
@@ -405,12 +432,13 @@ fun XmusicApp() {
               Box(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(top = 6.dp, bottom = 10.dp + navBottom),
+                  .padding(top = 6.dp, bottom = (if (isCarLayout) 12.dp else 10.dp) + navBottom),
               ) {
                 FloatingPlayerBar(
                   state = playbackState,
                   isFavorite = playbackState.currentTrack?.id in favoriteIds,
                   isHorizontal = true,
+                  carMode = isCarLayout,
                   visualizerMode = settings.visualizerMode,
                   dynamicCoverColor = settings.dynamicCoverColor,
                   occluded = showPlayDetail || showSettingsSheet,
@@ -1006,9 +1034,12 @@ private fun HomeTopBar(
   isHorizontal: Boolean,
   hasUpdate: Boolean,
   onOpenSettings: () -> Unit,
+  carMode: Boolean = false,
+  carUiScalePercent: Int = 125,
 ) {
   val scheme = MaterialTheme.colorScheme
   val extra = LocalXmusicExtraColors.current
+  val haptics = LocalXmusicHaptics.current
   val context = LocalContext.current
   val density = LocalDensity.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
@@ -1018,7 +1049,7 @@ private fun HomeTopBar(
     modifier = Modifier
       .fillMaxWidth()
       .padding(top = statusBarTop)
-      .height(52.dp)
+      .height(if (carMode) 56.dp else 52.dp)
       .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1059,7 +1090,7 @@ private fun HomeTopBar(
         text = stringResource(tab.labelRes),
         color = scheme.onSurface,
         style = MaterialTheme.typography.headlineMedium,
-        fontSize = 23.sp,
+        fontSize = if (carMode) 25.sp else 23.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.sp,
         maxLines = 1,
@@ -1071,6 +1102,37 @@ private fun HomeTopBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      if (carMode) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(scheme.primaryContainer.copy(alpha = 0.78f))
+            .clickable {
+              haptics.perform(HapticType.TICK)
+              onOpenSettings()
+            }
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .testTag("car_mode_badge"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.DirectionsCar,
+            contentDescription = null,
+            tint = scheme.onPrimaryContainer,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = "${stringResource(R.string.car_mode_badge)} · $carUiScalePercent%",
+            color = scheme.onPrimaryContainer,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
       BadgedBox(
         badge = {
           if (hasUpdate) {
@@ -1085,11 +1147,11 @@ private fun HomeTopBar(
       ) {
         ExpressiveIconButton(
           onClick = onOpenSettings,
-          size = 40.dp,
+          size = if (carMode) 44.dp else 40.dp,
           backgroundColor = XmusicGlass.cardContainerHigh(),
           contentColor = scheme.onSurfaceVariant,
           icon = Icons.Rounded.Settings,
-          iconSize = 19.dp,
+          iconSize = if (carMode) 21.dp else 19.dp,
           iconMotion = ExpressiveIconMotion.SpinGear,
           contentDescription = stringResource(R.string.nav_setting),
           modifier = Modifier.testTag("btn_settings"),
@@ -1113,6 +1175,7 @@ private fun FloatingPlayerBar(
   onNext: () -> Unit,
   onToggleFavorite: () -> Unit,
   onAddToPlaylist: () -> Unit = {},
+  carMode: Boolean = false,
 ) {
   val scheme = MaterialTheme.colorScheme
   val extra = LocalXmusicExtraColors.current
@@ -1142,7 +1205,8 @@ private fun FloatingPlayerBar(
   val latestOnNext by rememberUpdatedState(onNext)
   val latestOnPrev by rememberUpdatedState(onPrev)
 
-  val barShape = RoundedCornerShape(22.dp)
+  val isCarDriverBar = carMode && isHorizontal
+  val barShape = RoundedCornerShape(if (isCarDriverBar) 26.dp else 22.dp)
 
   XmusicFrostedSurface(
     shape = barShape,
@@ -1214,10 +1278,82 @@ private fun FloatingPlayerBar(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(vertical = 7.dp, horizontal = 9.dp),
+        .padding(
+          vertical = if (isCarDriverBar) 9.dp else 7.dp,
+          horizontal = if (isCarDriverBar) 12.dp else 9.dp,
+        ),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       val barReducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+      if (isCarDriverBar) {
+        // Left-hand-drive cockpit layout: primary media controls placed on the driver's left side
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          ExpressiveIconButton(
+            onClick = onPrev,
+            size = 44.dp,
+            backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+            contentColor = scheme.onSurface,
+            icon = Icons.Rounded.SkipPrevious,
+            iconSize = 24.dp,
+            iconMotion = ExpressiveIconMotion.NudgeLeft,
+            contentDescription = stringResource(R.string.widget_action_prev),
+            modifier = Modifier.testTag("player_bar_prev"),
+          )
+          ExpressiveIconButton(
+            onClick = onTogglePlay,
+            active = state.isPlaying,
+            size = 50.dp,
+            backgroundColor = scheme.primary,
+            contentColor = scheme.onPrimary,
+            contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
+            modifier = Modifier.testTag("player_bar_toggle"),
+          ) {
+            AnimatedPlayPauseIcon(
+              isPlaying = state.isPlaying,
+              tint = scheme.onPrimary,
+              iconSize = 26.dp,
+            )
+          }
+          ExpressiveIconButton(
+            onClick = onNext,
+            size = 44.dp,
+            backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+            contentColor = scheme.onSurface,
+            icon = Icons.Rounded.SkipNext,
+            iconSize = 24.dp,
+            iconMotion = ExpressiveIconMotion.NudgeRight,
+            contentDescription = stringResource(R.string.widget_action_next),
+            modifier = Modifier.testTag("player_bar_next"),
+          )
+          if (track != null) {
+            val favTint = if (isFavorite) scheme.primary else scheme.onSurfaceVariant
+            ExpressiveIconButton(
+              onClick = {
+                haptics.perform(HapticType.HEART)
+                onToggleFavorite()
+              },
+              onLongClick = onAddToPlaylist,
+              active = isFavorite,
+              size = 44.dp,
+              backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+              contentColor = favTint,
+              modifier = Modifier.testTag("player_bar_fav"),
+            ) {
+              AnimatedFavoriteIcon(
+                isFavorite = isFavorite,
+                tint = favTint,
+                iconSize = 21.dp,
+                burstColor = scheme.primary,
+              )
+            }
+          }
+        }
+        Spacer(Modifier.width(12.dp))
+      }
+
       AnimatedContent(
         targetState = track?.id,
         transitionSpec = {
@@ -1232,7 +1368,7 @@ private fun FloatingPlayerBar(
       ) { _ ->
         Box(
           modifier = Modifier
-            .size(44.dp)
+            .size(if (isCarDriverBar) 50.dp else 44.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(scheme.primaryContainer),
           contentAlignment = Alignment.Center,
@@ -1256,7 +1392,7 @@ private fun FloatingPlayerBar(
       Column(
         modifier = Modifier
           .weight(1f)
-          .padding(horizontal = 10.dp),
+          .padding(horizontal = if (isCarDriverBar) 12.dp else 10.dp),
       ) {
         AnimatedContent(
           targetState = track?.name ?: "Xmusic",
@@ -1273,7 +1409,7 @@ private fun FloatingPlayerBar(
           Text(
             text = titleText,
             color = scheme.onSurface,
-            fontSize = 15.sp,
+            fontSize = if (isCarDriverBar) 16.5.sp else 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1297,7 +1433,7 @@ private fun FloatingPlayerBar(
           Text(
             text = subText,
             color = if (state.errorMessage != null || state.isAutoSkipping) scheme.error else scheme.onSurfaceVariant,
-            fontSize = 12.5.sp,
+            fontSize = if (isCarDriverBar) 13.5.sp else 12.5.sp,
             fontWeight = XmusicSecondaryWeight,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1308,7 +1444,7 @@ private fun FloatingPlayerBar(
           }
         }
         if (track != null) {
-          Spacer(Modifier.height(3.dp))
+          Spacer(Modifier.height(if (isCarDriverBar) 4.dp else 3.dp))
           MiniPlayerWavyProgress(
             progressFlow = AppGraph.playbackManager.progress,
             playing = state.isPlaying && !occluded,
@@ -1318,58 +1454,60 @@ private fun FloatingPlayerBar(
         }
       }
 
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        if (track != null) {
-          val favTint = if (isFavorite) scheme.primary else scheme.onSurfaceVariant
+      if (!isCarDriverBar) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (track != null) {
+            val favTint = if (isFavorite) scheme.primary else scheme.onSurfaceVariant
+            ExpressiveIconButton(
+              onClick = {
+                haptics.perform(HapticType.HEART)
+                onToggleFavorite()
+              },
+              onLongClick = onAddToPlaylist,
+              active = isFavorite,
+              size = 36.dp,
+              backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.62f),
+              contentColor = favTint,
+              modifier = Modifier.testTag("player_bar_fav"),
+            ) {
+              AnimatedFavoriteIcon(
+                isFavorite = isFavorite,
+                tint = favTint,
+                iconSize = 17.dp,
+                burstColor = scheme.primary,
+              )
+            }
+          }
           ExpressiveIconButton(
-            onClick = {
-              haptics.perform(HapticType.HEART)
-              onToggleFavorite()
-            },
-            onLongClick = onAddToPlaylist,
-            active = isFavorite,
-            size = 36.dp,
-            backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.62f),
-            contentColor = favTint,
-            modifier = Modifier.testTag("player_bar_fav"),
+            onClick = onTogglePlay,
+            active = state.isPlaying,
+            size = 38.dp,
+            backgroundColor = scheme.primary,
+            contentColor = scheme.onPrimary,
+            contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
+            modifier = Modifier.testTag("player_bar_toggle"),
           ) {
-            AnimatedFavoriteIcon(
-              isFavorite = isFavorite,
-              tint = favTint,
-              iconSize = 17.dp,
-              burstColor = scheme.primary,
+            AnimatedPlayPauseIcon(
+              isPlaying = state.isPlaying,
+              tint = scheme.onPrimary,
+              iconSize = 20.dp,
             )
           }
-        }
-        ExpressiveIconButton(
-          onClick = onTogglePlay,
-          active = state.isPlaying,
-          size = 38.dp,
-          backgroundColor = scheme.primary,
-          contentColor = scheme.onPrimary,
-          contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
-          modifier = Modifier.testTag("player_bar_toggle"),
-        ) {
-          AnimatedPlayPauseIcon(
-            isPlaying = state.isPlaying,
-            tint = scheme.onPrimary,
-            iconSize = 20.dp,
+          ExpressiveIconButton(
+            onClick = onNext,
+            size = 36.dp,
+            backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.62f),
+            contentColor = scheme.onSurfaceVariant,
+            icon = Icons.Rounded.SkipNext,
+            iconSize = 19.dp,
+            iconMotion = ExpressiveIconMotion.NudgeRight,
+            contentDescription = stringResource(R.string.widget_action_next),
+            modifier = Modifier.testTag("player_bar_next"),
           )
         }
-        ExpressiveIconButton(
-          onClick = onNext,
-          size = 36.dp,
-          backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.62f),
-          contentColor = scheme.onSurfaceVariant,
-          icon = Icons.Rounded.SkipNext,
-          iconSize = 19.dp,
-          iconMotion = ExpressiveIconMotion.NudgeRight,
-          contentDescription = stringResource(R.string.widget_action_next),
-          modifier = Modifier.testTag("player_bar_next"),
-        )
       }
     }
   }
@@ -1585,6 +1723,14 @@ private fun FloatingNavRail(
   onSelectTab: (HomeTab) -> Unit,
   topInset: Dp,
   bottomInset: Dp,
+  startInset: Dp = 0.dp,
+  carMode: Boolean = false,
+  hasActiveTrack: Boolean = false,
+  currentTrackImg: String? = null,
+  isPlaying: Boolean = false,
+  hasUpdate: Boolean = false,
+  onOpenPlayDetail: () -> Unit = {},
+  onOpenSettings: () -> Unit = {},
 ) {
   val scheme = MaterialTheme.colorScheme
   val extra = LocalXmusicExtraColors.current
@@ -1615,13 +1761,18 @@ private fun FloatingNavRail(
     scrubCenterPx = scrubCenterPx,
   )
 
-  val railShape = RoundedCornerShape(28.dp)
+  val railShape = RoundedCornerShape(if (carMode) 30.dp else 28.dp)
   val pillShape = RoundedCornerShape(22.dp)
 
   Box(
     modifier = Modifier
       .fillMaxHeight()
-      .padding(start = 10.dp, end = 4.dp, top = topInset + 8.dp, bottom = bottomInset + 10.dp),
+      .padding(
+        start = startInset.coerceAtLeast(10.dp),
+        end = if (carMode) 6.dp else 4.dp,
+        top = topInset + 8.dp,
+        bottom = bottomInset + (if (carMode) 12.dp else 10.dp),
+      ),
     contentAlignment = Alignment.Center,
   ) {
     XmusicFrostedSurface(
@@ -1630,117 +1781,193 @@ private fun FloatingNavRail(
       fallbackColor = XmusicGlass.navDockFallback(),
       shadowElevation = 6.dp,
       modifier = Modifier
-        .width(78.dp)
+        .width(if (carMode) 96.dp else 78.dp)
         .fillMaxHeight(),
     ) {
-      Box(
+      Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(5.dp)
-          .onSizeChanged { colHeightPx = it.height }
-          .pointerInput(tabs.size) {
-            awaitEachGesture {
-              val down = awaitFirstDown(requireUnconsumed = false)
-              if (colHeightPx <= 0) return@awaitEachGesture
-              val slopChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
-                change.consume()
-              }
-              if (slopChange != null) {
-                val startY = slopChange.position.y.coerceIn(0f, colHeightPx.toFloat())
-                scrubCenterPx = startY
-                haptics.perform(HapticType.LIGHT)
-                val firstIdx = resolveScrubIndex(startY, colHeightPx.toFloat(), tabs.size)
-                if (firstIdx != latestActiveIndex) {
-                  haptics.perform(HapticType.TICK)
-                  latestOnSelectTab(tabs[firstIdx])
-                }
-                verticalDrag(slopChange.id) { change ->
+          .padding(if (carMode) 6.dp else 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .onSizeChanged { colHeightPx = it.height }
+            .pointerInput(tabs.size) {
+              awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (colHeightPx <= 0) return@awaitEachGesture
+                val slopChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
                   change.consume()
-                  val nextY = change.position.y.coerceIn(0f, colHeightPx.toFloat())
-                  scrubCenterPx = nextY
-                  val hitIdx = resolveScrubIndex(nextY, colHeightPx.toFloat(), tabs.size)
-                  if (hitIdx != latestActiveIndex) {
-                    haptics.perform(HapticType.TICK)
-                    latestOnSelectTab(tabs[hitIdx])
-                  }
                 }
-                scrubCenterPx = null
+                if (slopChange != null) {
+                  val startY = slopChange.position.y.coerceIn(0f, colHeightPx.toFloat())
+                  scrubCenterPx = startY
+                  haptics.perform(HapticType.LIGHT)
+                  val firstIdx = resolveScrubIndex(startY, colHeightPx.toFloat(), tabs.size)
+                  if (firstIdx != latestActiveIndex) {
+                    haptics.perform(HapticType.TICK)
+                    latestOnSelectTab(tabs[firstIdx])
+                  }
+                  verticalDrag(slopChange.id) { change ->
+                    change.consume()
+                    val nextY = change.position.y.coerceIn(0f, colHeightPx.toFloat())
+                    scrubCenterPx = nextY
+                    val hitIdx = resolveScrubIndex(nextY, colHeightPx.toFloat(), tabs.size)
+                    if (hitIdx != latestActiveIndex) {
+                      haptics.perform(HapticType.TICK)
+                      latestOnSelectTab(tabs[hitIdx])
+                    }
+                  }
+                  scrubCenterPx = null
+                }
+              }
+            },
+        ) {
+          if (colHeightPx > 0 && jelly.lengthPx > 0f) {
+            val pillHeightDp = with(density) { jelly.lengthPx.toDp() }
+            Box(
+              modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset { IntOffset(0, jelly.startPx.roundToInt()) }
+                .fillMaxWidth()
+                .height(pillHeightDp)
+                .graphicsLayer {
+                  scaleX = jelly.crossAxisScale * scrubPopScale
+                  scaleY = if (isScrubbing && !reducedMotion) 1.02f else 1f
+                }
+                .clip(pillShape)
+                .background(XmusicGlass.navActivePill()),
+            )
+          }
+
+          Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            tabs.forEach { tab ->
+              val active = tab == activeTab
+              val interactionSource = remember(tab) { MutableInteractionSource() }
+              val pressed by interactionSource.collectIsPressedAsState()
+              val pressScale by animateFloatAsState(
+                targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
+                animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+                label = "railTabScale",
+              )
+              Column(
+                modifier = Modifier
+                  .weight(1f)
+                  .fillMaxWidth()
+                  .testTag(tab.tag)
+                  .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                  }
+                  .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                  ) {
+                    if (!active) {
+                      haptics.perform(HapticType.TICK)
+                      onSelectTab(tab)
+                    }
+                  },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+              ) {
+                val iconScale by animateFloatAsState(
+                  targetValue = if (active && !reducedMotion) 1.08f else 1f,
+                  animationSpec = XmusicMotion.expressiveBounce(),
+                  label = "railIconScale",
+                )
+                NavTabAnimatedIcon(
+                  tab = tab,
+                  selected = active,
+                  tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                  iconSize = if (carMode) 25.dp else 21.dp,
+                  baseScale = iconScale,
+                )
+                Spacer(Modifier.height(if (carMode) 4.dp else 3.dp))
+                Text(
+                  text = stringResource(tab.labelRes),
+                  color = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                  fontSize = if (carMode) 12.5.sp else 11.sp,
+                  fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 3.dp),
+                )
               }
             }
-          },
-      ) {
-        if (colHeightPx > 0 && jelly.lengthPx > 0f) {
-          val pillHeightDp = with(density) { jelly.lengthPx.toDp() }
-          Box(
-            modifier = Modifier
-              .align(Alignment.TopCenter)
-              .offset { IntOffset(0, jelly.startPx.roundToInt()) }
-              .fillMaxWidth()
-              .height(pillHeightDp)
-              .graphicsLayer {
-                scaleX = jelly.crossAxisScale * scrubPopScale
-                scaleY = if (isScrubbing && !reducedMotion) 1.02f else 1f
-              }
-              .clip(pillShape)
-              .background(XmusicGlass.navActivePill()),
-          )
+          }
         }
 
-        Column(
-          modifier = Modifier.fillMaxSize(),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          tabs.forEach { tab ->
-            val active = tab == activeTab
-            val interactionSource = remember(tab) { MutableInteractionSource() }
-            val pressed by interactionSource.collectIsPressedAsState()
-            val pressScale by animateFloatAsState(
-              targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
-              animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
-              label = "railTabScale",
-            )
-            Column(
-              modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .testTag(tab.tag)
-                .graphicsLayer {
-                  scaleX = pressScale
-                  scaleY = pressScale
-                }
-                .clickable(
-                  interactionSource = interactionSource,
-                  indication = null,
-                ) {
-                  if (!active) {
-                    haptics.perform(HapticType.TICK)
-                    onSelectTab(tab)
+        if (carMode) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth(0.56f)
+              .padding(vertical = 6.dp)
+              .height(1.dp)
+              .background(scheme.outlineVariant.copy(alpha = 0.45f)),
+          )
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(bottom = 4.dp),
+          ) {
+            if (hasActiveTrack) {
+              Box(
+                modifier = Modifier
+                  .size(48.dp)
+                  .clip(RoundedCornerShape(16.dp))
+                  .background(if (isPlaying) scheme.primaryContainer else scheme.surfaceContainerHighest.copy(alpha = 0.72f))
+                  .clickable {
+                    haptics.perform(HapticType.LIGHT)
+                    onOpenPlayDetail()
                   }
-                },
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.Center,
+                  .testTag("car_rail_now_playing"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.MusicNote,
+                  contentDescription = stringResource(R.string.car_mode_open_player),
+                  tint = if (isPlaying) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                  modifier = Modifier.size(22.dp),
+                )
+                if (!currentTrackImg.isNullOrBlank()) {
+                  AsyncImage(
+                    model = currentTrackImg,
+                    contentDescription = stringResource(R.string.car_mode_open_player),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                  )
+                }
+              }
+            }
+            BadgedBox(
+              badge = {
+                if (hasUpdate) {
+                  Badge(
+                    containerColor = extra.updateDot,
+                    modifier = Modifier
+                      .offset(x = (-6).dp, y = 6.dp)
+                      .size(8.dp),
+                  )
+                }
+              },
             ) {
-              val iconScale by animateFloatAsState(
-                targetValue = if (active && !reducedMotion) 1.08f else 1f,
-                animationSpec = XmusicMotion.expressiveBounce(),
-                label = "railIconScale",
-              )
-              NavTabAnimatedIcon(
-                tab = tab,
-                selected = active,
-                tint = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                iconSize = 21.dp,
-                baseScale = iconScale,
-              )
-              Spacer(Modifier.height(3.dp))
-              Text(
-                text = stringResource(tab.labelRes),
-                color = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 3.dp),
+              ExpressiveIconButton(
+                onClick = onOpenSettings,
+                size = 48.dp,
+                backgroundColor = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                contentColor = scheme.onSurfaceVariant,
+                icon = Icons.Rounded.Settings,
+                iconSize = 23.dp,
+                iconMotion = ExpressiveIconMotion.SpinGear,
+                contentDescription = stringResource(R.string.nav_setting),
+                modifier = Modifier.testTag("car_rail_settings"),
               )
             }
           }

@@ -119,6 +119,7 @@ class XmusicPlayerController(
 
   private var stopWithApp: Boolean = false
   private var requestedAudioOffload: Boolean = false
+  private var handleAudioFocusEnabled: Boolean = true
   private var previousState: Int = PlaybackStateCompat.STATE_NONE
   private var lastMetadataPlayState: String? = null
   private var hasActiveTrack: Boolean = false
@@ -284,6 +285,7 @@ class XmusicPlayerController(
       .build()
 
     requestedAudioOffload = audioOffload
+    handleAudioFocusEnabled = handleAudioFocus
     applyAudioOffloadPreference(exo)
 
     exo.setAudioAttributes(
@@ -291,7 +293,7 @@ class XmusicPlayerController(
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .setUsage(C.USAGE_MEDIA)
         .build(),
-      handleAudioFocus,
+      handleAudioFocusEnabled,
     )
     exo.addListener(this)
 
@@ -303,6 +305,23 @@ class XmusicPlayerController(
 
   fun setStopWithApp(stopWithApp: Boolean) {
     this.stopWithApp = stopWithApp
+  }
+
+  fun setHandleAudioFocus(enabled: Boolean) {
+    if (handleAudioFocusEnabled == enabled) return
+    handleAudioFocusEnabled = enabled
+    player?.setAudioAttributes(
+      AudioAttributes.Builder()
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .setUsage(C.USAGE_MEDIA)
+        .build(),
+      enabled,
+    )
+    if (!enabled) {
+      unregisterNoisyReceiver()
+    } else if (isPlayingOrBuffering()) {
+      registerNoisyReceiverIfAllowed()
+    }
   }
 
   fun shouldStopWithApp(): Boolean = stopWithApp
@@ -1184,17 +1203,7 @@ class XmusicPlayerController(
 
   @SuppressLint("WakelockTimeout")
   private fun onPlayingSideEffects() {
-    if (!receivingNoisyEvents) {
-      receivingNoisyEvents = true
-      try {
-        ContextCompat.registerReceiver(
-          service,
-          noisyReceiver,
-          IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-          ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
-      } catch (_: Exception) {}
-    }
+    registerNoisyReceiverIfAllowed()
     if (wakeLock != null && !wakeLock.isHeld) {
       try { wakeLock.acquire() } catch (_: Exception) {}
     }
@@ -1223,6 +1232,19 @@ class XmusicPlayerController(
     releaseLocks()
     mainHandler.removeCallbacks(recoveryCheckpointTask)
     notificationManager.setActive(false)
+  }
+
+  private fun registerNoisyReceiverIfAllowed() {
+    if (!handleAudioFocusEnabled || receivingNoisyEvents) return
+    receivingNoisyEvents = true
+    try {
+      ContextCompat.registerReceiver(
+        service,
+        noisyReceiver,
+        IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
+    } catch (_: Exception) {}
   }
 
   private fun unregisterNoisyReceiver() {

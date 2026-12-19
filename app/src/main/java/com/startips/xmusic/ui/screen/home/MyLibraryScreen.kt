@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -45,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,7 +77,6 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
@@ -612,37 +613,39 @@ fun MyLibraryScreen(
     else -> activeUserPlaylist?.name ?: stringResource(R.string.list_name_love)
   }
 
+  val unifiedTileIconBg = scheme.primaryContainer.copy(alpha = 0.85f)
+  val unifiedTileIconTint = scheme.onPrimaryContainer
   val builtinSpecsById = mapOf(
     PlaylistRepository.LIST_ID_LOVE to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_LOVE,
       title = stringResource(R.string.list_name_love),
       icon = Icons.Rounded.Favorite,
-      iconBg = scheme.primaryContainer.copy(alpha = 0.85f),
-      iconTint = scheme.onPrimaryContainer,
+      iconBg = unifiedTileIconBg,
+      iconTint = unifiedTileIconTint,
       count = playlistCounts[PlaylistRepository.LIST_ID_LOVE] ?: 0,
     ),
     PlaylistRepository.LIST_ID_DEFAULT to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_DEFAULT,
       title = stringResource(R.string.list_name_default),
       icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-      iconBg = scheme.secondaryContainer.copy(alpha = 0.85f),
-      iconTint = scheme.onSecondaryContainer,
+      iconBg = unifiedTileIconBg,
+      iconTint = unifiedTileIconTint,
       count = playlistCounts[PlaylistRepository.LIST_ID_DEFAULT] ?: 0,
     ),
     PlaylistRepository.LIST_ID_LOCAL to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_LOCAL,
       title = stringResource(R.string.list_name_local),
       icon = Icons.Rounded.FolderOpen,
-      iconBg = scheme.tertiaryContainer.copy(alpha = 0.85f),
-      iconTint = scheme.onTertiaryContainer,
+      iconBg = unifiedTileIconBg,
+      iconTint = unifiedTileIconTint,
       count = playlistCounts[PlaylistRepository.LIST_ID_LOCAL] ?: 0,
     ),
     PlaylistRepository.LIST_ID_DOWNLOAD to BuiltinPlaylistTileSpec(
       id = PlaylistRepository.LIST_ID_DOWNLOAD,
       title = stringResource(R.string.list_name_download),
       icon = Icons.Rounded.Download,
-      iconBg = scheme.surfaceContainerHighest,
-      iconTint = scheme.primary,
+      iconBg = unifiedTileIconBg,
+      iconTint = unifiedTileIconTint,
       count = playlistCounts[PlaylistRepository.LIST_ID_DOWNLOAD] ?: 0,
       activeTaskBadge = visibleDownloadTasks.size,
     ),
@@ -813,13 +816,12 @@ fun MyLibraryScreen(
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           item(key = "landscape_private_radio") {
-            PrivateRadioLandscapeCard(
+            PrivateRadioLandscapeItem(
               isActive = isPrivateRadioActive,
               isPlaying = isPrivateRadioPlaying,
               isLoading = isPrivateRadioLoading,
               onTogglePlay = onTogglePrivateRadioPlay,
             )
-            Spacer(Modifier.height(4.dp))
           }
 
           itemsIndexed(builtinSpecs, key = { _, spec -> spec.id }) { _, spec ->
@@ -1041,46 +1043,6 @@ fun MyLibraryScreen(
     ) { inDetail ->
       if (!inDetail) {
         Column(modifier = Modifier.fillMaxSize()) {
-          // Row 1 (40.dp): Library-level Quick Actions (aligned with HomeHeaderMetrics)
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(HomeHeaderMetrics.PrimaryRowHeight)
-              .padding(horizontal = HomeHeaderMetrics.HorizontalPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            LibraryActionPill(
-              icon = Icons.Rounded.Add,
-              label = stringResource(R.string.library_action_new),
-              containerColor = scheme.primaryContainer,
-              contentColor = scheme.onPrimaryContainer,
-              testTag = "library_create_playlist_btn",
-              iconMotion = ExpressiveIconMotion.TwistAdd,
-              onClick = openCreateAction,
-            )
-            LibraryActionPill(
-              icon = Icons.Rounded.Download,
-              label = stringResource(R.string.library_action_import),
-              containerColor = XmusicGlass.cardContainerHigh(),
-              contentColor = scheme.onSurface,
-              testTag = "library_import_btn",
-              iconMotion = ExpressiveIconMotion.NudgeDown,
-              onClick = { showImportSheet = true },
-            )
-            LibraryActionPill(
-              icon = XmusicIcons.Footprint,
-              label = stringResource(R.string.library_action_stats),
-              containerColor = XmusicGlass.cardContainerHigh(),
-              contentColor = scheme.onSurface,
-              testTag = "library_stats_btn",
-              iconMotion = ExpressiveIconMotion.Pop,
-              onClick = onOpenStats,
-            )
-          }
-
-          Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
-
           if (!importFeedback.isNullOrBlank()) {
             ImportFeedbackBar(
               message = importFeedback.orEmpty(),
@@ -1099,17 +1061,37 @@ fun MyLibraryScreen(
             contentPadding = PaddingValues(
               start = HomeHeaderMetrics.HorizontalPadding,
               end = HomeHeaderMetrics.HorizontalPadding,
+              top = 4.dp,
               bottom = XmusicSpacing.md + LocalHomeBottomInset.current,
             ),
           ) {
-            // Section 0: Private Radio minimal one-tap entry
-            item(key = "private_radio_hero") {
-              PrivateRadioHeroCard(
-                isActive = isPrivateRadioActive,
-                isPlaying = isPrivateRadioPlaying,
-                isLoading = isPrivateRadioLoading,
-                onTogglePlay = onTogglePrivateRadioPlay,
-              )
+            // Section 0: Top Bento Row (Private Radio + Listening Footprint, unified 2x3 grid)
+            item(key = "private_radio_and_stats_row") {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                LibraryQuickBentoTile(
+                  title = stringResource(R.string.radio_title),
+                  icon = Icons.Rounded.Radio,
+                  isHighlighted = isPrivateRadioActive,
+                  isPlaying = isPrivateRadioPlaying,
+                  isLoading = isPrivateRadioLoading && !isPrivateRadioActive,
+                  testTag = "library_private_radio_card",
+                  onClick = onTogglePrivateRadioPlay,
+                  modifier = Modifier.weight(1f),
+                )
+                LibraryQuickBentoTile(
+                  title = stringResource(R.string.library_action_stats),
+                  icon = XmusicIcons.Footprint,
+                  isHighlighted = false,
+                  isPlaying = false,
+                  isLoading = false,
+                  testTag = "library_stats_btn",
+                  onClick = onOpenStats,
+                  modifier = Modifier.weight(1f),
+                )
+              }
               Spacer(Modifier.height(10.dp))
             }
 
@@ -1224,14 +1206,14 @@ fun MyLibraryScreen(
               }
             }
 
-            // Section 2: Vertical User Playlists Header
+            // Section 2: Vertical User Playlists Header with contextual Create & Import actions
             item(key = "user_playlists_header") {
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(top = 18.dp, bottom = 8.dp),
+                  .padding(top = 18.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 Text(
                   text = "${stringResource(R.string.library_my_playlists)} (${workingPlaylists.size})",
@@ -1240,8 +1222,33 @@ fun MyLibraryScreen(
                   fontWeight = FontWeight.SemiBold,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.testTag("library_playlists_section_header"),
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_playlists_section_header"),
                 )
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  LibraryActionPill(
+                    icon = Icons.Rounded.Add,
+                    label = stringResource(R.string.library_action_new),
+                    containerColor = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer,
+                    testTag = "library_create_playlist_btn",
+                    iconMotion = ExpressiveIconMotion.TwistAdd,
+                    onClick = openCreateAction,
+                  )
+                  LibraryActionPill(
+                    icon = Icons.Rounded.Download,
+                    label = stringResource(R.string.library_action_import),
+                    containerColor = XmusicGlass.cardContainerHigh(),
+                    contentColor = scheme.onSurface,
+                    testTag = "library_import_btn",
+                    iconMotion = ExpressiveIconMotion.NudgeDown,
+                    onClick = { showImportSheet = true },
+                  )
+                }
               }
             }
 
@@ -2445,29 +2452,29 @@ private fun LibraryActionPill(
   Row(
     modifier = Modifier
       .testTag(testTag)
-      .height(HomeHeaderMetrics.ChipHeight)
+      .height(30.dp)
       .clip(RoundedCornerShape(XmusicRadius.full))
       .background(containerColor)
       .clickable {
         motionTrigger++
         onClick()
       }
-      .padding(horizontal = 12.dp),
+      .padding(horizontal = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(5.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     Icon(
       imageVector = icon,
       contentDescription = label,
       tint = contentColor,
       modifier = Modifier
-        .size(16.dp)
+        .size(15.dp)
         .then(iconMotionMod),
     )
     Text(
       text = label,
       color = contentColor,
-      fontSize = 13.sp,
+      fontSize = 12.5.sp,
       fontWeight = FontWeight.SemiBold,
       maxLines = 1,
       softWrap = false,
@@ -2549,6 +2556,7 @@ private fun BuiltinPlaylistTile(
     Row(
       modifier = Modifier
         .fillMaxWidth()
+        .heightIn(min = 64.dp)
         .padding(horizontal = 12.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2836,48 +2844,75 @@ private fun DownloadTasksSection(
 }
 
 @Composable
-private fun PrivateRadioHeroCard(
-  isActive: Boolean,
+private fun LibraryQuickBentoTile(
+  title: String,
+  icon: ImageVector,
+  isHighlighted: Boolean,
   isPlaying: Boolean,
   isLoading: Boolean,
-  onTogglePlay: () -> Unit,
+  testTag: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   val scale by animateFloatAsState(
-    targetValue = if (pressed) 0.975f else 1f,
+    targetValue = if (pressed) 0.97f else 1f,
     animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
-    label = "radioCardScale",
+    label = "quickBentoScale",
   )
-  val cardShape = RoundedCornerShape(XmusicRadius.md)
-  val showLoading = isLoading && !isActive
+  val cardColor by animateColorAsState(
+    targetValue = when {
+      isHighlighted && isPlaying -> scheme.primaryContainer
+      isHighlighted -> scheme.primaryContainer.copy(alpha = 0.78f)
+      else -> scheme.surfaceContainerHigh.copy(alpha = 0.72f)
+    },
+    label = "quickBentoCardColor",
+  )
+  val iconBg by animateColorAsState(
+    targetValue = when {
+      isHighlighted && isPlaying -> scheme.primary
+      isHighlighted -> scheme.primary.copy(alpha = 0.82f)
+      else -> scheme.primaryContainer.copy(alpha = 0.85f)
+    },
+    label = "quickBentoIconBg",
+  )
+  val iconTint by animateColorAsState(
+    targetValue = if (isHighlighted) scheme.onPrimary else scheme.onPrimaryContainer,
+    label = "quickBentoIconTint",
+  )
+  val titleColor by animateColorAsState(
+    targetValue = if (isHighlighted) scheme.onPrimaryContainer else scheme.onSurface,
+    label = "quickBentoTitleColor",
+  )
+  val tileShape = RoundedCornerShape(XmusicRadius.md)
 
   Surface(
-    shape = cardShape,
-    color = if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.72f),
-    modifier = Modifier
-      .fillMaxWidth()
+    shape = tileShape,
+    color = cardColor,
+    modifier = modifier
       .graphicsLayer {
         scaleX = scale
         scaleY = scale
       }
-      .clip(cardShape)
+      .testTag(testTag)
+      .clip(tileShape)
       .clickable(
         interactionSource = interactionSource,
         indication = null,
         onClick = {
           haptics.perform(HapticType.LIGHT)
-          onTogglePlay()
+          onClick()
         },
-      )
-      .testTag("library_private_radio_card"),
+      ),
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 11.dp),
+        .heightIn(min = 64.dp)
+        .padding(horizontal = 12.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -2885,60 +2920,35 @@ private fun PrivateRadioHeroCard(
         modifier = Modifier
           .size(38.dp)
           .clip(RoundedCornerShape(12.dp))
-          .background(scheme.primary.copy(alpha = if (isActive) 0.22f else 0.14f)),
+          .background(iconBg),
         contentAlignment = Alignment.Center,
       ) {
-        Icon(
-          imageVector = Icons.Rounded.Radio,
-          contentDescription = null,
-          tint = scheme.primary,
-          modifier = Modifier.size(20.dp),
-        )
+        if (isLoading) {
+          XmusicLoadingIndicator(size = 20.dp)
+        } else {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(20.dp),
+          )
+        }
       }
-
       Text(
-        text = stringResource(R.string.radio_title),
-        color = scheme.onPrimaryContainer,
-        fontSize = 15.5.sp,
-        fontWeight = FontWeight.Bold,
+        text = title,
+        color = titleColor,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-
-      if (showLoading) {
-        Box(
-          modifier = Modifier
-            .size(36.dp)
-            .testTag("library_private_radio_play_btn"),
-          contentAlignment = Alignment.Center,
-        ) {
-          XmusicLoadingIndicator(size = 22.dp)
-        }
-      } else {
-        ExpressiveIconButton(
-          onClick = {
-            haptics.perform(HapticType.LIGHT)
-            onTogglePlay()
-          },
-          size = 36.dp,
-          backgroundColor = scheme.primary,
-          contentColor = scheme.onPrimary,
-          icon = if (isActive && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-          iconSize = 19.dp,
-          iconMotion = ExpressiveIconMotion.Pop,
-          contentDescription = stringResource(
-            if (isActive && isPlaying) R.string.radio_pause_btn else R.string.radio_play_btn,
-          ),
-          modifier = Modifier.testTag("library_private_radio_play_btn"),
-        )
-      }
     }
   }
 }
 
 @Composable
-private fun PrivateRadioLandscapeCard(
+private fun PrivateRadioLandscapeItem(
   isActive: Boolean,
   isPlaying: Boolean,
   isLoading: Boolean,
@@ -2946,92 +2956,65 @@ private fun PrivateRadioLandscapeCard(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
-  val interactionSource = remember { MutableInteractionSource() }
-  val pressed by interactionSource.collectIsPressedAsState()
-  val scale by animateFloatAsState(
-    targetValue = if (pressed) 0.975f else 1f,
-    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
-    label = "radioLandScale",
-  )
-  val cardShape = RoundedCornerShape(XmusicRadius.sm)
   val showLoading = isLoading && !isActive
+  val rowColor by animateColorAsState(
+    targetValue = when {
+      isActive && isPlaying -> scheme.primaryContainer
+      isActive -> scheme.primaryContainer.copy(alpha = 0.72f)
+      else -> Color.Transparent
+    },
+    label = "radioLandRowColor",
+  )
+  val iconBg by animateColorAsState(
+    targetValue = if (isActive) scheme.primary else scheme.primaryContainer.copy(alpha = 0.85f),
+    label = "radioLandIconBg",
+  )
+  val iconTint by animateColorAsState(
+    targetValue = if (isActive) scheme.onPrimary else scheme.onPrimaryContainer,
+    label = "radioLandIconTint",
+  )
+  val itemShape = RoundedCornerShape(XmusicRadius.sm)
 
-  Surface(
-    shape = cardShape,
-    color = if (isActive) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.68f),
+  Row(
     modifier = Modifier
       .fillMaxWidth()
-      .graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+      .testTag("library_private_radio_card")
+      .clip(itemShape)
+      .background(rowColor)
+      .clickable {
+        haptics.perform(HapticType.LIGHT)
+        onTogglePlay()
       }
-      .clip(cardShape)
-      .clickable(
-        interactionSource = interactionSource,
-        indication = null,
-        onClick = {
-          haptics.perform(HapticType.LIGHT)
-          onTogglePlay()
-        },
-      )
-      .testTag("library_private_radio_card"),
+      .padding(horizontal = 10.dp, vertical = 9.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Row(
+    Box(
       modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+        .size(30.dp)
+        .clip(RoundedCornerShape(9.dp))
+        .background(iconBg),
+      contentAlignment = Alignment.Center,
     ) {
-      Box(
-        modifier = Modifier
-          .size(28.dp)
-          .clip(RoundedCornerShape(8.dp))
-          .background(scheme.primary.copy(alpha = 0.18f)),
-        contentAlignment = Alignment.Center,
-      ) {
+      if (showLoading) {
+        XmusicLoadingIndicator(size = 16.dp)
+      } else {
         Icon(
           imageVector = Icons.Rounded.Radio,
           contentDescription = null,
-          tint = scheme.primary,
-          modifier = Modifier.size(15.dp),
-        )
-      }
-      Text(
-        text = stringResource(R.string.radio_title),
-        color = scheme.onPrimaryContainer,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-      if (showLoading) {
-        Box(
-          modifier = Modifier
-            .size(30.dp)
-            .testTag("library_private_radio_play_btn"),
-          contentAlignment = Alignment.Center,
-        ) {
-          XmusicLoadingIndicator(size = 20.dp)
-        }
-      } else {
-        ExpressiveIconButton(
-          onClick = {
-            haptics.perform(HapticType.LIGHT)
-            onTogglePlay()
-          },
-          size = 30.dp,
-          backgroundColor = scheme.primary,
-          contentColor = scheme.onPrimary,
-          icon = if (isActive && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-          iconSize = 16.dp,
-          contentDescription = stringResource(
-            if (isActive && isPlaying) R.string.radio_pause_btn else R.string.radio_play_btn,
-          ),
-          modifier = Modifier.testTag("library_private_radio_play_btn"),
+          tint = iconTint,
+          modifier = Modifier.size(16.dp),
         )
       }
     }
+    Text(
+      text = stringResource(R.string.radio_title),
+      color = if (isActive) scheme.onPrimaryContainer else scheme.onSurface,
+      fontSize = 14.sp,
+      fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
   }
 }

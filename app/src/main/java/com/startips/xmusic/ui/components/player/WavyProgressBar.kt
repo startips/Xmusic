@@ -24,6 +24,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.startips.xmusic.ui.theme.LocalCarMode
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.ui.view.WavyProgressView
@@ -40,6 +41,7 @@ fun WavyProgressBar(
   coverPaletteColors: List<Int>? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val carMode = LocalCarMode.current
   val activeArgb = scheme.primary.toArgb()
   val bufferedArgb = scheme.primary.copy(alpha = 0.28f).toArgb()
   val trackArgb = scheme.onSurface.copy(alpha = 0.16f).toArgb()
@@ -63,7 +65,14 @@ fun WavyProgressBar(
 
   Box(
     modifier = modifier
-      .height(if (isFusedSpectrum) 42.dp else 32.dp)
+      .height(
+        when {
+          carMode && isFusedSpectrum -> 50.dp
+          carMode -> 44.dp
+          isFusedSpectrum -> 42.dp
+          else -> 32.dp
+        },
+      )
       .testTag("play_detail_progress_bar")
       .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
       .pointerInput(Unit) {
@@ -162,6 +171,7 @@ fun MiniWavyProgressBar(
   coverPaletteColors: List<Int>? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val carMode = LocalCarMode.current
   val activeArgb = scheme.primary.toArgb()
   val bufferedArgb = scheme.primary.copy(alpha = 0.28f).toArgb()
   val trackArgb = scheme.onSurface.copy(alpha = 0.14f).toArgb()
