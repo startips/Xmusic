@@ -192,6 +192,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
+import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.LocalXmusicHazeState
@@ -1202,9 +1203,11 @@ private fun FloatingPlayerBar(
   val swipeOffsetPx = remember { Animatable(0f) }
   val maxSwipePx = with(density) { 48.dp.toPx() }
   val triggerSwipePx = with(density) { 36.dp.toPx() }
+  val barBouncy = rememberBouncyClickState(dipScale = 0.95f, dipMs = 55, dampingRatio = 0.40f, stiffness = 440f)
   val latestTrack by rememberUpdatedState(track)
   val latestOnNext by rememberUpdatedState(onNext)
   val latestOnPrev by rememberUpdatedState(onPrev)
+  val latestOnOpenDetail by rememberUpdatedState(onOpenDetail)
 
   val isCarDriverBar = carMode && isHorizontal
   val barShape = RoundedCornerShape(if (isCarDriverBar) 26.dp else 22.dp)
@@ -1218,8 +1221,9 @@ private fun FloatingPlayerBar(
       .fillMaxWidth()
       .padding(horizontal = dockHorizontalPadding)
       .graphicsLayer {
-        scaleX = pressScale
-        scaleY = pressScale
+        val s = pressScale * barBouncy.scale
+        scaleX = s
+        scaleY = s
         translationX = swipeOffsetPx.value
       }
       .pointerInput(reducedMotion) {
@@ -1272,8 +1276,11 @@ private fun FloatingPlayerBar(
         enabled = track != null,
         interactionSource = interactionSource,
         indication = null,
-        onClick = onOpenDetail,
-      )
+      ) {
+        if (barBouncy.isPending) return@clickable
+        haptics.perform(HapticType.TICK)
+        barBouncy.trigger(110L) { latestOnOpenDetail() }
+      }
       .testTag("player_bar"),
   ) {
     Row(
@@ -1919,14 +1926,24 @@ private fun FloatingNavRail(
             modifier = Modifier.padding(bottom = 4.dp),
           ) {
             if (hasActiveTrack) {
+              val carCoverBouncy = rememberBouncyClickState(dipScale = 0.86f, dipMs = 60, dampingRatio = 0.36f, stiffness = 430f)
+              val latestOpenPlayDetail by rememberUpdatedState(onOpenPlayDetail)
               Box(
                 modifier = Modifier
                   .size(48.dp)
+                  .graphicsLayer {
+                    scaleX = carCoverBouncy.scale
+                    scaleY = carCoverBouncy.scale
+                  }
                   .clip(RoundedCornerShape(16.dp))
                   .background(if (isPlaying) scheme.primaryContainer else scheme.surfaceContainerHighest.copy(alpha = 0.72f))
-                  .clickable {
+                  .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                  ) {
+                    if (carCoverBouncy.isPending) return@clickable
                     haptics.perform(HapticType.LIGHT)
-                    onOpenPlayDetail()
+                    carCoverBouncy.trigger(150L) { latestOpenPlayDetail() }
                   }
                   .testTag("car_rail_now_playing"),
                 contentAlignment = Alignment.Center,
@@ -1967,6 +1984,7 @@ private fun FloatingNavRail(
                 icon = Icons.Rounded.Settings,
                 iconSize = 23.dp,
                 iconMotion = ExpressiveIconMotion.SpinGear,
+                actionDelayMs = 190L,
                 contentDescription = stringResource(R.string.nav_setting),
                 modifier = Modifier.testTag("car_rail_settings"),
               )

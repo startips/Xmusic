@@ -175,6 +175,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
+import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
 import com.startips.xmusic.ui.components.m3e.rememberIconMotionModifier
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
@@ -389,6 +390,7 @@ fun PlayDetailOverlay(
           !state.isSwitchingQuality
         val badgeInteraction = remember { MutableInteractionSource() }
         val badgePressed by badgeInteraction.collectIsPressedAsState()
+        val badgeBouncy = rememberBouncyClickState(dipScale = 0.87f, dipMs = 60, dampingRatio = 0.36f, stiffness = 430f)
         val badgeScale by animateFloatAsState(
           targetValue = if (badgePressed && !detailReducedMotion) 0.92f else 1f,
           animationSpec = if (badgePressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -399,8 +401,9 @@ fun PlayDetailOverlay(
           horizontalArrangement = Arrangement.spacedBy(4.dp),
           modifier = Modifier
             .graphicsLayer {
-              scaleX = badgeScale
-              scaleY = badgeScale
+              val s = badgeScale * badgeBouncy.scale
+              scaleX = s
+              scaleY = s
             }
             .clip(RoundedCornerShape(8.dp))
             .background(
@@ -411,8 +414,9 @@ fun PlayDetailOverlay(
               interactionSource = badgeInteraction,
               indication = null,
             ) {
+              if (badgeBouncy.isPending) return@clickable
               haptics.perform(HapticType.TICK)
-              showQualitySheet = true
+              badgeBouncy.trigger(140L) { showQualitySheet = true }
             }
             .padding(horizontal = 9.dp, vertical = 4.dp),
         ) {
@@ -531,6 +535,7 @@ fun PlayDetailOverlay(
           icon = Icons.AutoMirrored.Rounded.Chat,
           iconSize = commentIconSize,
           iconMotion = ExpressiveIconMotion.Wiggle,
+          actionDelayMs = 150L,
           modifier = Modifier.testTag("play_detail_comments_btn"),
         )
 
@@ -542,6 +547,7 @@ fun PlayDetailOverlay(
           icon = Icons.AutoMirrored.Rounded.QueueMusic,
           iconSize = actionIconSize,
           iconMotion = ExpressiveIconMotion.Pop,
+          actionDelayMs = 150L,
           modifier = Modifier.testTag("play_detail_queue_btn"),
         )
       }
@@ -631,6 +637,7 @@ fun PlayDetailOverlay(
           icon = Icons.Rounded.KeyboardArrowDown,
           iconSize = 26.dp,
           iconMotion = ExpressiveIconMotion.NudgeDown,
+          actionDelayMs = 140L,
           modifier = Modifier.testTag("play_detail_close"),
         )
 
@@ -710,6 +717,7 @@ fun PlayDetailOverlay(
           icon = Icons.Rounded.Tune,
           iconSize = 22.dp,
           iconMotion = ExpressiveIconMotion.Wiggle,
+          actionDelayMs = 150L,
           modifier = Modifier.testTag("play_detail_settings_btn"),
         )
       }
@@ -752,6 +760,7 @@ fun PlayDetailOverlay(
               icon = Icons.Rounded.KeyboardArrowDown,
               iconSize = 28.dp,
               iconMotion = ExpressiveIconMotion.NudgeDown,
+              actionDelayMs = 140L,
               modifier = Modifier.testTag("play_detail_close"),
             )
             if (state.isPrivateRadioActive) {
@@ -939,6 +948,7 @@ fun PlayDetailOverlay(
             icon = Icons.Rounded.Tune,
             iconSize = 23.dp,
             iconMotion = ExpressiveIconMotion.Wiggle,
+            actionDelayMs = 150L,
             modifier = Modifier
               .align(Alignment.TopEnd)
               .testTag("play_detail_settings_btn"),
@@ -1105,6 +1115,8 @@ fun PlayDetailOverlay(
         contentColor = scheme.onSurface,
         icon = Icons.Rounded.KeyboardArrowDown,
         iconSize = 24.dp,
+        iconMotion = ExpressiveIconMotion.NudgeDown,
+        actionDelayMs = 140L,
         modifier = Modifier
           .align(Alignment.TopStart)
           .padding(start = landscapeStartPad, top = statusBarTop + 4.dp)
@@ -1118,6 +1130,8 @@ fun PlayDetailOverlay(
         contentColor = if (timerActive) scheme.primary else scheme.onSurface,
         icon = Icons.Rounded.Tune,
         iconSize = 21.dp,
+        iconMotion = ExpressiveIconMotion.Wiggle,
+        actionDelayMs = 150L,
         modifier = Modifier
           .align(Alignment.TopEnd)
           .padding(end = landscapeEndPad, top = statusBarTop + 4.dp)
@@ -1341,6 +1355,8 @@ fun PlayDetailOverlay(
                   contentColor = scheme.onSurfaceVariant,
                   icon = Icons.Rounded.Share,
                   iconSize = 18.dp,
+                  iconMotion = ExpressiveIconMotion.Pop,
+                  actionDelayMs = 150L,
                   modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 4.dp, bottom = 8.dp)
@@ -2069,10 +2085,32 @@ private fun PlaySettingActionRow(
   trailingIcon: ImageVector? = Icons.Rounded.ChevronRight,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val bouncy = rememberBouncyClickState(dipScale = 0.96f, dipMs = 55, dampingRatio = 0.40f, stiffness = 450f)
+  val latestOnClick by rememberUpdatedState(onClick)
+  val pressScale by animateFloatAsState(
+    targetValue = if (pressed) 0.98f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "playSettingRowScale",
+  )
   Row(
     modifier = modifier
       .fillMaxWidth()
-      .clickable(onClick = onClick)
+      .graphicsLayer {
+        val s = pressScale * bouncy.scale
+        scaleX = s
+        scaleY = s
+      }
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+      ) {
+        if (bouncy.isPending) return@clickable
+        haptics.perform(HapticType.TICK)
+        bouncy.trigger(120L) { latestOnClick() }
+      }
       .padding(horizontal = XmusicSpacing.md, vertical = 14.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2417,6 +2455,8 @@ private fun WingTransportButton(
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val bouncy = rememberBouncyClickState(dipScale = 0.86f, dipMs = 58, dampingRatio = 0.36f, stiffness = 440f)
+  val latestOnClick by rememberUpdatedState(onClick)
   var motionTrigger by remember { mutableStateOf(0) }
   val iconMotionMod = rememberIconMotionModifier(iconMotion, motionTrigger)
 
@@ -2449,8 +2489,9 @@ private fun WingTransportButton(
     modifier = modifier
       .size(width = btnWidth, height = btnHeight)
       .graphicsLayer {
-        scaleX = animScale
-        scaleY = animScale
+        val s = animScale * bouncy.scale
+        scaleX = s
+        scaleY = s
       }
       .clip(
         RoundedCornerShape(
@@ -2467,7 +2508,7 @@ private fun WingTransportButton(
       ) {
         motionTrigger++
         haptics.perform(HapticType.LIGHT)
-        onClick()
+        bouncy.trigger(0L) { latestOnClick() }
       },
     contentAlignment = Alignment.Center,
   ) {
@@ -2499,6 +2540,8 @@ private fun TogglePlayMorphButton(
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val bouncy = rememberBouncyClickState(dipScale = 0.84f, dipMs = 60, dampingRatio = 0.34f, stiffness = 420f)
+  val latestOnClick by rememberUpdatedState(onClick)
 
   val targetRadius = when {
     pressed -> if (compact) 14.dp else 16.dp
@@ -2527,8 +2570,9 @@ private fun TogglePlayMorphButton(
         },
       )
       .graphicsLayer {
-        scaleX = animScale
-        scaleY = animScale
+        val s = animScale * bouncy.scale
+        scaleX = s
+        scaleY = s
       }
       .clip(RoundedCornerShape(animRadius.coerceAtLeast(0.dp)))
       .background(scheme.primary)
@@ -2537,7 +2581,7 @@ private fun TogglePlayMorphButton(
         indication = null,
       ) {
         haptics.perform(HapticType.LIGHT)
-        onClick()
+        bouncy.trigger(0L) { latestOnClick() }
       }
       .testTag("play_detail_toggle"),
     contentAlignment = Alignment.Center,

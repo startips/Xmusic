@@ -26,11 +26,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,10 +54,94 @@ import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * Reusable Q弹 (bouncy spring) click kick + optional delayed action execution with
+ * double-tap debounce and automatic reduced-motion degradation.
+ */
+@Stable
+class BouncyClickState internal constructor(
+  private val scaleAnim: Animatable<Float, *>,
+  private val reducedMotion: Boolean,
+  private val dipScale: Float,
+  private val dipMs: Int,
+  private val dampingRatio: Float,
+  private val stiffness: Float,
+  private val scope: CoroutineScope,
+  private val pendingState: MutableState<Boolean>,
+) {
+  val scale: Float
+    get() = scaleAnim.value
+
+  val isPending: Boolean
+    get() = pendingState.value
+
+  fun trigger(
+    actionDelayMs: Long = 0L,
+    onAction: () -> Unit,
+  ) {
+    if (reducedMotion) {
+      onAction()
+      return
+    }
+    if (actionDelayMs > 0L) {
+      if (pendingState.value) return
+      pendingState.value = true
+      scope.launch {
+        try {
+          launch {
+            scaleAnim.stop()
+            scaleAnim.snapTo(1f)
+            scaleAnim.animateTo(dipScale, tween(durationMillis = dipMs, easing = FastOutSlowInEasing))
+            scaleAnim.animateTo(1f, spring(dampingRatio = dampingRatio, stiffness = stiffness))
+          }
+          delay(actionDelayMs)
+          onAction()
+        } finally {
+          pendingState.value = false
+        }
+      }
+    } else {
+      scope.launch {
+        scaleAnim.stop()
+        scaleAnim.animateTo(dipScale, tween(durationMillis = dipMs, easing = FastOutSlowInEasing))
+        scaleAnim.animateTo(1f, spring(dampingRatio = dampingRatio, stiffness = stiffness))
+      }
+      onAction()
+    }
+  }
+}
+
+@Composable
+fun rememberBouncyClickState(
+  dipScale: Float = 0.86f,
+  dipMs: Int = 62,
+  dampingRatio: Float = 0.36f,
+  stiffness: Float = 420f,
+): BouncyClickState {
+  val context = LocalContext.current
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val scope = rememberCoroutineScope()
+  val scaleAnim = remember { Animatable(1f) }
+  val pendingState = remember { mutableStateOf(false) }
+  return remember(reducedMotion, dipScale, dipMs, dampingRatio, stiffness, scope) {
+    BouncyClickState(
+      scaleAnim = scaleAnim,
+      reducedMotion = reducedMotion,
+      dipScale = dipScale,
+      dipMs = dipMs,
+      dampingRatio = dampingRatio,
+      stiffness = stiffness,
+      scope = scope,
+      pendingState = pendingState,
+    )
+  }
+}
 
 enum class ExpressiveButtonVariant {
   Filled,
@@ -90,6 +177,7 @@ fun ExpressiveButton(
   size: ExpressiveButtonSize = ExpressiveButtonSize.Md,
   icon: ImageVector? = null,
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
+  actionDelayMs: Long = 0L,
   leftRadius: Dp? = null,
   rightRadius: Dp? = null,
   pressRadius: Dp? = null,
@@ -97,6 +185,8 @@ fun ExpressiveButton(
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val bouncy = rememberBouncyClickState(dipScale = 0.88f, dipMs = 60, dampingRatio = 0.36f, stiffness = 430f)
+  val latestOnClick by rememberUpdatedState(onClick)
   var motionTrigger by remember { mutableIntStateOf(0) }
   val iconMotionModifier = rememberIconMotionModifier(iconMotion, motionTrigger)
 
@@ -112,14 +202,15 @@ fun ExpressiveButton(
   val restLeft = minOf(leftRadius ?: size.maxRestingRadius, size.maxRestingRadius)
   val restRight = minOf(rightRadius ?: size.maxRestingRadius, size.maxRestingRadius)
   val targetPressRadius = pressRadius ?: size.defaultPressRadius
+  val visualPressed = (pressed || bouncy.isPending) && enabled
 
   val animLeftRadius by animateDpAsState(
-    targetValue = if (pressed && enabled) targetPressRadius else restLeft,
+    targetValue = if (visualPressed) targetPressRadius else restLeft,
     animationSpec = XmusicMotion.shapeMorph(),
     label = "btnLeftRadius",
   )
   val animRightRadius by animateDpAsState(
-    targetValue = if (pressed && enabled) targetPressRadius else restRight,
+    targetValue = if (visualPressed) targetPressRadius else restRight,
     animationSpec = XmusicMotion.shapeMorph(),
     label = "btnRightRadius",
   )
@@ -142,8 +233,9 @@ fun ExpressiveButton(
     modifier = modifier
       .alpha(if (enabled) 1f else 0.42f)
       .graphicsLayer {
-        scaleX = animScale
-        scaleY = animScale
+        val s = animScale * bouncy.scale
+        scaleX = s
+        scaleY = s
       }
       .clip(shape)
       .background(bgColor)
@@ -153,9 +245,10 @@ fun ExpressiveButton(
         indication = null,
         role = Role.Button,
         onClick = {
+          if (actionDelayMs > 0L && bouncy.isPending) return@combinedClickable
           motionTrigger++
           haptics.perform(HapticType.LIGHT)
-          onClick()
+          bouncy.trigger(actionDelayMs) { latestOnClick() }
         },
         onLongClick = onLongClick?.let { longAction ->
           {
@@ -213,22 +306,19 @@ fun ExpressiveIconButton(
   contentDescription: String? = null,
   content: (@Composable BoxScope.() -> Unit)? = null,
 ) {
-  val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
-  val scope = rememberCoroutineScope()
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val bouncy = rememberBouncyClickState(dipScale = 0.85f, dipMs = 65, dampingRatio = 0.35f, stiffness = 420f)
+  val latestOnClick by rememberUpdatedState(onClick)
   var motionTrigger by remember { mutableIntStateOf(0) }
-  var isActionPending by remember { mutableStateOf(false) }
-  val clickKick = remember { Animatable(1f) }
   val iconMotionModifier = rememberIconMotionModifier(iconMotion, motionTrigger)
 
   val circleRadius = size / 2f
   val squircleRadius = max(8, (size.value * 0.36f).roundToInt()).dp
 
   val animRadius by animateDpAsState(
-    targetValue = if ((active || pressed || isActionPending) && enabled) squircleRadius else circleRadius,
+    targetValue = if ((active || pressed || bouncy.isPending) && enabled) squircleRadius else circleRadius,
     animationSpec = XmusicMotion.shapeMorph(),
     label = "iconBtnRadius",
   )
@@ -250,29 +340,10 @@ fun ExpressiveIconButton(
         role = Role.Button,
         onClickLabel = contentDescription,
         onClick = {
-          if (actionDelayMs > 0L && !reducedMotion) {
-            if (isActionPending) return@combinedClickable
-            isActionPending = true
-            motionTrigger++
-            haptics.perform(HapticType.LIGHT)
-            scope.launch {
-              try {
-                launch {
-                  clickKick.snapTo(1f)
-                  clickKick.animateTo(0.85f, tween(durationMillis = 65, easing = FastOutSlowInEasing))
-                  clickKick.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 420f))
-                }
-                delay(actionDelayMs)
-                onClick()
-              } finally {
-                isActionPending = false
-              }
-            }
-          } else {
-            motionTrigger++
-            haptics.perform(HapticType.LIGHT)
-            onClick()
-          }
+          if (actionDelayMs > 0L && bouncy.isPending) return@combinedClickable
+          motionTrigger++
+          haptics.perform(HapticType.LIGHT)
+          bouncy.trigger(actionDelayMs) { latestOnClick() }
         },
         onLongClick = onLongClick?.let { longAction ->
           {
@@ -287,7 +358,7 @@ fun ExpressiveIconButton(
       modifier = Modifier
         .size(size)
         .graphicsLayer {
-          val s = animScale * clickKick.value
+          val s = animScale * bouncy.scale
           scaleX = s
           scaleY = s
         }

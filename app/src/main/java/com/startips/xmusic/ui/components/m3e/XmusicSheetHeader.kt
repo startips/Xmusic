@@ -93,6 +93,7 @@ fun XmusicSheetHeader(
       icon = Icons.Rounded.Close,
       iconSize = 18.dp,
       iconMotion = ExpressiveIconMotion.TwistClose,
+      actionDelayMs = 130L,
       contentDescription = stringResource(R.string.close),
       modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
     )

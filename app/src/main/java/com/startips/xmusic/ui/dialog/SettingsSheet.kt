@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -133,6 +134,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
+import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
@@ -1737,9 +1739,19 @@ private fun SettingsNavRow(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
+  val haptics = LocalXmusicHaptics.current
   val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val isExpandable = expandableExpanded != null
+  val rowBouncy = rememberBouncyClickState(
+    dipScale = if (isExpandable) 0.975f else 0.96f,
+    dipMs = 55,
+    dampingRatio = 0.40f,
+    stiffness = 450f,
+  )
+  val latestOnClick by rememberUpdatedState(onClick)
+  val actionDelayMs = if (isExpandable) 0L else 120L
   val pressScale by animateFloatAsState(
     targetValue = if (pressed && !reducedMotion) 0.985f else 1f,
     animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -1755,15 +1767,19 @@ private fun SettingsNavRow(
     modifier = Modifier
       .fillMaxWidth()
       .graphicsLayer {
-        scaleX = pressScale
-        scaleY = pressScale
+        val s = pressScale * rowBouncy.scale
+        scaleX = s
+        scaleY = s
       }
       .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
       .clickable(
         interactionSource = interactionSource,
         indication = null,
-        onClick = onClick,
-      )
+      ) {
+        if (actionDelayMs > 0L && rowBouncy.isPending) return@clickable
+        haptics.perform(HapticType.TICK)
+        rowBouncy.trigger(actionDelayMs) { latestOnClick() }
+      }
       .padding(horizontal = XmusicSpacing.md, vertical = 11.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -1893,8 +1909,11 @@ private fun TriToneSwatchItem(
   onClick: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val swatchBouncy = rememberBouncyClickState(dipScale = 0.84f, dipMs = 55, dampingRatio = 0.35f, stiffness = 440f)
+  val latestOnClick by rememberUpdatedState(onClick)
   val scale by animateFloatAsState(
     targetValue = when {
       pressed -> 0.91f
@@ -1913,8 +1932,10 @@ private fun TriToneSwatchItem(
       .clickable(
         interactionSource = interactionSource,
         indication = null,
-        onClick = onClick,
-      )
+      ) {
+        haptics.perform(HapticType.TICK)
+        swatchBouncy.trigger(0L) { latestOnClick() }
+      }
       .padding(vertical = 6.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
@@ -1922,8 +1943,9 @@ private fun TriToneSwatchItem(
       modifier = Modifier
         .size(34.dp)
         .graphicsLayer {
-          scaleX = scale
-          scaleY = scale
+          val s = scale * swatchBouncy.scale
+          scaleX = s
+          scaleY = s
         }
         .clip(CircleShape)
         .then(

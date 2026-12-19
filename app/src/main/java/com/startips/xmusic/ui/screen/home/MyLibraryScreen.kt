@@ -156,6 +156,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
+import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
 import com.startips.xmusic.ui.components.m3e.rememberIconMotionModifier
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
@@ -900,6 +901,7 @@ fun MyLibraryScreen(
               val count = playlistCounts[pl.id] ?: 0
               val isDragged = dragState.draggingId == pl.id
               val isRefreshing = refreshingPlaylistId == pl.id
+              val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 58, dampingRatio = 0.38f, stiffness = 430f)
               val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScaleLand")
               val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElevLand")
               val itemShape = RoundedCornerShape(XmusicRadius.sm)
@@ -909,9 +911,10 @@ fun MyLibraryScreen(
                   .then(if (!isDragged) Modifier.animateItem() else Modifier)
                   .zIndex(if (isDragged) 1f else 0f)
                   .graphicsLayer {
+                    val s = dragScale * rowBouncy.scale
                     translationY = if (isDragged) dragState.dragDeltaY else 0f
-                    scaleX = dragScale
-                    scaleY = dragScale
+                    scaleX = s
+                    scaleY = s
                     shape = itemShape
                     clip = false
                     shadowElevation = dragElevation.toPx()
@@ -925,7 +928,14 @@ fun MyLibraryScreen(
                       else -> Color.Transparent
                     },
                   )
-                  .clickable(enabled = !dragState.isDragging) { openPlaylistAction(pl.id) }
+                  .clickable(
+                    enabled = !dragState.isDragging,
+                    interactionSource = remember(pl.id) { MutableInteractionSource() },
+                    indication = null,
+                  ) {
+                    haptics.perform(HapticType.TICK)
+                    rowBouncy.trigger(0L) { openPlaylistAction(pl.id) }
+                  }
                   .padding(start = 8.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1234,6 +1244,7 @@ fun MyLibraryScreen(
                 val isRefreshing = refreshingPlaylistId == pl.id
                 val rowInteraction = remember(pl.id) { MutableInteractionSource() }
                 val rowPressed by rowInteraction.collectIsPressedAsState()
+                val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 60, dampingRatio = 0.38f, stiffness = 430f)
                 val dragScale by animateFloatAsState(
                   targetValue = when {
                     isDragged -> 1.025f
@@ -1266,9 +1277,10 @@ fun MyLibraryScreen(
                     .then(if (!isDragged) Modifier.animateItem() else Modifier)
                     .zIndex(if (isDragged) 1f else 0f)
                     .graphicsLayer {
+                      val s = dragScale * rowBouncy.scale
                       translationY = if (isDragged) dragState.dragDeltaY else 0f
-                      scaleX = dragScale
-                      scaleY = dragScale
+                      scaleX = s
+                      scaleY = s
                       shape = dragCardShape
                       clip = false
                       shadowElevation = dragElevation.toPx()
@@ -1288,7 +1300,11 @@ fun MyLibraryScreen(
                           enabled = !dragState.isDragging,
                           interactionSource = rowInteraction,
                           indication = null,
-                        ) { openPlaylistAction(pl.id) }
+                        ) {
+                          if (rowBouncy.isPending) return@clickable
+                          haptics.perform(HapticType.LIGHT)
+                          rowBouncy.trigger(140L) { openPlaylistAction(pl.id) }
+                        }
                         .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1918,24 +1934,18 @@ private fun LibraryDetailPane(
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       if (showBackButton) {
-        Surface(
-          shape = RoundedCornerShape(XmusicRadius.full),
-          color = scheme.surfaceContainerHigh.copy(alpha = 0.85f),
-        ) {
-          IconButton(
-            onClick = onBack,
-            modifier = Modifier
-              .size(34.dp)
-              .testTag("library_back_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-              contentDescription = null,
-              tint = scheme.onSurface,
-              modifier = Modifier.size(18.dp),
-            )
-          }
-        }
+        ExpressiveIconButton(
+          onClick = onBack,
+          size = 34.dp,
+          minTouchSize = 34.dp,
+          backgroundColor = scheme.surfaceContainerHigh.copy(alpha = 0.85f),
+          contentColor = scheme.onSurface,
+          icon = Icons.AutoMirrored.Rounded.ArrowBack,
+          iconSize = 18.dp,
+          iconMotion = ExpressiveIconMotion.NudgeLeft,
+          actionDelayMs = 140L,
+          modifier = Modifier.testTag("library_back_btn"),
+        )
       }
 
       Text(
@@ -2007,6 +2017,7 @@ private fun LibraryDetailPane(
         icon = Icons.Rounded.SwapVert,
         iconSize = 18.dp,
         iconMotion = ExpressiveIconMotion.FlipVertical,
+        actionDelayMs = 140L,
         contentDescription = stringResource(R.string.list_sort),
         modifier = Modifier.testTag("library_sort_btn"),
       )
@@ -2031,6 +2042,7 @@ private fun LibraryDetailPane(
           minTouchSize = 34.dp,
           backgroundColor = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
           contentColor = scheme.onSurfaceVariant,
+          actionDelayMs = 140L,
           contentDescription = stringResource(R.string.library_playlist_manage),
           modifier = Modifier.testTag("library_manage_playlist_btn"),
         ) {
@@ -2056,6 +2068,7 @@ private fun LibraryDetailPane(
           icon = Icons.Rounded.CreateNewFolder,
           iconSize = 18.dp,
           iconMotion = ExpressiveIconMotion.TwistAdd,
+          actionDelayMs = 140L,
           contentDescription = stringResource(R.string.library_scan_folder),
           modifier = Modifier.testTag("library_scan_folder_btn"),
         )
@@ -2380,19 +2393,40 @@ private fun LibraryActionPill(
   contentColor: Color,
   testTag: String,
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
+  actionDelayMs: Long = 150L,
   onClick: () -> Unit,
 ) {
+  val haptics = LocalXmusicHaptics.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val bouncy = rememberBouncyClickState(dipScale = 0.87f, dipMs = 60, dampingRatio = 0.36f, stiffness = 430f)
+  val latestOnClick by rememberUpdatedState(onClick)
   var motionTrigger by remember { mutableStateOf(0) }
   val iconMotionMod = rememberIconMotionModifier(iconMotion, motionTrigger)
+  val pressScale by animateFloatAsState(
+    targetValue = if (pressed) 0.94f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "libActionPillScale",
+  )
   Row(
     modifier = Modifier
       .testTag(testTag)
       .height(30.dp)
+      .graphicsLayer {
+        val s = pressScale * bouncy.scale
+        scaleX = s
+        scaleY = s
+      }
       .clip(RoundedCornerShape(XmusicRadius.full))
       .background(containerColor)
-      .clickable {
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+      ) {
+        if (actionDelayMs > 0L && bouncy.isPending) return@clickable
         motionTrigger++
-        onClick()
+        haptics.perform(HapticType.LIGHT)
+        bouncy.trigger(actionDelayMs) { latestOnClick() }
       }
       .padding(horizontal = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -2426,6 +2460,7 @@ private fun LibraryCompactIconPill(
   contentColor: Color,
   testTag: String,
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
+  actionDelayMs: Long = 150L,
   onClick: () -> Unit,
 ) {
   ExpressiveIconButton(
@@ -2437,6 +2472,7 @@ private fun LibraryCompactIconPill(
     icon = icon,
     iconSize = 18.dp,
     iconMotion = iconMotion,
+    actionDelayMs = actionDelayMs,
     contentDescription = contentDescription,
     modifier = Modifier.testTag(testTag),
   )

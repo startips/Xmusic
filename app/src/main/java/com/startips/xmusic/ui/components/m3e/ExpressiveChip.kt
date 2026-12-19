@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,13 +64,16 @@ fun ExpressiveChip(
   selectedContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
   unselectedContainerColor: Color = XmusicGlass.chipContainer(),
   unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+  actionDelayMs: Long = 0L,
 ) {
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val bouncy = rememberBouncyClickState(dipScale = 0.88f, dipMs = 58, dampingRatio = 0.38f, stiffness = 440f)
+  val latestOnClick by rememberUpdatedState(onClick)
 
   val targetRadius = when {
-    pressed && enabled -> 9.dp
+    (pressed || bouncy.isPending) && enabled -> 9.dp
     selected -> 10.dp
     else -> height / 2f
   }
@@ -91,8 +95,9 @@ fun ExpressiveChip(
     modifier = modifier
       .height(height)
       .graphicsLayer {
-        scaleX = animScale
-        scaleY = animScale
+        val s = animScale * bouncy.scale
+        scaleX = s
+        scaleY = s
       }
       .clip(RoundedCornerShape(animRadius.coerceAtLeast(0.dp)))
       .background(bgColor)
@@ -102,8 +107,9 @@ fun ExpressiveChip(
         indication = null,
         role = Role.Button,
       ) {
+        if (actionDelayMs > 0L && bouncy.isPending) return@clickable
         haptics.perform(HapticType.TICK)
-        onClick()
+        bouncy.trigger(actionDelayMs) { latestOnClick() }
       }
       .padding(horizontal = horizontalPadding),
     verticalAlignment = Alignment.CenterVertically,

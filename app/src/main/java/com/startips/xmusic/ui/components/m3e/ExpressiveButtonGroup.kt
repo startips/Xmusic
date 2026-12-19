@@ -123,6 +123,7 @@ fun <T> ExpressiveButtonGroup(
           val active = option.id == selectedId
           val interactionSource = remember(option.id) { MutableInteractionSource() }
           val pressed by interactionSource.collectIsPressedAsState()
+          val bouncy = rememberBouncyClickState(dipScale = 0.91f, dipMs = 55, dampingRatio = 0.38f, stiffness = 440f)
 
           val animScale by animateFloatAsState(
             targetValue = if (pressed && !reducedMotion) 0.94f else 1f,
@@ -139,8 +140,9 @@ fun <T> ExpressiveButtonGroup(
               .weight(1f)
               .then(if (option.testTag != null) Modifier.testTag(option.testTag) else Modifier)
               .graphicsLayer {
-                scaleX = animScale
-                scaleY = animScale
+                val s = animScale * bouncy.scale
+                scaleX = s
+                scaleY = s
               }
               .clip(RoundedCornerShape(pillCorner))
               .background(if (pressed && !active) scheme.onSurface.copy(alpha = 0.06f) else Color.Transparent)
@@ -151,7 +153,7 @@ fun <T> ExpressiveButtonGroup(
               ) {
                 if (!active) {
                   haptics.perform(HapticType.TICK)
-                  onSelect(option.id)
+                  bouncy.trigger(0L) { onSelect(option.id) }
                 }
               }
               .defaultMinSize(minHeight = minH)

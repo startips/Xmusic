@@ -98,6 +98,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveChip
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
+import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreBox
 import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
@@ -293,6 +294,7 @@ fun SongListScreen(
         icon = Icons.Rounded.Link,
         iconSize = 18.dp,
         iconMotion = ExpressiveIconMotion.Pop,
+        actionDelayMs = 150L,
         contentDescription = stringResource(R.string.songlist_open),
         modifier = Modifier.testTag("songlist_open_url_btn"),
       )
@@ -452,6 +454,7 @@ fun SongListScreen(
             ) { index, item ->
               val cardInteraction = remember(item.id, index) { MutableInteractionSource() }
               val cardPressed by cardInteraction.collectIsPressedAsState()
+              val cardBouncy = rememberBouncyClickState(dipScale = 0.91f, dipMs = 62, dampingRatio = 0.36f, stiffness = 430f)
               val cardScale by animateFloatAsState(
                 targetValue = if (cardPressed) 0.96f else 1f,
                 animationSpec = if (cardPressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -462,14 +465,19 @@ fun SongListScreen(
                   .fillMaxWidth()
                   .testTag("songlist_card_$index")
                   .graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
+                    val s = cardScale * cardBouncy.scale
+                    scaleX = s
+                    scaleY = s
                   }
                   .clip(RoundedCornerShape(8.dp))
                   .clickable(
                     interactionSource = cardInteraction,
                     indication = null,
-                  ) { vm.openPlaylistDetail(item) }
+                  ) {
+                    if (cardBouncy.isPending) return@clickable
+                    haptics.perform(HapticType.TICK)
+                    cardBouncy.trigger(140L) { vm.openPlaylistDetail(item) }
+                  }
                   .padding(bottom = 4.dp),
               ) {
                 Box(
