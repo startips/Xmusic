@@ -81,7 +81,7 @@ class SearchTipsUnitTest {
       sdkRegistryProvider = { null },
       searchHistoryProvider = { null },
       autoLoadHotWords = false,
-      tipDebounceMs = 40L,
+      tipDebounceMs = 150L,
       tipScopeProvider = { this },
       tipFetcher = { kw ->
         calls.add(kw)
@@ -91,9 +91,12 @@ class SearchTipsUnitTest {
 
     // Rapid typing should coalesce into a single debounced request
     vm.onQueryChange("晴")
-    delay(15)
+    delay(20)
     vm.onQueryChange("晴天")
-    delay(80)
+    val deadlineMs = System.currentTimeMillis() + 2_000L
+    while (!vm.uiState.value.showSearchTips && System.currentTimeMillis() < deadlineMs) {
+      delay(20)
+    }
 
     assertEquals(listOf("晴天"), calls)
     assertTrue(vm.uiState.value.showSearchTips)
