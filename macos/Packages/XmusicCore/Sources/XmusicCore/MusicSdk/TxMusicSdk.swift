@@ -1,8 +1,8 @@
 import Foundation
 
-/// Pure-Swift QQ Music (`tx`) SDK matching Android `TxMusicSdk.kt` (M1: search + QRC lyric).
-public actor TxMusicSdk {
-    public let sourceId = "tx"
+/// Pure-Swift QQ Music (`tx`) SDK matching Android `TxMusicSdk.kt`.
+public actor TxMusicSdk: MusicPlatformSdk {
+    public nonisolated let sourceId = "tx"
 
     private static let qqSignUA = "QQMusic 14090508(android 12)"
     private static let winUA = "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)"
@@ -11,9 +11,147 @@ public actor TxMusicSdk {
     private static let wordTimeRegex = try! NSRegularExpression(pattern: #"\(\d+,\d+\)"#)
     private static let wordTimeAllRegex = try! NSRegularExpression(pattern: #"\((\d+),(\d+)\)"#)
 
+    public static let leaderboards: [LeaderboardItem] = [
+        ("4", "流行指数榜"), ("26", "热歌榜"), ("27", "新歌榜"), ("62", "飙升榜"),
+        ("58", "说唱榜"), ("57", "喜力电音榜"), ("28", "网络歌曲榜"), ("5", "内地榜"),
+        ("3", "欧美榜"), ("59", "香港地区榜"), ("16", "韩国榜"), ("29", "影视金曲榜"),
+        ("17", "日本榜"), ("52", "腾讯音乐人原创榜"), ("65", "国风热歌榜"), ("72", "动漫音乐榜"),
+    ].map { LeaderboardItem(id: "tx__\($0.0)", name: $0.1, bangId: $0.0, source: "tx") }
+
     private var numericSongIdCache: [String: String] = [:]
 
     public init() {}
+
+    public nonisolated func getLeaderboards() -> [LeaderboardItem] { Self.leaderboards }
+
+    public func getLeaderboardDetail(bangId: String, page: Int = 1) async throws -> LeaderboardDetailResult {
+        let cleanId = bangId.hasPrefix("tx__") ? String(bangId.dropFirst(4)) : bangId
+        let topId = Int(cleanId) ?? 26
+        let limit = 300
+        let payloadObj: [String: Any] = [
+            "toplist": [
+                "module": "musicToplist.ToplistInfoServer",
+                "method": "GetDetail",
+                "param": ["topid": topId, "num": limit],
+            ],
+            "comm": ["uin": 0, "format": "json", "ct": 20, "cv": 1859],
+        ]
+        let payload = String(decoding: try JSONSerialization.data(withJSONObject: payloadObj), as: UTF8.self)
+        let resp = try await SdkHttp.postJSON(url: "https://u.y.qq.com/cgi-bin/musicu.fcg", jsonBody: payload, headers: ["User-Agent": Self.winUA])
+        guard let d = resp.body.data(using: .utf8),
+              let body = try JSONSerialization.jsonObject(with: d) as? [String: Any],
+              (body["code"] as? NSNumber)?.intValue == 0 else {
+            throw MusicSdkError.requestFailed("QQ Music chart failed")
+        }
+        let arr = ((body["toplist"] as? [String: Any])?["data"] as? [String: Any])?["songInfoList"] as? [[String: Any]] ?? []
+        let tracks = arr.compactMap { Self.parseTrackItem($0) }
+        return LeaderboardDetailResult(source: "tx", list: tracks, total: tracks.count, page: 1, limit: limit)
+    }
+
+    public func getSongLists(sortId: String = "hot", tagId: String = "", page: Int = 1) async throws -> SongListPageResult {
+        let limit = 36
+        let cleanTag = tagId.trimmingCharacters(in: .whitespaces)
+        if cleanTag.isEmpty && (sortId == "hot" || sortId == "recommend" || sortId == "-1") {
+            let dataObj: [String: Any] = [
+                "comm": ["cv": 1602, "ct": 20],
+                "playlist": [
+                    "module": "music.playlist.PlaylistSquare",
+                    "method": "GetRecommendWhole",
+                    "param": ["IsReqFeed": true, "FeedReq": ["From": max(0, page - 1) * limit, "Size": limit]],
+                ],
+            ]
+            let dataStr = String(decoding: try JSONSerialization.data(withJSONObject: dataObj), as: UTF8.self)
+            let url = "https://u.y.qq.com/cgi-bin/musicu.fcg?loginUin=0&hostUin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=wk_v15.json&needNewCode=0&data=\(SdkCryptoUtils.urlEncode(dataStr))"
+            let resp = try await SdkHttp.getText(url: url)
+            guard let d = resp.body.data(using: .utf8),
+                  let body = try JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  (body["code"] as? NSNumber)?.intValue == 0 else {
+                throw MusicSdkError.requestFailed("Failed to load tx recommend lists")
+            }
+            let feed = ((body["playlist"] as? [String: Any])?["data"] as? [String: Any])?["FeedRsp"] as? [String: Any] ?? [:]
+            let arr = feed["List"] as? [[String: Any]] ?? []
+            let items: [SongListItem] = arr.compactMap { elem in
+                guard let basic = (elem["Playlist"] as? [String: Any])?["basic"] as? [String: Any] else { return nil }
+                let cover = basic["cover"] as? [String: Any]
+                let img = (cover?["medium_url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (cover?["default_url"] as? String)
+                return SongListItem(
+                    id: basic["tid"].map { String(describing: $0) } ?? "",
+                    name: SdkCryptoUtils.decodeHtmlEntities((basic["title"] as? String) ?? ""),
+                    author: SdkCryptoUtils.decodeHtmlEntities(((basic["creator"] as? [String: Any])?["nick"] as? String) ?? ""),
+                    img: img,
+                    playCount: formatPlayCount((basic["play_cnt"] as? NSNumber)?.int64Value ?? 0),
+                    total: (basic["song_cnt"] as? NSNumber)?.intValue ?? 0,
+                    desc: SdkCryptoUtils.decodeHtmlEntities((basic["desc"] as? String) ?? "").replacingOccurrences(of: "<br>", with: "\n"),
+                    source: "tx"
+                )
+            }
+            return SongListPageResult(list: items, total: (feed["FromLimit"] as? NSNumber)?.intValue ?? items.count, page: page, limit: limit, source: "tx")
+        }
+        let catNum = Int(cleanTag) ?? (sortId == "new" ? 2 : 3)
+        let dataObj: [String: Any] = [
+            "comm": ["cv": 1602, "ct": 20],
+            "playlist": [
+                "method": "get_category_content",
+                "module": "playlist.PlayListCategoryServer",
+                "param": ["titleid": catNum, "caller": "0", "category_id": catNum, "size": limit, "page": max(0, page - 1), "use_page": 1],
+            ],
+        ]
+        let dataStr = String(decoding: try JSONSerialization.data(withJSONObject: dataObj), as: UTF8.self)
+        let url = "https://u.y.qq.com/cgi-bin/musicu.fcg?loginUin=0&hostUin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=wk_v15.json&needNewCode=0&data=\(SdkCryptoUtils.urlEncode(dataStr))"
+        let resp = try await SdkHttp.getText(url: url)
+        guard let d = resp.body.data(using: .utf8),
+              let body = try JSONSerialization.jsonObject(with: d) as? [String: Any],
+              (body["code"] as? NSNumber)?.intValue == 0 else {
+            throw MusicSdkError.requestFailed("Failed to load tx category lists")
+        }
+        let content = ((body["playlist"] as? [String: Any])?["data"] as? [String: Any])?["content"] as? [String: Any] ?? [:]
+        let arr = content["v_item"] as? [[String: Any]] ?? []
+        let items: [SongListItem] = arr.compactMap { elem in
+            guard let basic = elem["basic"] as? [String: Any] else { return nil }
+            let cover = basic["cover"] as? [String: Any]
+            let img = (cover?["medium_url"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (cover?["default_url"] as? String)
+            return SongListItem(
+                id: basic["tid"].map { String(describing: $0) } ?? "",
+                name: SdkCryptoUtils.decodeHtmlEntities((basic["title"] as? String) ?? ""),
+                author: SdkCryptoUtils.decodeHtmlEntities(((basic["creator"] as? [String: Any])?["nick"] as? String) ?? ""),
+                img: img,
+                playCount: formatPlayCount((basic["play_cnt"] as? NSNumber)?.int64Value ?? 0),
+                desc: SdkCryptoUtils.decodeHtmlEntities((basic["desc"] as? String) ?? "").replacingOccurrences(of: "<br>", with: "\n"),
+                source: "tx"
+            )
+        }
+        return SongListPageResult(list: items, total: items.count, page: page, limit: limit, source: "tx")
+    }
+
+    public func getSongListDetail(id: String, page: Int = 1) async throws -> SongListDetailResult {
+        let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let headers = ["Origin": "https://y.qq.com", "Referer": "https://y.qq.com/n/yqq/playsquare/\(cleanId).html"]
+        let url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid=\(cleanId)&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
+        let resp = try await SdkHttp.getText(url: url, headers: headers)
+        if let d = resp.body.data(using: .utf8),
+           let body = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           (body["code"] as? NSNumber)?.intValue == 0,
+           (body["subcode"] as? NSNumber)?.intValue == 0,
+           let cdlist = (body["cdlist"] as? [[String: Any]])?.first {
+            let arr = cdlist["songlist"] as? [[String: Any]] ?? []
+            let tracks = arr.compactMap { Self.parseTrackItem($0) }
+            return SongListDetailResult(
+                list: tracks,
+                page: 1,
+                limit: tracks.count + 1,
+                total: tracks.count,
+                source: "tx",
+                info: SongListDetailInfo(
+                    name: SdkCryptoUtils.decodeHtmlEntities((cdlist["dissname"] as? String) ?? ""),
+                    img: (cdlist["logo"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    desc: SdkCryptoUtils.decodeHtmlEntities((cdlist["desc"] as? String) ?? "").replacingOccurrences(of: "<br>", with: "\n"),
+                    author: (cdlist["nickname"] as? String) ?? "",
+                    playCount: formatPlayCount((cdlist["visitnum"] as? NSNumber)?.int64Value ?? 0)
+                )
+            )
+        }
+        throw MusicSdkError.requestFailed("Failed to load tx playlist detail")
+    }
 
     public func searchMusic(keyword: String, page: Int = 1, limit: Int = 30) async throws -> SearchMusicResult {
         let safePage = max(1, page)

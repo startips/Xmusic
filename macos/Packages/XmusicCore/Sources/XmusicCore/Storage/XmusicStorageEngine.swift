@@ -266,6 +266,20 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         return result
     }
 
+    public func deletePlaylistTracks(listId: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "DELETE FROM playlist_tracks WHERE list_id = ?;", -1, &stmt, nil) == SQLITE_OK else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, listId, -1, Self.sqliteTransient)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
     private func fetchBlobFileLocked(for key: String) throws -> String? {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT blob_file FROM kv_store WHERE k = ?;", -1, &stmt, nil) == SQLITE_OK else {

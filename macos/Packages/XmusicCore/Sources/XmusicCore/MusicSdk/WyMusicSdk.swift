@@ -12,19 +12,149 @@ public enum MusicSdkError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Pure-Swift NetEase Cloud Music (`wy`) SDK matching Android `WyMusicSdk.kt` (M1: search + lyric).
-public final class WyMusicSdk: Sendable {
+/// Pure-Swift NetEase Cloud Music (`wy`) SDK matching Android `WyMusicSdk.kt`.
+public final class WyMusicSdk: MusicPlatformSdk, Sendable {
     public let sourceId = "wy"
 
     private static let eapiBatchURL = "https://interface.music.163.com/eapi/batch"
     private static let eapiCloudSearchURL = "https://interface.music.163.com/eapi/cloudsearch/pc"
     private static let eapiLyricURL = "https://interface3.music.163.com/eapi/song/lyric/v1"
+    private static let weapiBase = "https://music.163.com/weapi"
     private static let eapiHeaders: [String: String] = [
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36",
         "Origin": "https://music.163.com",
     ]
+    private static let weapiHeaders: [String: String] = [
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.100 Safari/537.36",
+        "Referer": "https://music.163.com",
+        "Origin": "https://music.163.com",
+    ]
+
+    public static let leaderboards: [LeaderboardItem] = [
+        ("19723756", "飙升榜"), ("3779629", "新歌榜"), ("2884035", "原创榜"), ("3778678", "热歌榜"),
+        ("991319590", "说唱榜"), ("71384707", "古典榜"), ("1978921795", "电音榜"), ("71385702", "ACG榜"),
+        ("745956260", "韩语榜"), ("180106", "UK排行榜周榜"), ("60198", "美国Billboard榜"),
+        ("60131", "日本Oricon榜"), ("2809513713", "欧美热歌榜"), ("5059644681", "日语榜"),
+        ("5059633707", "摇滚榜"), ("5059642708", "国风榜"), ("5059661515", "民谣榜"),
+    ].map { LeaderboardItem(id: "wy__\($0.0)", name: $0.1, bangId: $0.0, source: "wy") }
 
     public init() {}
+
+    public func getLeaderboards() -> [LeaderboardItem] { Self.leaderboards }
+
+    public func getLeaderboardDetail(bangId: String, page: Int = 1) async throws -> LeaderboardDetailResult {
+        let cleanId = bangId.hasPrefix("wy__") ? String(bangId.dropFirst(4)) : bangId
+        let detail = try await getSongListDetail(id: cleanId, page: page)
+        return LeaderboardDetailResult(source: "wy", list: detail.list, total: detail.total, page: page, limit: detail.limit)
+    }
+
+    public func getSongLists(sortId: String = "hot", tagId: String = "", page: Int = 1) async throws -> SongListPageResult {
+        let limit = 30
+        let payload = try jsonString([
+            "cat": tagId.isEmpty ? "全部" : tagId,
+            "order": sortId.isEmpty ? "hot" : sortId,
+            "limit": limit,
+            "offset": limit * max(0, page - 1),
+            "total": true,
+        ])
+        let resp = try await SdkHttp.postForm(url: "\(Self.weapiBase)/playlist/list", form: try WyCrypto.weapi(payload), headers: Self.weapiHeaders)
+        guard resp.statusCode == 200,
+              let body = try parseJSONObject(resp.body),
+              (body["code"] as? NSNumber)?.intValue == 200 else {
+            throw MusicSdkError.requestFailed("wy getSongLists failed")
+        }
+        let playlists = body["playlists"] as? [[String: Any]] ?? []
+        let items: [SongListItem] = playlists.map { item in
+            let rawImg = (item["coverImgUrl"] as? String)?.replacingOccurrences(of: "http://", with: "https://")
+            return SongListItem(
+                id: item["id"].map { String(describing: $0) } ?? "",
+                name: (item["name"] as? String) ?? "",
+                author: ((item["creator"] as? [String: Any])?["nickname"] as? String) ?? "",
+                img: rawImg.flatMap { $0.isEmpty ? nil : $0 },
+                playCount: formatPlayCount((item["playCount"] as? NSNumber)?.int64Value ?? 0),
+                total: (item["trackCount"] as? NSNumber)?.intValue ?? 0,
+                desc: item["description"] as? String,
+                source: "wy"
+            )
+        }
+        return SongListPageResult(list: items, total: (body["total"] as? NSNumber)?.intValue ?? items.count, page: page, limit: limit, source: "wy")
+    }
+
+    public func getSongListDetail(id: String, page: Int = 1) async throws -> SongListDetailResult {
+        let cleanId = id.components(separatedBy: "###").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? id
+        let payload = try jsonString(["id": cleanId, "n": 100000, "s": 8])
+        let resp = try await SdkHttp.postForm(url: "\(Self.weapiBase)/v3/playlist/detail", form: try WyCrypto.weapi(payload), headers: Self.weapiHeaders)
+        guard resp.statusCode == 200,
+              let body = try parseJSONObject(resp.body),
+              (body["code"] as? NSNumber)?.intValue == 200,
+              let playlist = body["playlist"] as? [String: Any] else {
+            throw MusicSdkError.requestFailed("wy getSongListDetail failed")
+        }
+        let trackIds = playlist["trackIds"] as? [[String: Any]] ?? []
+        let tracksArr = playlist["tracks"] as? [[String: Any]] ?? []
+        let privileges = body["privileges"] as? [[String: Any]] ?? []
+        let limit = 1000
+        let list: [MusicTrack]
+        if tracksArr.count == trackIds.count && trackIds.count == privileges.count && page == 1 && trackIds.count <= limit {
+            list = Self.parseTrackListWithPrivileges(songs: tracksArr, privileges: privileges)
+        } else {
+            let start = max(0, page - 1) * limit
+            let end = min(trackIds.count, start + limit)
+            let ids: [Int64] = start < end ? trackIds[start..<end].compactMap { ($0["id"] as? NSNumber)?.int64Value }.filter { $0 > 0 } : []
+            list = try await getMusicDetails(ids: ids)
+        }
+        let rawImg = (playlist["coverImgUrl"] as? String)?.replacingOccurrences(of: "http://", with: "https://")
+        return SongListDetailResult(
+            list: list,
+            page: page,
+            limit: limit,
+            total: trackIds.count,
+            source: "wy",
+            info: SongListDetailInfo(
+                name: (playlist["name"] as? String) ?? "",
+                img: rawImg.flatMap { $0.isEmpty ? nil : $0 },
+                desc: playlist["description"] as? String,
+                author: ((playlist["creator"] as? [String: Any])?["nickname"] as? String) ?? "",
+                playCount: formatPlayCount((playlist["playCount"] as? NSNumber)?.int64Value ?? 0)
+            )
+        )
+    }
+
+    private func getMusicDetails(ids: [Int64]) async throws -> [MusicTrack] {
+        guard !ids.isEmpty else { return [] }
+        var all: [MusicTrack] = []
+        var offset = 0
+        while offset < ids.count {
+            let chunk = Array(ids[offset..<min(offset + 500, ids.count)])
+            offset += 500
+            let cArr = "[" + chunk.map { "{\"id\":\($0)}" }.joined(separator: ",") + "]"
+            let idsArr = "[" + chunk.map(String.init).joined(separator: ",") + "]"
+            let payload = try jsonString(["c": cArr, "ids": idsArr])
+            let resp = try await SdkHttp.postForm(url: "\(Self.weapiBase)/v3/song/detail", form: try WyCrypto.weapi(payload), headers: Self.weapiHeaders)
+            guard resp.statusCode == 200,
+                  let body = try parseJSONObject(resp.body),
+                  (body["code"] as? NSNumber)?.intValue == 200 else {
+                throw MusicSdkError.requestFailed("wy getMusicDetails failed")
+            }
+            let songs = body["songs"] as? [[String: Any]] ?? []
+            let privs = body["privileges"] as? [[String: Any]] ?? []
+            all.append(contentsOf: Self.parseTrackListWithPrivileges(songs: songs, privileges: privs))
+        }
+        return all
+    }
+
+    private static func parseTrackListWithPrivileges(songs: [[String: Any]], privileges: [[String: Any]]) -> [MusicTrack] {
+        var privById: [Int64: [String: Any]] = [:]
+        for p in privileges {
+            if let pid = (p["id"] as? NSNumber)?.int64Value, pid >= 0 { privById[pid] = p }
+        }
+        return songs.enumerated().compactMap { idx, song in
+            let sid = (song["id"] as? NSNumber)?.int64Value ?? -1
+            let pIdx = idx < privileges.count ? privileges[idx] : nil
+            let priv = (pIdx != nil && (pIdx?["id"] as? NSNumber)?.int64Value == sid) ? pIdx : privById[sid]
+            return parseSongObject(song, privilege: priv)
+        }
+    }
 
     public func searchMusic(keyword: String, page: Int = 1, limit: Int = 30) async throws -> SearchMusicResult {
         let safePage = max(1, page)

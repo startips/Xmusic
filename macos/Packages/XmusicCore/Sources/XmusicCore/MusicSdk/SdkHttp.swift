@@ -12,6 +12,18 @@ public struct HttpResponseData: Sendable {
     }
 }
 
+public struct HttpBytesResponse: Sendable {
+    public let statusCode: Int
+    public let body: Data
+    public let finalUrl: String
+
+    public init(statusCode: Int, body: Data, finalUrl: String) {
+        self.statusCode = statusCode
+        self.body = body
+        self.finalUrl = finalUrl
+    }
+}
+
 public enum SdkHttpError: Error, LocalizedError, Sendable {
     case invalidURL(String)
     case responseTooLarge(Int)
@@ -47,6 +59,29 @@ public enum SdkHttp {
             req.setValue(v, forHTTPHeaderField: k)
         }
         return try await execute(req)
+    }
+
+    public static func getBytes(url: String, headers: [String: String] = [:]) async throws -> HttpBytesResponse {
+        guard let targetURL = URL(string: url) else {
+            throw SdkHttpError.invalidURL(url)
+        }
+        var req = URLRequest(url: targetURL)
+        req.httpMethod = "GET"
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw SdkHttpError.badResponse
+        }
+        if data.count > maxResponseBytes {
+            throw SdkHttpError.responseTooLarge(maxResponseBytes)
+        }
+        return HttpBytesResponse(
+            statusCode: http.statusCode,
+            body: data,
+            finalUrl: http.url?.absoluteString ?? req.url?.absoluteString ?? ""
+        )
     }
 
     public static func postJSON(

@@ -125,4 +125,49 @@ public enum DspConfig {
         let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }
+
+    /// Parses custom EQ profiles from stored or synced JSON object (`{"customProfiles": [...]}`).
+    public static func parseCustomProfiles(from root: [String: Any]) -> [EqCustomProfile] {
+        guard let arr = root["customProfiles"] as? [[String: Any]] else { return [] }
+        return arr.compactMap { obj in
+            guard let id = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !id.isEmpty,
+                  let name = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty else {
+                return nil
+            }
+            let rawBands = (obj["bands"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
+            let bass = (obj["bassBoost"] as? NSNumber)?.intValue ?? 0
+            let loud = (obj["loudnessGain"] as? NSNumber)?.intValue ?? 0
+            let updatedAt = (obj["updatedAt"] as? NSNumber)?.int64Value ?? 0
+            return EqCustomProfile(
+                id: id,
+                name: name,
+                bands: clampBands(rawBands),
+                bassBoost: min(max(bass, 0), 1000),
+                loudnessGain: min(max(loud, 0), profileMaxLoudnessGainMb),
+                updatedAt: updatedAt
+            )
+        }
+    }
+
+    public static func exportSyncableProfilesObject(existingRaw: String?) -> [String: Any] {
+        guard let existingRaw,
+              let data = existingRaw.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ["customProfiles": []]
+        }
+        let profiles = parseCustomProfiles(from: parsed)
+        let arr: [[String: Any]] = profiles.map { p in
+            [
+                "id": p.id,
+                "name": p.name,
+                "bands": clampBands(p.bands),
+                "bassBoost": min(max(p.bassBoost, 0), 1000),
+                "loudnessGain": min(max(p.loudnessGain, 0), profileMaxLoudnessGainMb),
+                "updatedAt": p.updatedAt,
+            ]
+        }
+        return ["customProfiles": arr]
+    }
 }

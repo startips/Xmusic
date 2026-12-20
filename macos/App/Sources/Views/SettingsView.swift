@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import XmusicCore
 
 struct SettingsView: View {
@@ -14,15 +16,15 @@ struct SettingsView: View {
                 .tabItem { Label("settings.tab.dsp", systemImage: "slider.vertical.3") }
             sourcesTab
                 .tabItem { Label("settings.tab.sources", systemImage: "shippingbox") }
-            placeholderTab(title: "settings.tab.sync", systemImage: "icloud")
+            syncTab
                 .tabItem { Label("settings.tab.sync", systemImage: "icloud") }
-            placeholderTab(title: "settings.tab.storage", systemImage: "internaldrive")
+            storageTab
                 .tabItem { Label("settings.tab.storage", systemImage: "internaldrive") }
             aboutTab
                 .tabItem { Label("settings.tab.about", systemImage: "info.circle") }
         }
-        .frame(width: 640)
-        .frame(minHeight: 340, maxHeight: 600)
+        .frame(width: 660)
+        .frame(minHeight: 380, maxHeight: 620)
         .tint(app.effectiveAccentColor)
     }
 
@@ -152,6 +154,215 @@ struct SettingsView: View {
         }
     }
 
+    private var syncTab: some View {
+        @Bindable var app = app
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if !app.syncState.isPaired {
+                    Form {
+                        TextField("sync.server_url", text: $app.syncServerUrlInput)
+                            .textFieldStyle(.roundedBorder)
+                        SecureField("sync.secret", text: $app.syncSecretInput)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("sync.device_name", text: $app.syncDeviceNameInput)
+                            .textFieldStyle(.roundedBorder)
+
+                        HStack {
+                            Spacer()
+                            if app.syncState.isConnecting {
+                                ProgressView().controlSize(.small)
+                            }
+                            Button("sync.pair") {
+                                app.pairSyncServer()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(
+                                app.syncState.isConnecting
+                                    || app.syncServerUrlInput.trimmingCharacters(in: .whitespaces).isEmpty
+                                    || app.syncSecretInput.trimmingCharacters(in: .whitespaces).isEmpty
+                            )
+                        }
+                    }
+                    .formStyle(.grouped)
+
+                    if let err = app.syncState.lastError {
+                        Text(err)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 16)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(app.syncState.isConnected ? Color.green : (app.syncState.isConnecting ? Color.orange : Color.secondary))
+                                .frame(width: 9, height: 9)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(app.syncState.serverName.isEmpty ? app.syncState.serverUrl : app.syncState.serverName)
+                                    .font(.system(size: 14, weight: .semibold))
+                                HStack(spacing: 8) {
+                                    Text(app.syncState.isConnected ? "sync.status.connected" : "sync.status.offline")
+                                    if app.syncState.deviceCount > 0 {
+                                        Text("· \(app.syncState.deviceCount)")
+                                            .monospacedDigit()
+                                    }
+                                    if app.syncState.lastSyncAt > 0 {
+                                        Text("· \(formatSyncTimestamp(app.syncState.lastSyncAt))")
+                                            .monospacedDigit()
+                                    }
+                                }
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if app.syncState.isSyncing {
+                                ProgressView().controlSize(.small)
+                            }
+                            Button("sync.now") {
+                                app.syncNow()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(app.syncState.isSyncing)
+
+                            Button("sync.unpair", role: .destructive) {
+                                app.unpairSyncServer()
+                            }
+                        }
+
+                        if let err = app.syncState.lastError {
+                            Text(err)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.red)
+                        }
+
+                        Divider()
+
+                        Text("sync.modules.title")
+                            .font(.system(size: 13, weight: .semibold))
+
+                        ForEach(SyncModule.allCases, id: \.rawValue) { mod in
+                            Toggle(
+                                isOn: Binding(
+                                    get: { app.syncState.enabledModules.contains(mod.rawValue) },
+                                    set: { app.setSyncModule(mod, enabled: $0) }
+                                )
+                            ) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(syncModuleLabel(mod))
+                                        .font(.system(size: 13))
+                                    if mod == .userApis {
+                                        Text("sync.module.user_apis_note")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        HStack {
+                            Text("sync.devices.title")
+                                .font(.system(size: 13, weight: .semibold))
+                            Spacer()
+                            Button("sync.devices.refresh") {
+                                app.refreshSyncDevices()
+                            }
+                            .controlSize(.small)
+                            .disabled(app.isLoadingSyncDevices)
+                        }
+
+                        if app.syncDevices.isEmpty {
+                            Text("sync.devices.empty")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(app.syncDevices) { device in
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(device.online ? Color.green : Color.secondary.opacity(0.4))
+                                        .frame(width: 7, height: 7)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(device.name)
+                                            .font(.system(size: 12, weight: .medium))
+                                        Text(device.platform.uppercased())
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if device.id == app.syncState.deviceId {
+                                        Text("sync.devices.current")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(app.effectiveAccentColor)
+                                    } else {
+                                        Button("sync.devices.revoke", role: .destructive) {
+                                            app.revokeSyncDevice(device.id)
+                                        }
+                                        .controlSize(.small)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(20)
+                    .onAppear {
+                        app.refreshSyncDevices()
+                    }
+                }
+            }
+        }
+    }
+
+    private var storageTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("settings.backup.title")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("settings.backup.subtitle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 12) {
+                    Button("settings.backup.export") {
+                        exportBackupWithPanel()
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("settings.backup.import") {
+                        importBackupWithPanel()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+        }
+    }
+
+    private func exportBackupWithPanel() {
+        guard let json = app.exportAllBackupJSON() else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "xmusic-backup.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? Data(json.utf8).write(to: url, options: .atomic)
+            app.showToast(String(localized: "toast.backup_exported"))
+        }
+    }
+
+    private func importBackupWithPanel() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        var types: [UTType] = [.json]
+        if let lxmc = UTType(filenameExtension: "lxmc") {
+            types.append(lxmc)
+        }
+        panel.allowedContentTypes = types
+        if panel.runModal() == .OK, let url = panel.url {
+            app.importBackupOrPlaylist(from: url)
+        }
+    }
+
     private var statusBanner: some View {
         HStack(spacing: 8) {
             switch app.userApiStatus {
@@ -170,6 +381,25 @@ struct SettingsView: View {
             }
         }
         .font(.system(size: 12))
+    }
+
+    private func syncModuleLabel(_ mod: SyncModule) -> LocalizedStringKey {
+        switch mod {
+        case .playlists: return "sync.module.playlists"
+        case .listeningStats: return "sync.module.listening_stats"
+        case .settings: return "sync.module.settings"
+        case .eqProfiles: return "sync.module.eq_profiles"
+        case .dislikeRules: return "sync.module.dislike_rules"
+        case .userApis: return "sync.module.user_apis"
+        }
+    }
+
+    private func formatSyncTimestamp(_ ms: Int64) -> String {
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000.0)
+        let fmt = DateFormatter()
+        fmt.timeStyle = .short
+        fmt.dateStyle = .none
+        return fmt.string(from: date)
     }
 
     private func seedDisplayName(_ seedId: String) -> String {

@@ -420,6 +420,82 @@ public struct SongListItem: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct LeaderboardDetailResult: Equatable, Sendable {
+    public let source: String
+    public let list: [MusicTrack]
+    public let total: Int
+    public let page: Int
+    public let limit: Int
+
+    public init(source: String, list: [MusicTrack], total: Int, page: Int, limit: Int) {
+        self.source = source
+        self.list = list
+        self.total = total
+        self.page = page
+        self.limit = limit
+    }
+}
+
+public struct SongListPageResult: Equatable, Sendable {
+    public let list: [SongListItem]
+    public let total: Int
+    public let page: Int
+    public let limit: Int
+    public let source: String
+
+    public init(list: [SongListItem], total: Int, page: Int, limit: Int, source: String) {
+        self.list = list
+        self.total = total
+        self.page = page
+        self.limit = limit
+        self.source = source
+    }
+}
+
+public struct SongListDetailInfo: Equatable, Sendable {
+    public let name: String
+    public let img: String?
+    public let desc: String?
+    public let author: String
+    public let playCount: String?
+
+    public init(name: String, img: String? = nil, desc: String? = nil, author: String = "", playCount: String? = nil) {
+        self.name = name
+        self.img = img
+        self.desc = desc
+        self.author = author
+        self.playCount = playCount
+    }
+}
+
+public struct SongListDetailResult: Equatable, Sendable {
+    public let list: [MusicTrack]
+    public let page: Int
+    public let limit: Int
+    public let total: Int
+    public let source: String
+    public let info: SongListDetailInfo
+
+    public init(list: [MusicTrack], page: Int, limit: Int, total: Int, source: String, info: SongListDetailInfo) {
+        self.list = list
+        self.page = page
+        self.limit = limit
+        self.total = total
+        self.source = source
+        self.info = info
+    }
+}
+
+public protocol MusicPlatformSdk: Sendable {
+    var sourceId: String { get }
+    func searchMusic(keyword: String, page: Int, limit: Int) async throws -> SearchMusicResult
+    func getLeaderboards() -> [LeaderboardItem]
+    func getLeaderboardDetail(bangId: String, page: Int) async throws -> LeaderboardDetailResult
+    func getSongLists(sortId: String, tagId: String, page: Int) async throws -> SongListPageResult
+    func getSongListDetail(id: String, page: Int) async throws -> SongListDetailResult
+    func getLyric(track: MusicTrack) async throws -> LyricInfo
+}
+
 public func formatPlayTime(_ seconds: Double) -> String {
     guard seconds.isFinite, seconds > 0.0 else { return "00:00" }
     let totalSec = Int(seconds)

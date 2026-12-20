@@ -3,6 +3,18 @@ import Observation
 import SwiftUI
 import XmusicCore
 
+enum SidebarSelection: Hashable {
+    case search
+    case songLists
+    case leaderboards
+    case privateRadio
+    case favorites
+    case local
+    case downloads
+    case stats
+    case userPlaylist(String)
+}
+
 enum NavigationSection: String, CaseIterable, Identifiable {
     case search
     case songLists
@@ -14,6 +26,19 @@ enum NavigationSection: String, CaseIterable, Identifiable {
     case stats
 
     var id: String { rawValue }
+
+    var selection: SidebarSelection {
+        switch self {
+        case .search: return .search
+        case .songLists: return .songLists
+        case .leaderboards: return .leaderboards
+        case .privateRadio: return .privateRadio
+        case .favorites: return .favorites
+        case .local: return .local
+        case .downloads: return .downloads
+        case .stats: return .stats
+        }
+    }
 
     var titleKey: LocalizedStringKey {
         switch self {
@@ -45,10 +70,33 @@ enum NavigationSection: String, CaseIterable, Identifiable {
     static let library: [NavigationSection] = [.favorites, .local, .downloads, .stats]
 }
 
+enum PlatformSource: String, CaseIterable, Identifiable {
+    case wy
+    case kw
+    case tx
+    case kg
+    case mg
+
+    var id: String { rawValue }
+
+    var labelKey: LocalizedStringKey {
+        switch self {
+        case .wy: return "search.source.wy"
+        case .kw: return "search.source.kw"
+        case .tx: return "search.source.tx"
+        case .kg: return "search.source.kg"
+        case .mg: return "search.source.mg"
+        }
+    }
+}
+
 enum SearchSourceFilter: String, CaseIterable, Identifiable {
     case all
     case wy
+    case kw
     case tx
+    case kg
+    case mg
 
     var id: String { rawValue }
 
@@ -56,7 +104,10 @@ enum SearchSourceFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: return "search.source.all"
         case .wy: return "search.source.wy"
+        case .kw: return "search.source.kw"
         case .tx: return "search.source.tx"
+        case .kg: return "search.source.kg"
+        case .mg: return "search.source.mg"
         }
     }
 }
@@ -78,14 +129,6 @@ final class PlaybackStateModel {
         guard let id = currentTrack?.id else { return false }
         return likedIds.contains(id)
     }
-
-    func toggleLike(_ trackId: String) {
-        if likedIds.contains(trackId) {
-            likedIds.remove(trackId)
-        } else {
-            likedIds.insert(trackId)
-        }
-    }
 }
 
 /// High-frequency progress state subscribed only by scrubbers & lyric views.
@@ -100,17 +143,45 @@ final class PlaybackProgressModel {
 @Observable
 @MainActor
 final class AppStateModel {
-    var selectedSection: NavigationSection = .search
+    var selectedSidebar: SidebarSelection? = .search
     var isInspectorPresented: Bool = false
     var isCommandPalettePresented: Bool = false
     var commandQuery: String = ""
+    var toastMessage: String?
 
-    // Search state
+    // Search state (all 5 platforms + All)
     var searchKeyword: String = ""
     var searchSource: SearchSourceFilter = .all
     var searchResults: [MusicTrack] = []
     var isSearching: Bool = false
     var searchError: String?
+
+    // SongList Square state
+    var songListSource: PlatformSource = .wy
+    var songLists: [SongListItem] = []
+    var isLoadingSongLists: Bool = false
+    var songListError: String?
+    var activeSongListId: String?
+    var activeSongListDetail: SongListDetailResult?
+    var isLoadingSongListDetail: Bool = false
+
+    // Leaderboards state
+    var leaderboardSource: PlatformSource = .wy
+    var leaderboards: [LeaderboardItem] = []
+    var selectedLeaderboardId: String?
+    var leaderboardTracks: [MusicTrack] = []
+    var isLoadingLeaderboards: Bool = false
+    var isLoadingLeaderboardTracks: Bool = false
+    var leaderboardError: String?
+
+    // Persistent Playlists & Listening Stats
+    var favoriteTracks: [MusicTrack] = []
+    var localTracks: [MusicTrack] = []
+    var downloadTracks: [MusicTrack] = []
+    var recentTracks: [MusicTrack] = []
+    var userPlaylists: [UserPlaylistInfo] = []
+    var playlistTracksRevision: Int = 0
+    var statsSnapshot: ListeningStatsSnapshot = ListeningStatsSnapshot()
 
     // Settings & Custom source state
     var settings: AppSettings = AppSettings()
@@ -121,16 +192,37 @@ final class AppStateModel {
     var isImportingSource: Bool = false
     var sourceImportError: String?
 
+    // Cloud Sync state
+    var syncState: XmusicSyncState = XmusicSyncState()
+    var syncServerUrlInput: String = ""
+    var syncSecretInput: String = ""
+    var syncDeviceNameInput: String = Host.current().localizedName ?? "Mac"
+    var syncDevices: [XmusicSyncDevice] = []
+    var isLoadingSyncDevices: Bool = false
+
     let playback = PlaybackStateModel()
     let progress = PlaybackProgressModel()
 
     private let storage: XmusicStorageEngine?
-    private let wySdk = WyMusicSdk()
-    private let txSdk = TxMusicSdk()
+    private let sdkRegistry = MusicSdkRegistry()
     private let userApiRepo: UserApiRepository
+    private let playlistRepo: PlaylistRepository?
+    private let statsRepo: ListeningStatsRepository?
+    private let syncClient: XmusicSyncClient?
     private let audioBackend = AVPlayerBackend()
+    private let statsTracker = ListeningStatsSessionTracker()
+
+    private var lastProgressTickWall: Date?
     private var searchTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
+    private var songListTask: Task<Void, Never>?
+    private var songListDetailTask: Task<Void, Never>?
+    private var leaderboardTask: Task<Void, Never>?
+    private var leaderboardDetailTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private var loadedSongListSource: PlatformSource?
+    private var loadedLeaderboardSource: PlatformSource?
+    private var isApplyingRemoteSettings = false
 
     init() {
         let appSupport = FileManager.default
@@ -144,23 +236,97 @@ final class AppStateModel {
         if let rawSettings = try? db?.getItem(SettingsCodec.keySetting) {
             self.settings = SettingsCodec.parseSettingsJSON(rawSettings)
         }
+        self.searchSource = SearchSourceFilter(rawValue: self.settings.searchSource) ?? .all
+        self.songListSource = PlatformSource(rawValue: self.settings.songListSource) ?? .wy
+        self.leaderboardSource = PlatformSource(rawValue: self.settings.leaderboardSource) ?? .wy
+
+        let pRepo = db.map { PlaylistRepository(storage: $0) }
+        let sRepo = db.map { ListeningStatsRepository(storage: $0) }
+        self.playlistRepo = pRepo
+        self.statsRepo = sRepo
+
+        if let db, let pRepo, let sRepo {
+            let initialSettings = self.settings
+            var clientRef: XmusicSyncClient?
+            // Build sync client with safe callbacks wired below
+            let box = SettingsMirrorBox(initialSettings)
+            self.settingsBox = box
+            let client = XmusicSyncClient(
+                storage: db,
+                playlists: pRepo,
+                stats: sRepo,
+                userApis: self.userApiRepo,
+                getCurrentSettings: { box.get() },
+                applyRestoredSettings: { [weak self] parsed, _ in
+                    box.set(parsed)
+                    Task { @MainActor in
+                        self?.applyRemoteSettings(parsed)
+                    }
+                },
+                onStateChanged: { [weak self] newState in
+                    Task { @MainActor in
+                        self?.syncState = newState
+                    }
+                }
+            )
+            clientRef = client
+            self.syncClient = clientRef
+        } else {
+            self.settingsBox = SettingsMirrorBox(self.settings)
+            self.syncClient = nil
+        }
+
+        // Load initial playlist & stats snapshots
+        refreshPlaylistSnapshots()
+        if let sRepo {
+            self.statsSnapshot = sRepo.snapshot()
+        }
 
         let snap = userApiRepo.snapshot()
         self.userApis = snap.apis
         self.activeApiId = snap.activeApiId
         self.userApiStatus = snap.status
 
+        // Wire repository change notifications -> UI & Cloud Sync
+        pRepo?.onPlaylistsChanged = { [weak self] in
+            Task { @MainActor in
+                self?.refreshPlaylistSnapshots()
+            }
+        }
+        pRepo?.onLocalPlaylistMutated = { [weak self] in
+            Task {
+                await self?.syncClient?.markDirty(.playlists)
+            }
+        }
+        sRepo?.onStatsChanged = { [weak self] newSnap in
+            Task { @MainActor in
+                self?.statsSnapshot = newSnap
+            }
+        }
+        sRepo?.onLocalStatsMutated = { [weak self] in
+            Task {
+                await self?.syncClient?.markDirty(.listeningStats)
+            }
+        }
         userApiRepo.onStateChanged = { [weak self] apis, status, activeId in
             Task { @MainActor in
                 guard let self else { return }
                 self.userApis = apis
                 self.userApiStatus = status
                 self.activeApiId = activeId
-                self.settings.apiSource = activeId
-                self.persistSettings()
+                if self.settings.apiSource != activeId {
+                    self.settings.apiSource = activeId
+                    self.persistSettings()
+                }
+            }
+        }
+        userApiRepo.onLocalApisMutated = { [weak self] in
+            Task {
+                await self?.syncClient?.markDirty(.userApis)
             }
         }
 
+        // Wire audio backend
         audioBackend.volume = Float(playback.volume)
         audioBackend.softPlayPause = settings.softPlayPause
         audioBackend.onProgressChanged = { [weak self] cur, dur, buf in
@@ -168,6 +334,7 @@ final class AppStateModel {
             self.progress.currentSeconds = cur
             if dur > 0 { self.progress.durationSeconds = dur }
             self.progress.bufferedSeconds = buf
+            self.handleListeningStatsTick()
         }
         audioBackend.onStateChanged = { [weak self] st in
             guard let self else { return }
@@ -175,17 +342,22 @@ final class AppStateModel {
             case .playing:
                 self.playback.isPlaying = true
                 self.playback.isLoading = false
+                self.lastProgressTickWall = Date()
             case .paused, .idle:
                 self.playback.isPlaying = false
                 self.playback.isLoading = false
+                self.lastProgressTickWall = nil
             case .buffering:
                 self.playback.isLoading = true
+                self.lastProgressTickWall = nil
             case .ended:
                 self.playback.isPlaying = false
+                self.lastProgressTickWall = nil
                 self.playNextTrack()
             case .failed(let msg):
                 self.playback.isPlaying = false
                 self.playback.isLoading = false
+                self.lastProgressTickWall = nil
                 self.playback.errorMessage = msg
             }
         }
@@ -199,7 +371,26 @@ final class AppStateModel {
         } else if let first = userApis.first {
             userApiRepo.activateApi(first.id)
         }
+
+        // Start Cloud Sync if paired
+        if let syncClient {
+            Task { [weak self] in
+                let st = await syncClient.currentState()
+                await MainActor.run {
+                    self?.syncState = st
+                    if !st.serverUrl.isEmpty {
+                        self?.syncServerUrlInput = st.serverUrl
+                    }
+                    if !st.deviceName.isEmpty {
+                        self?.syncDeviceNameInput = st.deviceName
+                    }
+                }
+                await syncClient.startIfPaired()
+            }
+        }
     }
+
+    private let settingsBox: SettingsMirrorBox
 
     var effectiveAccentColor: Color {
         if settings.macUseSystemAccent {
@@ -217,13 +408,34 @@ final class AppStateModel {
         }
     }
 
+    func showToast(_ message: String) {
+        toastMessage = message
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.toastMessage = nil
+        }
+    }
+
     func persistSettings() {
+        settingsBox.set(settings)
+        audioBackend.softPlayPause = settings.softPlayPause
         guard let storage else { return }
         let existing = try? storage.getItem(SettingsCodec.keySetting)
         if let json = try? SettingsCodec.mergeSettingsJSON(existingRawJSON: existing, settings: settings) {
             try? storage.setItem(SettingsCodec.keySetting, value: json)
         }
-        audioBackend.softPlayPause = settings.softPlayPause
+        if !isApplyingRemoteSettings, let syncClient {
+            Task { await syncClient.markDirty(.settings) }
+        }
+    }
+
+    private func applyRemoteSettings(_ parsed: AppSettings) {
+        isApplyingRemoteSettings = true
+        defer { isApplyingRemoteSettings = false }
+        settings = parsed
+        audioBackend.softPlayPause = parsed.softPlayPause
     }
 
     func cycleThemeMode() {
@@ -235,7 +447,80 @@ final class AppStateModel {
         persistSettings()
     }
 
-    // MARK: - Search
+    func onAppDidBecomeActive() {
+        guard let syncClient else { return }
+        Task { await syncClient.startIfPaired() }
+    }
+
+    func onAppWillTerminate() {
+        guard let syncClient else { return }
+        Task { await syncClient.onAppInactive() }
+    }
+
+    // MARK: - Playlists
+
+    private func refreshPlaylistSnapshots() {
+        guard let playlistRepo else { return }
+        favoriteTracks = playlistRepo.tracks(for: PlaylistRepository.listIdLove)
+        localTracks = playlistRepo.tracks(for: PlaylistRepository.listIdLocal)
+        downloadTracks = playlistRepo.tracks(for: PlaylistRepository.listIdDownload)
+        recentTracks = playlistRepo.tracks(for: PlaylistRepository.listIdDefault)
+        userPlaylists = playlistRepo.userPlaylists()
+        playback.likedIds = playlistRepo.favoriteTrackIds()
+        playlistTracksRevision += 1
+    }
+
+    func tracksForPlaylist(_ listId: String) -> [MusicTrack] {
+        _ = playlistTracksRevision
+        return playlistRepo?.tracks(for: listId) ?? []
+    }
+
+    func toggleFavorite(_ track: MusicTrack) {
+        guard let playlistRepo else { return }
+        _ = playlistRepo.toggleFavorite(track)
+    }
+
+    func createUserPlaylist(name: String, initialTracks: [MusicTrack] = []) {
+        guard let playlistRepo else { return }
+        let created = playlistRepo.createUserPlaylist(name: name, initialTracks: initialTracks)
+        selectedSidebar = .userPlaylist(created.id)
+    }
+
+    func renameUserPlaylist(id: String, newName: String) {
+        playlistRepo?.renameUserPlaylist(id: id, newName: newName)
+    }
+
+    func deleteUserPlaylist(id: String) {
+        if selectedSidebar == .userPlaylist(id) {
+            selectedSidebar = .favorites
+        }
+        playlistRepo?.deleteUserPlaylist(id: id)
+    }
+
+    func addTracks(_ tracks: [MusicTrack], toPlaylist listId: String) {
+        guard let playlistRepo else { return }
+        let added = playlistRepo.addTracks(tracks, to: listId)
+        if added > 0 {
+            showToast(String(localized: "toast.added_to_playlist"))
+        }
+    }
+
+    func removeTrack(_ track: MusicTrack, fromPlaylist listId: String) {
+        playlistRepo?.removeTrack(trackId: track.id, from: listId)
+    }
+
+    func collectActiveSongList() {
+        guard let detail = activeSongListDetail, let playlistRepo else { return }
+        let created = playlistRepo.createUserPlaylist(
+            name: detail.info.name,
+            source: detail.source,
+            sourceListId: activeSongListId,
+            initialTracks: detail.list
+        )
+        showToast(String(format: String(localized: "toast.playlist_collected"), created.name))
+    }
+
+    // MARK: - Search & Cross-Source Matching
 
     func performSearch() {
         let keyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -244,26 +529,29 @@ final class AppStateModel {
         isSearching = true
         searchError = nil
         let source = searchSource
+        if settings.searchSource != source.rawValue {
+            settings.searchSource = source.rawValue
+            persistSettings()
+        }
 
         searchTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let tracks: [MusicTrack]
-                switch source {
-                case .wy:
-                    tracks = try await self.wySdk.searchMusic(keyword: keyword, page: 1, limit: 30).list
-                case .tx:
-                    tracks = try await self.txSdk.searchMusic(keyword: keyword, page: 1, limit: 30).list
-                case .all:
-                    async let wyRes = try? self.wySdk.searchMusic(keyword: keyword, page: 1, limit: 20).list
-                    async let txRes = try? self.txSdk.searchMusic(keyword: keyword, page: 1, limit: 20).list
-                    let (w, t) = await (wyRes ?? [], txRes ?? [])
-                    var interleaved: [MusicTrack] = []
-                    for i in 0..<max(w.count, t.count) {
-                        if i < w.count { interleaved.append(w[i]) }
-                        if i < t.count { interleaved.append(t[i]) }
-                    }
-                    tracks = interleaved
+                if source == .all {
+                    tracks = try await self.sdkRegistry.searchAggregated(
+                        keyword: keyword,
+                        page: 1,
+                        limit: 20
+                    ).list
+                } else if let sdk = self.sdkRegistry.get(source.rawValue) {
+                    tracks = try await sdk.searchMusic(
+                        keyword: keyword,
+                        page: 1,
+                        limit: 30
+                    ).list
+                } else {
+                    tracks = []
                 }
                 guard !Task.isCancelled else { return }
                 self.searchResults = tracks
@@ -281,7 +569,139 @@ final class AppStateModel {
         }
     }
 
-    // MARK: - Playback
+    func switchTrackSource(_ track: MusicTrack) {
+        showToast(String(localized: "toast.switching_source"))
+        Task { [weak self] in
+            guard let self else { return }
+            let candidates = await self.sdkRegistry.findOtherSources(for: track)
+            guard let best = candidates.first else {
+                self.showToast(String(localized: "toast.no_alt_source"))
+                return
+            }
+            self.showToast("\(best.source.uppercased()): \(best.name)")
+            self.playTrack(best)
+        }
+    }
+
+    // MARK: - SongLists Square
+
+    func loadSongLists(force: Bool = false) {
+        let src = songListSource
+        if !force && loadedSongListSource == src && !songLists.isEmpty { return }
+        if settings.songListSource != src.rawValue {
+            settings.songListSource = src.rawValue
+            persistSettings()
+        }
+        songListTask?.cancel()
+        activeSongListId = nil
+        activeSongListDetail = nil
+        isLoadingSongLists = true
+        songListError = nil
+
+        songListTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let sdk = self.sdkRegistry.get(src.rawValue) else { return }
+                let res = try await sdk.getSongLists(sortId: "hot", tagId: "", page: 1)
+                guard !Task.isCancelled else { return }
+                self.songLists = res.list
+                self.loadedSongListSource = src
+                self.isLoadingSongLists = false
+                if res.list.isEmpty {
+                    self.songListError = String(localized: "songlists.empty")
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isLoadingSongLists = false
+                self.songListError = error.localizedDescription
+            }
+        }
+    }
+
+    func openSongList(_ item: SongListItem) {
+        songListDetailTask?.cancel()
+        isLoadingSongListDetail = true
+        songListError = nil
+        songListDetailTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let sdk = self.sdkRegistry.get(item.source) else { return }
+                let detail = try await sdk.getSongListDetail(id: item.id, page: 1)
+                guard !Task.isCancelled else { return }
+                self.activeSongListId = item.id
+                self.activeSongListDetail = detail
+                self.isLoadingSongListDetail = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isLoadingSongListDetail = false
+                self.showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    func closeSongListDetail() {
+        songListDetailTask?.cancel()
+        activeSongListId = nil
+        activeSongListDetail = nil
+        isLoadingSongListDetail = false
+    }
+
+    // MARK: - Leaderboards
+
+    func loadLeaderboards(force: Bool = false) {
+        let src = leaderboardSource
+        if !force && loadedLeaderboardSource == src && !leaderboards.isEmpty { return }
+        if settings.leaderboardSource != src.rawValue {
+            settings.leaderboardSource = src.rawValue
+            persistSettings()
+        }
+        leaderboardTask?.cancel()
+        leaderboardDetailTask?.cancel()
+        leaderboardError = nil
+
+        guard let sdk = sdkRegistry.get(src.rawValue) else { return }
+        let boards = sdk.getLeaderboards()
+        self.leaderboards = boards
+        self.loadedLeaderboardSource = src
+        self.isLoadingLeaderboards = false
+        if let first = boards.first {
+            self.selectLeaderboard(first)
+        } else {
+            self.selectedLeaderboardId = nil
+            self.leaderboardTracks = []
+            self.leaderboardError = String(localized: "leaderboards.empty")
+        }
+    }
+
+    func selectLeaderboard(_ board: LeaderboardItem) {
+        selectedLeaderboardId = board.id
+        leaderboardDetailTask?.cancel()
+        isLoadingLeaderboardTracks = true
+        leaderboardError = nil
+
+        leaderboardDetailTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let sdk = self.sdkRegistry.get(board.source) else { return }
+                let detail = try await sdk.getLeaderboardDetail(bangId: board.bangId, page: 1)
+                guard !Task.isCancelled else { return }
+                self.leaderboardTracks = detail.list
+                self.isLoadingLeaderboardTracks = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isLoadingLeaderboardTracks = false
+                self.leaderboardError = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Playback & Listening Stats
 
     func playTrack(_ track: MusicTrack, fromList list: [MusicTrack]? = nil) {
         if let list, !list.isEmpty {
@@ -295,6 +715,10 @@ final class AppStateModel {
         progress.currentSeconds = 0.0
         progress.durationSeconds = track.durationSec
         progress.bufferedSeconds = 0.0
+        statsTracker.onTrackSessionStarted(trackId: track.id, preserveIfSameTrack: false)
+        lastProgressTickWall = nil
+
+        playlistRepo?.recordRecentPlay(track)
         audioBackend.updateMetadata(
             title: track.name,
             artist: track.singer,
@@ -306,13 +730,22 @@ final class AppStateModel {
         playTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let resolved = try await self.userApiRepo.resolveMusicUrl(
-                    track: track,
-                    preferredQuality: self.settings.playQuality
-                )
-                guard !Task.isCancelled, let url = URL(string: resolved.url) else { return }
-                self.playback.actualQuality = resolved.actualQuality
-                try await self.audioBackend.load(AudioStreamRequest(url: url), autoPlay: true)
+                if track.isLocal, let path = track.localFilePath, !path.isEmpty {
+                    let fileURL = URL(fileURLWithPath: path)
+                    guard FileManager.default.fileExists(atPath: path) else {
+                        throw NSError(domain: "Xmusic", code: 404, userInfo: [NSLocalizedDescriptionKey: String(localized: "error.local_file_missing")])
+                    }
+                    self.playback.actualQuality = (track.localExt ?? "LOCAL").uppercased()
+                    try await self.audioBackend.load(AudioStreamRequest(url: fileURL, isLocalFile: true), autoPlay: true)
+                } else {
+                    let resolved = try await self.userApiRepo.resolveMusicUrl(
+                        track: track,
+                        preferredQuality: self.settings.playQuality
+                    )
+                    guard !Task.isCancelled, let url = URL(string: resolved.url) else { return }
+                    self.playback.actualQuality = resolved.actualQuality
+                    try await self.audioBackend.load(AudioStreamRequest(url: url), autoPlay: true)
+                }
             } catch is CancellationError {
                 return
             } catch {
@@ -324,9 +757,32 @@ final class AppStateModel {
         }
     }
 
+    private func handleListeningStatsTick() {
+        guard playback.isPlaying, let track = playback.currentTrack else {
+            lastProgressTickWall = nil
+            return
+        }
+        let now = Date()
+        if let prev = lastProgressTickWall {
+            let deltaMs = Int64(now.timeIntervalSince(prev) * 1000.0)
+            if deltaMs > 0 && deltaMs < 10_000 {
+                let tick = statsTracker.onPlaybackTick(trackId: track.id, elapsedMs: deltaMs)
+                if tick.justQualified || tick.secondsToRecord > 0 {
+                    statsRepo?.recordQualifiedPlay(
+                        track: track,
+                        incrementPlayCount: tick.justQualified,
+                        deltaSeconds: tick.secondsToRecord,
+                        now: now
+                    )
+                }
+            }
+        }
+        lastProgressTickWall = now
+    }
+
     func togglePlayPause() {
         if playback.currentTrack == nil {
-            if let first = playback.queue.first ?? searchResults.first {
+            if let first = playback.queue.first ?? searchResults.first ?? favoriteTracks.first ?? localTracks.first {
                 playTrack(first, fromList: searchResults.isEmpty ? nil : searchResults)
             }
             return
@@ -392,9 +848,10 @@ final class AppStateModel {
         Task { [weak self] in
             guard let self else { return }
             do {
-                _ = try await self.userApiRepo.importFromURL(raw)
+                let info = try await self.userApiRepo.importFromURL(raw)
                 self.isImportingSource = false
                 self.sourceImportURL = ""
+                self.showToast(String(format: String(localized: "toast.source_imported"), info.name))
             } catch {
                 self.isImportingSource = false
                 self.sourceImportError = error.localizedDescription
@@ -408,5 +865,183 @@ final class AppStateModel {
 
     func removeSource(_ apiId: String) {
         userApiRepo.removeApi(apiId)
+    }
+
+    // MARK: - Cloud Sync
+
+    func pairSyncServer() {
+        guard let syncClient else { return }
+        let url = syncServerUrlInput
+        let secret = syncSecretInput
+        let name = syncDeviceNameInput
+        Task { [weak self] in
+            do {
+                try await syncClient.pair(serverUrl: url, secret: secret, deviceName: name)
+                await MainActor.run {
+                    self?.syncSecretInput = ""
+                    self?.showToast(String(localized: "sync.toast.paired"))
+                }
+                await self?.refreshSyncDevicesAsync()
+            } catch {
+                await MainActor.run {
+                    self?.showToast(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func unpairSyncServer() {
+        guard let syncClient else { return }
+        Task { [weak self] in
+            await syncClient.unpair()
+            await MainActor.run {
+                self?.syncDevices = []
+                self?.showToast(String(localized: "sync.toast.unpaired"))
+            }
+        }
+    }
+
+    func syncNow() {
+        guard let syncClient else { return }
+        Task {
+            await syncClient.syncNow()
+        }
+    }
+
+    func setSyncModule(_ module: SyncModule, enabled: Bool) {
+        guard let syncClient else { return }
+        Task {
+            await syncClient.setModuleEnabled(module, enabled: enabled)
+        }
+    }
+
+    func refreshSyncDevices() {
+        Task { [weak self] in
+            await self?.refreshSyncDevicesAsync()
+        }
+    }
+
+    private func refreshSyncDevicesAsync() async {
+        guard let syncClient else { return }
+        isLoadingSyncDevices = true
+        defer { isLoadingSyncDevices = false }
+        if let list = try? await syncClient.listDevices() {
+            syncDevices = list
+        }
+    }
+
+    func revokeSyncDevice(_ deviceId: String) {
+        guard let syncClient else { return }
+        Task { [weak self] in
+            try? await syncClient.revokeDevice(deviceId)
+            await self?.refreshSyncDevicesAsync()
+        }
+    }
+
+    // MARK: - Backup & Drag-and-Drop Import
+
+    func exportAllBackupJSON() -> String? {
+        guard let storage, let playlistRepo else { return nil }
+        return try? BackupCodec.exportAllBackupJSON(
+            storage: storage,
+            playlists: playlistRepo,
+            currentSettings: settings
+        )
+    }
+
+    func handleDroppedURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        var scriptURLs: [URL] = []
+        var backupURLs: [URL] = []
+        var mediaURLs: [URL] = []
+        let fm = FileManager.default
+
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            var isDir: ObjCBool = false
+            fm.fileExists(atPath: url.path, isDirectory: &isDir)
+            if isDir.boolValue || LocalAudioScanner.isAudioFile(url) {
+                mediaURLs.append(url)
+            } else if ext == "js" {
+                scriptURLs.append(url)
+            } else if ext == "json" || ext == "lxmc" {
+                backupURLs.append(url)
+            }
+        }
+
+        // 1. Custom JS sources
+        for sURL in scriptURLs {
+            if let text = try? String(contentsOf: sURL, encoding: .utf8) {
+                do {
+                    let info = try userApiRepo.importFromScript(text)
+                    showToast(String(format: String(localized: "toast.source_imported"), info.name))
+                } catch {
+                    showToast(error.localizedDescription)
+                }
+            }
+        }
+
+        // 2. Backups (.json xmusic_all_v1) or single playlists (.lxmc / .json)
+        for bURL in backupURLs {
+            importBackupOrPlaylist(from: bURL)
+        }
+
+        // 3. Local audio files / directories
+        if !mediaURLs.isEmpty {
+            Task { [weak self] in
+                guard let self, let playlistRepo = self.playlistRepo else { return }
+                let scanned = await LocalAudioScanner.scan(urls: mediaURLs)
+                guard !scanned.isEmpty else { return }
+                let added = playlistRepo.addTracks(scanned, to: PlaylistRepository.listIdLocal, prepend: true)
+                if added > 0 {
+                    self.selectedSidebar = .local
+                    self.showToast(String(format: String(localized: "toast.local_imported"), added))
+                }
+            }
+        }
+    }
+
+    func importBackupOrPlaylist(from url: URL) {
+        guard let storage, let playlistRepo else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            if BackupCodec.isFullBackupData(data) {
+                let raw = String(decoding: data, as: UTF8.self)
+                let summary = try BackupCodec.restoreAllBackupJSON(
+                    raw,
+                    storage: storage,
+                    playlists: playlistRepo,
+                    stats: statsRepo
+                ) { [weak self] parsed, _ in
+                    self?.applyRemoteSettings(parsed)
+                }
+                showToast(String(format: String(localized: "toast.backup_restored"), summary.restoredPlaylistCount, summary.restoredTrackCount))
+            } else {
+                let (name, tracks) = try BackupCodec.parseSinglePlaylistData(data)
+                let created = playlistRepo.createUserPlaylist(name: name, initialTracks: tracks)
+                selectedSidebar = .userPlaylist(created.id)
+                showToast(String(format: String(localized: "toast.playlist_imported"), created.name, tracks.count))
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+}
+
+/// Thread-safe mirror of `AppSettings` so `XmusicSyncClient` actor can read latest settings synchronously.
+private final class SettingsMirrorBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: AppSettings
+
+    init(_ initial: AppSettings) {
+        self.value = initial
+    }
+
+    func get() -> AppSettings {
+        lock.withLock { value }
+    }
+
+    func set(_ next: AppSettings) {
+        lock.withLock { value = next }
     }
 }

@@ -108,6 +108,7 @@ public final class UserApiRepository: @unchecked Sendable {
 
     public var onStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
     public var onLog: (@Sendable (String, String) -> Void)?
+    public var onLocalApisMutated: (@Sendable () -> Void)?
 
     private let storage: XmusicStorageEngine?
     public let engine: JavaScriptCoreEngine
@@ -218,6 +219,7 @@ public final class UserApiRepository: @unchecked Sendable {
             try storage.setItem("\(Self.keyUserApiList)\(info.id)", value: script)
         }
         activateApi(info.id, inMemoryScript: script)
+        onLocalApisMutated?()
         return info
     }
 
@@ -295,6 +297,98 @@ public final class UserApiRepository: @unchecked Sendable {
                 waiters.forEach { $0.resume(returning: .idle) }
                 engine.unloadScript()
                 onStateChanged?(listCopy, .idle, "")
+            }
+        } else {
+            let snap = snapshot()
+            onStateChanged?(snap.apis, snap.status, snap.activeApiId)
+        }
+        onLocalApisMutated?()
+    }
+
+    /// Exports local custom sources in exact `sync-server` `user_apis` schema (`{"apis": [...]}`).
+    public func exportSyncPayloadObject() -> [String: Any] {
+        let list = snapshot().apis
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        var arr: [[String: Any]] = []
+        for info in list {
+            guard let script = try? storage?.getItem("\(Self.keyUserApiList)\(info.id)"),
+                  !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                continue
+            }
+            arr.append([
+                "id": info.id,
+                "name": info.name,
+                "description": info.description,
+                "version": info.version,
+                "author": info.author,
+                "homepage": info.homepage,
+                "allowShowUpdateAlert": info.allowShowUpdateAlert,
+                "script": script,
+                "updatedAt": nowMs,
+            ])
+        }
+        return ["apis": arr]
+    }
+
+    /// Applies remote synced `user_apis` payload (`{"apis": [...]}`) without re-triggering `onLocalApisMutated`.
+    public func applySyncedApisObject(_ remoteObj: [String: Any], desiredActiveId: String? = nil) {
+        guard let arr = remoteObj["apis"] as? [[String: Any]] else { return }
+        var newList: [UserApiInfo] = []
+        var scripts: [String: String] = [:]
+        for item in arr {
+            guard let id = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !id.isEmpty,
+                  let script = item["script"] as? String,
+                  !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                continue
+            }
+            let info = UserApiInfo(
+                id: id,
+                name: (item["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id,
+                description: (item["description"] as? String) ?? "",
+                version: (item["version"] as? String) ?? "",
+                author: (item["author"] as? String) ?? "",
+                homepage: (item["homepage"] as? String) ?? "",
+                allowShowUpdateAlert: (item["allowShowUpdateAlert"] as? Bool) ?? true
+            )
+            newList.append(info)
+            scripts[id] = script
+        }
+
+        let oldIds = Set(snapshot().apis.map(\.id))
+        let newIds = Set(newList.map(\.id))
+        let removedIds = oldIds.subtracting(newIds)
+
+        if let storage, let listData = try? JSONEncoder().encode(newList) {
+            try? storage.setItem(Self.keyUserApiList, value: String(decoding: listData, as: UTF8.self))
+            for (id, script) in scripts {
+                try? storage.setItem("\(Self.keyUserApiList)\(id)", value: script)
+            }
+            for rmId in removedIds {
+                try? storage.removeItem("\(Self.keyUserApiList)\(rmId)")
+            }
+        }
+
+        let currentActive: String = lock.withLock {
+            apis = newList
+            return activeApiId
+        }
+
+        if let desired = desiredActiveId, !desired.isEmpty, newIds.contains(desired) {
+            activateApi(desired, inMemoryScript: scripts[desired])
+        } else if currentActive.isEmpty, let first = newList.first {
+            activateApi(first.id, inMemoryScript: scripts[first.id])
+        } else if !currentActive.isEmpty, !newIds.contains(currentActive) {
+            if let first = newList.first {
+                activateApi(first.id, inMemoryScript: scripts[first.id])
+            } else {
+                lock.withLock {
+                    activeApiId = ""
+                    activeLoadToken += 1
+                    status = .idle
+                }
+                engine.unloadScript()
+                onStateChanged?(newList, .idle, "")
             }
         } else {
             let snap = snapshot()

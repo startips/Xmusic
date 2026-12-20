@@ -8,6 +8,8 @@ extension Notification.Name {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var hideToMenuBarOnClose: () -> Bool = { true }
     var onSpaceKeyPressed: (() -> Void)?
+    var onDidBecomeActive: (() -> Void)?
+    var onWillTerminateApp: (() -> Void)?
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -23,7 +25,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        onDidBecomeActive?()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        onWillTerminateApp?()
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
@@ -68,6 +75,16 @@ struct XmusicMacApp: App {
                             model?.togglePlayPause()
                         }
                     }
+                    appDelegate.onDidBecomeActive = { [weak model] in
+                        Task { @MainActor in
+                            model?.onAppDidBecomeActive()
+                        }
+                    }
+                    appDelegate.onWillTerminateApp = { [weak model] in
+                        Task { @MainActor in
+                            model?.onAppWillTerminate()
+                        }
+                    }
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -103,13 +120,21 @@ struct XmusicMacApp: App {
 
                 Button("dock.like") {
                     if let cur = appModel.playback.currentTrack {
-                        appModel.playback.toggleLike(cur.id)
+                        appModel.toggleFavorite(cur)
                     }
                 }
                 .keyboardShortcut("l", modifiers: .command)
 
                 Button("menu.sync_refresh") {
-                    appModel.performSearch()
+                    if appModel.syncState.isPaired {
+                        appModel.syncNow()
+                    } else if appModel.selectedSidebar == .songLists {
+                        appModel.loadSongLists(force: true)
+                    } else if appModel.selectedSidebar == .leaderboards {
+                        appModel.loadLeaderboards(force: true)
+                    } else {
+                        appModel.performSearch()
+                    }
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
@@ -124,15 +149,15 @@ struct XmusicMacApp: App {
 
                 Divider()
 
-                Button("nav.search") { appModel.selectedSection = .search }
+                Button("nav.search") { appModel.selectedSidebar = .search }
                     .keyboardShortcut("1", modifiers: .command)
-                Button("nav.song_lists") { appModel.selectedSection = .songLists }
+                Button("nav.song_lists") { appModel.selectedSidebar = .songLists }
                     .keyboardShortcut("2", modifiers: .command)
-                Button("nav.leaderboards") { appModel.selectedSection = .leaderboards }
+                Button("nav.leaderboards") { appModel.selectedSidebar = .leaderboards }
                     .keyboardShortcut("3", modifiers: .command)
-                Button("nav.private_radio") { appModel.selectedSection = .privateRadio }
+                Button("nav.private_radio") { appModel.selectedSidebar = .privateRadio }
                     .keyboardShortcut("4", modifiers: .command)
-                Button("nav.favorites") { appModel.selectedSection = .favorites }
+                Button("nav.favorites") { appModel.selectedSidebar = .favorites }
                     .keyboardShortcut("5", modifiers: .command)
             }
         }

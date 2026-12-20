@@ -491,4 +491,254 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertEqual(txLyric.lyric, "[00:00.000]Hello world")
         XCTAssertEqual(txLyric.lxlyric, "[00:00.000]<0,500>Hello<500,500> world")
     }
+
+    // MARK: - M2: KW/KG/MG Crypto, Cross-Source Matcher, Playlists, Stats, Backup & Cloud Sync
+
+    func testKwKgMgCryptoGoldenVectors() throws {
+        // Kuwo WBD param & XOR+zlib lyric decode & single-quoted JSON normalizer
+        let kwParam = try KwWbdCrypto.buildParam(jsonData: #"{"uid":-1,"devId":"","sids":""}"#, time: 1700000000000)
+        XCTAssertEqual(
+            kwParam,
+            "data=fUVtuayGJZCdEhq2nLk6FKKrVZDz3Bp%2B9%2FKJcjqV4B4%3D&time=1700000000000&appId=y67sprxhhpws&sign=F7AA15D01C2B02813A08C2C9F9B993A8"
+        )
+        let kwBytes = try XCTUnwrap(Data(base64Encoded: "dHA9Y29udGVudA0KDQp4nPPMCQsLy8lJDXTNCfN3DvR1LPcMDwrLcQp3s0wNC0sJi3BLyQEA42EMOg=="))
+        XCTAssertEqual(KwCrypto.decodeLyricBytes(kwBytes, isGetLyricx: true), "[00:01.00]Hello <-100,200>\n")
+        let kwObj = try KwCrypto.objStr2JSON("{'name': 'Don't Stop', 'sub': 'Rock \"N\" Roll', 'tags': [{'k': 'v'}]}")
+        XCTAssertEqual(kwObj["name"] as? String, "Don't Stop")
+        XCTAssertEqual(kwObj["sub"] as? String, "Rock \"N\" Roll")
+
+        // Kugou Android/Web MD5 signatures, CDN infSign, and KRC decrypt/parse
+        XCTAssertEqual(
+            KgCrypto.signatureParams("appid=1005&clientver=12029&keyword=Mojito", platform: "android", body: ""),
+            "23d0730a846eda992d36597cbf657c76"
+        )
+        XCTAssertEqual(
+            KgCrypto.signatureParams("appid=1058&mid=12345", platform: "web", body: #"{"a":1}"#),
+            "8cd52e47774e180341d5ab7d7c5767d2"
+        )
+        XCTAssertEqual(
+            KgCrypto.infSignCdn(["appid": "1058", "type": "0", "module": "playlist", "page": "1", "pagesize": "20", "specialid": "12345"]),
+            "3d01c6bf7a249d0c5f7b1900441d9ddb"
+        )
+        let krcRaw = KgCrypto.decodeKrcLyric("a3JjMTjb6kGOA0B3Yb6EHB7jW1mQdtGEFv+9juY3gAyyV56V4tt1d+aOfaI=")
+        XCTAssertEqual(krcRaw, "[0,1000]<0,500,0>Hello<500,500,0> World")
+        let krcParsed = KgCrypto.parseKrcLyric(krcRaw)
+        XCTAssertEqual(krcParsed.lyric, "[00:00.000]Hello World")
+        XCTAssertEqual(krcParsed.lxlyric, "[00:00.000]<0,500>Hello<500,500> World")
+
+        // Migu search signature & 64-bit signed XXTEA MRC decrypt/parse
+        let mgSig = MgCrypto.createSearchSignature(timestamp: "1700000000000", queryText: "Mojito")
+        XCTAssertEqual(mgSig.sign, "2901288c979b517aa962b60358480026")
+        XCTAssertEqual(mgSig.deviceId, "963B7AA0D21511ED807EE5846EC87D20")
+        XCTAssertEqual(
+            MgCrypto.decryptMrc("54df50a665a11162e9bdf146c8fc00f05f4fa45d3844ecca6a897d8d906dd96700a74406bc23ea9dd3b9583a12c501c1"),
+            "[0,1000](0,500)Hello MRC"
+        )
+        let mrcParsed = MgCrypto.parseMrcLyric("[0,1000]Hello(0,500) MRC(500,500)")
+        XCTAssertEqual(mrcParsed.lyric, "[00:00.000]Hello MRC")
+        XCTAssertTrue(mrcParsed.lxlyric.contains("<0,500>Hello<500,500> MRC"))
+    }
+
+    func testCrossSourceMatcherRankingAndFiltering() {
+        let target = MusicTrack(id: "wy_1", source: "wy", songId: "1", name: "Mojito", singer: "周杰伦", albumName: "Mojito", interval: "03:05")
+        let txLive = MusicTrack(id: "tx_live", source: "tx", songId: "2", name: "Mojito (Live)", singer: "周杰伦", albumName: "Live", interval: "03:05")
+        let kwLong = MusicTrack(id: "kw_long", source: "kw", songId: "3", name: "Mojito", singer: "周杰伦", albumName: "Mojito", interval: "06:05")
+        let kgLoose = MusicTrack(id: "kg_loose", source: "kg", songId: "4", name: "Mojito", singer: "周杰伦、方文山", albumName: "其他专辑", interval: "03:06")
+        let txExact = MusicTrack(id: "tx_exact", source: "tx", songId: "5", name: "Mojito", singer: "周杰伦", albumName: "Mojito", interval: "03:05")
+
+        let matched = CrossSourceMatcher.findMatchingTracks(
+            target: target,
+            sourceResults: [
+                SearchMusicResult(source: "tx", list: [txLive, txExact], total: 2, page: 1, limit: 20, allPage: 1),
+                SearchMusicResult(source: "kw", list: [kwLong], total: 1, page: 1, limit: 20, allPage: 1),
+                SearchMusicResult(source: "kg", list: [kgLoose], total: 1, page: 1, limit: 20, allPage: 1),
+            ]
+        )
+        XCTAssertEqual(matched.map(\.id), ["tx_exact", "kg_loose"])
+    }
+
+    func testPlaylistRepositoryStatsAndBackupRoundtrip() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-m2-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let playlists = PlaylistRepository(storage: storage)
+        let stats = ListeningStatsRepository(storage: storage)
+
+        let t1 = MusicTrack(id: "wy_100", source: "wy", songId: "100", name: "晴天", singer: "周杰伦", albumName: "叶惠美", interval: "04:29", durationSec: 269)
+        let localTrack = MusicTrack(id: "local_abc", source: "local", songId: "abc", name: "Local Demo", singer: "Tester", albumName: "", localFilePath: "/tmp/demo.flac", localExt: "flac")
+
+        XCTAssertTrue(playlists.toggleFavorite(t1))
+        XCTAssertTrue(playlists.isFavorite(t1.id))
+        playlists.recordRecentPlay(t1)
+        playlists.addTracks([localTrack], to: PlaylistRepository.listIdLocal)
+        let custom = playlists.createUserPlaylist(name: "Road Trip", initialTracks: [t1])
+        XCTAssertEqual(playlists.tracks(for: custom.id).map(\.id), [t1.id])
+
+        // Sync payload must exclude `local` and `download`
+        let syncObj = playlists.exportSyncPayloadObject()
+        XCTAssertNil(syncObj["localList"])
+        XCTAssertEqual((syncObj["loveList"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual((syncObj["userList"] as? [[String: Any]])?.count, 1)
+
+        // Listening stats session tracker requires > 15 seconds
+        let tracker = ListeningStatsSessionTracker()
+        XCTAssertFalse(tracker.onPlaybackTick(trackId: t1.id, elapsedMs: 10_000).justQualified)
+        let qualified = tracker.onPlaybackTick(trackId: t1.id, elapsedMs: 6_000)
+        XCTAssertTrue(qualified.justQualified)
+        XCTAssertEqual(qualified.secondsToRecord, 16)
+        stats.recordQualifiedPlay(track: t1, incrementPlayCount: true, deltaSeconds: 16)
+        XCTAssertEqual(stats.snapshot().totalPlays, 1)
+        XCTAssertEqual(stats.snapshot().totalSeconds, 16)
+
+        // Full backup export -> fresh storage restore preserves local list & restores everything
+        let backupJSON = try BackupCodec.exportAllBackupJSON(storage: storage, playlists: playlists, currentSettings: AppSettings(themeMode: .dark))
+        XCTAssertTrue(BackupCodec.isFullBackupData(Data(backupJSON.utf8)))
+
+        let tempDir2 = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-m2-restore-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir2) }
+        let storage2 = try XmusicStorageEngine(directoryURL: tempDir2)
+        let playlists2 = PlaylistRepository(storage: storage2)
+        let stats2 = ListeningStatsRepository(storage: storage2)
+        playlists2.addTracks([localTrack], to: PlaylistRepository.listIdLocal)
+
+        let summary = try BackupCodec.restoreAllBackupJSON(backupJSON, storage: storage2, playlists: playlists2, stats: stats2)
+        XCTAssertEqual(summary.restoredPlaylistCount, 3)
+        XCTAssertEqual(playlists2.tracks(for: PlaylistRepository.listIdLove).map(\.id), [t1.id])
+        XCTAssertEqual(playlists2.userPlaylists().first?.name, "Road Trip")
+        XCTAssertEqual(playlists2.tracks(for: PlaylistRepository.listIdLocal).map(\.id), [localTrack.id])
+        XCTAssertEqual(stats2.snapshot().totalPlays, 1)
+
+        // Single-playlist .lxmc (gzip) roundtrip
+        let partJSON = try BackupCodec.exportSinglePlaylistJSON(listId: custom.id, name: "Gzip List", tracks: [t1])
+        let gzBytes = try SdkCryptoUtils.gzipUTF8(partJSON)
+        let parsedLxmc = try BackupCodec.parseSinglePlaylistData(gzBytes)
+        XCTAssertEqual(parsedLxmc.name, "Gzip List")
+        XCTAssertEqual(parsedLxmc.tracks.map(\.id), [t1.id])
+        XCTAssertEqual(BackupCodec.detectSourceFromPlaylistInput("https://music.163.com/playlist?id=123"), "wy")
+        XCTAssertEqual(BackupCodec.detectSourceFromPlaylistInput("https://y.qq.com/n/ryqq/playlist/99"), "tx")
+    }
+
+    func testCloudSyncClientPairGzipPushAndPull() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-sync-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let playlists = PlaylistRepository(storage: storage)
+        let stats = ListeningStatsRepository(storage: storage)
+        let userApis = UserApiRepository(storage: storage)
+        let track = MusicTrack(id: "tx_77", source: "tx", songId: "77", name: "稻香", singer: "周杰伦", albumName: "魔杰座")
+        playlists.toggleFavorite(track)
+
+        MockSyncURLProtocol.reset()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockSyncURLProtocol.self]
+        let mockSession = URLSession(configuration: cfg)
+
+        let client = XmusicSyncClient(
+            storage: storage,
+            playlists: playlists,
+            stats: stats,
+            userApis: userApis,
+            session: mockSession,
+            getCurrentSettings: { AppSettings() },
+            applyRestoredSettings: { _, _ in }
+        )
+
+        try await client.pair(serverUrl: "https://sync.test.local", secret: "pair-123", deviceName: "Test Mac")
+        let st = await client.currentState()
+        XCTAssertTrue(st.isPaired)
+        XCTAssertEqual(st.serverName, "Mock Sync")
+        XCTAssertEqual(st.deviceId, "dev_mac_1")
+        XCTAssertEqual(MockSyncURLProtocol.capturedPlatform, "macos")
+        XCTAssertTrue(MockSyncURLProtocol.capturedGzipPushedModules.contains("playlists"))
+        XCTAssertFalse(MockSyncURLProtocol.capturedGzipPushedModules.contains("user_apis"))
+        await client.unpair()
+        let afterUnpair = await client.currentState()
+        XCTAssertFalse(afterUnpair.isPaired)
+    }
+}
+
+private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    static var capturedPlatform: String = ""
+    static var capturedGzipPushedModules: Set<String> = []
+
+    static func reset() {
+        lock.withLock {
+            capturedPlatform = ""
+            capturedGzipPushedModules = []
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let path = url.path
+        let bodyData = readBody(from: request)
+
+        var statusCode = 200
+        var respObj: [String: Any] = [:]
+
+        if path == "/api/v1/auth/pair" {
+            if let obj = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+               let platform = obj["platform"] as? String {
+                Self.lock.withLock { Self.capturedPlatform = platform }
+            }
+            respObj = [
+                "deviceId": "dev_mac_1",
+                "deviceName": "Test Mac",
+                "token": "tok_test_123",
+                "serverName": "Mock Sync",
+                "serverTime": 1700000000000,
+            ]
+        } else if path == "/api/v1/sync/summary" {
+            respObj = [
+                "deviceCount": 2,
+                "serverName": "Mock Sync",
+                "modules": [:] as [String: Any],
+            ]
+        } else if path.hasPrefix("/api/v1/sync/modules/"), request.httpMethod == "POST" {
+            let mod = String(path.dropFirst("/api/v1/sync/modules/".count))
+            let isGzip = request.value(forHTTPHeaderField: "Content-Encoding")?.lowercased() == "gzip"
+            if isGzip,
+               let unzipped = try? SdkCryptoUtils.gunzip(bodyData),
+               let obj = try? JSONSerialization.jsonObject(with: unzipped) as? [String: Any],
+               obj["payload"] != nil {
+                Self.lock.withLock { _ = Self.capturedGzipPushedModules.insert(mod) }
+            }
+            respObj = ["module": mod, "revision": 1, "merged": false]
+        } else if path.hasPrefix("/api/v1/devices") {
+            respObj = ["devices": []]
+        } else {
+            statusCode = 404
+        }
+
+        let respData = (try? JSONSerialization.data(withJSONObject: respObj)) ?? Data("{}".utf8)
+        let httpResp = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: httpResp, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: respData)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private func readBody(from request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buf, maxLength: buf.count)
+            if n > 0 { data.append(buf, count: n) } else { break }
+        }
+        return data
+    }
 }

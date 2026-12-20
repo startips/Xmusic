@@ -30,6 +30,13 @@ public enum SdkCryptoUtils {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Java `URLEncoder.encode(value, "UTF-8").replace("+", "%20")` equivalent.
+    public static func urlEncode(_ value: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._*")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
     public static func decodeHtmlEntities(_ raw: String) -> String {
         guard !raw.isEmpty, raw.contains("&") else { return raw }
         var s = raw

@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import XmusicCore
 
 struct MainWindowView: View {
@@ -6,6 +8,13 @@ struct MainWindowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isCommandInputFocused: Bool
     @FocusState private var isSearchFieldFocused: Bool
+
+    @State private var isDropTargeted = false
+    @State private var showNewPlaylistPopover = false
+    @State private var newPlaylistName = ""
+    @State private var renamingPlaylist: UserPlaylistInfo?
+    @State private var renameDraft = ""
+    @State private var playlistFilterQuery = ""
 
     private var palette: XmusicMacPalette {
         let seed = XmusicThemeSeeds.find(id: app.settings.themeSeedId).color
@@ -33,7 +42,7 @@ struct MainWindowView: View {
         ZStack {
             NavigationSplitView {
                 sidebar
-                    .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
+                    .navigationSplitViewColumnWidth(min: 196, ideal: 224, max: 280)
             } detail: {
                 ZStack(alignment: .bottom) {
                     canvasColor.ignoresSafeArea()
@@ -50,6 +59,22 @@ struct MainWindowView: View {
                     )
                     .padding(.horizontal, 20)
                     .padding(.bottom, 14)
+
+                    if let toast = app.toastMessage {
+                        VStack {
+                            Text(toast)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(primaryText)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+                                .padding(.top, 14)
+                            Spacer()
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
                 .inspector(isPresented: $app.isInspectorPresented) {
                     QueueInspectorView(
@@ -83,62 +108,252 @@ struct MainWindowView: View {
                 }
             }
 
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(app.effectiveAccentColor, style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
+                    .background(app.effectiveAccentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+
             if app.isCommandPalettePresented {
                 commandPaletteOverlay
             }
         }
         .tint(app.effectiveAccentColor)
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleFileDrop(providers)
+        }
         .onExitCommand {
             if app.isCommandPalettePresented {
                 app.isCommandPalettePresented = false
+            } else if app.activeSongListDetail != nil {
+                app.closeSongListDetail()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .xmusicFocusSearch)) { _ in
-            app.selectedSection = .search
+            app.selectedSidebar = .search
             isSearchFieldFocused = true
+        }
+        .onChange(of: app.selectedSidebar) { _, newValue in
+            playlistFilterQuery = ""
+            if newValue == .songLists {
+                app.loadSongLists()
+            } else if newValue == .leaderboards {
+                app.loadLeaderboards()
+            }
+        }
+        .sheet(item: $renamingPlaylist) { target in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("playlist.rename.title")
+                    .font(.system(size: 15, weight: .semibold))
+                TextField("playlist.name.placeholder", text: $renameDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        app.renameUserPlaylist(id: target.id, newName: renameDraft)
+                        renamingPlaylist = nil
+                    }
+                HStack {
+                    Spacer()
+                    Button("action.cancel") { renamingPlaylist = nil }
+                    Button("action.save") {
+                        app.renameUserPlaylist(id: target.id, newName: renameDraft)
+                        renamingPlaylist = nil
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(renameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 320)
         }
     }
 
+    private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
+        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !matching.isEmpty else { return false }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var urls: [URL] = []
+        for provider in matching {
+            group.enter()
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                defer { group.leave() }
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    lock.withLock { urls.append(url) }
+                } else if let url = item as? URL {
+                    lock.withLock { urls.append(url) }
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            app.handleDroppedURLs(urls)
+        }
+        return true
+    }
+
+    // MARK: - Sidebar
+
     private var sidebar: some View {
         @Bindable var app = app
-        return List(selection: $app.selectedSection) {
+        return List(selection: $app.selectedSidebar) {
             Section("nav.section.discover") {
                 ForEach(NavigationSection.discover) { item in
                     Label(item.titleKey, systemImage: item.systemImage)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .tag(item)
+                        .tag(item.selection)
                 }
             }
             Section("nav.section.library") {
                 ForEach(NavigationSection.library) { item in
-                    Label(item.titleKey, systemImage: item.systemImage)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .tag(item)
+                    HStack {
+                        Label(item.titleKey, systemImage: item.systemImage)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        let count = sidebarCount(for: item)
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.system(size: 11))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tag(item.selection)
                 }
             }
-            Section("nav.section.playlists") {
-                EmptyView()
+            Section {
+                ForEach(app.userPlaylists) { list in
+                    HStack {
+                        Label(list.name, systemImage: "music.note.list")
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        let count = app.tracksForPlaylist(list.id).count
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.system(size: 11))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tag(SidebarSelection.userPlaylist(list.id))
+                    .contextMenu {
+                        Button("playlist.menu.rename") {
+                            renameDraft = list.name
+                            renamingPlaylist = list
+                        }
+                        Button("playlist.menu.delete", role: .destructive) {
+                            app.deleteUserPlaylist(id: list.id)
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("nav.section.playlists")
+                    Spacer()
+                    Button {
+                        newPlaylistName = ""
+                        showNewPlaylistPopover = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "playlist.create.title"))
+                    .popover(isPresented: $showNewPlaylistPopover, arrowEdge: .trailing) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("playlist.create.title")
+                                .font(.system(size: 13, weight: .semibold))
+                            TextField("playlist.name.placeholder", text: $newPlaylistName)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit {
+                                    commitNewPlaylist()
+                                }
+                            HStack {
+                                Spacer()
+                                Button("action.create") {
+                                    commitNewPlaylist()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(newPlaylistName.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+                        }
+                        .padding(14)
+                        .frame(width: 240)
+                    }
+                }
             }
         }
         .listStyle(.sidebar)
     }
 
+    private func commitNewPlaylist() {
+        let trimmed = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        app.createUserPlaylist(name: trimmed)
+        newPlaylistName = ""
+        showNewPlaylistPopover = false
+    }
+
+    private func sidebarCount(for section: NavigationSection) -> Int {
+        switch section {
+        case .favorites: return app.favoriteTracks.count
+        case .local: return app.localTracks.count
+        case .downloads: return app.downloadTracks.count
+        default: return 0
+        }
+    }
+
+    // MARK: - Main Detail Content Router
+
     @ViewBuilder
     private var contentArea: some View {
-        switch app.selectedSection {
+        switch app.selectedSidebar ?? .search {
         case .search:
             searchScreen
+        case .songLists:
+            songListsScreen
+        case .leaderboards:
+            leaderboardsScreen
         case .favorites:
-            favoritesScreen
-        default:
+            playlistScreen(
+                title: String(localized: "nav.favorites"),
+                listId: PlaylistRepository.listIdLove,
+                tracks: app.favoriteTracks,
+                showImportLocalButton: false
+            )
+        case .local:
+            playlistScreen(
+                title: String(localized: "nav.local"),
+                listId: PlaylistRepository.listIdLocal,
+                tracks: app.localTracks,
+                showImportLocalButton: true
+            )
+        case .downloads:
+            playlistScreen(
+                title: String(localized: "nav.downloads"),
+                listId: PlaylistRepository.listIdDownload,
+                tracks: app.downloadTracks,
+                showImportLocalButton: false
+            )
+        case .stats:
+            statsScreen
+        case .userPlaylist(let listId):
+            let title = app.userPlaylists.first(where: { $0.id == listId })?.name ?? String(localized: "nav.section.playlists")
+            playlistScreen(
+                title: title,
+                listId: listId,
+                tracks: app.tracksForPlaylist(listId),
+                showImportLocalButton: false
+            )
+        case .privateRadio:
             VStack(alignment: .leading, spacing: 12) {
-                Text(app.selectedSection.titleKey)
+                Text("nav.private_radio")
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
                 Text("placeholder.milestone")
                     .font(.system(size: 13))
                     .foregroundStyle(secondaryText)
@@ -148,6 +363,8 @@ struct MainWindowView: View {
             .padding(.top, 20)
         }
     }
+
+    // MARK: - Search Screen (All + 5 Platforms)
 
     private var searchScreen: some View {
         @Bindable var app = app
@@ -167,7 +384,7 @@ struct MainWindowView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 260)
+                .frame(maxWidth: 440)
                 .onChange(of: app.searchSource) { _, _ in
                     if !app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty {
                         app.performSearch()
@@ -230,53 +447,462 @@ struct MainWindowView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TrackListTableView(
-                    tracks: app.searchResults,
-                    currentTrackId: app.playback.currentTrack?.id,
-                    likedIds: app.playback.likedIds,
-                    accentColor: app.effectiveAccentColor,
-                    primaryText: primaryText,
-                    secondaryText: secondaryText,
-                    borderColor: borderColor,
-                    onPlay: { track in app.playTrack(track, fromList: app.searchResults) },
-                    onEnqueueNext: { app.enqueueNext($0) },
-                    onToggleLike: { app.playback.toggleLike($0.id) }
-                )
+                makeTrackTable(tracks: app.searchResults, removableListId: nil)
             }
         }
     }
 
-    private var favoritesScreen: some View {
-        let pool = Dictionary((app.searchResults + app.playback.queue).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let likedTracks = app.playback.likedIds.compactMap { pool[$0] }
-        return VStack(alignment: .leading, spacing: 14) {
-            Text("nav.favorites")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(primaryText)
+    // MARK: - SongLists Square
+
+    @ViewBuilder
+    private var songListsScreen: some View {
+        @Bindable var app = app
+        if let detail = app.activeSongListDetail {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    Button {
+                        app.closeSongListDetail()
+                    } label: {
+                        Label("action.back", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Group {
+                        if let img = detail.info.img, let url = URL(string: img) {
+                            AsyncImage(url: url) { phase in
+                                switch phase {
+                                case .success(let image): image.resizable().scaledToFill()
+                                default: RoundedRectangle(cornerRadius: 10, style: .continuous).fill(app.effectiveAccentColor.opacity(0.14))
+                                }
+                            }
+                        } else {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(app.effectiveAccentColor.opacity(0.14))
+                        }
+                    }
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(detail.info.name)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(primaryText)
+                            .lineLimit(1)
+                        HStack(spacing: 8) {
+                            if !detail.info.author.isEmpty {
+                                Text(detail.info.author)
+                            }
+                            Text("\(detail.list.count)")
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(secondaryText)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        if let first = detail.list.first {
+                            app.playTrack(first, fromList: detail.list)
+                        }
+                    } label: {
+                        Label("action.play_all", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(detail.list.isEmpty)
+
+                    Button {
+                        app.collectActiveSongList()
+                    } label: {
+                        Label("songlists.collect", systemImage: "plus.square.on.square")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(detail.list.isEmpty)
+                }
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
 
-            if likedTracks.isEmpty {
-                Text("inspector.empty")
+                makeTrackTable(tracks: detail.list, removableListId: nil)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Text("nav.song_lists")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(primaryText)
+                    if app.isLoadingSongLists || app.isLoadingSongListDetail {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    Picker("", selection: $app.songListSource) {
+                        ForEach(PlatformSource.allCases) { src in
+                            Text(src.labelKey).tag(src)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 380)
+                    .onChange(of: app.songListSource) { _, _ in
+                        app.loadSongLists(force: true)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+
+                if let err = app.songListError, app.songLists.isEmpty {
+                    VStack(spacing: 10) {
+                        Text(err).font(.system(size: 13)).foregroundStyle(secondaryText)
+                        Button("action.retry") { app.loadSongLists(force: true) }
+                            .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 156, maximum: 188), spacing: 16)],
+                            spacing: 18
+                        ) {
+                            ForEach(app.songLists) { item in
+                                SongListCardView(
+                                    item: item,
+                                    accentColor: app.effectiveAccentColor,
+                                    primaryText: primaryText,
+                                    secondaryText: secondaryText,
+                                    borderColor: borderColor
+                                )
+                                .onTapGesture {
+                                    app.openSongList(item)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 16)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Leaderboards
+
+    private var leaderboardsScreen: some View {
+        @Bindable var app = app
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Text("nav.leaderboards")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(primaryText)
+                if app.isLoadingLeaderboards || app.isLoadingLeaderboardTracks {
+                    ProgressView().controlSize(.small)
+                }
+                Spacer()
+                if !app.leaderboardTracks.isEmpty {
+                    Button {
+                        if let first = app.leaderboardTracks.first {
+                            app.playTrack(first, fromList: app.leaderboardTracks)
+                        }
+                    } label: {
+                        Label("action.play_all", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                Picker("", selection: $app.leaderboardSource) {
+                    ForEach(PlatformSource.allCases) { src in
+                        Text(src.labelKey).tag(src)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 380)
+                .onChange(of: app.leaderboardSource) { _, _ in
+                    app.loadLeaderboards(force: true)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+
+            if !app.leaderboards.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(app.leaderboards) { board in
+                            let selected = app.selectedLeaderboardId == board.id
+                            Button {
+                                app.selectLeaderboard(board)
+                            } label: {
+                                Text(board.name)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? Color.white : primaryText)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule().fill(selected ? app.effectiveAccentColor : Color.primary.opacity(0.06))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                }
+            }
+
+            if let err = app.leaderboardError, app.leaderboardTracks.isEmpty {
+                VStack(spacing: 10) {
+                    Text(err).font(.system(size: 13)).foregroundStyle(secondaryText)
+                    Button("action.retry") { app.loadLeaderboards(force: true) }
+                        .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if app.leaderboardTracks.isEmpty && !app.isLoadingLeaderboardTracks && !app.isLoadingLeaderboards {
+                Text("leaderboards.empty")
                     .font(.system(size: 13))
                     .foregroundStyle(secondaryText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TrackListTableView(
-                    tracks: likedTracks,
-                    currentTrackId: app.playback.currentTrack?.id,
-                    likedIds: app.playback.likedIds,
-                    accentColor: app.effectiveAccentColor,
-                    primaryText: primaryText,
-                    secondaryText: secondaryText,
-                    borderColor: borderColor,
-                    onPlay: { track in app.playTrack(track, fromList: likedTracks) },
-                    onEnqueueNext: { app.enqueueNext($0) },
-                    onToggleLike: { app.playback.toggleLike($0.id) }
-                )
+                makeTrackTable(tracks: app.leaderboardTracks, removableListId: nil)
             }
         }
     }
+
+    // MARK: - Persistent Playlist Screen (Favorites / Local / Downloads / User Playlist)
+
+    private func playlistScreen(
+        title: String,
+        listId: String,
+        tracks: [MusicTrack],
+        showImportLocalButton: Bool
+    ) -> some View {
+        let q = playlistFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = q.isEmpty ? tracks : tracks.filter {
+            $0.name.lowercased().contains(q)
+                || $0.singer.lowercased().contains(q)
+                || $0.albumName.lowercased().contains(q)
+        }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(primaryText)
+                    .lineLimit(1)
+
+                Text("\(tracks.count)")
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(secondaryText)
+
+                Spacer()
+
+                if showImportLocalButton {
+                    Button {
+                        chooseLocalAudioFiles()
+                    } label: {
+                        Label("local.import_files", systemImage: "folder.badge.plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                if !filtered.isEmpty {
+                    Button {
+                        if let first = filtered.first {
+                            app.playTrack(first, fromList: filtered)
+                        }
+                    } label: {
+                        Label("action.play_all", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+
+            if !tracks.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(secondaryText)
+                    TextField("playlist.filter.placeholder", text: $playlistFilterQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(borderColor, lineWidth: 0.5))
+                .padding(.horizontal, 24)
+            }
+
+            if filtered.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: showImportLocalButton ? "tray.and.arrow.down" : "music.note.list")
+                        .font(.system(size: 26))
+                        .foregroundStyle(secondaryText.opacity(0.75))
+                    Text(showImportLocalButton ? "local.drop_hint" : "inspector.empty")
+                        .font(.system(size: 13))
+                        .foregroundStyle(secondaryText)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                makeTrackTable(tracks: filtered, removableListId: listId)
+            }
+        }
+    }
+
+    private func chooseLocalAudioFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        if panel.runModal() == .OK {
+            app.handleDroppedURLs(panel.urls)
+        }
+    }
+
+    // MARK: - Listening Stats Screen
+
+    private var statsScreen: some View {
+        let snap = app.statsSnapshot
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("nav.stats")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(primaryText)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                    statMetricCard(title: "stats.total_time", value: formatStatsDuration(snap.totalSeconds))
+                    statMetricCard(title: "stats.total_plays", value: "\(snap.totalPlays)")
+                    statMetricCard(title: "stats.today", value: formatStatsDuration(snap.todaySeconds))
+                    statMetricCard(title: "stats.streak", value: "\(snap.streakDays)")
+                }
+
+                if !snap.topArtists.isEmpty {
+                    Text("stats.top_artists")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(primaryText)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(snap.topArtists.prefix(10)) { artist in
+                                HStack(spacing: 6) {
+                                    Text(artist.singer)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(primaryText)
+                                    Text("\(artist.playCount)")
+                                        .font(.system(size: 11))
+                                        .monospacedDigit()
+                                        .foregroundStyle(app.effectiveAccentColor)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.primary.opacity(0.05), in: Capsule())
+                            }
+                        }
+                    }
+                }
+
+                if !snap.topTracks.isEmpty {
+                    Text("stats.top_tracks")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(primaryText)
+
+                    VStack(spacing: 4) {
+                        ForEach(Array(snap.topTracks.prefix(15).enumerated()), id: \.element.id) { idx, entry in
+                            HStack(spacing: 12) {
+                                Text("\(idx + 1)")
+                                    .font(.system(size: 11))
+                                    .monospacedDigit()
+                                    .foregroundStyle(secondaryText)
+                                    .frame(width: 22, alignment: .trailing)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(entry.name)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(primaryText)
+                                        .lineLimit(1)
+                                    Text(entry.singer)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(secondaryText)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Text("\(entry.playCount)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(app.effectiveAccentColor)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                if let t = entry.toMusicTrack() {
+                                    app.playTrack(t)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text("stats.empty")
+                        .font(.system(size: 13))
+                        .foregroundStyle(secondaryText)
+                        .padding(.top, 12)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 20)
+        }
+    }
+
+    private func statMetricCard(title: LocalizedStringKey, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(secondaryText)
+            Text(value)
+                .font(.system(size: 20, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(primaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(borderColor, lineWidth: 0.5))
+    }
+
+    private func formatStatsDuration(_ seconds: Int64) -> String {
+        let mins = seconds / 60
+        if mins < 60 { return "\(mins)m" }
+        let hrs = mins / 60
+        let rem = mins % 60
+        return "\(hrs)h \(rem)m"
+    }
+
+    // MARK: - Shared Track Table Builder
+
+    private func makeTrackTable(tracks: [MusicTrack], removableListId: String?) -> some View {
+        TrackListTableView(
+            tracks: tracks,
+            currentTrackId: app.playback.currentTrack?.id,
+            likedIds: app.playback.likedIds,
+            userPlaylists: app.userPlaylists,
+            accentColor: app.effectiveAccentColor,
+            primaryText: primaryText,
+            secondaryText: secondaryText,
+            borderColor: borderColor,
+            onPlay: { track in app.playTrack(track, fromList: tracks) },
+            onEnqueueNext: { app.enqueueNext($0) },
+            onToggleLike: { app.toggleFavorite($0) },
+            onAddToPlaylist: { track, listId in app.addTracks([track], toPlaylist: listId) },
+            onSwitchSource: { app.switchTrackSource($0) },
+            onRemoveFromList: removableListId.map { listId in
+                { track in app.removeTrack(track, fromPlaylist: listId) }
+            }
+        )
+    }
+
+    // MARK: - Command Palette
 
     private var commandPaletteOverlay: some View {
         @Bindable var app = app
@@ -299,7 +925,7 @@ struct MainWindowView: View {
                             let q = app.commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !q.isEmpty {
                                 app.searchKeyword = q
-                                app.selectedSection = .search
+                                app.selectedSidebar = .search
                                 app.isCommandPalettePresented = false
                                 app.commandQuery = ""
                                 app.performSearch()
@@ -318,7 +944,9 @@ struct MainWindowView: View {
                     commandRow("command.palette.toggle_theme", systemImage: "circle.lefthalf.filled", shortcut: "") {
                         app.cycleThemeMode()
                     }
-                    commandRow("command.palette.sync_now", systemImage: "arrow.triangle.2.circlepath", shortcut: "⌘R") {}
+                    commandRow("command.palette.sync_now", systemImage: "arrow.triangle.2.circlepath", shortcut: "⌘R") {
+                        app.syncNow()
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 10)
@@ -363,10 +991,67 @@ struct MainWindowView: View {
     }
 }
 
+private struct SongListCardView: View {
+    let item: SongListItem
+    let accentColor: Color
+    let primaryText: Color
+    let secondaryText: Color
+    let borderColor: Color
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let img = item.img, let url = URL(string: img) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image): image.resizable().scaledToFill()
+                            default: RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accentColor.opacity(0.14))
+                            }
+                        }
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accentColor.opacity(0.14))
+                    }
+                }
+                .aspectRatio(1, contentMode: .fill)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 0.5)
+                )
+
+                if let playCount = item.playCount, !playCount.isEmpty {
+                    Text(playCount)
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .padding(7)
+                }
+            }
+            .scaleEffect(isHovered ? 1.02 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isHovered)
+
+            Text(item.name)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(primaryText)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .frame(height: 32, alignment: .topLeading)
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
 private struct TrackListTableView: View {
     let tracks: [MusicTrack]
     let currentTrackId: String?
     let likedIds: Set<String>
+    let userPlaylists: [UserPlaylistInfo]
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
@@ -374,6 +1059,9 @@ private struct TrackListTableView: View {
     let onPlay: (MusicTrack) -> Void
     let onEnqueueNext: (MusicTrack) -> Void
     let onToggleLike: (MusicTrack) -> Void
+    let onAddToPlaylist: (MusicTrack, String) -> Void
+    let onSwitchSource: (MusicTrack) -> Void
+    let onRemoveFromList: ((MusicTrack) -> Void)?
 
     @State private var hoveredTrackId: String?
 
@@ -427,6 +1115,27 @@ private struct TrackListTableView: View {
                             Button("table.menu.play_next") { onEnqueueNext(track) }
                             Button(likedIds.contains(track.id) ? "table.menu.unlike" : "table.menu.like") {
                                 onToggleLike(track)
+                            }
+                            if !userPlaylists.isEmpty {
+                                Menu("table.menu.add_to_playlist") {
+                                    ForEach(userPlaylists) { pl in
+                                        Button(pl.name) {
+                                            onAddToPlaylist(track, pl.id)
+                                        }
+                                    }
+                                }
+                            }
+                            if !track.isLocal {
+                                Divider()
+                                Button("table.menu.switch_source") {
+                                    onSwitchSource(track)
+                                }
+                            }
+                            if let onRemoveFromList {
+                                Divider()
+                                Button("table.menu.remove", role: .destructive) {
+                                    onRemoveFromList(track)
+                                }
                             }
                         }
                     }
@@ -670,7 +1379,7 @@ private struct FloatingPlayerDockView: View {
 
                 Button {
                     if let cur = app.playback.currentTrack {
-                        app.playback.toggleLike(cur.id)
+                        app.toggleFavorite(cur)
                     }
                 } label: {
                     Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
@@ -807,5 +1516,6 @@ private struct QueueInspectorView: View {
                 .listStyle(.plain)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
