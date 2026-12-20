@@ -5,6 +5,8 @@ on:
     branches:
       - compose-v4
       - dev
+    paths-ignore:
+      - 'macos/**'
 
 jobs:
   test:

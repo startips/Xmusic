@@ -1,0 +1,14 @@
+# Generated Xcode project (use `xcodegen generate` from macos/project.yml)
+*.xcodeproj
+*.xcworkspace
+
+# Swift Package Manager & build artifacts
+.build/
+.swiftpm/
+DerivedData/
+build/
+*.dmg
+*.ipa
+*.dSYM.zip
+*.dSYM
+xcuserdata/

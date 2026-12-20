@@ -1,0 +1,467 @@
+import Foundation
+
+public struct QualityInfo: Codable, Hashable, Sendable {
+    public var type: String
+    public var size: String?
+    public var hash: String?
+
+    public init(type: String, size: String? = nil, hash: String? = nil) {
+        self.type = type
+        self.size = size
+        self.hash = hash
+    }
+}
+
+public struct QualityBadge: Equatable, Sendable {
+    public enum Tier: String, Sendable {
+        case secondary
+        case tertiary
+    }
+
+    public let text: String
+    public let tier: Tier
+
+    public init(text: String, tier: Tier) {
+        self.text = text
+        self.tier = tier
+    }
+}
+
+public struct MusicTrack: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var source: String
+    public var songId: String
+    public var name: String
+    public var singer: String
+    public var albumName: String
+    public var albumId: String?
+    public var interval: String
+    public var durationSec: Double
+    public var img: String?
+    public var qualities: [QualityInfo]
+    public var hash: String?
+    public var strMediaMid: String?
+    public var albumMid: String?
+    public var txSongId: String?
+    public var copyrightId: String?
+    public var lrcUrl: String?
+    public var mrcUrl: String?
+    public var trcUrl: String?
+    public var localFilePath: String?
+    public var localExt: String?
+    public var localLyric: String?
+
+    public init(
+        id: String,
+        source: String,
+        songId: String,
+        name: String,
+        singer: String,
+        albumName: String,
+        albumId: String? = nil,
+        interval: String = "",
+        durationSec: Double = 0.0,
+        img: String? = nil,
+        qualities: [QualityInfo] = [],
+        hash: String? = nil,
+        strMediaMid: String? = nil,
+        albumMid: String? = nil,
+        txSongId: String? = nil,
+        copyrightId: String? = nil,
+        lrcUrl: String? = nil,
+        mrcUrl: String? = nil,
+        trcUrl: String? = nil,
+        localFilePath: String? = nil,
+        localExt: String? = nil,
+        localLyric: String? = nil
+    ) {
+        self.id = id
+        self.source = source
+        self.songId = songId
+        self.name = name
+        self.singer = singer
+        self.albumName = albumName
+        self.albumId = albumId
+        self.interval = interval
+        self.durationSec = durationSec
+        self.img = img
+        self.qualities = qualities
+        self.hash = hash
+        self.strMediaMid = strMediaMid
+        self.albumMid = albumMid
+        self.txSongId = txSongId
+        self.copyrightId = copyrightId
+        self.lrcUrl = lrcUrl
+        self.mrcUrl = mrcUrl
+        self.trcUrl = trcUrl
+        self.localFilePath = localFilePath
+        self.localExt = localExt
+        self.localLyric = localLyric
+    }
+
+    public var isLocal: Bool {
+        source == "local" || !(localFilePath?.isEmpty ?? true)
+    }
+
+    public func bestQualityBadge() -> QualityBadge? {
+        let types = Set(qualities.map(\.type))
+        if types.contains("flac24bit") {
+            return QualityBadge(text: "HR", tier: .secondary)
+        } else if types.contains("flac") || types.contains("ape") {
+            return QualityBadge(text: "SQ", tier: .secondary)
+        } else if types.contains("320k") {
+            return QualityBadge(text: "HQ", tier: .tertiary)
+        }
+        return nil
+    }
+
+    /// Matches `toOldMusicInfo` schema expected by LX / Xmusic UserApi custom scripts.
+    public func toLegacyUserApiDictionary() -> [String: Any] {
+        var typesArr: [[String: Any]] = []
+        var typesMap: [String: [String: Any]] = [:]
+        for q in qualities {
+            var entry: [String: Any] = [
+                "type": q.type,
+                "size": q.size ?? NSNull(),
+            ]
+            var mapEntry: [String: Any] = [
+                "size": q.size ?? NSNull(),
+            ]
+            if let hash = q.hash, !hash.isEmpty {
+                entry["hash"] = hash
+                mapEntry["hash"] = hash
+            }
+            typesArr.append(entry)
+            typesMap[q.type] = mapEntry
+        }
+
+        let songmidValue: Any
+        if (source == "wy" || source == "kw"), let num = Int64(songId) {
+            songmidValue = num
+        } else {
+            songmidValue = songId
+        }
+
+        var dict: [String: Any] = [
+            "name": name,
+            "singer": singer,
+            "source": source,
+            "songmid": songmidValue,
+            "interval": interval,
+            "albumName": albumName,
+            "albumId": albumId ?? "",
+            "img": img ?? "",
+            "types": typesArr,
+            "_types": typesMap,
+            "typeUrl": [String: Any](),
+        ]
+
+        switch source {
+        case "kg":
+            dict["hash"] = hash ?? ""
+        case "tx":
+            dict["strMediaMid"] = strMediaMid ?? ""
+            dict["albumMid"] = albumMid ?? ""
+            if let txSongId, let txNum = Int64(txSongId) {
+                dict["songId"] = txNum
+            } else {
+                dict["songId"] = txSongId ?? ""
+            }
+        case "mg":
+            dict["copyrightId"] = copyrightId ?? ""
+            dict["lrcUrl"] = lrcUrl ?? ""
+            dict["mrcUrl"] = mrcUrl ?? ""
+            dict["trcUrl"] = trcUrl ?? ""
+        default:
+            break
+        }
+        return dict
+    }
+
+    /// Matches Android v3 `playlist_tracks` JSON schema in `XmusicStorageEngine`.
+    public func toStorageDictionary() -> [String: Any] {
+        var qualitysArr: [[String: Any]] = []
+        var qualitysMap: [String: [String: Any]] = [:]
+        for q in qualities {
+            var entry: [String: Any] = [
+                "type": q.type,
+                "size": q.size ?? NSNull(),
+            ]
+            var mapEntry: [String: Any] = [
+                "size": q.size ?? NSNull(),
+            ]
+            if let hash = q.hash, !hash.isEmpty {
+                entry["hash"] = hash
+                mapEntry["hash"] = hash
+            }
+            qualitysArr.append(entry)
+            qualitysMap[q.type] = mapEntry
+        }
+
+        var meta: [String: Any] = [
+            "songId": songId,
+            "albumName": albumName,
+            "picUrl": img ?? NSNull(),
+            "albumId": albumId ?? NSNull(),
+            "qualitys": qualitysArr,
+            "_qualitys": qualitysMap,
+        ]
+
+        switch source {
+        case "kg":
+            if let hash, !hash.isEmpty { meta["hash"] = hash }
+        case "tx":
+            if let strMediaMid, !strMediaMid.isEmpty { meta["strMediaMid"] = strMediaMid }
+            if let albumMid, !albumMid.isEmpty { meta["albumMid"] = albumMid }
+            if let txSongId, !txSongId.isEmpty { meta["id"] = txSongId }
+        case "mg":
+            if let copyrightId, !copyrightId.isEmpty { meta["copyrightId"] = copyrightId }
+            if let lrcUrl, !lrcUrl.isEmpty { meta["lrcUrl"] = lrcUrl }
+            if let mrcUrl, !mrcUrl.isEmpty { meta["mrcUrl"] = mrcUrl }
+            if let trcUrl, !trcUrl.isEmpty { meta["trcUrl"] = trcUrl }
+        default:
+            break
+        }
+
+        if let localFilePath, !localFilePath.isEmpty { meta["filePath"] = localFilePath }
+        if let localExt, !localExt.isEmpty { meta["ext"] = localExt }
+        if let localLyric, !localLyric.isEmpty { meta["localLyric"] = localLyric }
+
+        return [
+            "id": id,
+            "name": name,
+            "singer": singer,
+            "source": source,
+            "interval": interval,
+            "meta": meta,
+        ]
+    }
+
+    public func toStorageJSONString() throws -> String {
+        let data = try JSONSerialization.data(
+            withJSONObject: toStorageDictionary(),
+            options: [.sortedKeys]
+        )
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    public static func fromStorageDictionary(_ obj: [String: Any]) -> MusicTrack? {
+        guard let rawId = nonEmptyString(obj["id"]),
+              let source = nonEmptyString(obj["source"]) else {
+            return nil
+        }
+        let name = stringValue(obj["name"]) ?? ""
+        let singer = stringValue(obj["singer"]) ?? ""
+        let interval = stringValue(obj["interval"]) ?? ""
+        let meta = obj["meta"] as? [String: Any]
+
+        let prefix = "\(source)_"
+        let fallbackSongId = rawId.hasPrefix(prefix) ? String(rawId.dropFirst(prefix.count)) : rawId
+        let songId = nonEmptyString(meta?["songId"]) ?? fallbackSongId
+        let albumName = stringValue(meta?["albumName"]) ?? ""
+        let albumId = nonEmptyString(meta?["albumId"])
+        let picUrl = nonEmptyString(meta?["picUrl"])
+
+        var qualities: [QualityInfo] = []
+        if let qArr = meta?["qualitys"] as? [[String: Any]] {
+            for qObj in qArr {
+                guard var qType = nonEmptyString(qObj["type"]) else { continue }
+                if qType == "flac32bit" { qType = "flac24bit" }
+                qualities.append(QualityInfo(
+                    type: qType,
+                    size: nonEmptyString(qObj["size"]),
+                    hash: nonEmptyString(qObj["hash"])
+                ))
+            }
+        } else if let qMap = meta?["_qualitys"] as? [String: [String: Any]] {
+            for rawType in qMap.keys.sorted() {
+                let qType = rawType == "flac32bit" ? "flac24bit" : rawType
+                let qObj = qMap[rawType]
+                qualities.append(QualityInfo(
+                    type: qType,
+                    size: nonEmptyString(qObj?["size"]),
+                    hash: nonEmptyString(qObj?["hash"])
+                ))
+            }
+        }
+
+        return MusicTrack(
+            id: rawId,
+            source: source,
+            songId: songId,
+            name: name,
+            singer: singer,
+            albumName: albumName,
+            albumId: albumId,
+            interval: interval,
+            durationSec: parseIntervalToSeconds(interval),
+            img: picUrl,
+            qualities: qualities,
+            hash: nonEmptyString(meta?["hash"]),
+            strMediaMid: nonEmptyString(meta?["strMediaMid"]),
+            albumMid: nonEmptyString(meta?["albumMid"]),
+            txSongId: nonEmptyString(meta?["id"]),
+            copyrightId: nonEmptyString(meta?["copyrightId"]),
+            lrcUrl: nonEmptyString(meta?["lrcUrl"]),
+            mrcUrl: nonEmptyString(meta?["mrcUrl"]),
+            trcUrl: nonEmptyString(meta?["trcUrl"]),
+            localFilePath: nonEmptyString(meta?["filePath"]),
+            localExt: nonEmptyString(meta?["ext"]),
+            localLyric: nonEmptyString(meta?["localLyric"])
+        )
+    }
+
+    public static func fromStorageJSONString(_ json: String) -> MusicTrack? {
+        guard let data = json.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return fromStorageDictionary(dict)
+    }
+
+    private static func stringValue(_ value: Any?) -> String? {
+        guard let value, !(value is NSNull) else { return nil }
+        if let str = value as? String { return str }
+        if let num = value as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return num.boolValue ? "true" : "false"
+            }
+            return num.stringValue
+        }
+        return String(describing: value)
+    }
+
+    private static func nonEmptyString(_ value: Any?) -> String? {
+        guard let str = stringValue(value)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !str.isEmpty else {
+            return nil
+        }
+        return str
+    }
+}
+
+public struct LyricInfo: Equatable, Codable, Sendable {
+    public var lyric: String
+    public var tlyric: String
+    public var rlyric: String
+    public var lxlyric: String
+
+    public init(lyric: String, tlyric: String = "", rlyric: String = "", lxlyric: String = "") {
+        self.lyric = lyric
+        self.tlyric = tlyric
+        self.rlyric = rlyric
+        self.lxlyric = lxlyric
+    }
+}
+
+public struct SearchMusicResult: Equatable, Sendable {
+    public let source: String
+    public let list: [MusicTrack]
+    public let total: Int
+    public let page: Int
+    public let limit: Int
+    public let allPage: Int
+
+    public init(source: String, list: [MusicTrack], total: Int, page: Int, limit: Int, allPage: Int) {
+        self.source = source
+        self.list = list
+        self.total = total
+        self.page = page
+        self.limit = limit
+        self.allPage = allPage
+    }
+}
+
+public struct LeaderboardItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let bangId: String
+    public let source: String
+
+    public init(id: String, name: String, bangId: String, source: String) {
+        self.id = id
+        self.name = name
+        self.bangId = bangId
+        self.source = source
+    }
+}
+
+public struct SongListItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let author: String
+    public let img: String?
+    public let playCount: String?
+    public let time: String
+    public let total: Int
+    public let desc: String?
+    public let source: String
+
+    public init(
+        id: String,
+        name: String,
+        author: String,
+        img: String? = nil,
+        playCount: String? = nil,
+        time: String = "",
+        total: Int = 0,
+        desc: String? = nil,
+        source: String
+    ) {
+        self.id = id
+        self.name = name
+        self.author = author
+        self.img = img
+        self.playCount = playCount
+        self.time = time
+        self.total = total
+        self.desc = desc
+        self.source = source
+    }
+}
+
+public func formatPlayTime(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds > 0.0 else { return "00:00" }
+    let totalSec = Int(seconds)
+    let mins = totalSec / 60
+    let secs = totalSec % 60
+    return String(format: "%02d:%02d", mins, secs)
+}
+
+public func parseIntervalToSeconds(_ interval: String) -> Double {
+    let trimmed = interval.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return 0.0 }
+    let parts = trimmed.split(separator: ":")
+    switch parts.count {
+    case 2:
+        return (Double(parts[0]) ?? 0.0) * 60.0 + (Double(parts[1]) ?? 0.0)
+    case 3:
+        return (Double(parts[0]) ?? 0.0) * 3600.0
+            + (Double(parts[1]) ?? 0.0) * 60.0
+            + (Double(parts[2]) ?? 0.0)
+    default:
+        return Double(trimmed) ?? 0.0
+    }
+}
+
+public func formatFileSize(_ bytes: Int64?) -> String? {
+    guard let bytes, bytes > 0 else { return nil }
+    let d = Double(bytes)
+    if bytes >= 1024 * 1024 * 1024 {
+        return String(format: "%.2fGB", d / (1024.0 * 1024.0 * 1024.0))
+    } else if bytes >= 1024 * 1024 {
+        return String(format: "%.1fMB", d / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        return String(format: "%.0fKB", d / 1024.0)
+    }
+    return "\(bytes)B"
+}
+
+public func formatPlayCount(_ count: Int64) -> String {
+    if count >= 100_000_000 {
+        return String(format: "%.1f亿", Double(count) / 100_000_000.0)
+    } else if count >= 10_000 {
+        return String(format: "%.1f万", Double(count) / 10_000.0)
+    }
+    return String(count)
+}

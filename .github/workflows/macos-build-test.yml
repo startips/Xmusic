@@ -1,0 +1,46 @@
+name: Run macOS build test
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - 'macos/**'
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - 'macos/**'
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Verify zh-Hans / en localization parity
+        run: python3 macos/Scripts/check_l10n.py
+
+      - name: Run XmusicCore unit tests
+        working-directory: macos/Packages/XmusicCore
+        run: swift test
+
+      - name: Generate Xcode project
+        working-directory: macos
+        run: xcodegen generate
+
+      - name: Build XmusicMac (unsigned)
+        run: |
+          xcodebuild \
+            -project macos/XmusicMac.xcodeproj \
+            -scheme XmusicMac \
+            -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            CODE_SIGNING_ALLOWED=NO \
+            build

@@ -1,0 +1,129 @@
+import AppKit
+import SwiftUI
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var hideToMenuBarOnClose: () -> Bool = { true }
+    var onSpaceKeyPressed: (() -> Void)?
+    private var keyMonitor: Any?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Only treat bare Space as Play/Pause when focus is NOT in a text editor.
+            guard event.keyCode == 49,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  !(NSApp.keyWindow?.firstResponder is NSText) else {
+                return event
+            }
+            self?.onSpaceKeyPressed?()
+            return nil
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !hideToMenuBarOnClose()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            for window in sender.windows where window.canBecomeMain {
+                window.makeKeyAndOrderFront(nil)
+                break
+            }
+        }
+        return true
+    }
+}
+
+@main
+struct XmusicMacApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var appModel = AppStateModel()
+
+    init() {}
+
+    var body: some Scene {
+        Window("Xmusic", id: "main") {
+            MainWindowView()
+                .environment(appModel)
+                .preferredColorScheme(appModel.preferredColorScheme)
+                .frame(minWidth: 880, minHeight: 580)
+                .onAppear {
+                    let model = appModel
+                    appDelegate.hideToMenuBarOnClose = { [weak model] in
+                        model?.settings.macHideToMenuBarOnClose ?? true
+                    }
+                    appDelegate.onSpaceKeyPressed = { [weak model] in
+                        Task { @MainActor in
+                            model?.playback.togglePlayPause()
+                        }
+                    }
+                }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1200, height: 780)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("command.palette.open") {
+                    appModel.isCommandPalettePresented.toggle()
+                }
+                .keyboardShortcut("k", modifiers: .command)
+            }
+            CommandMenu("menu.playback") {
+                Button("dock.play_pause") {
+                    appModel.playback.togglePlayPause()
+                }
+
+                Button("dock.previous") {}
+                    .keyboardShortcut(.leftArrow, modifiers: .command)
+
+                Button("dock.next") {}
+                    .keyboardShortcut(.rightArrow, modifiers: .command)
+
+                Divider()
+
+                Button("dock.like") {
+                    appModel.playback.isLiked.toggle()
+                }
+                .keyboardShortcut("l", modifiers: .command)
+
+                Button("menu.sync_refresh") {}
+                    .keyboardShortcut("r", modifiers: .command)
+            }
+            CommandGroup(after: .sidebar) {
+                Button("command.palette.toggle_inspector") {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                        appModel.isInspectorPresented.toggle()
+                    }
+                }
+                // Matches Apple Music macOS Up Next shortcut; avoids system ⌘⇧Q / ⌥⌘Q / ⌃⌘Q.
+                .keyboardShortcut("u", modifiers: [.option, .command])
+
+                Divider()
+
+                Button("nav.search") { appModel.selectedSection = .search }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("nav.song_lists") { appModel.selectedSection = .songLists }
+                    .keyboardShortcut("2", modifiers: .command)
+                Button("nav.leaderboards") { appModel.selectedSection = .leaderboards }
+                    .keyboardShortcut("3", modifiers: .command)
+                Button("nav.private_radio") { appModel.selectedSection = .privateRadio }
+                    .keyboardShortcut("4", modifiers: .command)
+                Button("nav.favorites") { appModel.selectedSection = .favorites }
+                    .keyboardShortcut("5", modifiers: .command)
+            }
+        }
+
+        Settings {
+            SettingsView()
+                .environment(appModel)
+                .preferredColorScheme(appModel.preferredColorScheme)
+        }
+    }
+}

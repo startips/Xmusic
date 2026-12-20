@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Direct-download DMG baseline (Hardened Runtime enabled, App Sandbox disabled):
+	     allows arbitrary dragged local music folders, Carbon global hotkeys, CoreAudio
+	     output device switching, and future Sparkle self-update without MAS constraints.
+	     `allow-jit` keeps JavaScriptCore running at full speed under Hardened Runtime. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+</dict>
+</plist>

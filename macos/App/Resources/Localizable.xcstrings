@@ -1,0 +1,312 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "app.name" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Xmusic" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Xmusic" } }
+      }
+    },
+    "command.palette.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search songs, playlists, or run a command…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索歌曲、歌单或执行命令…" } }
+      }
+    },
+    "command.palette.open" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Command Palette" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "命令面板" } }
+      }
+    },
+    "command.palette.toggle_inspector" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Toggle Up Next Queue" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "展开/收起播放队列" } }
+      }
+    },
+    "command.palette.toggle_theme" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Switch Appearance Mode" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "切换浅色/深色外观" } }
+      }
+    },
+    "command.palette.sync_now" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sync Cloud Library Now" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "立即触发云同步" } }
+      }
+    },
+    "dock.no_track" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not Playing" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未在播放" } }
+      }
+    },
+    "dock.no_artist" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Import a custom source in Settings to start" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在设置中导入自定义音源后即可开听" } }
+      }
+    },
+    "dock.play_pause" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Play / Pause" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "播放 / 暂停" } }
+      }
+    },
+    "dock.previous" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Previous Track" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "上一曲" } }
+      }
+    },
+    "dock.next" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Next Track" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下一曲" } }
+      }
+    },
+    "dock.like" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Favorite" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "收藏" } }
+      }
+    },
+    "dock.queue" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Up Next" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "播放队列" } }
+      }
+    },
+    "inspector.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Up Next" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "稍后播放" } }
+      }
+    },
+    "inspector.empty" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Queue is empty" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "播放队列为空" } }
+      }
+    },
+    "menu.playback" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Playback" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "播放" } }
+      }
+    },
+    "menu.toggle_lyrics" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Toggle Desktop Lyrics" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "切换桌面悬浮歌词" } }
+      }
+    },
+    "menu.toggle_mini_player" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mini Player" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "迷你播控窗" } }
+      }
+    },
+    "menu.sync_refresh" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sync / Refresh" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "云同步 / 刷新" } }
+      }
+    },
+    "nav.section.discover" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Discover" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "发现" } }
+      }
+    },
+    "nav.section.library" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Library" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "我的曲库" } }
+      }
+    },
+    "nav.section.playlists" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Playlists" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自建歌单" } }
+      }
+    },
+    "nav.search" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索" } }
+      }
+    },
+    "nav.song_lists" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Playlists Hub" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "歌单广场" } }
+      }
+    },
+    "nav.leaderboards" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Charts" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "排行榜" } }
+      }
+    },
+    "nav.private_radio" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Private Radio" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "私人电台" } }
+      }
+    },
+    "nav.favorites" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Favorites" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "我喜欢" } }
+      }
+    },
+    "nav.local" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Local Music" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本地音乐" } }
+      }
+    },
+    "nav.downloads" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Downloaded" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已下载" } }
+      }
+    },
+    "nav.stats" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Listening Stats" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "听歌足迹" } }
+      }
+    },
+    "placeholder.milestone" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "M0 native macOS shell ready. Playback, music SDKs, and Cloud Sync connect in M1–M2." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "M0 原生 macOS 骨架已就绪，自定义源播放、音源 SDK 与云同步将在 M1–M2 接入。" } }
+      }
+    },
+    "settings.tab.general" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "General" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "常规与外观" } }
+      }
+    },
+    "settings.tab.audio" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Audio" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "播放与输出" } }
+      }
+    },
+    "settings.tab.dsp" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Equalizer" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "均衡器与 DSP" } }
+      }
+    },
+    "settings.tab.sources" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sources" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义源" } }
+      }
+    },
+    "settings.tab.sync" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sync" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "云同步" } }
+      }
+    },
+    "settings.tab.storage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Storage" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "缓存与日志" } }
+      }
+    },
+    "settings.tab.about" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "About" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关于" } }
+      }
+    },
+    "settings.theme.mode" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Appearance" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "外观模式" } }
+      }
+    },
+    "settings.theme.mode.system" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "System" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "跟随系统" } }
+      }
+    },
+    "settings.theme.mode.light" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Light" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "浅色" } }
+      }
+    },
+    "settings.theme.mode.dark" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Dark" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "深色" } }
+      }
+    },
+    "settings.theme.use_system_accent" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Use macOS System Accent Color (local only)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "跟随 macOS 系统强调色（仅本机生效）" } }
+      }
+    },
+    "settings.window.hide_on_close" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keep playing in Menu Bar when closing main window" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭主窗口时隐藏到菜单栏继续播放" } }
+      }
+    },
+    "settings.placeholder.coming_soon" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Configured in upcoming milestone." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "将在后续里程碑开放配置。" } }
+      }
+    },
+    "theme.seed.xmusic" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Emerald Mint" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "翡翠绿" } }
+      }
+    },
+    "theme.seed.ocean" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ocean Blue" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "海洋蓝" } }
+      }
+    },
+    "theme.seed.iris" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Iris Violet" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "鸢尾紫" } }
+      }
+    },
+    "theme.seed.coral" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Warm Coral" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "珊瑚粉" } }
+      }
+    },
+    "theme.seed.amber" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Golden Amber" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "琥珀金" } }
+      }
+    },
+    "theme.seed.slate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cool Slate" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "岩板灰" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

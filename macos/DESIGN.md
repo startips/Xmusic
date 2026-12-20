@@ -28,7 +28,7 @@
 
 ### 2.1 品牌种子色与 Accent 约束
 
-完整传承 Android 端 [XmusicThemeSeed.kt](../app/src/main/java/com/startips/xmusic/ui/theme/XmusicThemeSeed.kt) 的 6 套克制种子色（通过云同步 `settings` 跨端互通），同时新增 macOS 原生选项 **`system`（跟随系统强调色 `Color.accentColor`）**：
+完整传承 Android 端 [XmusicThemeSeed.kt](../app/src/main/java/com/startips/xmusic/ui/theme/XmusicThemeSeed.kt) 的 6 套克制种子色（通过云同步 `settings` 的 `theme.id` 跨端互通），同时新增 macOS 本机外观选项 **`跟随系统强调色`（`Color.accentColor`）**：
 
 | 主题 ID | 中文名称 | 种子色值 | macOS 使用角色 |
 | :--- | :--- | :--- | :--- |
@@ -38,7 +38,9 @@
 | `coral` | 珊瑚粉（Warm Coral） | `#DA5C72` | 温润人声流行强调色 |
 | `amber` | 琥珀金（Golden Amber） | `#D4842A` | 复古黑胶暖调强调色 |
 | `slate` | 岩板灰（Cool Slate） | `#5C7682` | 极简专业音频工具感 |
-| `system`（macOS 新增） | 跟随系统强调色 | `Color.accentColor` | 深度融入用户系统外观设置 |
+| `macos.useSystemAccent`（本机开关） | 跟随系统强调色 | `Color.accentColor` | 仅存 macOS 本机（不同步），避免写入 `theme.id` |
+
+> **跨端同步兼容提醒**：Android 端仅识别上述 6 个固定种子 ID 及 Material You 专属 ID `dynamic`（未知 `theme.id` 会静默回退为 `xmusic` 翡翠绿）。因此 macOS 启用「跟随系统强调色」时应写入本机排除同步键 `macos.useSystemAccent = true`，同步字段 `theme.id` 仍保留 6 套之一。
 
 > **关键纪律（与 Android M3E 的本质区别）**：在 macOS 浏览态界面中，种子色只作为 **Accent / 激活态指示 / 进度条 / 音质微徽章 / 选中态微弱底染（8%–14% alpha）**，**绝不用种子色大面积填充窗口背景或卡片容器**。
 
@@ -97,8 +99,8 @@
 
 | 窗口 / 场景 | SwiftUI Scene 类型 | 尺寸规范 | 职责 |
 | :--- | :--- | :--- | :--- |
-| **主窗口（Main Window）** | `WindowGroup`（单主窗，`.hiddenTitleBar`） | 默认 `1200 × 780`，最小 `880 × 580` | 曲库、发现、搜索、悬浮播控、沉浸播放层与右侧队列/详情检视栏 |
-| **设置窗口（Settings）** | `Settings`（`⌘,`） | 固定宽 `620 × 520`（Toolbar Tab 分页） | 常规与外观、播放与音频输出、均衡器与 DSP、自定义源管理、云同步与备份、缓存与日志、关于与更新 |
+| **主窗口（Main Window）** | `Window("Xmusic", id: "main")`（真单主窗，`.hiddenTitleBar`） | 默认 `1200 × 780`，最小 `880 × 580` | 曲库、发现、搜索、悬浮播控、沉浸播放层与右侧队列/详情检视栏；默认点红灯关闭后隐藏窗口并常驻菜单栏继续播歌（点 Dock/菜单栏重开，`⌘Q` 退出；避免用允许 `⌘N` 多开的 `WindowGroup`） |
+| **设置窗口（Settings）** | `Settings`（`⌘,`） | 固定宽 `640`，高度按 Tab 自适应（上限约 `600pt`，超长页内置 `ScrollView`） | 常规与外观、播放与音频输出、均衡器与 DSP、自定义源管理、云同步与备份、缓存与日志、关于与更新 |
 | **悬浮桌面歌词窗（Desktop Lyric）** | `NSPanel`（`.nonactivatingPanel`, `.floating`） | 默认 `680 × 84`，可拖拽缩放与锁定穿透 | 全桌面置顶双行逐字歌词，支持鼠标悬停显控条、锁定后点击穿透 |
 | **菜单栏常驻项（Menu Bar）** | `NSStatusItem` + `NSPopover` | 菜单栏宽度可配（默认最大 `180pt`）+ `320 × 400` 弹窗 | 菜单栏单行实时滚动歌词 + 点击弹出极简封面播控卡片与私人电台快捷开关 |
 | **迷你播控窗（Mini Player）** | `Window`（可选浮窗，`⇧⌘M`） | `300 × 112`（收起） / `300 × 380`（展开封面+简略歌词） | 专注工作时的精致封面小卡片，带 Metal 柔和边缘光 |
@@ -110,7 +112,7 @@
 │ ● ● ●             │  [搜索框 / ⌘K 快捷入口]    [音源筛选]   [队列] │                      │
 ├───────────────────┼───────────────────────────────────────────────┼──────────────────────┤
 │                   │                                               │  右侧 Inspector      │
-│  发现             │   主内容区 (Main Content)                     │  (可选展开 ⌘⇧Q)      │
+│  发现             │   主内容区 (Main Content)                     │  (可选展开 ⌥⌘U)      │
 │   · 搜索          │   - 搜索 / 歌单网格 / 榜单 / 曲库多列表格     │  - 稍后播放队列      │
 │   · 歌单广场      │   - 行高 40–44pt，支持 Hover 播控图标         │  - 当前播放列表      │
 │   · 排行榜        │   - ⌘/⇧ 多选 + 右键菜单 + 拖拽入歌单          │  - 歌曲信息/评论     │
@@ -143,7 +145,7 @@
    - **右区**：音质/格式胶囊（如 `FLAC · 96kHz`，点击弹出音质与音频信号链 Popover）、音量滑块、歌词开关、右侧队列 Inspector 开关。
 3. **沉浸式播放视图（Immersive Now Playing Overlay）**：
    - 从悬浮播控岛平滑缩放展开覆盖主窗口（支持 `Esc` 或左上角收起，亦支持真全屏 `⌃⌘F`）；
-   - **背景**：全屏 Metal 4-Orb 流体渐变背景（直接移植 [FluidBgView.kt](../app/src/main/java/com/startips/xmusic/ui/view/FluidBgView.kt) 的 `FLUID_AGSL_SRC` 为 MSL，含 IGN 抗色带抖动与窗口最小化/遮挡自动停帧）；
+   - **背景**：全屏 Metal 4-Orb 流体渐变背景（移植 [FluidBgView.kt](../app/src/main/java/com/startips/xmusic/ui/view/FluidBgView.kt) 的 `FLUID_AGSL_SRC` 为 MSL，含 IGN 抗色带抖动与窗口最小化/遮挡自动停帧；`MTKView` 须用非 sRGB 像素格式如 `bgra8Unorm` 或在着色器内做 sRGB→Linear 转换以防发灰，且音频律动包络与 Orb 位移动画需同步移植 `FluidBgView.kt` 的 CPU 绘制逻辑）；
    - **双栏构图**：
      - **左栏（42%）**：大尺寸专辑封面（连续圆角 `16pt`，带柔和环境投影 + 播放/暂停微缩放 `1.00 ↔ 0.94`）、歌名/歌手、集成实时频谱的精致进度条（支持 `off` / `ambient` / `bars` / `ribbon`）、播控与音质/EQ/定时/换源快捷栏；
      - **右栏（58%）**：Apple Music 级大字逐字歌词流（当前行字级渐亮推进、非活跃行轻微景深衰减、支持点击任意行跳转进度、鼠标滚动浏览时自动暂停跟随并浮现“回到当前行”胶囊）。
@@ -188,10 +190,10 @@
 | :--- | :--- | :--- | :--- |
 | `Space` | 播放 / 暂停（非输入焦点时） | `⌘K` | 打开全局命令面板 |
 | `⌘←` / `⌘→` | 上一曲 / 下一曲 | `⌘F` | 聚焦当前页搜索 / 曲库过滤 |
-| `⌥←` / `⌥→` | 快退 / 快进 5 秒 | `⌘L` | 收藏 / 取消收藏当前歌曲 |
+| `⌥←` / `⌥→` | 快退 / 快进 5 秒（非输入焦点时） | `⌘L` | 收藏 / 取消收藏当前歌曲 |
 | `⌘↑` / `⌘↓` | 音量 +5% / -5% | `⌘⇧L` | 切换桌面悬浮歌词显示 |
-| `⌘⇧M` | 打开 / 切换迷你播控窗 | `⌘⇧Q` | 展开 / 收起右侧播放队列栏 |
-| `⌘1`–`⌘5` | 切换侧边栏主视图（搜索/歌单/榜单/电台/曲库） | `⌘,` | 打开独立设置窗口 |
+| `⌘⇧M` | 打开 / 切换迷你播控窗 | `⌥⌘U` | 展开 / 收起右侧播放队列栏（对齐 Apple Music；避开系统 `⌘⇧Q` 注销、`⌥⌘Q` 退出关窗、`⌃⌘Q` 锁屏） |
+| `⌘1`–`⌘5` | 切换侧边栏主视图（搜索 / 歌单广场 / 排行榜 / 私人电台 / 我喜欢） | `⌘,` | 打开独立设置窗口 |
 | `⌘R` | 触发一次云同步 / 刷新当前页 | `Esc` | 退出沉浸播放页 / 关闭命令面板 |
 
 ---
