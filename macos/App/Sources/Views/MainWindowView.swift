@@ -116,8 +116,19 @@ struct MainWindowView: View {
                     .allowsHitTesting(false)
             }
 
+            if app.isNowPlayingPresented {
+                NowPlayingOverlayView {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                        app.isNowPlayingPresented = false
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(5)
+            }
+
             if app.isCommandPalettePresented {
                 commandPaletteOverlay
+                    .zIndex(10)
             }
         }
         .tint(app.effectiveAccentColor)
@@ -127,6 +138,10 @@ struct MainWindowView: View {
         .onExitCommand {
             if app.isCommandPalettePresented {
                 app.isCommandPalettePresented = false
+            } else if app.isNowPlayingPresented {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                    app.isNowPlayingPresented = false
+                }
             } else if app.activeSongListDetail != nil {
                 app.closeSongListDetail()
             }
@@ -937,19 +952,92 @@ struct MainWindowView: View {
 
                 Divider()
 
-                VStack(alignment: .leading, spacing: 4) {
-                    commandRow("command.palette.toggle_inspector", systemImage: "sidebar.right", shortcut: "⌥⌘U") {
-                        app.isInspectorPresented.toggle()
+                let matches = app.commandPaletteMatches(for: app.commandQuery)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !matches.playlists.isEmpty {
+                            Text("nav.section.playlists")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(secondaryText)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 4)
+                            ForEach(matches.playlists) { pl in
+                                Button {
+                                    app.selectedSidebar = .userPlaylist(pl.id)
+                                    app.isNowPlayingPresented = false
+                                    app.isCommandPalettePresented = false
+                                    app.commandQuery = ""
+                                } label: {
+                                    HStack {
+                                        Label(pl.name, systemImage: "music.note.list")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(primaryText)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if !matches.tracks.isEmpty {
+                            Text("nav.section.library")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(secondaryText)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 4)
+                            ForEach(matches.tracks) { track in
+                                Button {
+                                    app.playTrack(track)
+                                    app.isCommandPalettePresented = false
+                                    app.commandQuery = ""
+                                } label: {
+                                    HStack {
+                                        Label(track.name, systemImage: "play.circle")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(primaryText)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(track.singer)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(secondaryText)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        commandRow("command.palette.now_playing", systemImage: "sparkles.tv", shortcut: "") {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                                app.isNowPlayingPresented.toggle()
+                            }
+                        }
+                        commandRow("menu.toggle_lyrics", systemImage: "captions.bubble", shortcut: "⌘⇧L") {
+                            app.toggleDesktopLyrics()
+                        }
+                        commandRow("menu.toggle_mini_player", systemImage: "rectangle.inset.bottomright.filled", shortcut: "⌘⇧M") {
+                            app.toggleMiniPlayer()
+                        }
+                        commandRow("command.palette.toggle_inspector", systemImage: "sidebar.right", shortcut: "⌥⌘U") {
+                            app.isInspectorPresented.toggle()
+                        }
+                        commandRow("command.palette.toggle_theme", systemImage: "circle.lefthalf.filled", shortcut: "") {
+                            app.cycleThemeMode()
+                        }
+                        commandRow("command.palette.sync_now", systemImage: "arrow.triangle.2.circlepath", shortcut: "⌘R") {
+                            app.syncNow()
+                        }
                     }
-                    commandRow("command.palette.toggle_theme", systemImage: "circle.lefthalf.filled", shortcut: "") {
-                        app.cycleThemeMode()
-                    }
-                    commandRow("command.palette.sync_now", systemImage: "arrow.triangle.2.circlepath", shortcut: "⌘R") {
-                        app.syncNow()
-                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 10)
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 10)
+                .frame(maxHeight: 360)
             }
             .frame(width: 560)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1282,22 +1370,30 @@ private struct FloatingPlayerDockView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Group {
-                    if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().scaledToFill()
-                            default:
-                                artworkPlaceholder
-                            }
-                        }
-                    } else {
-                        artworkPlaceholder
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                        app.isNowPlayingPresented = true
                     }
+                } label: {
+                    Group {
+                        if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
+                            AsyncImage(url: url) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image.resizable().scaledToFill()
+                                default:
+                                    artworkPlaceholder
+                                }
+                            }
+                        } else {
+                            artworkPlaceholder
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .buttonStyle(.plain)
+                .help(String(localized: "command.palette.now_playing"))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
@@ -1305,13 +1401,19 @@ private struct FloatingPlayerDockView: View {
                         .foregroundStyle(primaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(app.playback.errorMessage ?? app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+                    Text(app.playback.errorMessage ?? app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
                         .font(.system(size: 11))
                         .foregroundStyle(app.playback.errorMessage == nil ? secondaryText : Color.red)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 .frame(minWidth: 140, maxWidth: 230, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                        app.isNowPlayingPresented = true
+                    }
+                }
 
                 Spacer(minLength: 8)
 
@@ -1387,6 +1489,15 @@ private struct FloatingPlayerDockView: View {
                 }
                 .buttonStyle(.plain)
                 .help(String(localized: "dock.like"))
+
+                Button {
+                    app.toggleDesktopLyrics()
+                } label: {
+                    Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
+                        .foregroundStyle(app.settings.desktopLyricEnabled ? accentColor : secondaryText)
+                }
+                .buttonStyle(.plain)
+                .help("⌘⇧L")
 
                 Button {
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {

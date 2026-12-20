@@ -125,9 +125,24 @@ final class PlaybackStateModel {
     var errorMessage: String?
     var volume: Double = 0.8
 
+    // M3: Parsed lyrics & cover-derived fluid colors
+    var lyrics: ParsedLyrics = .empty
+    var isLoadingLyrics: Bool = false
+    var activeLyricIndex: Int = -1
+    var fluidColors: FluidPaletteColors = .defaultForSeed(XmusicThemeSeeds.defaultSeedColor)
+
     var isCurrentLiked: Bool {
         guard let id = currentTrack?.id else { return false }
         return likedIds.contains(id)
+    }
+
+    var activeLyricLine: ParsedLyricLine? {
+        guard activeLyricIndex >= 0, activeLyricIndex < lyrics.lines.count else { return nil }
+        return lyrics.lines[activeLyricIndex]
+    }
+
+    var activeLyricText: String? {
+        activeLyricLine?.text
     }
 }
 
@@ -146,6 +161,12 @@ final class AppStateModel {
     var selectedSidebar: SidebarSelection? = .search
     var isInspectorPresented: Bool = false
     var isCommandPalettePresented: Bool = false
+    var isNowPlayingPresented: Bool = false
+    var isMiniPlayerPresented: Bool = false {
+        didSet {
+            miniPlayerController.sync(visible: isMiniPlayerPresented)
+        }
+    }
     var commandQuery: String = ""
     var toastMessage: String?
 
@@ -212,10 +233,16 @@ final class AppStateModel {
     private let settingsBox: SettingsMirrorBox
     private let audioBackend = AVPlayerBackend()
     private let statsTracker = ListeningStatsSessionTracker()
+    private let desktopLyricsController = DesktopLyricsPanelController()
+    private let menuBarController = MenuBarLyricController()
+    private let miniPlayerController = MiniPlayerPanelController()
+    private var desktopSurfacesAttached = false
 
     private var lastProgressTickWall: Date?
     private var searchTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
+    private var lyricTask: Task<Void, Never>?
+    private var paletteTask: Task<Void, Never>?
     private var songListTask: Task<Void, Never>?
     private var songListDetailTask: Task<Void, Never>?
     private var leaderboardTask: Task<Void, Never>?
@@ -329,11 +356,13 @@ final class AppStateModel {
         // Wire audio backend
         audioBackend.volume = Float(playback.volume)
         audioBackend.softPlayPause = settings.softPlayPause
+        playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: settings.themeSeedId).color)
         audioBackend.onProgressChanged = { [weak self] cur, dur, buf in
             guard let self else { return }
             self.progress.currentSeconds = cur
             if dur > 0 { self.progress.durationSeconds = dur }
             self.progress.bufferedSeconds = buf
+            self.updateActiveLyricIfNeeded(positionSec: cur)
             self.handleListeningStatsTick()
         }
         audioBackend.onStateChanged = { [weak self] st in
@@ -419,6 +448,14 @@ final class AppStateModel {
     func persistSettings() {
         settingsBox.set(settings)
         audioBackend.softPlayPause = settings.softPlayPause
+        desktopLyricsController.sync(
+            enabled: settings.desktopLyricEnabled,
+            locked: settings.desktopLyricLocked
+        )
+        refreshMenuBarTitle()
+        if !settings.dynamicCoverColor || playback.currentTrack?.img == nil {
+            playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: settings.themeSeedId).color)
+        }
         guard let storage else { return }
         let existing = try? storage.getItem(SettingsCodec.keySetting)
         if let json = try? SettingsCodec.mergeSettingsJSON(existingRawJSON: existing, settings: settings) {
@@ -434,6 +471,11 @@ final class AppStateModel {
         defer { isApplyingRemoteSettings = false }
         settings = parsed
         audioBackend.softPlayPause = parsed.softPlayPause
+        desktopLyricsController.sync(
+            enabled: parsed.desktopLyricEnabled,
+            locked: parsed.desktopLyricLocked
+        )
+        refreshMenuBarTitle()
     }
 
     func cycleThemeMode() {
@@ -445,12 +487,80 @@ final class AppStateModel {
         persistSettings()
     }
 
+    func attachDesktopSurfaces(onShowMainWindow: @escaping () -> Void) {
+        guard !desktopSurfacesAttached else { return }
+        desktopSurfacesAttached = true
+        desktopLyricsController.attach(appModel: self)
+        menuBarController.attach(appModel: self, onShowMainWindow: onShowMainWindow)
+        miniPlayerController.attach(appModel: self, onShowMainWindow: onShowMainWindow)
+        refreshMenuBarTitle()
+    }
+
+    func toggleDesktopLyrics() {
+        settings.desktopLyricEnabled.toggle()
+        persistSettings()
+    }
+
+    func toggleDesktopLyricsLock() {
+        settings.desktopLyricLocked.toggle()
+        persistSettings()
+    }
+
+    func adjustDesktopLyricFontSize(delta: Int) {
+        settings.desktopLyricFontSize = min(max(settings.desktopLyricFontSize + delta, 12), 32)
+        persistSettings()
+    }
+
+    func toggleMiniPlayer() {
+        isMiniPlayerPresented.toggle()
+    }
+
+    func seekBy(deltaSeconds: Double) {
+        let dur = max(progress.durationSeconds, playback.currentTrack?.durationSec ?? 0.0)
+        guard dur > 0 else { return }
+        let target = min(max(progress.currentSeconds + deltaSeconds, 0.0), dur)
+        seek(to: target)
+    }
+
+    func adjustVolume(delta: Double) {
+        setVolume(playback.volume + delta)
+    }
+
+    func commandPaletteMatches(for query: String) -> (playlists: [UserPlaylistInfo], tracks: [MusicTrack]) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return ([], []) }
+        let matchedPlaylists = userPlaylists.filter { $0.name.lowercased().contains(q) }.prefix(4)
+        var seen = Set<String>()
+        let pool = (favoriteTracks + localTracks + recentTracks).filter { seen.insert($0.id).inserted }
+        let matchedTracks = pool.filter {
+            $0.name.lowercased().contains(q) || $0.singer.lowercased().contains(q) || $0.albumName.lowercased().contains(q)
+        }.prefix(5)
+        return (Array(matchedPlaylists), Array(matchedTracks))
+    }
+
+    private func refreshMenuBarTitle() {
+        let text = playback.activeLyricText ?? playback.currentTrack?.name
+        menuBarController.updateTitle(text: text, showLyrics: settings.macMenuBarLyricEnabled)
+    }
+
+    private func updateActiveLyricIfNeeded(positionSec: Double) {
+        guard !playback.lyrics.lines.isEmpty else { return }
+        let idx = LyricEngine.activeLineIndex(in: playback.lyrics, positionMs: Int(positionSec * 1000.0))
+        if idx != playback.activeLyricIndex {
+            playback.activeLyricIndex = idx
+            refreshMenuBarTitle()
+        }
+    }
+
     func onAppDidBecomeActive() {
         guard let syncClient else { return }
         Task { await syncClient.startIfPaired() }
     }
 
     func onAppWillTerminate() {
+        desktopLyricsController.teardown()
+        menuBarController.teardown()
+        miniPlayerController.teardown()
         guard let syncClient else { return }
         Task { await syncClient.onAppInactive() }
     }
@@ -710,11 +820,18 @@ final class AppStateModel {
         playback.currentTrack = track
         playback.errorMessage = nil
         playback.isLoading = true
+        playback.lyrics = .empty
+        playback.activeLyricIndex = -1
+        playback.isLoadingLyrics = true
         progress.currentSeconds = 0.0
         progress.durationSeconds = track.durationSec
         progress.bufferedSeconds = 0.0
         statsTracker.onTrackSessionStarted(trackId: track.id, preserveIfSameTrack: false)
         lastProgressTickWall = nil
+        refreshMenuBarTitle()
+
+        loadLyrics(for: track)
+        loadCoverPalette(for: track)
 
         playlistRepo?.recordRecentPlay(track)
         audioBackend.updateMetadata(
@@ -752,6 +869,58 @@ final class AppStateModel {
                 self.playback.isPlaying = false
                 self.playback.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func loadLyrics(for track: MusicTrack) {
+        lyricTask?.cancel()
+        let trackId = track.id
+        lyricTask = Task { [weak self] in
+            guard let self else { return }
+            var parsed = ParsedLyrics.empty
+            if track.isLocal {
+                if let localLrc = track.localLyric, !localLrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    parsed = LyricEngine.parse(lrcText: localLrc)
+                } else {
+                    let matches = await self.sdkRegistry.findOtherSources(for: track, limit: 8)
+                    for alt in matches {
+                        if let sdk = self.sdkRegistry.get(alt.source),
+                           let info = try? await sdk.getLyric(track: alt) {
+                            let p = LyricEngine.parse(info)
+                            if !p.lines.isEmpty {
+                                parsed = p
+                                break
+                            }
+                        }
+                    }
+                }
+            } else if let sdk = self.sdkRegistry.get(track.source),
+                      let info = try? await sdk.getLyric(track: track) {
+                parsed = LyricEngine.parse(info)
+            }
+            guard !Task.isCancelled, self.playback.currentTrack?.id == trackId else { return }
+            self.playback.lyrics = parsed
+            self.playback.isLoadingLyrics = false
+            self.playback.activeLyricIndex = LyricEngine.activeLineIndex(
+                in: parsed,
+                positionMs: Int(self.progress.currentSeconds * 1000.0)
+            )
+            self.refreshMenuBarTitle()
+        }
+    }
+
+    private func loadCoverPalette(for track: MusicTrack) {
+        paletteTask?.cancel()
+        let seed = XmusicThemeSeeds.find(id: settings.themeSeedId).color
+        guard settings.dynamicCoverColor, let img = track.img, !img.isEmpty else {
+            playback.fluidColors = .defaultForSeed(seed)
+            return
+        }
+        let trackId = track.id
+        paletteTask = Task { [weak self] in
+            let extracted = await CoverPaletteExtractor.extract(from: img, fallbackSeed: seed)
+            guard !Task.isCancelled, let self, self.playback.currentTrack?.id == trackId else { return }
+            self.playback.fluidColors = extracted
         }
     }
 

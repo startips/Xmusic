@@ -1,0 +1,477 @@
+import SwiftUI
+import XmusicCore
+
+/// Immersive full-window Now Playing overlay with Metal 4-Orb fluid background
+/// and 42% / 58% two-column cover + Apple Music-grade word-by-word lyric stream.
+struct NowPlayingOverlayView: View {
+    @Environment(AppStateModel.self) private var app
+    let onDismiss: () -> Void
+
+    @State private var isUserScrollingLyrics = false
+    @State private var resumeFollowTask: Task<Void, Never>?
+
+    var body: some View {
+        ZStack {
+            FluidBgMetalView(
+                colors: app.playback.fluidColors,
+                isPlaying: app.playback.isPlaying
+            )
+            .ignoresSafeArea()
+
+            // Subtle dark scrim for WCAG AA+ contrast on lyrics
+            Color.black.opacity(0.24)
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                topBar
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .padding(.bottom, 8)
+
+                GeometryReader { geo in
+                    let leftWidth = max(300, min(460, geo.size.width * 0.42))
+                    HStack(spacing: 32) {
+                        leftColumn(availableWidth: leftWidth)
+                            .frame(width: leftWidth)
+                        rightLyricColumn
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 32)
+                    .padding(.bottom, 28)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button(action: onDismiss) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("action.close")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(.white.opacity(0.86))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Esc")
+
+            Spacer()
+
+            if let track = app.playback.currentTrack {
+                HStack(spacing: 6) {
+                    if !app.playback.actualQuality.isEmpty {
+                        Text(app.playback.actualQuality.uppercased())
+                    }
+                    Text(track.source.uppercased())
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(.white.opacity(0.10), in: Capsule())
+            }
+
+            Button {
+                app.settings.showLyricTranslation.toggle()
+                app.persistSettings()
+            } label: {
+                Text("lyrics.toggle.translation")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(app.settings.showLyricTranslation ? Color.white : Color.white.opacity(0.55))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        (app.settings.showLyricTranslation ? app.effectiveAccentColor.opacity(0.55) : Color.white.opacity(0.10)),
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                app.settings.showLyricRoma.toggle()
+                app.persistSettings()
+            } label: {
+                Text("lyrics.toggle.roma")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(app.settings.showLyricRoma ? Color.white : Color.white.opacity(0.55))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        (app.settings.showLyricRoma ? app.effectiveAccentColor.opacity(0.55) : Color.white.opacity(0.10)),
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                app.toggleDesktopLyrics()
+            } label: {
+                Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
+                    .font(.system(size: 14))
+                    .foregroundStyle(app.settings.desktopLyricEnabled ? app.effectiveAccentColor : .white.opacity(0.8))
+                    .padding(7)
+                    .background(.white.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("⌘⇧L")
+        }
+    }
+
+    private func leftColumn(availableWidth: CGFloat) -> some View {
+        let coverSide = max(220, min(340, availableWidth - 40))
+        return VStack(spacing: 20) {
+            Spacer(minLength: 8)
+
+            Group {
+                if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().scaledToFill()
+                        default:
+                            coverPlaceholder
+                        }
+                    }
+                } else {
+                    coverPlaceholder
+                }
+            }
+            .frame(width: coverSide, height: coverSide)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(0.42), radius: 32, y: 16)
+            .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
+            .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
+
+            VStack(spacing: 4) {
+                Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.70))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: coverSide)
+
+            NowPlayingScrubberView(accentColor: app.effectiveAccentColor) { target in
+                app.seek(to: target)
+            }
+            .frame(maxWidth: coverSide)
+
+            HStack(spacing: 22) {
+                Button {
+                    if let cur = app.playback.currentTrack {
+                        app.toggleFavorite(cur)
+                    }
+                } label: {
+                    Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
+                        .font(.system(size: 17))
+                        .foregroundStyle(app.playback.isCurrentLiked ? Color.red : .white.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+                .help("⌘L")
+
+                Button { app.playPreviousTrack() } label: {
+                    Image(systemName: "backward.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+                .buttonStyle(.plain)
+                .help("⌘←")
+
+                Button { app.togglePlayPause() } label: {
+                    ZStack {
+                        Circle().fill(.white)
+                        if app.playback.isLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.black)
+                        } else {
+                            Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(.black)
+                        }
+                    }
+                    .frame(width: 52, height: 52)
+                }
+                .buttonStyle(.plain)
+
+                Button { app.playNextTrack() } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+                .buttonStyle(.plain)
+                .help("⌘→")
+
+                Button {
+                    if let cur = app.playback.currentTrack, !cur.isLocal {
+                        app.switchTrackSource(cur)
+                    }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "table.menu.switch_source"))
+                .disabled(app.playback.currentTrack?.isLocal ?? true)
+            }
+
+            Spacer(minLength: 8)
+        }
+    }
+
+    private var rightLyricColumn: some View {
+        let lyrics = app.playback.lyrics
+        let activeIdx = app.playback.activeLyricIndex
+
+        return ZStack(alignment: .bottom) {
+            if app.playback.isLoadingLyrics {
+                ProgressView()
+                    .tint(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if lyrics.lines.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text("lyrics.empty")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 20) {
+                            Spacer().frame(height: 80)
+
+                            ForEach(lyrics.lines) { line in
+                                let isActive = line.id == activeIdx
+                                LyricLineRowView(
+                                    line: line,
+                                    offsetMs: lyrics.offsetMs,
+                                    isActive: isActive,
+                                    showTranslation: app.settings.showLyricTranslation,
+                                    showRoma: app.settings.showLyricRoma,
+                                    onSeek: {
+                                        isUserScrollingLyrics = false
+                                        app.seek(to: Double(line.timeMs) / 1000.0)
+                                    }
+                                )
+                                .id(line.id)
+                            }
+
+                            Spacer().frame(height: 180)
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 8).onChanged { _ in
+                            pauseAutoFollowTemporarily()
+                        }
+                    )
+                    .onChange(of: activeIdx) { _, newIdx in
+                        guard !isUserScrollingLyrics, newIdx >= 0 else { return }
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.90)) {
+                            proxy.scrollTo(newIdx, anchor: .center)
+                        }
+                    }
+                    .onAppear {
+                        if activeIdx >= 0 {
+                            proxy.scrollTo(activeIdx, anchor: .center)
+                        }
+                    }
+                    .overlay(alignment: .bottom) {
+                        if isUserScrollingLyrics && activeIdx >= 0 {
+                            Button {
+                                isUserScrollingLyrics = false
+                                resumeFollowTask?.cancel()
+                                withAnimation(.spring(response: 0.42, dampingFraction: 0.90)) {
+                                    proxy.scrollTo(activeIdx, anchor: .center)
+                                }
+                            } label: {
+                                Label("lyrics.back_to_current", systemImage: "arrow.uturn.left")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 16)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pauseAutoFollowTemporarily() {
+        isUserScrollingLyrics = true
+        resumeFollowTask?.cancel()
+        resumeFollowTask = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            isUserScrollingLyrics = false
+        }
+    }
+
+    private var coverPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(.white.opacity(0.08))
+            .overlay(
+                Image(systemName: "music.note")
+                    .font(.system(size: 56))
+                    .foregroundStyle(.white.opacity(0.4))
+            )
+    }
+}
+
+private struct LyricLineRowView: View {
+    let line: ParsedLyricLine
+    let offsetMs: Int
+    let isActive: Bool
+    let showTranslation: Bool
+    let showRoma: Bool
+    let onSeek: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if isActive {
+                ActiveWordLyricText(line: line, offsetMs: offsetMs, fontSize: 25)
+            } else {
+                Text(line.text)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white.opacity(isHovered ? 0.72 : 0.36))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if showRoma, let roma = line.roma, !roma.isEmpty {
+                Text(roma)
+                    .font(.system(size: isActive ? 13 : 12, weight: .regular))
+                    .foregroundStyle(.white.opacity(isActive ? 0.68 : 0.28))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if showTranslation, let trans = line.translation, !trans.isEmpty {
+                Text(trans)
+                    .font(.system(size: isActive ? 16 : 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(isActive ? 0.80 : 0.32))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(.white.opacity(isHovered ? 0.08 : 0.0))
+        )
+        .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
+        .animation(.spring(response: 0.42, dampingFraction: 0.90), value: isActive)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(perform: onSeek)
+    }
+}
+
+/// Isolated subview subscribing to high-frequency `app.progress.currentSeconds`
+/// ONLY for the single currently active line, delivering smooth word-by-word luminance sweep.
+struct ActiveWordLyricText: View {
+    @Environment(AppStateModel.self) private var app
+    let line: ParsedLyricLine
+    let offsetMs: Int
+    let fontSize: CGFloat
+
+    var body: some View {
+        let posMs = Int(app.progress.currentSeconds * 1000.0)
+        if line.words.isEmpty {
+            Text(line.text)
+                .font(.system(size: fontSize, weight: .bold))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            line.words.reduce(Text("")) { acc, span in
+                let p = LyricEngine.wordProgress(
+                    for: span,
+                    lineStartMs: line.timeMs,
+                    offsetMs: offsetMs,
+                    positionMs: posMs
+                )
+                let opacity = 0.42 + 0.58 * p
+                return acc + Text(span.text)
+                    .font(.system(size: fontSize, weight: .bold))
+                    .foregroundColor(.white.opacity(opacity))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct NowPlayingScrubberView: View {
+    @Environment(AppStateModel.self) private var app
+    let accentColor: Color
+    let onSeek: (Double) -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        let dur = max(app.progress.durationSeconds, 0.0)
+        let cur = min(max(app.progress.currentSeconds, 0.0), max(dur, 0.0))
+        let ratio = dur > 0 ? cur / dur : 0.0
+
+        VStack(spacing: 6) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(0.18))
+                    Capsule()
+                        .fill(.white.opacity(0.92))
+                        .frame(width: max(0, geo.size.width * ratio))
+                }
+                .frame(height: isHovered ? 6 : 4)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onEnded { value in
+                            guard dur > 0, geo.size.width > 0 else { return }
+                            let target = min(max(value.location.x / geo.size.width, 0.0), 1.0)
+                            onSeek(dur * target)
+                        }
+                )
+            }
+            .frame(height: 16)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+
+            HStack {
+                Text(formatPlayTime(cur))
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.68))
+                Spacer()
+                Text(formatPlayTime(dur))
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.68))
+            }
+        }
+    }
+}

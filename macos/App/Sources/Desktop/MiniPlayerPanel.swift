@@ -1,0 +1,185 @@
+import AppKit
+import SwiftUI
+import XmusicCore
+
+/// Compact `312 × 96` floating Mini Player `NSPanel` toggled via `⌘⇧M`.
+@MainActor
+final class MiniPlayerPanelController {
+    private var panel: NSPanel?
+    private weak var appModel: AppStateModel?
+    private var onShowMainWindow: (() -> Void)?
+
+    func attach(appModel: AppStateModel, onShowMainWindow: @escaping () -> Void) {
+        self.appModel = appModel
+        self.onShowMainWindow = onShowMainWindow
+    }
+
+    func sync(visible: Bool) {
+        if visible {
+            ensurePanel()
+            panel?.orderFrontRegardless()
+        } else {
+            panel?.orderOut(nil)
+        }
+    }
+
+    func teardown() {
+        panel?.close()
+        panel = nil
+    }
+
+    private func ensurePanel() {
+        guard panel == nil, let appModel, let onShowMainWindow else { return }
+
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let w: CGFloat = 312
+        let h: CGFloat = 96
+        let rect = NSRect(x: screen.maxX - w - 24, y: screen.minY + 24, width: w, height: h)
+
+        let p = NSPanel(
+            contentRect: rect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.isMovableByWindowBackground = true
+        p.hidesOnDeactivate = false
+
+        let host = NSHostingView(
+            rootView: MiniPlayerContentView(
+                onExpandMain: { [weak appModel] in
+                    appModel?.isMiniPlayerPresented = false
+                    onShowMainWindow()
+                },
+                onClose: { [weak appModel] in
+                    appModel?.isMiniPlayerPresented = false
+                }
+            )
+            .environment(appModel)
+        )
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        p.contentView = host
+        self.panel = p
+    }
+}
+
+private struct MiniPlayerContentView: View {
+    @Environment(AppStateModel.self) private var app
+    let onExpandMain: () -> Void
+    let onClose: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Group {
+                    if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image): image.resizable().scaledToFill()
+                            default: placeholderCover
+                            }
+                        }
+                    } else {
+                        placeholderCover
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onTapGesture(perform: onExpandMain)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        if isHovered {
+                            Button(action: onClose) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    Text(app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 14) {
+                        Button { app.playPreviousTrack() } label: {
+                            Image(systemName: "backward.fill")
+                        }
+                        Button { app.togglePlayPause() } label: {
+                            Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
+                                .foregroundStyle(app.effectiveAccentColor)
+                        }
+                        Button { app.playNextTrack() } label: {
+                            Image(systemName: "forward.fill")
+                        }
+                        Spacer()
+                        Button {
+                            if let cur = app.playback.currentTrack {
+                                app.toggleFavorite(cur)
+                            }
+                        } label: {
+                            Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
+                                .foregroundStyle(app.playback.isCurrentLiked ? Color.red : Color.secondary)
+                        }
+                        Button(action: onExpandMain) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            MiniPlayerProgressBar(accentColor: app.effectiveAccentColor)
+        }
+        .frame(width: 312, height: 96)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+        )
+        .onHover { isHovered = $0 }
+    }
+
+    private var placeholderCover: some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(app.effectiveAccentColor.opacity(0.16))
+            .overlay(Image(systemName: "music.note").foregroundStyle(app.effectiveAccentColor))
+    }
+}
+
+private struct MiniPlayerProgressBar: View {
+    @Environment(AppStateModel.self) private var app
+    let accentColor: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let dur = max(app.progress.durationSeconds, 0.0)
+            let ratio = dur > 0 ? min(max(app.progress.currentSeconds / dur, 0.0), 1.0) : 0.0
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.primary.opacity(0.08))
+                Rectangle().fill(accentColor).frame(width: geo.size.width * ratio)
+            }
+        }
+        .frame(height: 3)
+    }
+}

@@ -8,20 +8,34 @@ extension Notification.Name {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var hideToMenuBarOnClose: () -> Bool = { true }
     var onSpaceKeyPressed: (() -> Void)?
+    var onSeekRelative: ((Double) -> Void)?
     var onDidBecomeActive: (() -> Void)?
     var onWillTerminateApp: (() -> Void)?
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            // Only treat bare Space as Play/Pause when focus is NOT in a text editor.
-            guard event.keyCode == 49,
-                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                  !(NSApp.keyWindow?.firstResponder is NSText) else {
+            // Never intercept keys while user is editing text.
+            guard !(NSApp.keyWindow?.firstResponder is NSText) else {
                 return event
             }
-            self?.onSpaceKeyPressed?()
-            return nil
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            // Bare Space -> Play / Pause
+            if event.keyCode == 49 && mods.isEmpty {
+                self?.onSpaceKeyPressed?()
+                return nil
+            }
+            // Option + Left/Right -> Seek -5s / +5s (per DESIGN.md)
+            if mods == [.option] {
+                if event.keyCode == 123 {
+                    self?.onSeekRelative?(-5.0)
+                    return nil
+                } else if event.keyCode == 124 {
+                    self?.onSeekRelative?(5.0)
+                    return nil
+                }
+            }
+            return event
         }
     }
 
@@ -43,12 +57,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            for window in sender.windows where window.canBecomeMain {
-                window.makeKeyAndOrderFront(nil)
-                break
-            }
+            showMainWindow()
         }
         return true
+    }
+
+    func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        for window in NSApp.windows where window.canBecomeMain {
+            window.makeKeyAndOrderFront(nil)
+            break
+        }
     }
 }
 
@@ -67,12 +86,18 @@ struct XmusicMacApp: App {
                 .frame(minWidth: 880, minHeight: 580)
                 .onAppear {
                     let model = appModel
+                    let delegate = appDelegate
                     appDelegate.hideToMenuBarOnClose = { [weak model] in
                         model?.settings.macHideToMenuBarOnClose ?? true
                     }
                     appDelegate.onSpaceKeyPressed = { [weak model] in
                         Task { @MainActor in
                             model?.togglePlayPause()
+                        }
+                    }
+                    appDelegate.onSeekRelative = { [weak model] delta in
+                        Task { @MainActor in
+                            model?.seekBy(deltaSeconds: delta)
                         }
                     }
                     appDelegate.onDidBecomeActive = { [weak model] in
@@ -84,6 +109,9 @@ struct XmusicMacApp: App {
                         Task { @MainActor in
                             model?.onAppWillTerminate()
                         }
+                    }
+                    model.attachDesktopSurfaces {
+                        delegate.showMainWindow()
                     }
                 }
         }
@@ -118,6 +146,18 @@ struct XmusicMacApp: App {
 
                 Divider()
 
+                Button("menu.volume_up") {
+                    appModel.adjustVolume(delta: 0.05)
+                }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+
+                Button("menu.volume_down") {
+                    appModel.adjustVolume(delta: -0.05)
+                }
+                .keyboardShortcut(.downArrow, modifiers: .command)
+
+                Divider()
+
                 Button("dock.like") {
                     if let cur = appModel.playback.currentTrack {
                         appModel.toggleFavorite(cur)
@@ -139,6 +179,22 @@ struct XmusicMacApp: App {
                 .keyboardShortcut("r", modifiers: .command)
             }
             CommandGroup(after: .sidebar) {
+                Button("command.palette.now_playing") {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                        appModel.isNowPlayingPresented.toggle()
+                    }
+                }
+
+                Button("menu.toggle_lyrics") {
+                    appModel.toggleDesktopLyrics()
+                }
+                .keyboardShortcut("l", modifiers: [.shift, .command])
+
+                Button("menu.toggle_mini_player") {
+                    appModel.toggleMiniPlayer()
+                }
+                .keyboardShortcut("m", modifiers: [.shift, .command])
+
                 Button("command.palette.toggle_inspector") {
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
                         appModel.isInspectorPresented.toggle()

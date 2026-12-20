@@ -10,7 +10,7 @@ struct SettingsView: View {
         TabView {
             generalTab
                 .tabItem { Label("settings.tab.general", systemImage: "gearshape") }
-            placeholderTab(title: "settings.tab.audio", systemImage: "speaker.wave.2")
+            audioAndLyricsTab
                 .tabItem { Label("settings.tab.audio", systemImage: "speaker.wave.2") }
             placeholderTab(title: "settings.tab.dsp", systemImage: "slider.vertical.3")
                 .tabItem { Label("settings.tab.dsp", systemImage: "slider.vertical.3") }
@@ -65,8 +65,69 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 4)
 
+                Toggle("settings.theme.dynamic_cover_color", isOn: $app.settings.dynamicCoverColor)
+                    .onChange(of: app.settings.dynamicCoverColor) { _, _ in app.persistSettings() }
+
+                Toggle("settings.window.menubar_lyric", isOn: $app.settings.macMenuBarLyricEnabled)
+                    .onChange(of: app.settings.macMenuBarLyricEnabled) { _, _ in app.persistSettings() }
+
                 Toggle("settings.window.hide_on_close", isOn: $app.settings.macHideToMenuBarOnClose)
                     .onChange(of: app.settings.macHideToMenuBarOnClose) { _, _ in app.persistSettings() }
+            }
+            .formStyle(.grouped)
+            .padding(16)
+        }
+    }
+
+    private var audioAndLyricsTab: some View {
+        @Bindable var app = app
+        return ScrollView {
+            Form {
+                Section("settings.audio.section") {
+                    Picker("settings.audio.quality", selection: $app.settings.playQuality) {
+                        Text("128k").tag("128k")
+                        Text("320k").tag("320k")
+                        Text("FLAC").tag("flac")
+                        Text("Hi-Res 24-bit").tag("flac24bit")
+                    }
+                    .onChange(of: app.settings.playQuality) { _, _ in app.persistSettings() }
+
+                    Toggle("settings.audio.soft_play_pause", isOn: $app.settings.softPlayPause)
+                        .onChange(of: app.settings.softPlayPause) { _, _ in app.persistSettings() }
+                }
+
+                Section("settings.lyrics.section") {
+                    Toggle("settings.lyrics.translation", isOn: $app.settings.showLyricTranslation)
+                        .onChange(of: app.settings.showLyricTranslation) { _, _ in app.persistSettings() }
+
+                    Toggle("settings.lyrics.roma", isOn: $app.settings.showLyricRoma)
+                        .onChange(of: app.settings.showLyricRoma) { _, _ in app.persistSettings() }
+
+                    Toggle("menu.toggle_lyrics", isOn: $app.settings.desktopLyricEnabled)
+                        .onChange(of: app.settings.desktopLyricEnabled) { _, _ in app.persistSettings() }
+
+                    Toggle("desktop_lyrics.lock", isOn: $app.settings.desktopLyricLocked)
+                        .onChange(of: app.settings.desktopLyricLocked) { _, _ in app.persistSettings() }
+                        .disabled(!app.settings.desktopLyricEnabled)
+
+                    HStack {
+                        Text("settings.lyrics.font_size")
+                        Slider(
+                            value: Binding(
+                                get: { Double(app.settings.desktopLyricFontSize) },
+                                set: {
+                                    app.settings.desktopLyricFontSize = Int($0.rounded())
+                                    app.persistSettings()
+                                }
+                            ),
+                            in: 12...32,
+                            step: 1
+                        )
+                        Text("\(app.settings.desktopLyricFontSize) pt")
+                            .monospacedDigit()
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                }
             }
             .formStyle(.grouped)
             .padding(16)

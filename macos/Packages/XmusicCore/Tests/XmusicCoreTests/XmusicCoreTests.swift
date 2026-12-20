@@ -660,6 +660,67 @@ final class XmusicCoreTests: XCTestCase {
         let afterUnpair = await client.currentState()
         XCTAssertFalse(afterUnpair.isPaired)
     }
+
+    // MARK: - M3: Word-by-Word LyricEngine (LRC / QRC / KRC / YRC / MRC)
+
+    func testLyricEngineWordTimingTranslationOffsetAndBinarySearch() {
+        let info = LyricInfo(
+            lyric: """
+            [offset:100]
+            [00:01.000]Hello World
+            [00:05.500][00:12.000]Chorus Line
+            """,
+            tlyric: """
+            [00:01.050]你好 世界
+            [00:05.500]副歌第一遍
+            """,
+            rlyric: """
+            [00:01.000]he lo wo ld
+            """,
+            lxlyric: """
+            [00:01.000]<0,400>Hello<400,600> World
+            """
+        )
+
+        let parsed = LyricEngine.parse(info)
+        XCTAssertEqual(parsed.offsetMs, 100)
+        XCTAssertTrue(parsed.hasWordTiming)
+        XCTAssertEqual(parsed.lines.count, 3)
+
+        let first = parsed.lines[0]
+        XCTAssertEqual(first.timeMs, 1000)
+        XCTAssertEqual(first.endTimeMs, 5500)
+        XCTAssertEqual(first.text, "Hello World")
+        XCTAssertEqual(first.translation, "你好 世界") // ±80ms tolerance match (1050 vs 1000)
+        XCTAssertEqual(first.roma, "he lo wo ld")
+        XCTAssertEqual(first.words.count, 2)
+        XCTAssertEqual(first.words[0], LyricWordSpan(startOffsetMs: 0, durationMs: 400, text: "Hello"))
+        XCTAssertEqual(first.words[1], LyricWordSpan(startOffsetMs: 400, durationMs: 600, text: " World"))
+
+        // Multi-timestamp expansion sorted chronologically
+        XCTAssertEqual(parsed.lines[1].timeMs, 5500)
+        XCTAssertEqual(parsed.lines[1].translation, "副歌第一遍")
+        XCTAssertEqual(parsed.lines[2].timeMs, 12000)
+        XCTAssertEqual(parsed.lines[2].text, "Chorus Line")
+
+        // Binary search with +100ms offset
+        XCTAssertEqual(LyricEngine.activeLineIndex(in: parsed, positionMs: 500), -1)
+        XCTAssertEqual(LyricEngine.activeLineIndex(in: parsed, positionMs: 900), 0)
+        XCTAssertEqual(LyricEngine.activeLineIndex(in: parsed, positionMs: 5400), 1)
+        XCTAssertEqual(LyricEngine.activeLineIndex(in: parsed, positionMs: 13000), 2)
+
+        // Word-by-word luminance sweep progress
+        let pMidWord0 = LyricEngine.wordProgress(for: first.words[0], lineStartMs: first.timeMs, offsetMs: parsed.offsetMs, positionMs: 1100)
+        XCTAssertEqual(pMidWord0, 0.5, accuracy: 0.001)
+        let pMidWord1 = LyricEngine.wordProgress(for: first.words[1], lineStartMs: first.timeMs, offsetMs: parsed.offsetMs, positionMs: 1600)
+        XCTAssertEqual(pMidWord1, 0.5, accuracy: 0.001)
+
+        // End-to-end KRC -> LyricEngine
+        let krcInfo = KgCrypto.parseKrcLyric(KgCrypto.decodeKrcLyric("a3JjMTjb6kGOA0B3Yb6EHB7jW1mQdtGEFv+9juY3gAyyV56V4tt1d+aOfaI="))
+        let krcParsed = LyricEngine.parse(krcInfo)
+        XCTAssertTrue(krcParsed.hasWordTiming)
+        XCTAssertEqual(krcParsed.lines.first?.words.map(\.text), ["Hello", " World"])
+    }
 }
 
 private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {

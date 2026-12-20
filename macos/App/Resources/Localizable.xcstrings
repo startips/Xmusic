@@ -33,6 +33,22 @@
         }
       }
     },
+    "action.close": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
+          }
+        }
+      }
+    },
     "action.create": {
       "localizations": {
         "en": {
@@ -113,6 +129,22 @@
         }
       }
     },
+    "command.palette.now_playing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Immersive Now Playing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开/收起沉浸播放页"
+          }
+        }
+      }
+    },
     "command.palette.open": {
       "localizations": {
         "en": {
@@ -189,6 +221,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "切换浅色/深色外观"
+          }
+        }
+      }
+    },
+    "desktop_lyrics.idle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xmusic Desktop Lyrics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xmusic 桌面歌词"
+          }
+        }
+      }
+    },
+    "desktop_lyrics.lock": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock Desktop Lyrics (Click-Through)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁定悬浮歌词（穿透点击）"
+          }
+        }
+      }
+    },
+    "desktop_lyrics.unlock": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock Desktop Lyrics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解锁悬浮歌词"
           }
         }
       }
@@ -401,6 +481,70 @@
         }
       }
     },
+    "lyrics.back_to_current": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to Current Line"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回到当前行"
+          }
+        }
+      }
+    },
+    "lyrics.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No lyrics available for this track"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前歌曲暂无歌词"
+          }
+        }
+      }
+    },
+    "lyrics.toggle.roma": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roma"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音译"
+          }
+        }
+      }
+    },
+    "lyrics.toggle.translation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trans"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "译文"
+          }
+        }
+      }
+    },
     "menu.playback": {
       "localizations": {
         "en": {
@@ -461,6 +605,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "迷你播控窗"
+          }
+        }
+      }
+    },
+    "menu.volume_down": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decrease Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "降低音量"
+          }
+        }
+      }
+    },
+    "menu.volume_up": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Increase Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提高音量"
+          }
+        }
+      }
+    },
+    "menubar.quit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit Xmusic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 Xmusic"
+          }
+        }
+      }
+    },
+    "menubar.show_window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Main Window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示主窗口"
           }
         }
       }
@@ -646,13 +854,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Private Radio arrives in M3 along with CoreAudio DSP & Metal Lyrics."
+            "value": "Private Radio, CoreAudio 5-Band EQ DSP & DMG Release Pipeline arrive in M4."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "私人电台将在 M3 与 CoreAudio DSP 及 Metal 逐字歌词一同上线。"
+            "value": "私人电台、CoreAudio 5 段参量均衡器 DSP 及 DMG 发版流水线将在 M4 交付。"
           }
         }
       }
@@ -913,6 +1121,54 @@
         }
       }
     },
+    "settings.audio.quality": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preferred Quality"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认播放音质"
+          }
+        }
+      }
+    },
+    "settings.audio.section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback & Quality"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放与音质"
+          }
+        }
+      }
+    },
+    "settings.audio.soft_play_pause": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smooth Fade on Play / Pause"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放与暂停平滑淡入淡出"
+          }
+        }
+      }
+    },
     "settings.backup.export": {
       "localizations": {
         "en": {
@@ -973,6 +1229,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "备份与恢复"
+          }
+        }
+      }
+    },
+    "settings.lyrics.font_size": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop Lyric Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面歌词字号"
+          }
+        }
+      }
+    },
+    "settings.lyrics.roma": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Romanization (Pinyin / Romaji)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示歌词音译 / 罗马音"
+          }
+        }
+      }
+    },
+    "settings.lyrics.section": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lyrics & Overlay"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌词与桌面浮窗"
+          }
+        }
+      }
+    },
+    "settings.lyrics.translation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Lyric Translation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示双语歌词翻译"
           }
         }
       }
@@ -1217,6 +1537,22 @@
         }
       }
     },
+    "settings.theme.dynamic_cover_color": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adapt Fluid Backdrop to Album Art"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沉浸流体背景随专辑封面取色"
+          }
+        }
+      }
+    },
     "settings.theme.mode": {
       "localizations": {
         "en": {
@@ -1309,6 +1645,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭主窗口时隐藏到菜单栏继续播放"
+          }
+        }
+      }
+    },
+    "settings.window.menubar_lyric": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Scrolling Lyrics in Menu Bar (local only)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在顶部菜单栏滚动显示实时歌词（仅本机生效）"
           }
         }
       }
