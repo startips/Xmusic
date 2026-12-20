@@ -167,6 +167,17 @@ struct NowPlayingOverlayView: View {
             }
             .frame(maxWidth: coverSide)
 
+            if app.settings.visualizerMode != "off" {
+                SpectrumVisualizerView(
+                    analyzer: app.spectrumAnalyzer,
+                    mode: app.settings.visualizerMode,
+                    isPlaying: app.playback.isPlaying,
+                    tint: .white
+                )
+                .frame(maxWidth: coverSide)
+                .frame(height: 36)
+            }
+
             NowPlayingScrubberView(accentColor: app.effectiveAccentColor) { target in
                 app.seek(to: target)
             }

@@ -25,7 +25,7 @@ public enum BackupCodecError: Error, LocalizedError, Sendable {
 public enum BackupCodec {
     public static let typeAll = "xmusic_all_v1"
     public static let keyDislike = "@dislike_list"
-    public static let keyRadioProfile = "@xmusic_private_radio_v1"
+    public static let keyRadioProfile = "@xmusic_private_radio_profile_v1"
 
     public static func detectSourceFromPlaylistInput(_ input: String, fallbackSource: String = "wy") -> String {
         let lower = input.lowercased()

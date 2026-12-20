@@ -12,7 +12,7 @@ struct SettingsView: View {
                 .tabItem { Label("settings.tab.general", systemImage: "gearshape") }
             audioAndLyricsTab
                 .tabItem { Label("settings.tab.audio", systemImage: "speaker.wave.2") }
-            placeholderTab(title: "settings.tab.dsp", systemImage: "slider.vertical.3")
+            dspTab
                 .tabItem { Label("settings.tab.dsp", systemImage: "slider.vertical.3") }
             sourcesTab
                 .tabItem { Label("settings.tab.sources", systemImage: "shippingbox") }
@@ -92,6 +92,35 @@ struct SettingsView: View {
                     }
                     .onChange(of: app.settings.playQuality) { _, _ in app.persistSettings() }
 
+                    HStack {
+                        Picker("settings.audio.output_device", selection: Binding(
+                            get: { app.settings.macOutputDeviceUID ?? "" },
+                            set: {
+                                app.settings.macOutputDeviceUID = $0.isEmpty ? nil : $0
+                                app.persistSettings()
+                            }
+                        )) {
+                            Text("settings.audio.output_default").tag("")
+                            ForEach(app.outputDevices) { dev in
+                                Text("\(dev.name) (\(Int(dev.nominalSampleRate / 1000))kHz)").tag(dev.uid)
+                            }
+                        }
+                        Button {
+                            app.refreshOutputDevices()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+
+                    Picker("settings.audio.visualizer", selection: $app.settings.visualizerMode) {
+                        Text("visualizer.off").tag("off")
+                        Text("visualizer.bars").tag("bars")
+                        Text("visualizer.ribbon").tag("ribbon")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: app.settings.visualizerMode) { _, _ in app.persistSettings() }
+
                     Toggle("settings.audio.soft_play_pause", isOn: $app.settings.softPlayPause)
                         .onChange(of: app.settings.softPlayPause) { _, _ in app.persistSettings() }
                 }
@@ -126,6 +155,138 @@ struct SettingsView: View {
                         Text("\(app.settings.desktopLyricFontSize) pt")
                             .monospacedDigit()
                             .frame(width: 44, alignment: .trailing)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .padding(16)
+        }
+    }
+
+    private var dspTab: some View {
+        @Bindable var app = app
+        return ScrollView {
+            Form {
+                Section("eq.section.engine") {
+                    Toggle("eq.enable", isOn: $app.settings.eqEnabled)
+                        .onChange(of: app.settings.eqEnabled) { _, _ in app.persistSettings() }
+
+                    Toggle("eq.volume_norm", isOn: $app.settings.volumeNorm)
+                        .onChange(of: app.settings.volumeNorm) { _, _ in app.persistSettings() }
+
+                    Picker("eq.preset", selection: Binding(
+                        get: { app.settings.eqPreset },
+                        set: { app.applyEqPreset($0) }
+                    )) {
+                        Text("eq.preset.flat").tag("flat")
+                        Text("eq.preset.pop").tag("pop")
+                        Text("eq.preset.rock").tag("rock")
+                        Text("eq.preset.classical").tag("classical")
+                        Text("eq.preset.jazz").tag("jazz")
+                        Text("eq.preset.vocal").tag("vocal")
+                        Text("eq.preset.bass").tag("bass")
+                        if !app.customEqProfiles.isEmpty {
+                            Divider()
+                            ForEach(app.customEqProfiles) { profile in
+                                Text(profile.name).tag(profile.id)
+                            }
+                        }
+                    }
+                }
+
+                Section("eq.section.bands") {
+                    ForEach(0..<5, id: \.self) { idx in
+                        let freq = DspConfig.centerFreqsHz[idx]
+                        let freqLabel = freq >= 1000 ? String(format: "%.1f kHz", Double(freq) / 1000.0) : "\(freq) Hz"
+                        let mb = idx < app.settings.eqBands.count ? app.settings.eqBands[idx] : 0
+                        HStack(spacing: 12) {
+                            Text(freqLabel)
+                                .font(.system(size: 12, weight: .medium))
+                                .monospacedDigit()
+                                .frame(width: 62, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(mb) / 100.0 },
+                                    set: { newDb in
+                                        var next = DspConfig.clampBands(app.settings.eqBands)
+                                        next[idx] = Int((newDb * 100.0).rounded())
+                                        app.settings.eqBands = next
+                                        app.settings.eqPreset = "custom"
+                                        app.persistSettings()
+                                    }
+                                ),
+                                in: -15.0...15.0,
+                                step: 0.5
+                            )
+                            .disabled(!app.settings.eqEnabled)
+                            Text(String(format: "%+.1f dB", Double(mb) / 100.0))
+                                .font(.system(size: 11))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(width: 58, alignment: .trailing)
+                        }
+                    }
+                }
+
+                Section("eq.section.enhancers") {
+                    HStack(spacing: 12) {
+                        Text("eq.bass_boost")
+                            .frame(width: 110, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(app.settings.bassBoost) },
+                                set: {
+                                    app.settings.bassBoost = Int($0.rounded())
+                                    app.persistSettings()
+                                }
+                            ),
+                            in: 0...1000,
+                            step: 25
+                        )
+                        .disabled(!app.settings.eqEnabled)
+                        Text("\(app.settings.bassBoost / 10)%")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 48, alignment: .trailing)
+                    }
+
+                    HStack(spacing: 12) {
+                        Text("eq.loudness")
+                            .frame(width: 110, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(app.settings.loudnessGain) / 100.0 },
+                                set: {
+                                    app.settings.loudnessGain = Int(($0 * 100.0).rounded())
+                                    app.persistSettings()
+                                }
+                            ),
+                            in: 0...12,
+                            step: 0.5
+                        )
+                        .disabled(!app.settings.eqEnabled)
+                        Text(String(format: "+%.1f dB", Double(app.settings.loudnessGain) / 100.0))
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, alignment: .trailing)
+                    }
+
+                    HStack {
+                        Button("eq.reset_flat") {
+                            app.settings.eqBands = [0, 0, 0, 0, 0]
+                            app.settings.bassBoost = 0
+                            app.settings.loudnessGain = 0
+                            app.settings.eqPreset = "flat"
+                            app.persistSettings()
+                        }
+                        Spacer()
+                        Button("eq.save_profile") {
+                            let label = "EQ \(app.customEqProfiles.count + 1)"
+                            app.saveCustomEqProfile(name: label)
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
                 }
             }
@@ -375,27 +536,73 @@ struct SettingsView: View {
     }
 
     private var storageTab: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("settings.backup.title")
-                    .font(.system(size: 14, weight: .semibold))
-                Text("settings.backup.subtitle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 12) {
-                    Button("settings.backup.export") {
-                        exportBackupWithPanel()
+        @Bindable var app = app
+        let mbUsed = Double(app.audioCacheSizeBytes) / (1024.0 * 1024.0)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("storage.cache.title")
+                        .font(.system(size: 14, weight: .semibold))
+                    HStack {
+                        Text("storage.cache.used")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(String(format: "%.1f MB", mbUsed))
+                            .font(.system(size: 12, weight: .semibold))
+                            .monospacedDigit()
                     }
-                    .buttonStyle(.borderedProminent)
+                    HStack(spacing: 12) {
+                        Text("storage.cache.limit")
+                            .font(.system(size: 12))
+                        Slider(
+                            value: Binding(
+                                get: { Double(app.settings.cacheMaxSizeMb) },
+                                set: {
+                                    app.settings.cacheMaxSizeMb = Int($0.rounded())
+                                    app.persistSettings()
+                                }
+                            ),
+                            in: 256...4096,
+                            step: 256
+                        )
+                        Text("\(app.settings.cacheMaxSizeMb) MB")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .frame(width: 60, alignment: .trailing)
+                    }
+                    Button("storage.cache.clear") {
+                        app.clearAudioCache()
+                    }
+                    .controlSize(.small)
+                }
 
-                    Button("settings.backup.import") {
-                        importBackupWithPanel()
+                Divider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("settings.backup.title")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("settings.backup.subtitle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 12) {
+                        Button("settings.backup.export") {
+                            exportBackupWithPanel()
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button("settings.backup.import") {
+                            importBackupWithPanel()
+                        }
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
+            .onAppear {
+                app.refreshAudioCacheStats()
+            }
         }
     }
 

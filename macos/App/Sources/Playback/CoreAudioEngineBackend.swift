@@ -1,0 +1,593 @@
+import AVFoundation
+import CoreAudio
+import Foundation
+import MediaPlayer
+import os
+import XmusicCore
+
+/// Fixed-capacity Float32 PCM ring buffer transferring decoded frames from background `AVAudioFile` reader
+/// to the real-time CoreAudio `AVAudioSourceNode` render thread with zero audio-thread allocations.
+private final class PCMRingBuffer: @unchecked Sendable {
+    let channelCount: Int
+    let capacityFrames: Int
+    private var lock = os_unfair_lock()
+    private var storage: [[Float]]
+    private var readPos: Int = 0
+    private var writePos: Int = 0
+    private var count: Int = 0
+    private var eof: Bool = false
+
+    init(channelCount: Int, capacityFrames: Int = 65_536) {
+        self.channelCount = max(1, min(channelCount, 8))
+        self.capacityFrames = capacityFrames
+        self.storage = (0..<self.channelCount).map { _ in [Float](repeating: 0, count: capacityFrames) }
+    }
+
+    func reset() {
+        os_unfair_lock_lock(&lock)
+        readPos = 0
+        writePos = 0
+        count = 0
+        eof = false
+        os_unfair_lock_unlock(&lock)
+    }
+
+    func markEOF() {
+        os_unfair_lock_lock(&lock)
+        eof = true
+        os_unfair_lock_unlock(&lock)
+    }
+
+    func availableToWrite() -> Int {
+        os_unfair_lock_lock(&lock)
+        let free = capacityFrames - count
+        os_unfair_lock_unlock(&lock)
+        return free
+    }
+
+    func write(from buffer: AVAudioPCMBuffer) -> Int {
+        guard let floatData = buffer.floatChannelData else { return 0 }
+        let frames = Int(buffer.frameLength)
+        guard frames > 0 else { return 0 }
+        let srcChannels = Int(buffer.format.channelCount)
+
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+
+        let writable = min(frames, capacityFrames - count)
+        guard writable > 0 else { return 0 }
+
+        let firstChunk = min(writable, capacityFrames - writePos)
+        let secondChunk = writable - firstChunk
+
+        for c in 0..<channelCount {
+            let src = floatData[min(c, srcChannels - 1)]
+            storage[c].withUnsafeMutableBufferPointer { dst in
+                guard let base = dst.baseAddress else { return }
+                base.advanced(by: writePos).update(from: src, count: firstChunk)
+                if secondChunk > 0 {
+                    base.update(from: src.advanced(by: firstChunk), count: secondChunk)
+                }
+            }
+        }
+        writePos = (writePos + writable) % capacityFrames
+        count += writable
+        return writable
+    }
+
+    /// Real-time render thread pop: returns `(framesRead, reachedEnd)`.
+    func read(into channels: [UnsafeMutablePointer<Float>], frameCount: Int) -> (Int, Bool) {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+
+        let readable = min(frameCount, count)
+        if readable > 0 {
+            let firstChunk = min(readable, capacityFrames - readPos)
+            let secondChunk = readable - firstChunk
+            let outChannels = min(channels.count, channelCount)
+            for c in 0..<outChannels {
+                storage[c].withUnsafeBufferPointer { src in
+                    guard let base = src.baseAddress else { return }
+                    channels[c].update(from: base.advanced(by: readPos), count: firstChunk)
+                    if secondChunk > 0 {
+                        channels[c].advanced(by: firstChunk).update(from: base, count: secondChunk)
+                    }
+                }
+            }
+            readPos = (readPos + readable) % capacityFrames
+            count -= readable
+        }
+        if readable < frameCount {
+            for ptr in channels {
+                ptr.advanced(by: readable).initialize(repeating: 0, count: frameCount - readable)
+            }
+        }
+        let ended = eof && count == 0 && readable == 0
+        return (readable, ended)
+    }
+}
+
+private final class CoreAudioPlaybackStateBox: @unchecked Sendable {
+    private let lock = NSLock()
+    var isEnginePlaying = false
+    var decodedFramesConsumed: Int64 = 0
+    var seekOriginFrames: Int64 = 0
+    var decodeGeneration: UInt64 = 0
+    var endNotified = false
+
+    func withLock<T>(_ body: (CoreAudioPlaybackStateBox) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(self)
+    }
+}
+
+/// Phase 2 audiophile audio engine built on native CoreAudio + `AVAudioEngine`:
+/// - Uses `AudioStreamCache` (disk LRU + fast-fail HTTP 400/401/403/404/410/416) for remote streams
+/// - Decodes FLAC / ALAC / MP3 / AAC / WAV via native `AVAudioFile` on a dedicated high-priority queue
+/// - Runs zero-allocation 64-bit `XmusicDspProcessor` (5-Band EQ, 85Hz Bass Shelf, Loudness, ReplayGain/AGC, Limiter)
+///   + live 1024-pt FFT spectrum inside `AVAudioSourceNode`
+/// - Supports CoreAudio output device selection (`setOutputDevice(uid:)`)
+/// - Falls back seamlessly to `AVPlayerBackend` if an exotic container cannot be opened by `AVAudioFile`.
+@MainActor
+final class CoreAudioEngineBackend: AudioPlayerBackend {
+    var onStateChanged: ((AudioBackendState) -> Void)?
+    var onProgressChanged: ((Double, Double, Double) -> Void)?
+    var onRemoteNext: (() -> Void)?
+    var onRemotePrevious: (() -> Void)?
+    var onRemoteTogglePlayPause: (() -> Void)?
+
+    private(set) var state: AudioBackendState = .idle {
+        didSet {
+            if oldValue != state {
+                onStateChanged?(state)
+            }
+        }
+    }
+    private(set) var currentTimeSec: Double = 0.0
+    private(set) var durationSec: Double = 0.0
+    private(set) var bufferedSec: Double = 0.0
+
+    var volume: Float = 0.8 {
+        didSet {
+            let clamped = min(max(volume, 0.0), 1.0)
+            if clamped != volume { volume = clamped }
+            engine.mainMixerNode.outputVolume = clamped
+            fallbackBackend.volume = clamped
+        }
+    }
+
+    var softPlayPause: Bool = true {
+        didSet {
+            fallbackBackend.softPlayPause = softPlayPause
+        }
+    }
+
+    let dspProcessor = XmusicDspProcessor()
+    let streamCache: AudioStreamCache
+
+    private let engine = AVAudioEngine()
+    private var sourceNode: AVAudioSourceNode?
+    private let fallbackBackend = AVPlayerBackend()
+    private var usingFallback = false
+    private var selectedOutputDeviceUID: String?
+
+    private let decodeQueue = DispatchQueue(label: "com.startips.xmusic.coreaudio.decode", qos: .userInteractive)
+    private var activeFileURL: URL?
+    private var activeFormat: AVAudioFormat?
+    private var ringBuffer: PCMRingBuffer?
+    private var totalFrames: AVAudioFramePosition = 0
+    private var sampleRate: Double = 44100.0
+
+    private let playbackState = CoreAudioPlaybackStateBox()
+
+    private var progressTimer: Timer?
+    private var currentTrackInfo: (title: String, artist: String, album: String, duration: Double)?
+    private var remoteCommandsConfigured = false
+
+    init(cacheDirectory: URL, maxCacheSizeMb: Int = 1024) {
+        self.streamCache = AudioStreamCache(directoryURL: cacheDirectory, maxSizeMb: maxCacheSizeMb)
+        engine.mainMixerNode.outputVolume = volume
+
+        fallbackBackend.onStateChanged = { [weak self] st in
+            guard let self, self.usingFallback else { return }
+            self.state = st
+        }
+        fallbackBackend.onProgressChanged = { [weak self] cur, dur, buf in
+            guard let self, self.usingFallback else { return }
+            self.currentTimeSec = cur
+            self.durationSec = dur
+            self.bufferedSec = buf
+            self.onProgressChanged?(cur, dur, buf)
+        }
+        fallbackBackend.onRemoteNext = { [weak self] in self?.onRemoteNext?() }
+        fallbackBackend.onRemotePrevious = { [weak self] in self?.onRemotePrevious?() }
+        fallbackBackend.onRemoteTogglePlayPause = { [weak self] in self?.onRemoteTogglePlayPause?() }
+
+        configureRemoteCommands()
+        startProgressTimer()
+    }
+
+    func updateDspParameters(_ params: XmusicDspParameters) {
+        dspProcessor.updateParameters(params)
+    }
+
+    func setOutputDevice(uid: String?) {
+        selectedOutputDeviceUID = uid
+        applySelectedOutputDevice()
+    }
+
+    func load(_ request: AudioStreamRequest, autoPlay: Bool) async throws {
+        stopInternal(resetTrackInfo: false)
+        state = .buffering
+
+        let localURL: URL
+        if request.isLocalFile {
+            localURL = request.url
+        } else {
+            let cacheKey = request.cacheKey ?? request.url.absoluteString
+            do {
+                localURL = try await streamCache.fetchAndCache(
+                    url: request.url,
+                    cacheKey: cacheKey,
+                    headers: request.headers
+                )
+            } catch {
+                // Fast-fail HTTP 400/401/403/404/410/416 should propagate so caller can retry/switch source
+                if case AudioCacheError.fastFailHTTP = error {
+                    throw error
+                }
+                // Fallback to direct AVPlayer streaming for non-cacheable streams
+                usingFallback = true
+                try await fallbackBackend.load(request, autoPlay: autoPlay)
+                return
+            }
+        }
+
+        // Open with CoreAudio AVAudioFile; if container unsupported, fall back seamlessly to AVPlayer
+        let audioFile: AVAudioFile
+        do {
+            audioFile = try AVAudioFile(forReading: localURL)
+        } catch {
+            usingFallback = true
+            let localReq = AudioStreamRequest(url: localURL, isLocalFile: true)
+            try await fallbackBackend.load(localReq, autoPlay: autoPlay)
+            return
+        }
+
+        usingFallback = false
+        let fmt = audioFile.processingFormat
+        activeFileURL = localURL
+        activeFormat = fmt
+        totalFrames = audioFile.length
+        sampleRate = max(8000.0, fmt.sampleRate)
+        durationSec = Double(totalFrames) / sampleRate
+        bufferedSec = durationSec
+        currentTimeSec = 0.0
+
+        let ring = PCMRingBuffer(channelCount: Int(fmt.channelCount))
+        self.ringBuffer = ring
+        dspProcessor.resetState(sampleRate: sampleRate)
+
+        let gen = playbackState.withLock { box -> UInt64 in
+            box.decodeGeneration &+= 1
+            box.decodedFramesConsumed = 0
+            box.seekOriginFrames = 0
+            box.endNotified = false
+            box.isEnginePlaying = autoPlay
+            return box.decodeGeneration
+        }
+
+        try rebuildAudioGraph(format: fmt, ring: ring)
+        startDecodeLoop(fileURL: localURL, startFrame: 0, ring: ring, generation: gen)
+
+        if autoPlay {
+            try startEngineIfNeeded()
+            state = .playing
+        } else {
+            state = .paused
+        }
+        updateNowPlayingInfo()
+    }
+
+    func updateMetadata(title: String, artist: String, album: String, duration: Double) {
+        currentTrackInfo = (title, artist, album, duration)
+        if duration > 0 && durationSec <= 0 {
+            durationSec = duration
+        }
+        fallbackBackend.updateMetadata(title: title, artist: artist, album: album, duration: duration)
+        updateNowPlayingInfo()
+    }
+
+    func play() {
+        if usingFallback {
+            fallbackBackend.play()
+            return
+        }
+        guard activeFileURL != nil else { return }
+        playbackState.withLock { $0.isEnginePlaying = true }
+        try? startEngineIfNeeded()
+        state = .playing
+        updateNowPlayingInfo()
+    }
+
+    func pause() {
+        if usingFallback {
+            fallbackBackend.pause()
+            return
+        }
+        guard activeFileURL != nil else { return }
+        playbackState.withLock { $0.isEnginePlaying = false }
+        engine.pause()
+        state = .paused
+        updateNowPlayingInfo()
+    }
+
+    func stop() {
+        stopInternal(resetTrackInfo: true)
+        state = .idle
+        updateNowPlayingInfo()
+    }
+
+    func seek(to seconds: Double) async {
+        if usingFallback {
+            await fallbackBackend.seek(to: seconds)
+            return
+        }
+        guard let fileURL = activeFileURL, let ring = ringBuffer else { return }
+        let clampedSec = min(max(0.0, seconds), max(0.0, durationSec))
+        let targetFrame = AVAudioFramePosition(clampedSec * sampleRate)
+
+        let gen = playbackState.withLock { box -> UInt64 in
+            box.decodeGeneration &+= 1
+            box.seekOriginFrames = Int64(targetFrame)
+            box.decodedFramesConsumed = 0
+            box.endNotified = false
+            return box.decodeGeneration
+        }
+        ring.reset()
+        dspProcessor.resetState(sampleRate: sampleRate)
+        currentTimeSec = clampedSec
+        onProgressChanged?(currentTimeSec, durationSec, bufferedSec)
+        updateNowPlayingInfo()
+        startDecodeLoop(fileURL: fileURL, startFrame: targetFrame, ring: ring, generation: gen)
+    }
+
+    // MARK: - CoreAudio Graph & Real-Time Render
+
+    private func rebuildAudioGraph(format: AVAudioFormat, ring: PCMRingBuffer) throws {
+        engine.stop()
+        if let oldNode = sourceNode {
+            engine.detach(oldNode)
+            sourceNode = nil
+        }
+
+        let dsp = self.dspProcessor
+        let sr = format.sampleRate
+        let chCount = Int(format.channelCount)
+        let stateBox = self.playbackState
+
+        let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
+            let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+            let frames = Int(frameCount)
+            var channelPtrs: [UnsafeMutablePointer<Float>] = []
+            channelPtrs.reserveCapacity(chCount)
+            for i in 0..<min(abl.count, chCount) {
+                if let ptr = abl[i].mData?.assumingMemoryBound(to: Float.self) {
+                    channelPtrs.append(ptr)
+                }
+            }
+            guard !channelPtrs.isEmpty else { return noErr }
+
+            let playing = stateBox.withLock { $0.isEnginePlaying }
+            if !playing {
+                for ptr in channelPtrs {
+                    ptr.initialize(repeating: 0, count: frames)
+                }
+                return noErr
+            }
+
+            let (readFrames, reachedEnd) = ring.read(into: channelPtrs, frameCount: frames)
+            if readFrames > 0 {
+                dsp.processNonInterleaved(channels: channelPtrs, frameCount: frames, sampleRate: sr)
+                stateBox.withLock { $0.decodedFramesConsumed += Int64(readFrames) }
+            }
+            if reachedEnd {
+                let shouldNotify = stateBox.withLock { box -> Bool in
+                    guard !box.endNotified else { return false }
+                    box.endNotified = true
+                    box.isEnginePlaying = false
+                    return true
+                }
+                if shouldNotify {
+                    Task { @MainActor [weak self] in
+                        self?.handlePlaybackEnded()
+                    }
+                }
+            }
+            return noErr
+        }
+
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        engine.mainMixerNode.outputVolume = volume
+        sourceNode = node
+        applySelectedOutputDevice()
+        engine.prepare()
+    }
+
+    private func applySelectedOutputDevice() {
+        guard let outputUnit = engine.outputNode.audioUnit else { return }
+        let targetID: AudioDeviceID?
+        if let uid = selectedOutputDeviceUID, !uid.isEmpty {
+            targetID = CoreAudioDeviceManager.resolveDeviceID(forUID: uid) ?? CoreAudioDeviceManager.defaultOutputDeviceID()
+        } else {
+            targetID = CoreAudioDeviceManager.defaultOutputDeviceID()
+        }
+        guard var devID = targetID else { return }
+        let wasRunning = engine.isRunning
+        if wasRunning { engine.pause() }
+        AudioUnitSetProperty(
+            outputUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &devID,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        if wasRunning {
+            try? engine.start()
+        }
+    }
+
+    private func startEngineIfNeeded() throws {
+        if !engine.isRunning {
+            try engine.start()
+        }
+    }
+
+    private func startDecodeLoop(
+        fileURL: URL,
+        startFrame: AVAudioFramePosition,
+        ring: PCMRingBuffer,
+        generation: UInt64
+    ) {
+        let stateBox = self.playbackState
+        decodeQueue.async {
+            guard let file = try? AVAudioFile(forReading: fileURL) else {
+                ring.markEOF()
+                return
+            }
+            let fmt = file.processingFormat
+            let clampedStart = min(max(0, startFrame), file.length)
+            file.framePosition = clampedStart
+            let chunkFrames: AVAudioFrameCount = 4096
+            guard let pcmBuf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunkFrames) else {
+                ring.markEOF()
+                return
+            }
+
+            while true {
+                let currentGen = stateBox.withLock { $0.decodeGeneration }
+                if currentGen != generation { return }
+
+                if ring.availableToWrite() < Int(chunkFrames) {
+                    Thread.sleep(forTimeInterval: 0.008)
+                    continue
+                }
+                do {
+                    pcmBuf.frameLength = 0
+                    try file.read(into: pcmBuf, frameCount: chunkFrames)
+                    if pcmBuf.frameLength == 0 {
+                        ring.markEOF()
+                        return
+                    }
+                    _ = ring.write(from: pcmBuf)
+                } catch {
+                    ring.markEOF()
+                    return
+                }
+            }
+        }
+    }
+
+    private func handlePlaybackEnded() {
+        guard !usingFallback else { return }
+        engine.pause()
+        currentTimeSec = durationSec
+        onProgressChanged?(currentTimeSec, durationSec, bufferedSec)
+        state = .ended
+        updateNowPlayingInfo()
+    }
+
+    private func stopInternal(resetTrackInfo: Bool) {
+        fallbackBackend.stop()
+        usingFallback = false
+        playbackState.withLock { box in
+            box.decodeGeneration &+= 1
+            box.isEnginePlaying = false
+            box.decodedFramesConsumed = 0
+            box.seekOriginFrames = 0
+            box.endNotified = false
+        }
+        engine.stop()
+        ringBuffer?.reset()
+        dspProcessor.spectrum.reset()
+        activeFileURL = nil
+        currentTimeSec = 0.0
+        durationSec = 0.0
+        bufferedSec = 0.0
+        if resetTrackInfo {
+            currentTrackInfo = nil
+        }
+        onProgressChanged?(0.0, 0.0, 0.0)
+    }
+
+    private func startProgressTimer() {
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.usingFallback else { return }
+                let (playing, frames) = self.playbackState.withLock {
+                    ($0.isEnginePlaying, $0.seekOriginFrames + $0.decodedFramesConsumed)
+                }
+                guard playing, self.sampleRate > 0 else { return }
+                let sec = min(self.durationSec, Double(frames) / self.sampleRate)
+                self.currentTimeSec = sec
+                self.onProgressChanged?(sec, self.durationSec, self.bufferedSec)
+            }
+        }
+    }
+
+    private func configureRemoteCommands() {
+        guard !remoteCommandsConfigured else { return }
+        remoteCommandsConfigured = true
+        let center = MPRemoteCommandCenter.shared()
+
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.play() }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.onRemoteTogglePlayPause?() }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.onRemoteNext?() }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.onRemotePrevious?() }
+            return .success
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let target = posEvent.positionTime
+            Task { @MainActor in await self?.seek(to: target) }
+            return .success
+        }
+    }
+
+    private func updateNowPlayingInfo() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard let info = currentTrackInfo else {
+            center.nowPlayingInfo = nil
+            return
+        }
+        var dict: [String: Any] = [
+            MPMediaItemPropertyTitle: info.title,
+            MPMediaItemPropertyArtist: info.artist,
+            MPMediaItemPropertyAlbumTitle: info.album,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTimeSec,
+            MPNowPlayingInfoPropertyPlaybackRate: state == .playing ? 1.0 : 0.0,
+        ]
+        let dur = durationSec > 0 ? durationSec : info.duration
+        if dur > 0 {
+            dict[MPMediaItemPropertyPlaybackDuration] = dur
+        }
+        center.nowPlayingInfo = dict
+    }
+}

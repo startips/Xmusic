@@ -721,6 +721,92 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertTrue(krcParsed.hasWordTiming)
         XCTAssertEqual(krcParsed.lines.first?.words.map(\.text), ["Hello", " World"])
     }
+
+    // MARK: - M4: 64-bit DSP Processor, 1024-pt FFT Spectrum, LRU Audio Cache & Private Radio
+
+    func testDspProcessorEqBoostLimiterAndFftSpectrum() {
+        let spectrum = AudioSpectrumAnalyzer()
+        let dsp = XmusicDspProcessor(spectrum: spectrum)
+        let sr = 48000.0
+        let frameCount = 4096
+
+        // 1. Boost 910 Hz band by +10 dB and verify amplitude increase on 910 Hz sine wave
+        dsp.updateParameters(XmusicDspParameters(enabled: true, bands: [0, 0, 1000, 0, 0], bassBoost: 0, loudnessGain: 0, volumeNorm: false))
+        dsp.resetState(sampleRate: sr)
+
+        var left = (0..<frameCount).map { i in Float(0.2 * sin(2.0 * .pi * 910.0 * Double(i) / sr)) }
+        var right = left
+        spectrum.registerConsumer()
+        left.withUnsafeMutableBufferPointer { lBuf in
+            right.withUnsafeMutableBufferPointer { rBuf in
+                dsp.processNonInterleaved(channels: [lBuf.baseAddress!, rBuf.baseAddress!], frameCount: frameCount, sampleRate: sr)
+            }
+        }
+        let tailPeak = left.suffix(1024).map { abs($0) }.max() ?? 0
+        XCTAssertGreaterThan(tailPeak, 0.45, "Expected +10 dB 910 Hz boost to lift 0.2 sine wave peak well above 0.45")
+        XCTAssertLessThanOrEqual(tailPeak, 0.97, "Stereo-linked limiter must keep output <= 0.96 ceiling")
+
+        let fftSnap = spectrum.sampleSpectrum()
+        XCTAssertEqual(fftSnap.bars.count, 32)
+        XCTAssertGreaterThan(fftSnap.mid, fftSnap.bass)
+        XCTAssertGreaterThan(fftSnap.mid, fftSnap.treble)
+        spectrum.unregisterConsumer()
+
+        // 2. Extreme loudness gain must be safely clamped by 0.96 envelope limiter without NaN/Inf
+        dsp.updateParameters(XmusicDspParameters(enabled: true, bands: [1500, 1500, 1500, 1500, 1500], bassBoost: 1000, loudnessGain: 1200, volumeNorm: false))
+        var hotL = (0..<2048).map { i in Float(0.9 * sin(2.0 * .pi * 230.0 * Double(i) / sr)) }
+        var hotR = hotL
+        hotL.withUnsafeMutableBufferPointer { lBuf in
+            hotR.withUnsafeMutableBufferPointer { rBuf in
+                dsp.processNonInterleaved(channels: [lBuf.baseAddress!, rBuf.baseAddress!], frameCount: 2048, sampleRate: sr)
+            }
+        }
+        XCTAssertTrue(hotL.allSatisfy { $0.isFinite && abs($0) <= 1.0 })
+        XCTAssertLessThanOrEqual(hotL.suffix(512).map { abs($0) }.max() ?? 1.0, 0.965)
+    }
+
+    func testTasteProfileStoreAndAudioStreamCacheEviction() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-m4-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let playlists = PlaylistRepository(storage: storage)
+        let stats = ListeningStatsRepository(storage: storage)
+        let taste = TasteProfileStore(storage: storage, playlists: playlists, stats: stats)
+
+        let jayTrack = MusicTrack(id: "wy_1", source: "wy", songId: "1", name: "晴天", singer: "周杰伦", albumName: "叶惠美")
+        let blockedTrack = MusicTrack(id: "wy_2", source: "wy", songId: "2", name: "Noise Song", singer: "Bad Singer", albumName: "")
+        playlists.toggleFavorite(jayTrack)
+        taste.setSeedGenres(["mandopop", "rock"])
+        taste.recordPositiveSignal(jayTrack, strong: true)
+        taste.recordDislike(blockedTrack)
+
+        try storage.setItem(BackupCodec.keyDislike, value: "# comment\nBad Rule@SomeArtist\nExact Ban\n")
+        let rules = TasteProfileStore.parseDislikeRules(try storage.getItem(BackupCodec.keyDislike))
+        XCTAssertEqual(rules.count, 2)
+        XCTAssertTrue(rules[0].matches(name: "bad rule", singer: "Feat SomeArtist"))
+        XCTAssertTrue(taste.isBlocked(blockedTrack))
+        XCTAssertFalse(taste.isBlocked(jayTrack))
+
+        let summary = taste.buildSummary()
+        XCTAssertEqual(summary.topArtists.first?.displayName, "周杰伦")
+        XCTAssertEqual(Set(summary.seedGenreIds), Set(["mandopop", "rock"]))
+
+        // AudioStreamCache LRU eviction check
+        let cacheDir = tempDir.appendingPathComponent("cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let oldFile = cacheDir.appendingPathComponent("old.mp3")
+        let newFile = cacheDir.appendingPathComponent("new.mp3")
+        try Data(repeating: 0x11, count: 600_000).write(to: oldFile)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: oldFile.path)
+        try Data(repeating: 0x22, count: 600_000).write(to: newFile)
+
+        let cache = AudioStreamCache(directoryURL: cacheDir, maxSizeMb: 1)
+        await cache.evictIfNeeded()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: newFile.path))
+    }
 }
 
 private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {

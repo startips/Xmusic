@@ -1,0 +1,158 @@
+name: Release macOS DMG
+
+on:
+  push:
+    tags:
+      - 'macos-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.1.0). Empty = read from macos/version.json'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  MacRelease:
+    name: Build, Sign & Publish macOS Release DMG
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Verify zh-Hans / en localization parity
+        run: python3 macos/Scripts/check_l10n.py
+
+      - name: Run XmusicCore unit tests
+        working-directory: macos/Packages/XmusicCore
+        run: swift test
+
+      - name: Resolve Release Version
+        shell: bash
+        run: |
+          VER="${{ github.event.inputs.version }}"
+          if [ -z "$VER" ]; then
+            if [[ "${GITHUB_REF_NAME}" == macos-v* ]]; then
+              VER="${GITHUB_REF_NAME#macos-v}"
+            else
+              VER="$(python3 -c "import json; print(json.load(open('macos/version.json'))['version'])")"
+            fi
+          fi
+          BUILD="$(python3 -c "import json; print(json.load(open('macos/version.json'))['build'])")"
+          echo "RELEASE_VERSION=${VER}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${BUILD}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=macos-v${VER}" >> "$GITHUB_ENV"
+
+      - name: Generate Xcode project
+        working-directory: macos
+        run: xcodegen generate
+
+      - name: Build XmusicMac Release (arm64)
+        run: |
+          xcodebuild \
+            -project macos/XmusicMac.xcodeproj \
+            -scheme XmusicMac \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath macos/build/DerivedData \
+            MARKETING_VERSION="${RELEASE_VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Sign, Package & Optionally Notarize DMG
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        shell: bash
+        run: |
+          chmod +x macos/Scripts/package_dmg.sh
+          APP_PATH="macos/build/DerivedData/Build/Products/Release/Xmusic.app"
+          DMG_NAME="Xmusic-${TAG_NAME}-macos-arm64.dmg"
+          OUT_DMG="macos/build/dist/${DMG_NAME}"
+          IDENTITY="-"
+          NOTARIZED="false"
+
+          if [[ -n "$MACOS_CERT_P12_BASE64" && -n "$MACOS_SIGN_IDENTITY" ]]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/xmusic-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            P12_PATH="$RUNNER_TEMP/cert.p12"
+            trap 'security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true; rm -f "$P12_PATH"' EXIT
+
+            printf '%s' "$MACOS_CERT_P12_BASE64" | tr -d '\r\n ' | base64 --decode > "$P12_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$P12_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            IDENTITY="$MACOS_SIGN_IDENTITY"
+          fi
+
+          macos/Scripts/package_dmg.sh \
+            --app "$APP_PATH" \
+            --out "$OUT_DMG" \
+            --identity "$IDENTITY" \
+            --entitlements "macos/App/Resources/XmusicMac.entitlements"
+
+          if [[ "$IDENTITY" != "-" && -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
+            xcrun notarytool submit "$OUT_DMG" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --wait
+            xcrun stapler staple "$OUT_DMG"
+            NOTARIZED="true"
+            shasum -a 256 "$OUT_DMG" > "${OUT_DMG}.sha256"
+            md5 -r "$OUT_DMG" > "${OUT_DMG}.md5"
+          fi
+
+          echo "DMG_PATH=${OUT_DMG}" >> "$GITHUB_ENV"
+          echo "NOTARIZED=${NOTARIZED}" >> "$GITHUB_ENV"
+
+      - name: Generate Release Notes
+        shell: bash
+        run: |
+          NOTES_FILE="./macos-release-notes.md"
+          {
+            echo "## Xmusic for macOS ${TAG_NAME}"
+            echo ""
+            echo "Pure native macOS (Apple Silicon, macOS 14+) release."
+            echo ""
+            echo "### Checksums"
+            echo '```'
+            cat "${DMG_PATH}.sha256"
+            cat "${DMG_PATH}.md5"
+            echo '```'
+            if [[ "$NOTARIZED" != "true" ]]; then
+              echo ""
+              echo "> **First-Launch Note (Ad-hoc signed)**: If macOS Gatekeeper warns about an unverified developer, run \`xattr -dr com.apple.quarantine /Applications/Xmusic.app\` in Terminal before launching."
+            fi
+          } > "$NOTES_FILE"
+
+      - name: Publish macOS Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: Xmusic macOS v${{ env.RELEASE_VERSION }}
+          body_path: ./macos-release-notes.md
+          prerelease: false
+          make_latest: false
+          draft: false
+          files: |
+            ${{ env.DMG_PATH }}
+            ${{ env.DMG_PATH }}.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

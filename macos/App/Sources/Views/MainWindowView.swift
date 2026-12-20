@@ -365,17 +365,197 @@ struct MainWindowView: View {
                 showImportLocalButton: false
             )
         case .privateRadio:
-            VStack(alignment: .leading, spacing: 12) {
-                Text("nav.private_radio")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(primaryText)
-                Text("placeholder.milestone")
-                    .font(.system(size: 13))
-                    .foregroundStyle(secondaryText)
-                Spacer()
+            privateRadioScreen
+        }
+    }
+
+    // MARK: - Private Radio Screen
+
+    private var privateRadioScreen: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("nav.private_radio")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(primaryText)
+                        Text("radio.subtitle")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(secondaryText)
+                    }
+                    Spacer()
+                    if app.isLoadingRadio {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button {
+                        app.startPrivateRadio(autoPlay: true)
+                    } label: {
+                        Label(
+                            app.radioCandidates.isEmpty ? "radio.start" : "radio.refresh",
+                            systemImage: app.radioCandidates.isEmpty ? "dot.radiowaves.left.and.right" : "arrow.clockwise"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(app.isLoadingRadio)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("radio.genres.title")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(primaryText)
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 120), spacing: 8)], spacing: 8) {
+                        ForEach(RadioGenreCatalog.all) { genre in
+                            let selected = app.tasteSummary.seedGenreIds.contains(genre.id)
+                            Button {
+                                app.toggleRadioSeedGenre(genre.id)
+                            } label: {
+                                Text(radioGenreLabel(genre.id))
+                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? Color.white : primaryText)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(selected ? app.effectiveAccentColor : Color.primary.opacity(0.05))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if !app.tasteSummary.topArtists.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("radio.taste.artists")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(app.tasteSummary.topArtists.prefix(8)) { artist in
+                                    Text(artist.displayName)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(primaryText)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(app.effectiveAccentColor.opacity(0.12), in: Capsule())
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if app.radioCandidates.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 28))
+                            .foregroundStyle(secondaryText.opacity(0.7))
+                        Text("radio.empty_hint")
+                            .font(.system(size: 13))
+                            .foregroundStyle(secondaryText)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 36)
+                } else {
+                    VStack(spacing: 4) {
+                        ForEach(app.radioCandidates) { candidate in
+                            let track = candidate.track
+                            let isCur = app.playback.currentTrack?.id == track.id
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.name)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(isCur ? app.effectiveAccentColor : primaryText)
+                                        .lineLimit(1)
+                                    HStack(spacing: 8) {
+                                        Text(track.singer)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(secondaryText)
+                                            .lineLimit(1)
+                                        Text(radioReasonText(candidate.reason))
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(app.effectiveAccentColor)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(app.effectiveAccentColor.opacity(0.12), in: Capsule())
+                                    }
+                                }
+                                Spacer()
+                                Button {
+                                    app.toggleFavorite(track)
+                                } label: {
+                                    Image(systemName: app.playback.likedIds.contains(track.id) ? "heart.fill" : "heart")
+                                        .foregroundStyle(app.playback.likedIds.contains(track.id) ? Color.red : secondaryText)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    app.dislikeRadioTrack(candidate)
+                                } label: {
+                                    Image(systemName: "hand.thumbsdown")
+                                        .foregroundStyle(secondaryText)
+                                }
+                                .buttonStyle(.plain)
+                                .help(String(localized: "radio.dislike"))
+
+                                Button {
+                                    app.playTrack(track, fromList: app.radioCandidates.map(\.track))
+                                } label: {
+                                    Image(systemName: "play.fill")
+                                        .foregroundStyle(app.effectiveAccentColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isCur ? app.effectiveAccentColor.opacity(0.10) : Color.primary.opacity(0.03))
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                app.playTrack(track, fromList: app.radioCandidates.map(\.track))
+                            }
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
+        }
+        .onAppear {
+            app.refreshRadioTasteSummary()
+        }
+    }
+
+    private func radioGenreLabel(_ id: String) -> LocalizedStringKey {
+        switch id {
+        case "mandopop": return "radio.genre.mandopop"
+        case "cantopop": return "radio.genre.cantopop"
+        case "western": return "radio.genre.western"
+        case "folk": return "radio.genre.folk"
+        case "rock": return "radio.genre.rock"
+        case "rap": return "radio.genre.rap"
+        case "acg": return "radio.genre.acg"
+        case "jkpop": return "radio.genre.jkpop"
+        case "guofeng": return "radio.genre.guofeng"
+        case "light": return "radio.genre.light"
+        default: return "radio.genre.mandopop"
+        }
+    }
+
+    private func radioReasonText(_ reason: RadioTrackReason) -> String {
+        switch reason.type {
+        case .favoriteArtist:
+            return reason.detail.isEmpty ? String(localized: "radio.reason.artist") : "\(String(localized: "radio.reason.artist")) · \(reason.detail)"
+        case .nostalgicFavorite:
+            return String(localized: "radio.reason.nostalgic")
+        case .styleExplore:
+            return reason.detail.isEmpty ? String(localized: "radio.reason.explore") : "\(String(localized: "radio.reason.explore")) · \(reason.detail)"
+        case .similarTrack, .playlistCooccurrence:
+            return String(localized: "radio.reason.similar")
         }
     }
 
@@ -790,6 +970,40 @@ struct MainWindowView: View {
                     statMetricCard(title: "stats.total_plays", value: "\(snap.totalPlays)")
                     statMetricCard(title: "stats.today", value: formatStatsDuration(snap.todaySeconds))
                     statMetricCard(title: "stats.streak", value: "\(snap.streakDays)")
+                }
+
+                // 24-Hour Listening Activity Distribution Chart
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("stats.hourly_chart")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(primaryText)
+
+                    let maxHour = max(1, snap.hourlySeconds.max() ?? 1)
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(0..<24, id: \.self) { hour in
+                            let val = hour < snap.hourlySeconds.count ? snap.hourlySeconds[hour] : 0
+                            let ratio = CGFloat(val) / CGFloat(maxHour)
+                            VStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(val > 0 ? app.effectiveAccentColor.opacity(0.35 + 0.65 * Double(ratio)) : Color.primary.opacity(0.07))
+                                    .frame(height: max(4, ratio * 64))
+                                if hour % 6 == 0 {
+                                    Text(String(format: "%02d", hour))
+                                        .font(.system(size: 9))
+                                        .monospacedDigit()
+                                        .foregroundStyle(secondaryText)
+                                } else {
+                                    Text(" ")
+                                        .font(.system(size: 9))
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(height: 82)
+                    .padding(12)
+                    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(borderColor, lineWidth: 0.5))
                 }
 
                 if !snap.topArtists.isEmpty {

@@ -221,6 +221,15 @@ final class AppStateModel {
     var syncDevices: [XmusicSyncDevice] = []
     var isLoadingSyncDevices: Bool = false
 
+    // M4: CoreAudio Output Devices, Custom EQ Profiles, Audio Cache & Private Radio
+    var outputDevices: [AudioOutputDeviceInfo] = []
+    var customEqProfiles: [EqCustomProfile] = []
+    var audioCacheSizeBytes: Int64 = 0
+    var radioCandidates: [RadioCandidate] = []
+    var isLoadingRadio: Bool = false
+    var isRadioModeActive: Bool = false
+    var tasteSummary: TasteProfileSummary = TasteProfileSummary()
+
     let playback = PlaybackStateModel()
     let progress = PlaybackProgressModel()
 
@@ -229,9 +238,11 @@ final class AppStateModel {
     private let userApiRepo: UserApiRepository
     private let playlistRepo: PlaylistRepository?
     private let statsRepo: ListeningStatsRepository?
+    private let tasteStore: TasteProfileStore?
+    private let radioEngine: PrivateRadioEngine?
     private var syncClient: XmusicSyncClient?
     private let settingsBox: SettingsMirrorBox
-    private let audioBackend = AVPlayerBackend()
+    private let audioBackend: CoreAudioEngineBackend
     private let statsTracker = ListeningStatsSessionTracker()
     private let desktopLyricsController = DesktopLyricsPanelController()
     private let menuBarController = MenuBarLyricController()
@@ -270,9 +281,30 @@ final class AppStateModel {
 
         let pRepo = db.map { PlaylistRepository(storage: $0) }
         let sRepo = db.map { ListeningStatsRepository(storage: $0) }
+        let tStore: TasteProfileStore?
+        let rEngine: PrivateRadioEngine?
+        if let db, let pRepo, let sRepo {
+            let store = TasteProfileStore(storage: db, playlists: pRepo, stats: sRepo)
+            tStore = store
+            rEngine = PrivateRadioEngine(tasteStore: store, playlists: pRepo, sdkRegistry: self.sdkRegistry)
+        } else {
+            tStore = nil
+            rEngine = nil
+        }
+
+        let cacheDir = (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent("Xmusic/AudioCache", isDirectory: true)
+        self.audioBackend = CoreAudioEngineBackend(
+            cacheDirectory: cacheDir,
+            maxCacheSizeMb: loadedSettings.cacheMaxSizeMb
+        )
+
         let box = SettingsMirrorBox(loadedSettings)
         self.playlistRepo = pRepo
         self.statsRepo = sRepo
+        self.tasteStore = tStore
+        self.radioEngine = rEngine
         self.settingsBox = box
         self.syncClient = nil
 
@@ -356,6 +388,14 @@ final class AppStateModel {
         // Wire audio backend
         audioBackend.volume = Float(playback.volume)
         audioBackend.softPlayPause = settings.softPlayPause
+        audioBackend.setOutputDevice(uid: settings.macOutputDeviceUID)
+        syncDspToBackend()
+        reloadEqProfilesFromStorage()
+        refreshOutputDevices()
+        refreshAudioCacheStats()
+        if let tasteStore {
+            self.tasteSummary = tasteStore.buildSummary()
+        }
         playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: settings.themeSeedId).color)
         audioBackend.onProgressChanged = { [weak self] cur, dur, buf in
             guard let self else { return }
@@ -448,6 +488,12 @@ final class AppStateModel {
     func persistSettings() {
         settingsBox.set(settings)
         audioBackend.softPlayPause = settings.softPlayPause
+        audioBackend.setOutputDevice(uid: settings.macOutputDeviceUID)
+        syncDspToBackend()
+        let maxCacheMb = settings.cacheMaxSizeMb
+        Task { [audioBackend] in
+            await audioBackend.streamCache.setMaxSizeMb(maxCacheMb)
+        }
         desktopLyricsController.sync(
             enabled: settings.desktopLyricEnabled,
             locked: settings.desktopLyricLocked
@@ -464,6 +510,150 @@ final class AppStateModel {
         if !isApplyingRemoteSettings, let syncClient {
             Task { await syncClient.markDirty(.settings) }
         }
+    }
+
+    var spectrumAnalyzer: AudioSpectrumAnalyzer {
+        audioBackend.dspProcessor.spectrum
+    }
+
+    func syncDspToBackend() {
+        audioBackend.updateDspParameters(
+            XmusicDspParameters(
+                enabled: settings.eqEnabled,
+                bands: settings.eqBands,
+                bassBoost: settings.bassBoost,
+                loudnessGain: settings.loudnessGain,
+                volumeNorm: settings.volumeNorm
+            )
+        )
+    }
+
+    func applyEqPreset(_ presetId: String) {
+        if let builtin = DspConfig.builtinPresets[presetId] {
+            settings.eqPreset = presetId
+            settings.eqBands = builtin
+            settings.eqEnabled = true
+            persistSettings()
+        } else if let custom = customEqProfiles.first(where: { $0.id == presetId }) {
+            settings.eqPreset = custom.id
+            settings.eqBands = custom.bands
+            settings.bassBoost = custom.bassBoost
+            settings.loudnessGain = custom.loudnessGain
+            settings.eqEnabled = true
+            persistSettings()
+        }
+    }
+
+    func saveCustomEqProfile(name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let storage else { return }
+        let profile = EqCustomProfile(
+            id: "eq_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8).lowercased())",
+            name: clean,
+            bands: DspConfig.clampBands(settings.eqBands),
+            bassBoost: settings.bassBoost,
+            loudnessGain: min(settings.loudnessGain, DspConfig.profileMaxLoudnessGainMb),
+            updatedAt: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        customEqProfiles.append(profile)
+        settings.eqPreset = profile.id
+        persistEqProfiles(storage: storage)
+        persistSettings()
+        showToast(String(format: String(localized: "eq.toast.saved"), clean))
+    }
+
+    func deleteCustomEqProfile(id: String) {
+        guard let storage else { return }
+        customEqProfiles.removeAll { $0.id == id }
+        if settings.eqPreset == id { settings.eqPreset = "custom" }
+        persistEqProfiles(storage: storage)
+    }
+
+    private func reloadEqProfilesFromStorage() {
+        guard let raw = try? storage?.getItem(DspConfig.keyProfiles),
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            customEqProfiles = []
+            return
+        }
+        customEqProfiles = DspConfig.parseCustomProfiles(from: obj)
+    }
+
+    private func persistEqProfiles(storage: XmusicStorageEngine) {
+        let existing = try? storage.getItem(DspConfig.keyProfiles)
+        if let serialized = try? DspConfig.serializeProfilesJSON(existingRaw: existing, profiles: customEqProfiles) {
+            try? storage.setItem(DspConfig.keyProfiles, value: serialized)
+            if let syncClient {
+                Task { await syncClient.markDirty(.eqProfiles) }
+            }
+        }
+    }
+
+    func refreshOutputDevices() {
+        outputDevices = CoreAudioDeviceManager.listOutputDevices()
+    }
+
+    func refreshAudioCacheStats() {
+        Task { [weak self] in
+            guard let self else { return }
+            let sz = await self.audioBackend.streamCache.currentCacheSizeBytes()
+            self.audioCacheSizeBytes = sz
+        }
+    }
+
+    func clearAudioCache() {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.audioBackend.streamCache.clearAll()
+            self.audioCacheSizeBytes = 0
+            self.showToast(String(localized: "storage.cache.cleared"))
+        }
+    }
+
+    // MARK: - Private Radio
+
+    func refreshRadioTasteSummary() {
+        guard let tasteStore else { return }
+        tasteSummary = tasteStore.buildSummary()
+    }
+
+    func toggleRadioSeedGenre(_ genreId: String) {
+        guard let tasteStore else { return }
+        var seeds = tasteSummary.seedGenreIds
+        if let idx = seeds.firstIndex(of: genreId) {
+            seeds.remove(at: idx)
+        } else {
+            if seeds.count >= 4 { seeds.removeFirst() }
+            seeds.append(genreId)
+        }
+        tasteStore.setSeedGenres(seeds)
+        tasteSummary = tasteStore.buildSummary()
+    }
+
+    func startPrivateRadio(autoPlay: Bool = true) {
+        guard let radioEngine else { return }
+        isLoadingRadio = true
+        isRadioModeActive = true
+        refreshRadioTasteSummary()
+        Task { [weak self] in
+            guard let self else { return }
+            let batch = await radioEngine.generateBatch(targetCount: 20)
+            self.radioCandidates = batch
+            self.isLoadingRadio = false
+            if autoPlay, let first = batch.first {
+                self.playTrack(first.track, fromList: batch.map(\.track))
+            }
+        }
+    }
+
+    func dislikeRadioTrack(_ candidate: RadioCandidate) {
+        tasteStore?.recordDislike(candidate.track)
+        radioCandidates.removeAll { $0.id == candidate.id }
+        refreshRadioTasteSummary()
+        if playback.currentTrack?.id == candidate.track.id {
+            playNextTrack()
+        }
+        showToast(String(localized: "radio.toast.disliked"))
     }
 
     private func applyRemoteSettings(_ parsed: AppSettings) {
@@ -859,7 +1049,12 @@ final class AppStateModel {
                     )
                     guard !Task.isCancelled, let url = URL(string: resolved.url) else { return }
                     self.playback.actualQuality = resolved.actualQuality
-                    try await self.audioBackend.load(AudioStreamRequest(url: url), autoPlay: true)
+                    let cacheKey = "\(track.id)_\(resolved.actualQuality)"
+                    try await self.audioBackend.load(
+                        AudioStreamRequest(url: url, cacheKey: cacheKey),
+                        autoPlay: true
+                    )
+                    self.refreshAudioCacheStats()
                 }
             } catch is CancellationError {
                 return

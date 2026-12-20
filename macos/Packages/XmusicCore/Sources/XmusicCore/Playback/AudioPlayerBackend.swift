@@ -13,11 +13,13 @@ public struct AudioStreamRequest: Equatable, Sendable {
     public let url: URL
     public let headers: [String: String]
     public let isLocalFile: Bool
+    public let cacheKey: String?
 
-    public init(url: URL, headers: [String: String] = [:], isLocalFile: Bool = false) {
+    public init(url: URL, headers: [String: String] = [:], isLocalFile: Bool = false, cacheKey: String? = nil) {
         self.url = url
         self.headers = headers
         self.isLocalFile = isLocalFile
+        self.cacheKey = cacheKey
     }
 }
 

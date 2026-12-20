@@ -1,0 +1,138 @@
+name: Build macOS Dev Pre-release
+
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - 'macos/**'
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: 'Target next macOS version (e.g. 0.2.0). Empty = auto-bump patch from macos/version.json'
+        required: false
+        default: ''
+      dev_num:
+        description: 'Dev build number. Empty = auto-increment from existing macos-v* tags'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-dev-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  MacDevRelease:
+    name: Build & Publish macOS Dev DMG
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Verify zh-Hans / en localization parity
+        run: python3 macos/Scripts/check_l10n.py
+
+      - name: Run XmusicCore unit tests
+        working-directory: macos/Packages/XmusicCore
+        run: swift test
+
+      - name: Resolve macOS Dev Version
+        shell: bash
+        run: |
+          BASE_VER="$(python3 -c "import json; print(json.load(open('macos/version.json'))['version'])")"
+          TARGET_VER="${{ github.event.inputs.target_version }}"
+          if [ -z "$TARGET_VER" ]; then
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
+            TARGET_VER="${MAJOR:-0}.${MINOR:-1}.$(( ${PATCH:-0} + 1 ))"
+          fi
+
+          DEV_NUM="${{ github.event.inputs.dev_num }}"
+          if [ -z "$DEV_NUM" ]; then
+            MAX_NUM=0
+            while IFS= read -r tag; do
+              num="${tag##*-dev.}"
+              if [[ "$num" =~ ^[0-9]+$ ]] && [ "$num" -gt "$MAX_NUM" ]; then
+                MAX_NUM="$num"
+              fi
+            done < <(git tag -l "macos-v${TARGET_VER}-dev.*")
+            DEV_NUM=$((MAX_NUM + 1))
+          fi
+
+          FULL_VER="${TARGET_VER}-dev.${DEV_NUM}"
+          echo "TARGET_VERSION=${TARGET_VER}" >> "$GITHUB_ENV"
+          echo "DEV_NUM=${DEV_NUM}" >> "$GITHUB_ENV"
+          echo "FULL_VERSION=${FULL_VER}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=macos-v${FULL_VER}" >> "$GITHUB_ENV"
+          echo "Resolved macOS dev version: macos-v${FULL_VER}"
+
+      - name: Generate Xcode project
+        working-directory: macos
+        run: xcodegen generate
+
+      - name: Build XmusicMac Release (arm64)
+        run: |
+          xcodebuild \
+            -project macos/XmusicMac.xcodeproj \
+            -scheme XmusicMac \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath macos/build/DerivedData \
+            MARKETING_VERSION="${TARGET_VERSION}" \
+            CURRENT_PROJECT_VERSION="${DEV_NUM}" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package inside-out Ad-hoc DMG
+        run: |
+          chmod +x macos/Scripts/package_dmg.sh
+          DMG_NAME="Xmusic-${TAG_NAME}-macos-arm64.dmg"
+          macos/Scripts/package_dmg.sh \
+            --app "macos/build/DerivedData/Build/Products/Release/Xmusic.app" \
+            --out "macos/build/dist/${DMG_NAME}" \
+            --identity "-" \
+            --entitlements "macos/App/Resources/XmusicMac.entitlements"
+          echo "DMG_PATH=macos/build/dist/${DMG_NAME}" >> "$GITHUB_ENV"
+
+      - name: Generate Release Notes
+        shell: bash
+        run: |
+          NOTES_FILE="./macos-dev-release-notes.md"
+          {
+            echo "## Xmusic for macOS ${TAG_NAME}（开发版预览构建）"
+            echo ""
+            echo "### Recent macOS Changes"
+            git log --pretty=format:"- %s (%h)" -n 15 -- macos/
+            echo ""
+            echo ""
+            echo "### Checksums"
+            echo '```'
+            cat "${DMG_PATH}.sha256"
+            cat "${DMG_PATH}.md5"
+            echo '```'
+            echo ""
+            echo "> **首次打开说明（Ad-hoc 签名预览版）**：若 macOS 提示无法验证开发者，请在终端执行 \`xattr -dr com.apple.quarantine /Applications/Xmusic.app\` 后打开。"
+          } > "$NOTES_FILE"
+
+      - name: Publish macOS Dev Pre-release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: Xmusic macOS v${{ env.FULL_VERSION }} (Dev Preview)
+          body_path: ./macos-dev-release-notes.md
+          prerelease: true
+          make_latest: false
+          draft: false
+          files: |
+            ${{ env.DMG_PATH }}
+            ${{ env.DMG_PATH }}.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

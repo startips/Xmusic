@@ -6,6 +6,7 @@ on:
       - dev
     paths-ignore:
       - 'macos/**'
+      - '.github/workflows/macos-*.yml'
   workflow_dispatch:
     inputs:
       target_version:
