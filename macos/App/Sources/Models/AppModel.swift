@@ -208,7 +208,8 @@ final class AppStateModel {
     private let userApiRepo: UserApiRepository
     private let playlistRepo: PlaylistRepository?
     private let statsRepo: ListeningStatsRepository?
-    private let syncClient: XmusicSyncClient?
+    private var syncClient: XmusicSyncClient?
+    private let settingsBox: SettingsMirrorBox
     private let audioBackend = AVPlayerBackend()
     private let statsTracker = ListeningStatsSessionTracker()
 
@@ -233,25 +234,29 @@ final class AppStateModel {
         self.storage = db
         self.userApiRepo = UserApiRepository(storage: db)
 
+        let loadedSettings: AppSettings
         if let rawSettings = try? db?.getItem(SettingsCodec.keySetting) {
-            self.settings = SettingsCodec.parseSettingsJSON(rawSettings)
+            loadedSettings = SettingsCodec.parseSettingsJSON(rawSettings)
+        } else {
+            loadedSettings = AppSettings()
         }
-        self.searchSource = SearchSourceFilter(rawValue: self.settings.searchSource) ?? .all
-        self.songListSource = PlatformSource(rawValue: self.settings.songListSource) ?? .wy
-        self.leaderboardSource = PlatformSource(rawValue: self.settings.leaderboardSource) ?? .wy
 
         let pRepo = db.map { PlaylistRepository(storage: $0) }
         let sRepo = db.map { ListeningStatsRepository(storage: $0) }
+        let box = SettingsMirrorBox(loadedSettings)
         self.playlistRepo = pRepo
         self.statsRepo = sRepo
+        self.settingsBox = box
+        self.syncClient = nil
+
+        // All stored properties are now initialized; safe to set @Observable properties and capture `self`.
+        self.settings = loadedSettings
+        self.searchSource = SearchSourceFilter(rawValue: loadedSettings.searchSource) ?? .all
+        self.songListSource = PlatformSource(rawValue: loadedSettings.songListSource) ?? .wy
+        self.leaderboardSource = PlatformSource(rawValue: loadedSettings.leaderboardSource) ?? .wy
 
         if let db, let pRepo, let sRepo {
-            let initialSettings = self.settings
-            var clientRef: XmusicSyncClient?
-            // Build sync client with safe callbacks wired below
-            let box = SettingsMirrorBox(initialSettings)
-            self.settingsBox = box
-            let client = XmusicSyncClient(
+            self.syncClient = XmusicSyncClient(
                 storage: db,
                 playlists: pRepo,
                 stats: sRepo,
@@ -269,11 +274,6 @@ final class AppStateModel {
                     }
                 }
             )
-            clientRef = client
-            self.syncClient = clientRef
-        } else {
-            self.settingsBox = SettingsMirrorBox(self.settings)
-            self.syncClient = nil
         }
 
         // Load initial playlist & stats snapshots
@@ -389,8 +389,6 @@ final class AppStateModel {
             }
         }
     }
-
-    private let settingsBox: SettingsMirrorBox
 
     var effectiveAccentColor: Color {
         if settings.macUseSystemAccent {
