@@ -156,7 +156,6 @@ import com.startips.xmusic.playback.PlayMode
 import com.startips.xmusic.playback.PlaybackProgressState
 import com.startips.xmusic.playback.PlaybackUiState
 import kotlinx.coroutines.flow.StateFlow
-import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.playback.lyric.LyricLine
 import com.startips.xmusic.ui.dialog.QualitySwitchSheet
 import com.startips.xmusic.ui.dialog.resolveDetailedFormatSummary
@@ -220,7 +219,6 @@ fun PlayDetailOverlay(
   showRoma: Boolean,
   visualizerMode: String,
   preferredQuality: String = "320k",
-  userApiStatus: UserApiStatus = UserApiStatus.Idle,
   isFavorite: Boolean,
   isDownloaded: Boolean = false,
   favoriteIds: Set<String> = emptySet(),
@@ -1492,6 +1490,7 @@ fun PlayDetailOverlay(
 
     // Audio Quality Switch Sheet
     if (showQualitySheet) {
+      val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
       QualitySwitchSheet(
         state = state,
         preferredQuality = preferredQuality,

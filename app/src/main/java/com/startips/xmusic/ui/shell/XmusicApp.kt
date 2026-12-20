@@ -166,8 +166,6 @@ import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.AppLanguage
 import com.startips.xmusic.core.LocaleManager
-import com.startips.xmusic.data.download.DownloadTaskItem
-import com.startips.xmusic.data.local.LocalScanState
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SongListItem
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
@@ -176,13 +174,10 @@ import com.startips.xmusic.playback.PlaybackProgressState
 import com.startips.xmusic.playback.PlaybackUiState
 import com.startips.xmusic.data.storage.AppSettings
 import com.startips.xmusic.data.storage.CacheManagerRepository
-import com.startips.xmusic.data.storage.CacheStats
 import com.startips.xmusic.data.storage.ThemeMode
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
-import com.startips.xmusic.data.script.UserApiInfo
-import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
 import com.startips.xmusic.ui.components.m3e.AnimatedPlayPauseIcon
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
@@ -277,15 +272,7 @@ fun XmusicApp() {
   val downloadedIds by AppGraph.playlistRepository.downloadedTrackIds.collectAsStateWithLifecycle()
   val userPlaylists by AppGraph.playlistRepository.userPlaylists.collectAsStateWithLifecycle()
   val selectedListId by AppGraph.playlistRepository.selectedListId.collectAsStateWithLifecycle()
-  val activeLibraryTracks by AppGraph.playlistRepository.activeTracks.collectAsStateWithLifecycle()
   val playlistCounts by AppGraph.playlistRepository.playlistCounts.collectAsStateWithLifecycle()
-  val playlistCovers by AppGraph.playlistRepository.playlistCovers.collectAsStateWithLifecycle()
-  val downloadTasks by AppGraph.trackDownloadManager.tasks.collectAsStateWithLifecycle()
-  val localScanState by AppGraph.localMusicRepository.scanState.collectAsStateWithLifecycle()
-  val cacheStats by AppGraph.cacheManagerRepository.stats.collectAsStateWithLifecycle()
-  val userApis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
-  val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
-  val searchHistory by AppGraph.searchHistoryRepository.history.collectAsStateWithLifecycle()
   val updateState by AppGraph.appUpdateRepository.state.collectAsStateWithLifecycle()
 
   var activeTab by rememberSaveable { mutableStateOf(HomeTab.SEARCH) }
@@ -377,15 +364,10 @@ fun XmusicApp() {
             isHorizontal = horizontal,
             playbackState = playbackState,
             selectedListId = selectedListId,
-            activeLibraryTracks = activeLibraryTracks,
             userPlaylists = userPlaylists,
             playlistCounts = playlistCounts,
-            playlistCovers = playlistCovers,
             favoriteIds = favoriteIds,
             downloadedIds = downloadedIds,
-            downloadTasks = downloadTasks,
-            localScanState = localScanState,
-            searchHistory = searchHistory,
             builtinTileOrder = settings.builtinTileOrder,
             onOpenTrackActions = { track -> actionTrack = track },
             onBatchAddToPlaylist = { list ->
@@ -592,7 +574,6 @@ fun XmusicApp() {
           showRoma = settings.showLyricRoma,
           visualizerMode = settings.visualizerMode,
           preferredQuality = settings.playQuality,
-          userApiStatus = userApiStatus,
           isFavorite = playbackState.currentTrack?.id in favoriteIds,
           isDownloaded = playbackState.currentTrack?.id in downloadedIds,
           favoriteIds = favoriteIds,
@@ -657,9 +638,6 @@ fun XmusicApp() {
         ) { sheetScope ->
           SettingsSheetContent(
             settings = settings,
-            apis = userApis,
-            apiStatus = userApiStatus,
-            cacheStats = cacheStats,
             onOpenEqualizer = {
               showEqualizerSheet = true
             },
@@ -871,15 +849,10 @@ private fun HomeTabContent(
   isHorizontal: Boolean,
   playbackState: PlaybackUiState,
   selectedListId: String,
-  activeLibraryTracks: List<MusicTrack>,
   userPlaylists: List<UserPlaylistInfo>,
   playlistCounts: Map<String, Int>,
-  playlistCovers: Map<String, String?>,
   favoriteIds: Set<String>,
   downloadedIds: Set<String>,
-  downloadTasks: List<DownloadTaskItem>,
-  localScanState: LocalScanState,
-  searchHistory: List<String>,
   builtinTileOrder: List<String>,
   onOpenTrackActions: (MusicTrack) -> Unit,
   onBatchAddToPlaylist: (List<MusicTrack>) -> Unit,
@@ -985,7 +958,6 @@ private fun HomeTabContent(
       HomeTab.SEARCH -> SearchScreen(
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
-        searchHistory = searchHistory,
         onPlayTrack = playAction,
         onToggleFavorite = favAction,
         onOpenTrackActions = onOpenTrackActions,
@@ -1010,17 +982,13 @@ private fun HomeTabContent(
       )
       HomeTab.LOVE -> MyLibraryScreen(
         selectedListId = selectedListId,
-        tracks = activeLibraryTracks,
         userPlaylists = userPlaylists,
         playlistCounts = playlistCounts,
-        playlistCovers = playlistCovers,
         isHorizontal = isHorizontal,
         builtinTileOrder = builtinTileOrder,
         currentTrackId = currentId,
         favoriteIds = favoriteIds,
         downloadedIds = downloadedIds,
-        downloadTasks = downloadTasks,
-        localScanState = localScanState,
         onSelectPlaylist = { AppGraph.playlistRepository.selectPlaylist(it) },
         onCreatePlaylist = { name ->
           val created = AppGraph.playlistRepository.createUserPlaylist(name)

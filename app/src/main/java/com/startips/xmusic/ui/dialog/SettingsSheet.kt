@@ -113,6 +113,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.AppLanguage
@@ -122,11 +123,9 @@ import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.log.AppLogRepository
-import com.startips.xmusic.data.script.UserApiInfo
 import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.data.storage.AppSettings
 import com.startips.xmusic.data.storage.CacheManagerRepository
-import com.startips.xmusic.data.storage.CacheStats
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.ThemeMode
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
@@ -184,9 +183,6 @@ internal fun parsePositiveCacheGb(raw: String): Int? {
 @Composable
 internal fun SettingsSheetContent(
   settings: AppSettings,
-  apis: List<UserApiInfo>,
-  apiStatus: UserApiStatus,
-  cacheStats: CacheStats,
   onOpenEqualizer: () -> Unit,
   onOpenBackupSync: () -> Unit,
   onOpenUpdate: () -> Unit,
@@ -198,6 +194,9 @@ internal fun SettingsSheetContent(
   val resources = LocalResources.current
   val haptics = LocalXmusicHaptics.current
   val scope = rememberCoroutineScope()
+  val apis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
+  val apiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
+  val cacheStats by AppGraph.cacheManagerRepository.stats.collectAsStateWithLifecycle()
 
   var urlInput by rememberSaveable { mutableStateOf("") }
   var importing by remember { mutableStateOf(false) }
@@ -408,10 +407,10 @@ internal fun SettingsSheetContent(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
-                val statusLabel = when (apiStatus) {
-                  is UserApiStatus.Ready -> "${apiStatus.name} · ${stringResource(R.string.setting_basic_source_status_success)}"
+                val statusLabel = when (val currentApiStatus = apiStatus) {
+                  is UserApiStatus.Ready -> "${currentApiStatus.name} · ${stringResource(R.string.setting_basic_source_status_success)}"
                   is UserApiStatus.Initializing -> stringResource(R.string.setting_basic_source_status_initing)
-                  is UserApiStatus.Failed -> "${stringResource(R.string.setting_basic_source_status_failed)}: ${apiStatus.error}"
+                  is UserApiStatus.Failed -> "${stringResource(R.string.setting_basic_source_status_failed)}: ${currentApiStatus.error}"
                   UserApiStatus.Idle -> stringResource(R.string.setting_basic_source_title)
                 }
                 Text(

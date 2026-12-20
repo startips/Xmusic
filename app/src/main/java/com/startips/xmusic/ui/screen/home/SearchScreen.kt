@@ -122,7 +122,6 @@ import java.util.Locale
 fun SearchScreen(
   currentTrackId: String?,
   favoriteIds: Set<String>,
-  searchHistory: List<String>,
   onPlayTrack: (MusicTrack, List<MusicTrack>) -> Unit,
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
@@ -136,6 +135,7 @@ fun SearchScreen(
   val focusManager = LocalFocusManager.current
   val uiState by vm.uiState.collectAsStateWithLifecycle()
   val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
+  val searchHistory by AppGraph.searchHistoryRepository.history.collectAsStateWithLifecycle()
 
   val sourceChoices = settings.sourceOrder
   var lastSubmitAtMs by remember { mutableLongStateOf(0L) }

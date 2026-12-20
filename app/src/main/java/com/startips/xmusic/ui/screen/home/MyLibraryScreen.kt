@@ -132,6 +132,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.data.backup.BackupRepository
@@ -222,17 +223,13 @@ private data class BuiltinPlaylistTileSpec(
 @Composable
 fun MyLibraryScreen(
   selectedListId: String,
-  tracks: List<MusicTrack>,
   userPlaylists: List<UserPlaylistInfo>,
   playlistCounts: Map<String, Int>,
-  playlistCovers: Map<String, String?> = emptyMap(),
   isHorizontal: Boolean = false,
   builtinTileOrder: List<String> = SettingsRepository.DEFAULT_BUILTIN_TILE_ORDER,
   currentTrackId: String?,
   favoriteIds: Set<String>,
   downloadedIds: Set<String>,
-  downloadTasks: List<DownloadTaskItem>,
-  localScanState: LocalScanState,
   onSelectPlaylist: (String) -> Unit,
   onCreatePlaylist: (String) -> Unit,
   onRenamePlaylist: (String, String) -> Unit,
@@ -268,6 +265,10 @@ fun MyLibraryScreen(
   val snackbar = LocalXmusicSnackbar.current
   val density = LocalDensity.current
   val scope = rememberCoroutineScope()
+  val tracks by AppGraph.playlistRepository.activeTracks.collectAsStateWithLifecycle()
+  val playlistCovers by AppGraph.playlistRepository.playlistCovers.collectAsStateWithLifecycle()
+  val downloadTasks by AppGraph.trackDownloadManager.tasks.collectAsStateWithLifecycle()
+  val localScanState by AppGraph.localMusicRepository.scanState.collectAsStateWithLifecycle()
 
   var isInDetail by rememberSaveable { mutableStateOf(false) }
   var showFilterBar by remember { mutableStateOf(false) }
