@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+extension Notification.Name {
+    static let xmusicFocusSearch = Notification.Name("com.startips.xmusic.focusSearch")
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var hideToMenuBarOnClose: () -> Bool = { true }
     var onSpaceKeyPressed: (() -> Void)?
@@ -61,7 +65,7 @@ struct XmusicMacApp: App {
                     }
                     appDelegate.onSpaceKeyPressed = { [weak model] in
                         Task { @MainActor in
-                            model?.playback.togglePlayPause()
+                            model?.togglePlayPause()
                         }
                     }
                 }
@@ -74,27 +78,40 @@ struct XmusicMacApp: App {
                     appModel.isCommandPalettePresented.toggle()
                 }
                 .keyboardShortcut("k", modifiers: .command)
+
+                Button("nav.search") {
+                    NotificationCenter.default.post(name: .xmusicFocusSearch, object: nil)
+                }
+                .keyboardShortcut("f", modifiers: .command)
             }
             CommandMenu("menu.playback") {
                 Button("dock.play_pause") {
-                    appModel.playback.togglePlayPause()
+                    appModel.togglePlayPause()
                 }
 
-                Button("dock.previous") {}
-                    .keyboardShortcut(.leftArrow, modifiers: .command)
+                Button("dock.previous") {
+                    appModel.playPreviousTrack()
+                }
+                .keyboardShortcut(.leftArrow, modifiers: .command)
 
-                Button("dock.next") {}
-                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                Button("dock.next") {
+                    appModel.playNextTrack()
+                }
+                .keyboardShortcut(.rightArrow, modifiers: .command)
 
                 Divider()
 
                 Button("dock.like") {
-                    appModel.playback.isLiked.toggle()
+                    if let cur = appModel.playback.currentTrack {
+                        appModel.playback.toggleLike(cur.id)
+                    }
                 }
                 .keyboardShortcut("l", modifiers: .command)
 
-                Button("menu.sync_refresh") {}
-                    .keyboardShortcut("r", modifiers: .command)
+                Button("menu.sync_refresh") {
+                    appModel.performSearch()
+                }
+                .keyboardShortcut("r", modifiers: .command)
             }
             CommandGroup(after: .sidebar) {
                 Button("command.palette.toggle_inspector") {

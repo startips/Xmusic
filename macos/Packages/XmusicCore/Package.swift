@@ -18,6 +18,9 @@ let package = Package(
             name: "XmusicCore",
             dependencies: [],
             path: "Sources/XmusicCore",
+            resources: [
+                .copy("Resources/user-api-preload.js"),
+            ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
                 .linkedLibrary("z"),

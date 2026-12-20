@@ -30,6 +30,39 @@ public enum SdkCryptoUtils {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    public static func decodeHtmlEntities(_ raw: String) -> String {
+        guard !raw.isEmpty, raw.contains("&") else { return raw }
+        var s = raw
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#039;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+        s = replaceNumericEntities(s, pattern: #"&#[xX]([0-9a-fA-F]+);"#, radix: 16)
+        s = replaceNumericEntities(s, pattern: #"&#(\d+);"#, radix: 10)
+        return s
+    }
+
+    private static func replaceNumericEntities(_ input: String, pattern: String, radix: Int) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return input }
+        let ns = input as NSString
+        let matches = regex.matches(in: input, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return input }
+        var result = input
+        for match in matches.reversed() {
+            guard let fullRange = Range(match.range, in: result),
+                  let codeRange = Range(match.range(at: 1), in: result),
+                  let code = UInt32(result[codeRange], radix: radix),
+                  let scalar = Unicode.Scalar(code) else {
+                continue
+            }
+            result.replaceSubrange(fullRange, with: String(scalar))
+        }
+        return result
+    }
+
     public static func toHex(_ data: Data, uppercase: Bool = false) -> String {
         let fmt = uppercase ? "%02X" : "%02x"
         return data.map { String(format: fmt, $0) }.joined()

@@ -12,7 +12,7 @@ struct SettingsView: View {
                 .tabItem { Label("settings.tab.audio", systemImage: "speaker.wave.2") }
             placeholderTab(title: "settings.tab.dsp", systemImage: "slider.vertical.3")
                 .tabItem { Label("settings.tab.dsp", systemImage: "slider.vertical.3") }
-            placeholderTab(title: "settings.tab.sources", systemImage: "shippingbox")
+            sourcesTab
                 .tabItem { Label("settings.tab.sources", systemImage: "shippingbox") }
             placeholderTab(title: "settings.tab.sync", systemImage: "icloud")
                 .tabItem { Label("settings.tab.sync", systemImage: "icloud") }
@@ -22,7 +22,7 @@ struct SettingsView: View {
                 .tabItem { Label("settings.tab.about", systemImage: "info.circle") }
         }
         .frame(width: 640)
-        .frame(minHeight: 320, maxHeight: 600)
+        .frame(minHeight: 340, maxHeight: 600)
         .tint(app.effectiveAccentColor)
     }
 
@@ -36,8 +36,10 @@ struct SettingsView: View {
                     Text("settings.theme.mode.dark").tag(ThemeMode.dark)
                 }
                 .pickerStyle(.segmented)
+                .onChange(of: app.settings.themeMode) { _, _ in app.persistSettings() }
 
                 Toggle("settings.theme.use_system_accent", isOn: $app.settings.macUseSystemAccent)
+                    .onChange(of: app.settings.macUseSystemAccent) { _, _ in app.persistSettings() }
 
                 HStack(spacing: 10) {
                     ForEach(XmusicThemeSeeds.options) { option in
@@ -45,6 +47,7 @@ struct SettingsView: View {
                         Button {
                             app.settings.macUseSystemAccent = false
                             app.settings.themeSeedId = option.id
+                            app.persistSettings()
                         } label: {
                             Circle()
                                 .fill(Color(red: option.color.r, green: option.color.g, blue: option.color.b))
@@ -61,10 +64,112 @@ struct SettingsView: View {
                 .padding(.vertical, 4)
 
                 Toggle("settings.window.hide_on_close", isOn: $app.settings.macHideToMenuBarOnClose)
+                    .onChange(of: app.settings.macHideToMenuBarOnClose) { _, _ in app.persistSettings() }
             }
             .formStyle(.grouped)
             .padding(16)
         }
+    }
+
+    private var sourcesTab: some View {
+        @Bindable var app = app
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    TextField("settings.sources.url_placeholder", text: $app.sourceImportURL)
+                        .textFieldStyle(.roundedBorder)
+                    Button("settings.sources.import") {
+                        app.importSourceFromURL()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(app.isImportingSource || app.sourceImportURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if app.isImportingSource {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+
+                if let err = app.sourceImportError {
+                    Text(err)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                }
+
+                statusBanner
+
+                Divider()
+
+                if app.userApis.isEmpty {
+                    Text("settings.sources.empty")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 20)
+                } else {
+                    ForEach(app.userApis) { api in
+                        let isActive = api.id == app.activeApiId
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(api.name)
+                                        .font(.system(size: 13, weight: .semibold))
+                                    if !api.version.isEmpty {
+                                        Text("v\(api.version)")
+                                            .font(.system(size: 11))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                if !api.description.isEmpty {
+                                    Text(api.description)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            if isActive {
+                                Text("settings.sources.active")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(app.effectiveAccentColor)
+                            } else {
+                                Button("settings.sources.activate") {
+                                    app.activateSource(api.id)
+                                }
+                                .controlSize(.small)
+                            }
+                            Button(role: .destructive) {
+                                app.removeSource(api.id)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private var statusBanner: some View {
+        HStack(spacing: 8) {
+            switch app.userApiStatus {
+            case .idle:
+                Circle().fill(Color.secondary.opacity(0.5)).frame(width: 8, height: 8)
+                Text("settings.sources.status.idle")
+            case .initializing(_, let name):
+                ProgressView().controlSize(.mini)
+                Text("\(name) — \(String(localized: "settings.sources.status.initializing"))")
+            case .ready(_, let name, let sources):
+                Circle().fill(Color.green).frame(width: 8, height: 8)
+                Text("\(name): \(sources.keys.sorted().joined(separator: ", ").uppercased())")
+            case .failed(_, let name, let err):
+                Circle().fill(Color.red).frame(width: 8, height: 8)
+                Text("\(name): \(err)").foregroundStyle(.red)
+            }
+        }
+        .font(.system(size: 12))
     }
 
     private func seedDisplayName(_ seedId: String) -> String {

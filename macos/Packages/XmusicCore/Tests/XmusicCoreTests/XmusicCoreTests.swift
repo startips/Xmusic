@@ -393,4 +393,102 @@ final class XmusicCoreTests: XCTestCase {
             XCTAssertFalse(ScriptURLValidator.isAllowed(try XCTUnwrap(URL(string: raw))), "Expected blocked: \(raw)")
         }
     }
+
+    // MARK: - M1: JavaScriptCore Sandbox & wy/tx Parsers
+
+    func testJavaScriptCoreRunsRealPreloadAndCryptoBridge() throws {
+        let f = try loadFixtures()
+        let preload = try XCTUnwrap(JavaScriptCoreEngine.loadPreloadScript())
+        XCTAssertTrue(preload.contains("globalThis.lx_setup"))
+
+        let mockScript = """
+        /**
+         * @name Test JSC Source
+         * @description Verifies real user-api-preload.js in JavaScriptCore
+         * @version 1.0.0
+         * @author XmusicTest
+         * @homepage https://example.com
+         */
+        const { EVENT_NAMES, on, send, utils } = globalThis.lx
+        on(EVENT_NAMES.request, ({ source, action, info }) => {
+          if (action !== 'musicUrl') return Promise.reject(new Error('unsupported'))
+          const aesBytes = utils.crypto.aesEncrypt('\(f.aes.plainUTF8)', 'aes-128-ecb', '\(f.aes.keyUTF8)', '')
+          const aesB64 = utils.buffer.bufToString(aesBytes, 'base64')
+          const md5 = utils.crypto.md5('hello 中文+1')
+          const rsaBytes = utils.crypto.rsaEncrypt('\(f.rsaNoPadding.plainReversedSecret)', '-----BEGIN PUBLIC KEY-----\\n\(f.rsaNoPadding.publicKeyBase64)\\n-----END PUBLIC KEY-----')
+          const rsaB64 = utils.buffer.bufToString(rsaBytes, 'base64')
+          return new Promise((resolve) => {
+            setTimeout(() => {
+              resolve('https://audio.example.com/' + source + '/' + info.musicInfo.songmid + '?aes=' + encodeURIComponent(aesB64) + '&md5=' + md5 + '&rsaLen=' + rsaB64.length)
+            }, 15)
+          })
+        })
+        send(EVENT_NAMES.inited, {
+          status: true,
+          sources: {
+            wy: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac'] },
+            tx: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac', 'flac24bit'] }
+          }
+        })
+        """
+
+        let meta = try XCTUnwrap(UserApiRepository.parseScriptHeader(mockScript))
+        XCTAssertEqual(meta.name, "Test JSC Source")
+        XCTAssertEqual(meta.version, "1.0.0")
+        XCTAssertEqual(meta.author, "XmusicTest")
+
+        let engine = JavaScriptCoreEngine()
+        let exp = expectation(description: "JSC resolves musicUrl")
+        var resolvedURL: String?
+        engine.onEvent = { event in
+            if case .action(let action, let dataJSON, _) = event {
+                if action == "init" {
+                    let req = #"{"requestKey":"rk1","data":{"source":"wy","action":"musicUrl","info":{"type":"320k","musicInfo":{"songmid":1868553}}}}"#
+                    engine.sendAction("request", dataJSON: req)
+                } else if action == "response", let dataJSON,
+                          let obj = try? JSONSerialization.jsonObject(with: Data(dataJSON.utf8)) as? [String: Any],
+                          let url = ((obj["result"] as? [String: Any])?["data"] as? [String: Any])?["url"] as? String {
+                    resolvedURL = url
+                    exp.fulfill()
+                }
+            }
+        }
+        engine.loadScript(
+            info: UserApiScriptInfo(id: "api_1", name: meta.name, description: meta.description, version: meta.version, author: meta.author, homepage: meta.homepage, script: mockScript),
+            loadToken: 1
+        )
+        wait(for: [exp], timeout: 5.0)
+        let url = try XCTUnwrap(resolvedURL)
+        XCTAssertTrue(url.hasPrefix("https://audio.example.com/wy/1868553?"))
+        XCTAssertTrue(url.contains("md5=\(f.md5.expectedHelloCN)"))
+        XCTAssertTrue(url.contains("rsaLen=\(f.rsaNoPadding.expectedCipherBase64.count)"))
+    }
+
+    func testWyAndTxParsersMatchAndroidFixtures() throws {
+        let wySearchRaw = """
+        {"code":200,"result":{"songCount":305,"songs":[{"id":327089,"name":"隐形的翅膀","dt":225000,"ar":[{"id":10562,"name":"张韶涵"}],"al":{"id":32333,"name":"潘朵拉","picUrl":"http://p1.music.126.net/test.jpg"},"sq":{"size":25165824},"h":{"size":9000000},"l":{"size":3600000},"privilege":{"id":327089,"maxBrLevel":"lossless","maxbr":999000}}]}}
+        """
+        let wySearchObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wySearchRaw.utf8)) as? [String: Any])
+        let wyRes = WyMusicSdk.parseCloudSearchResponse(wySearchObj, page: 1, limit: 20)
+        XCTAssertEqual(wyRes.total, 305)
+        XCTAssertEqual(wyRes.allPage, 16)
+        XCTAssertEqual(wyRes.list.first?.id, "wy_327089")
+        XCTAssertEqual(wyRes.list.first?.img, "https://p1.music.126.net/test.jpg")
+        XCTAssertEqual(wyRes.list.first?.qualities.map(\.type), ["128k", "320k", "flac"])
+
+        let wyLyricRaw = """
+        {"code":200,"lrc":{"lyric":"[00:01:50]Fallback line"},"tlyric":{"lyric":"[00:01:50]翻译行"},"yrc":{"lyric":"{\\"t\\":0,\\"c\\":[{\\"tx\\":\\"作词 : 测试\\"}]}\\n[1500,2000](1500,500,0)Hel(2000,500,0)lo"},"ytlrc":{"lyric":"[00:01.50]你好"}}
+        """
+        let wyLyricObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wyLyricRaw.utf8)) as? [String: Any])
+        let wyLyric = WyMusicSdk.parseLyricResponse(wyLyricObj)
+        XCTAssertTrue(wyLyric.lyric.contains("[00:00.000]作词 : 测试"))
+        XCTAssertTrue(wyLyric.lyric.contains("[00:01.500]Hello"))
+        XCTAssertTrue(wyLyric.lxlyric.contains("[00:01.500]<0,500>Hel<500,500>lo"))
+        XCTAssertTrue(wyLyric.tlyric.contains("[00:01.500]你好"))
+
+        let f = try loadFixtures()
+        let txLyric = TxMusicSdk.parseQrcXmlLyric(rawLrc: f.txQrc.expectedXml, rawTlrc: nil, rawRlrc: nil)
+        XCTAssertEqual(txLyric.lyric, "[00:00.000]Hello world")
+        XCTAssertEqual(txLyric.lxlyric, "[00:00.000]<0,500>Hello<500,500> world")
+    }
 }

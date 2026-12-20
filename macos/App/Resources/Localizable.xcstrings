@@ -301,6 +301,138 @@
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "琥珀金" } }
       }
     },
+    "search.action" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索" } }
+      }
+    },
+    "search.empty" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No matching tracks found" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未找到匹配的歌曲" } }
+      }
+    },
+    "search.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search songs, artists, or albums across NetEase & QQ Music" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "跨网易云与 QQ 音乐搜索歌曲、歌手或专辑" } }
+      }
+    },
+    "search.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search songs, artists, albums (⌘F)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索歌曲、歌手、专辑（⌘F）" } }
+      }
+    },
+    "search.source.all" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "All" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "聚合" } }
+      }
+    },
+    "search.source.tx" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "QQ" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "QQ 音乐" } }
+      }
+    },
+    "search.source.wy" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "NetEase" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "网易云" } }
+      }
+    },
+    "settings.sources.activate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Use" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "启用" } }
+      }
+    },
+    "settings.sources.active" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Active" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "当前启用" } }
+      }
+    },
+    "settings.sources.empty" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No custom sources imported yet." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "尚未导入任何自定义音源脚本。" } }
+      }
+    },
+    "settings.sources.import" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Import" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "导入" } }
+      }
+    },
+    "settings.sources.status.idle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No source active" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未启用音源" } }
+      }
+    },
+    "settings.sources.status.initializing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Initializing…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "初始化中…" } }
+      }
+    },
+    "settings.sources.url_placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "https://m-api.ceseet.me/script" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "https://m-api.ceseet.me/script" } }
+      }
+    },
+    "table.col.album" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Album" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "专辑" } }
+      }
+    },
+    "table.col.artist" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Artist" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "歌手" } }
+      }
+    },
+    "table.col.duration" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Time" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "时长" } }
+      }
+    },
+    "table.col.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Title" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "歌名" } }
+      }
+    },
+    "table.menu.like" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add to Favorites" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加到我喜欢" } }
+      }
+    },
+    "table.menu.play" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Play Now" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "立即播放" } }
+      }
+    },
+    "table.menu.play_next" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Play Next" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下一首播放" } }
+      }
+    },
+    "table.menu.unlike" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove from Favorites" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "取消喜欢" } }
+      }
+    },
     "theme.seed.slate" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Cool Slate" } },
