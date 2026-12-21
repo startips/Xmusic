@@ -119,6 +119,8 @@ final class PlaybackStateModel {
     var currentTrack: MusicTrack?
     var queue: [MusicTrack] = []
     var likedIds: Set<String> = []
+    var playMode: PlayMode = .listLoop
+    var prefetchedTrackId: String?
     var isPlaying: Bool = false
     var isLoading: Bool = false
     var actualQuality: String = ""
@@ -233,16 +235,27 @@ final class AppStateModel {
     let playback = PlaybackStateModel()
     let progress = PlaybackProgressModel()
 
+    private struct PreparedNextTrack {
+        let trackId: String
+        let effectiveTrack: MusicTrack
+        let resolved: ResolvedMusicUrl
+        let preferredQuality: String
+        let apiId: String
+        let cacheKey: String
+    }
+
     private let storage: XmusicStorageEngine?
     private let sdkRegistry = MusicSdkRegistry()
     private let userApiRepo: UserApiRepository
     private let playlistRepo: PlaylistRepository?
     private let statsRepo: ListeningStatsRepository?
+    private let browseCache: BrowseCacheRepository
     private let tasteStore: TasteProfileStore?
     private let radioEngine: PrivateRadioEngine?
     private var syncClient: XmusicSyncClient?
     private let settingsBox: SettingsMirrorBox
     private let audioBackend: CoreAudioEngineBackend
+    private let queuePlanner = PlaybackQueuePlanner()
     private let statsTracker = ListeningStatsSessionTracker()
     private let ioQueue = DispatchQueue(label: "com.startips.xmusic.sqlite.io", qos: .utility)
     private let desktopLyricsController = DesktopLyricsPanelController()
@@ -255,6 +268,7 @@ final class AppStateModel {
     private var pendingStatsSeconds: Int64 = 0
     private var searchTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
     private var lyricTask: Task<Void, Never>?
     private var paletteTask: Task<Void, Never>?
     private var songListTask: Task<Void, Never>?
@@ -262,8 +276,8 @@ final class AppStateModel {
     private var leaderboardTask: Task<Void, Never>?
     private var leaderboardDetailTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
-    private var loadedSongListSource: PlatformSource?
-    private var loadedLeaderboardSource: PlatformSource?
+    private var preparedNextTrack: PreparedNextTrack?
+    private var lyricMemoryCache: [String: ParsedLyrics] = [:]
     private var isApplyingRemoteSettings = false
 
     init() {
@@ -306,6 +320,7 @@ final class AppStateModel {
         let box = SettingsMirrorBox(loadedSettings)
         self.playlistRepo = pRepo
         self.statsRepo = sRepo
+        self.browseCache = BrowseCacheRepository(storage: db)
         self.tasteStore = tStore
         self.radioEngine = rEngine
         self.settingsBox = box
@@ -313,6 +328,7 @@ final class AppStateModel {
 
         // All stored properties are now initialized; safe to set @Observable properties and capture `self`.
         self.settings = loadedSettings
+        self.playback.playMode = loadedSettings.macPlayMode
         self.searchSource = SearchSourceFilter(rawValue: loadedSettings.searchSource) ?? .all
         self.songListSource = PlatformSource(rawValue: loadedSettings.songListSource) ?? .wy
         self.leaderboardSource = PlatformSource(rawValue: loadedSettings.leaderboardSource) ?? .wy
@@ -373,12 +389,19 @@ final class AppStateModel {
         userApiRepo.onStateChanged = { [weak self] apis, status, activeId in
             Task { @MainActor in
                 guard let self else { return }
+                let apiChanged = self.activeApiId != activeId
                 self.userApis = apis
                 self.userApiStatus = status
                 self.activeApiId = activeId
                 if self.settings.apiSource != activeId {
                     self.settings.apiSource = activeId
                     self.persistSettings()
+                }
+                if apiChanged {
+                    self.cancelNextTrackPrefetch()
+                    if self.playback.isPlaying {
+                        self.scheduleNextTrackPrefetch()
+                    }
                 }
             }
         }
@@ -431,7 +454,7 @@ final class AppStateModel {
                     let store = self.tasteStore
                     self.ioQueue.async { store?.recordPositiveSignal(cur, strong: false) }
                 }
-                self.playNextTrack()
+                self.handleTrackEnded()
             case .failed(let msg):
                 self.playback.isPlaying = false
                 self.playback.isLoading = false
@@ -496,6 +519,7 @@ final class AppStateModel {
     }
 
     func persistSettings() {
+        let prevSnapshot = settingsBox.get()
         let snapshot = settings
         settingsBox.set(snapshot)
         audioBackend.softPlayPause = snapshot.softPlayPause
@@ -504,6 +528,12 @@ final class AppStateModel {
         let maxCacheMb = snapshot.cacheMaxSizeMb
         Task { [audioBackend] in
             await audioBackend.streamCache.setMaxSizeMb(maxCacheMb)
+        }
+        if prevSnapshot.playQuality != snapshot.playQuality || prevSnapshot.cacheMaxSizeMb != snapshot.cacheMaxSizeMb {
+            cancelNextTrackPrefetch()
+            if playback.isPlaying {
+                scheduleNextTrackPrefetch()
+            }
         }
         desktopLyricsController.sync(
             enabled: snapshot.desktopLyricEnabled,
@@ -619,12 +649,22 @@ final class AppStateModel {
     }
 
     func clearAudioCache() {
+        cancelNextTrackPrefetch()
         Task { [weak self] in
             guard let self else { return }
             await self.audioBackend.streamCache.clearAll()
             self.audioCacheSizeBytes = 0
             self.showToast(String(localized: "storage.cache.cleared"))
         }
+    }
+
+    func clearBrowseCache() {
+        lyricMemoryCache.removeAll()
+        let cache = self.browseCache
+        ioQueue.async {
+            cache.clearAll()
+        }
+        showToast(String(localized: "storage.browse_cache.cleared"))
     }
 
     // MARK: - Private Radio
@@ -765,6 +805,7 @@ final class AppStateModel {
     }
 
     func onAppWillTerminate() {
+        cancelNextTrackPrefetch()
         flushPendingListeningStats()
         desktopLyricsController.teardown()
         menuBarController.teardown()
@@ -838,17 +879,27 @@ final class AppStateModel {
 
     // MARK: - Search & Cross-Source Matching
 
-    func performSearch() {
+    func performSearch(force: Bool = false) {
         let keyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
         searchTask?.cancel()
-        isSearching = true
         searchError = nil
         let source = searchSource
         if settings.searchSource != source.rawValue {
             settings.searchSource = source.rawValue
             persistSettings()
         }
+
+        var hadCachedResults = false
+        if !force, let cached = browseCache.peekSearch(sourceFilter: source.rawValue, keyword: keyword) {
+            searchResults = cached.data
+            hadCachedResults = !cached.data.isEmpty
+            if !cached.isStale {
+                isSearching = false
+                return
+            }
+        }
+        isSearching = true
 
         searchTask = Task { [weak self] in
             guard let self else { return }
@@ -874,13 +925,19 @@ final class AppStateModel {
                 self.isSearching = false
                 if tracks.isEmpty {
                     self.searchError = String(localized: "search.empty")
+                } else {
+                    self.browseCache.saveSearch(sourceFilter: source.rawValue, keyword: keyword, tracks: tracks)
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
                 self.isSearching = false
-                self.searchError = error.localizedDescription
+                if hadCachedResults {
+                    self.showToast(error.localizedDescription)
+                } else {
+                    self.searchError = error.localizedDescription
+                }
             }
         }
     }
@@ -899,64 +956,157 @@ final class AppStateModel {
         }
     }
 
-    // MARK: - SongLists Square
+    // MARK: - SongLists Square (Two-Tier Memory + SQLite Cache + SWR)
 
-    func loadSongLists(force: Bool = false) {
+    func loadSongLists(force: Bool = false, closeDetail: Bool = false) {
         let src = songListSource
-        if !force && loadedSongListSource == src && !songLists.isEmpty { return }
         if settings.songListSource != src.rawValue {
             settings.songListSource = src.rawValue
             persistSettings()
         }
+        if closeDetail {
+            activeSongListId = nil
+            activeSongListDetail = nil
+            isLoadingSongListDetail = false
+        }
         songListTask?.cancel()
-        activeSongListId = nil
-        activeSongListDetail = nil
-        isLoadingSongLists = true
         songListError = nil
 
+        var displayedCached = false
+        if !force, let mem = browseCache.peekSongLists(source: src.rawValue, sortId: "hot", tagId: "", page: 1) {
+            songLists = mem.data.list
+            displayedCached = !mem.data.list.isEmpty
+            if !mem.isStale {
+                isLoadingSongLists = false
+                return
+            }
+        } else if !force {
+            // Avoid briefly showing another platform's cards while loading from disk/network.
+            if songLists.first?.source != src.rawValue {
+                songLists = []
+            }
+        }
+
+        isLoadingSongLists = true
+        let cache = self.browseCache
+        let queue = self.ioQueue
         songListTask = Task { [weak self] in
             guard let self else { return }
+            var hasFallbackData = displayedCached
+            if !force && !displayedCached {
+                let diskLookup = await Self.runOnQueue(queue) {
+                    cache.loadSongListsFromDisk(source: src.rawValue, sortId: "hot", tagId: "", page: 1)
+                }
+                guard !Task.isCancelled else { return }
+                if let diskLookup {
+                    self.songLists = diskLookup.data.list
+                    hasFallbackData = !diskLookup.data.list.isEmpty
+                    if !diskLookup.isStale {
+                        self.isLoadingSongLists = false
+                        return
+                    }
+                }
+            }
+
             do {
-                guard let sdk = self.sdkRegistry.get(src.rawValue) else { return }
+                guard let sdk = self.sdkRegistry.get(src.rawValue) else {
+                    self.isLoadingSongLists = false
+                    return
+                }
                 let res = try await sdk.getSongLists(sortId: "hot", tagId: "", page: 1)
                 guard !Task.isCancelled else { return }
                 self.songLists = res.list
-                self.loadedSongListSource = src
                 self.isLoadingSongLists = false
                 if res.list.isEmpty {
                     self.songListError = String(localized: "songlists.empty")
+                } else {
+                    queue.async { cache.saveSongLists(res, sortId: "hot", tagId: "") }
                 }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
                 self.isLoadingSongLists = false
-                self.songListError = error.localizedDescription
+                if hasFallbackData {
+                    self.showToast(error.localizedDescription)
+                } else {
+                    self.songListError = error.localizedDescription
+                }
             }
         }
     }
 
-    func openSongList(_ item: SongListItem) {
+    func openSongList(_ item: SongListItem, force: Bool = false) {
         songListDetailTask?.cancel()
-        isLoadingSongListDetail = true
         songListError = nil
+
+        var displayedCached = false
+        if !force, let mem = browseCache.peekSongListDetail(source: item.source, playlistId: item.id) {
+            activeSongListId = item.id
+            activeSongListDetail = mem.data
+            displayedCached = true
+            if !mem.isStale {
+                isLoadingSongListDetail = false
+                return
+            }
+        }
+
+        isLoadingSongListDetail = true
+        let cache = self.browseCache
+        let queue = self.ioQueue
         songListDetailTask = Task { [weak self] in
             guard let self else { return }
+            var hasFallbackData = displayedCached
+            if !force && !displayedCached {
+                let diskLookup = await Self.runOnQueue(queue) {
+                    cache.loadSongListDetailFromDisk(source: item.source, playlistId: item.id)
+                }
+                guard !Task.isCancelled else { return }
+                if let diskLookup {
+                    self.activeSongListId = item.id
+                    self.activeSongListDetail = diskLookup.data
+                    hasFallbackData = true
+                    if !diskLookup.isStale {
+                        self.isLoadingSongListDetail = false
+                        return
+                    }
+                }
+            }
+
             do {
-                guard let sdk = self.sdkRegistry.get(item.source) else { return }
+                guard let sdk = self.sdkRegistry.get(item.source) else {
+                    self.isLoadingSongListDetail = false
+                    return
+                }
                 let detail = try await sdk.getSongListDetail(id: item.id, page: 1)
                 guard !Task.isCancelled else { return }
                 self.activeSongListId = item.id
                 self.activeSongListDetail = detail
                 self.isLoadingSongListDetail = false
+                queue.async { cache.saveSongListDetail(detail, playlistId: item.id) }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
                 self.isLoadingSongListDetail = false
-                self.showToast(error.localizedDescription)
+                if !hasFallbackData {
+                    self.showToast(error.localizedDescription)
+                }
             }
         }
+    }
+
+    func refreshActiveSongListDetail() {
+        guard let listId = activeSongListId, let detail = activeSongListDetail else { return }
+        let stub = SongListItem(
+            id: listId,
+            name: detail.info.name,
+            author: detail.info.author,
+            img: detail.info.img,
+            playCount: detail.info.playCount,
+            source: detail.source
+        )
+        openSongList(stub, force: true)
     }
 
     func closeSongListDetail() {
@@ -966,11 +1116,10 @@ final class AppStateModel {
         isLoadingSongListDetail = false
     }
 
-    // MARK: - Leaderboards
+    // MARK: - Leaderboards (Two-Tier Memory + SQLite Cache + SWR)
 
     func loadLeaderboards(force: Bool = false) {
         let src = leaderboardSource
-        if !force && loadedLeaderboardSource == src && !leaderboards.isEmpty { return }
         if settings.leaderboardSource != src.rawValue {
             settings.leaderboardSource = src.rawValue
             persistSettings()
@@ -982,10 +1131,12 @@ final class AppStateModel {
         guard let sdk = sdkRegistry.get(src.rawValue) else { return }
         let boards = sdk.getLeaderboards()
         self.leaderboards = boards
-        self.loadedLeaderboardSource = src
         self.isLoadingLeaderboards = false
-        if let first = boards.first {
-            self.selectLeaderboard(first)
+
+        let rememberedId = browseCache.lastLeaderboardId(forSource: src.rawValue)
+        let targetBoard = rememberedId.flatMap { id in boards.first(where: { $0.id == id }) } ?? boards.first
+        if let targetBoard {
+            self.selectLeaderboard(targetBoard, force: force)
         } else {
             self.selectedLeaderboardId = nil
             self.leaderboardTracks = []
@@ -993,31 +1144,116 @@ final class AppStateModel {
         }
     }
 
-    func selectLeaderboard(_ board: LeaderboardItem) {
+    func selectLeaderboard(_ board: LeaderboardItem, force: Bool = false) {
         selectedLeaderboardId = board.id
+        browseCache.setLastLeaderboardId(board.id, forSource: board.source)
         leaderboardDetailTask?.cancel()
-        isLoadingLeaderboardTracks = true
         leaderboardError = nil
 
+        var displayedCached = false
+        if !force, let mem = browseCache.peekLeaderboardDetail(source: board.source, bangId: board.bangId) {
+            leaderboardTracks = mem.data.list
+            displayedCached = !mem.data.list.isEmpty
+            if !mem.isStale {
+                isLoadingLeaderboardTracks = false
+                return
+            }
+        } else if !force {
+            leaderboardTracks = []
+        }
+
+        isLoadingLeaderboardTracks = true
+        let cache = self.browseCache
+        let queue = self.ioQueue
         leaderboardDetailTask = Task { [weak self] in
             guard let self else { return }
+            var hasFallbackData = displayedCached
+            if !force && !displayedCached {
+                let diskLookup = await Self.runOnQueue(queue) {
+                    cache.loadLeaderboardDetailFromDisk(source: board.source, bangId: board.bangId)
+                }
+                guard !Task.isCancelled else { return }
+                if let diskLookup {
+                    self.leaderboardTracks = diskLookup.data.list
+                    hasFallbackData = !diskLookup.data.list.isEmpty
+                    if !diskLookup.isStale {
+                        self.isLoadingLeaderboardTracks = false
+                        return
+                    }
+                }
+            }
+
             do {
-                guard let sdk = self.sdkRegistry.get(board.source) else { return }
+                guard let sdk = self.sdkRegistry.get(board.source) else {
+                    self.isLoadingLeaderboardTracks = false
+                    return
+                }
                 let detail = try await sdk.getLeaderboardDetail(bangId: board.bangId, page: 1)
                 guard !Task.isCancelled else { return }
                 self.leaderboardTracks = detail.list
                 self.isLoadingLeaderboardTracks = false
+                if !detail.list.isEmpty {
+                    queue.async { cache.saveLeaderboardDetail(detail, bangId: board.bangId) }
+                }
             } catch is CancellationError {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
                 self.isLoadingLeaderboardTracks = false
-                self.leaderboardError = error.localizedDescription
+                if hasFallbackData {
+                    self.showToast(error.localizedDescription)
+                } else {
+                    self.leaderboardError = error.localizedDescription
+                }
             }
         }
     }
 
-    // MARK: - Playback & Listening Stats
+    func refreshActiveLeaderboard() {
+        if let id = selectedLeaderboardId, let board = leaderboards.first(where: { $0.id == id }) {
+            selectLeaderboard(board, force: true)
+        } else {
+            loadLeaderboards(force: true)
+        }
+    }
+
+    private static func runOnQueue<T: Sendable>(_ queue: DispatchQueue, _ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { cont in
+            queue.async {
+                cont.resume(returning: work())
+            }
+        }
+    }
+
+    // MARK: - Playback, PlayMode & Next-Track Pre-caching
+
+    func playModeLabel(_ mode: PlayMode) -> String {
+        switch mode {
+        case .listLoop: return String(localized: "play_mode.list_loop")
+        case .random: return String(localized: "play_mode.random")
+        case .list: return String(localized: "play_mode.list")
+        case .singleLoop: return String(localized: "play_mode.single_loop")
+        }
+    }
+
+    func cyclePlayMode() {
+        setPlayMode(playback.playMode.next, showFeedback: true)
+    }
+
+    func setPlayMode(_ mode: PlayMode, showFeedback: Bool = true) {
+        playback.playMode = mode
+        settings.macPlayMode = mode
+        if mode == .random {
+            queuePlanner.resetShuffle(for: playback.queue, anchorTrackId: playback.currentTrack?.id)
+        }
+        persistSettings()
+        if showFeedback {
+            showToast(playModeLabel(mode))
+        }
+        if playback.currentTrack != nil {
+            scheduleNextTrackPrefetch()
+        }
+    }
 
     func playTrack(_ track: MusicTrack, fromList list: [MusicTrack]? = nil) {
         flushPendingListeningStats()
@@ -1026,6 +1262,19 @@ final class AppStateModel {
         } else if !playback.queue.contains(where: { $0.id == track.id }) {
             playback.queue.append(track)
         }
+        queuePlanner.syncQueue(playback.queue, anchorTrackId: track.id)
+
+        let matchingPrepared: PreparedNextTrack?
+        if let prepared = preparedNextTrack,
+           prepared.trackId == track.id,
+           prepared.preferredQuality == settings.playQuality,
+           prepared.apiId == activeApiId {
+            matchingPrepared = prepared
+        } else {
+            matchingPrepared = nil
+        }
+        cancelNextTrackPrefetch(keepCacheKey: matchingPrepared?.cacheKey)
+
         playback.currentTrack = track
         playback.errorMessage = nil
         playback.isLoading = true
@@ -1064,9 +1313,11 @@ final class AppStateModel {
                     }
                     self.playback.actualQuality = (track.localExt ?? "LOCAL").uppercased()
                     try await self.audioBackend.load(AudioStreamRequest(url: fileURL, isLocalFile: true), autoPlay: true)
+                    self.scheduleNextTrackPrefetch()
                 } else {
-                    try await self.resolveAndPlayWithFallback(track: track)
+                    try await self.resolveAndPlayWithFallback(track: track, prepared: matchingPrepared)
                     self.refreshAudioCacheStats()
+                    self.scheduleNextTrackPrefetch()
                 }
             } catch is CancellationError {
                 return
@@ -1079,9 +1330,165 @@ final class AppStateModel {
         }
     }
 
-    private func resolveAndPlayWithFallback(track: MusicTrack) async throws {
+    private func cancelNextTrackPrefetch(keepCacheKey: String? = nil) {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        preparedNextTrack = nil
+        playback.prefetchedTrackId = nil
+        if keepCacheKey == nil {
+            let cache = audioBackend.streamCache
+            Task { await cache.cancelAllPrefetches() }
+        }
+    }
+
+    private func scheduleNextTrackPrefetch() {
+        cancelNextTrackPrefetch()
+        guard settings.cacheMaxSizeMb > 0,
+              let currentTrack = playback.currentTrack else {
+            return
+        }
+        guard let nextTrack = queuePlanner.peekNextTrack(
+            queue: playback.queue,
+            currentTrackId: currentTrack.id,
+            mode: playback.playMode,
+            fromTrackEnd: true
+        ) else {
+            return
+        }
+        // Skip single-loop replay of current track or local files.
+        guard nextTrack.id != currentTrack.id, !nextTrack.isLocal else { return }
+
+        let anchorTrackId = currentTrack.id
+        let preferredQuality = settings.playQuality
+        let apiId = activeApiId
+
+        prefetchTask = Task(priority: .utility) { [weak self] in
+            // Polite delay so current track playback start, lyrics, and cover palette get full bandwidth.
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled, let self, self.playback.currentTrack?.id == anchorTrackId else { return }
+
+            do {
+                let (effectiveTrack, resolved) = try await self.resolvePlayableStream(
+                    track: nextTrack,
+                    preferredQuality: preferredQuality
+                )
+                guard !Task.isCancelled,
+                      self.playback.currentTrack?.id == anchorTrackId,
+                      let url = URL(string: resolved.url) else {
+                    return
+                }
+
+                let cacheKey = "\(effectiveTrack.id)_\(resolved.actualQuality)"
+                self.preparedNextTrack = PreparedNextTrack(
+                    trackId: nextTrack.id,
+                    effectiveTrack: effectiveTrack,
+                    resolved: resolved,
+                    preferredQuality: preferredQuality,
+                    apiId: apiId,
+                    cacheKey: cacheKey
+                )
+
+                let headers = Self.streamHeaders(for: effectiveTrack.source)
+                let cachedURL = await self.audioBackend.streamCache.prefetch(
+                    url: url,
+                    cacheKey: cacheKey,
+                    headers: headers
+                )
+
+                // Also pre-warm lyrics in memory so track switch shows lyrics in 0ms.
+                if self.lyricMemoryCache[nextTrack.id] == nil,
+                   let sdk = self.sdkRegistry.get(effectiveTrack.source),
+                   let info = try? await sdk.getLyric(track: effectiveTrack) {
+                    let parsed = LyricEngine.parse(info)
+                    if !parsed.lines.isEmpty {
+                        self.storeCachedLyrics(parsed, forTrackId: nextTrack.id)
+                    }
+                }
+
+                guard !Task.isCancelled, self.playback.currentTrack?.id == anchorTrackId else { return }
+                if cachedURL != nil {
+                    self.playback.prefetchedTrackId = nextTrack.id
+                    self.refreshAudioCacheStats()
+                }
+            } catch {
+                // Best-effort background prefetch: never disturb active playback.
+            }
+        }
+    }
+
+    private func resolvePlayableStream(track: MusicTrack, preferredQuality: String) async throws -> (MusicTrack, ResolvedMusicUrl) {
+        var lastError: Error?
+        do {
+            let r = try await userApiRepo.resolveMusicUrl(
+                track: track,
+                preferredQuality: preferredQuality,
+                forceRefresh: false
+            )
+            return (track, r)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            lastError = error
+        }
+
+        if preferredQuality != "128k" {
+            do {
+                let r = try await userApiRepo.resolveMusicUrl(
+                    track: track,
+                    preferredQuality: "128k",
+                    forceRefresh: true
+                )
+                return (track, r)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
+
+        let alts = await sdkRegistry.findOtherSources(for: track, limit: 12)
+        for alt in alts.prefix(2) {
+            guard !Task.isCancelled else { throw CancellationError() }
+            do {
+                let r = try await userApiRepo.resolveMusicUrl(
+                    track: alt,
+                    preferredQuality: preferredQuality,
+                    forceRefresh: false
+                )
+                return (alt, r)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
+
+        throw lastError ?? UserApiError.invalidResolvedURL
+    }
+
+    private func resolveAndPlayWithFallback(track: MusicTrack, prepared: PreparedNextTrack? = nil) async throws {
         let preferred = self.settings.playQuality
         var lastError: Error?
+
+        // 0. Instant hit from prefetched next-track cache (disk or shared in-flight download)
+        if let prepared, let url = URL(string: prepared.resolved.url) {
+            do {
+                playback.actualQuality = prepared.resolved.actualQuality
+                let headers = Self.streamHeaders(for: prepared.effectiveTrack.source)
+                try await audioBackend.load(
+                    AudioStreamRequest(url: url, headers: headers, cacheKey: prepared.cacheKey),
+                    autoPlay: true
+                )
+                if prepared.effectiveTrack.source != track.source {
+                    showToast(String(format: String(localized: "toast.auto_switched_source"), prepared.effectiveTrack.source.uppercased()))
+                }
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
 
         // 1. Primary attempt at preferred quality
         do {
@@ -1158,9 +1565,26 @@ final class AppStateModel {
         return headers
     }
 
+    private func storeCachedLyrics(_ parsed: ParsedLyrics, forTrackId trackId: String) {
+        if lyricMemoryCache.count >= 30, lyricMemoryCache[trackId] == nil, let firstKey = lyricMemoryCache.keys.first {
+            lyricMemoryCache.removeValue(forKey: firstKey)
+        }
+        lyricMemoryCache[trackId] = parsed
+    }
+
     private func loadLyrics(for track: MusicTrack) {
         lyricTask?.cancel()
         let trackId = track.id
+        if let cached = lyricMemoryCache[trackId] {
+            playback.lyrics = cached
+            playback.isLoadingLyrics = false
+            playback.activeLyricIndex = LyricEngine.activeLineIndex(
+                in: cached,
+                positionMs: Int(progress.currentSeconds * 1000.0)
+            )
+            refreshMenuBarTitle()
+            return
+        }
         lyricTask = Task { [weak self] in
             guard let self else { return }
             var parsed = ParsedLyrics.empty
@@ -1185,6 +1609,9 @@ final class AppStateModel {
                 parsed = LyricEngine.parse(info)
             }
             guard !Task.isCancelled, self.playback.currentTrack?.id == trackId else { return }
+            if !parsed.lines.isEmpty {
+                self.storeCachedLyrics(parsed, forTrackId: trackId)
+            }
             self.playback.lyrics = parsed
             self.playback.isLoadingLyrics = false
             self.playback.activeLyricIndex = LyricEngine.activeLineIndex(
@@ -1264,26 +1691,50 @@ final class AppStateModel {
         }
     }
 
-    func playNextTrack() {
+    private func handleTrackEnded() {
         guard !playback.queue.isEmpty else { return }
-        if let cur = playback.currentTrack,
-           let idx = playback.queue.firstIndex(where: { $0.id == cur.id }) {
-            let nextIdx = (idx + 1) % playback.queue.count
-            playTrack(playback.queue[nextIdx])
-        } else {
-            playTrack(playback.queue[0])
+        if playback.playMode == .singleLoop, let cur = playback.currentTrack {
+            playback.activeLyricIndex = -1
+            progress.currentSeconds = 0.0
+            statsTracker.onTrackSessionStarted(trackId: cur.id, preserveIfSameTrack: false)
+            Task { [weak self] in
+                guard let self else { return }
+                await self.audioBackend.seek(to: 0.0)
+                self.audioBackend.play()
+            }
+            return
+        }
+        if let next = queuePlanner.advanceNextTrack(
+            queue: playback.queue,
+            currentTrackId: playback.currentTrack?.id,
+            mode: playback.playMode,
+            fromTrackEnd: true
+        ) {
+            playTrack(next)
         }
     }
 
-    func playPreviousTrack() {
-        guard !playback.queue.isEmpty else { return }
-        if let cur = playback.currentTrack,
-           let idx = playback.queue.firstIndex(where: { $0.id == cur.id }) {
-            let prevIdx = (idx - 1 + playback.queue.count) % playback.queue.count
-            playTrack(playback.queue[prevIdx])
-        } else {
-            playTrack(playback.queue[0])
+    func playNextTrack() {
+        guard let next = queuePlanner.advanceNextTrack(
+            queue: playback.queue,
+            currentTrackId: playback.currentTrack?.id,
+            mode: playback.playMode,
+            fromTrackEnd: false
+        ) else {
+            return
         }
+        playTrack(next)
+    }
+
+    func playPreviousTrack() {
+        guard let prev = queuePlanner.previousTrack(
+            queue: playback.queue,
+            currentTrackId: playback.currentTrack?.id,
+            mode: playback.playMode
+        ) else {
+            return
+        }
+        playTrack(prev)
     }
 
     func enqueueNext(_ track: MusicTrack) {
@@ -1293,6 +1744,10 @@ final class AppStateModel {
             playback.queue.insert(track, at: min(idx + 1, playback.queue.count))
         } else {
             playback.queue.append(track)
+        }
+        queuePlanner.insertUpNext(track.id, after: playback.currentTrack?.id, in: playback.queue)
+        if playback.currentTrack != nil {
+            scheduleNextTrackPrefetch()
         }
     }
 

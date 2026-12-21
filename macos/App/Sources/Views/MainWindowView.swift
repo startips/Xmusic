@@ -80,9 +80,13 @@ struct MainWindowView: View {
                     QueueInspectorView(
                         tracks: app.playback.queue,
                         currentTrackId: app.playback.currentTrack?.id,
+                        prefetchedTrackId: app.playback.prefetchedTrackId,
+                        playMode: app.playback.playMode,
+                        playModeLabel: app.playModeLabel(app.playback.playMode),
                         accentColor: app.effectiveAccentColor,
                         secondaryText: secondaryText,
-                        onPlay: { app.playTrack($0) }
+                        onPlay: { app.playTrack($0) },
+                        onCyclePlayMode: { app.cyclePlayMode() }
                     )
                     .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
                 }
@@ -153,7 +157,9 @@ struct MainWindowView: View {
         .onChange(of: app.selectedSidebar) { _, newValue in
             playlistFilterQuery = ""
             if newValue == .songLists {
-                app.loadSongLists()
+                if app.activeSongListDetail == nil {
+                    app.loadSongLists()
+                }
             } else if newValue == .leaderboards {
                 app.loadLeaderboards()
             }
@@ -688,6 +694,16 @@ struct MainWindowView: View {
                     Spacer()
 
                     Button {
+                        app.refreshActiveSongListDetail()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(String(localized: "action.refresh"))
+                    .disabled(app.isLoadingSongListDetail)
+
+                    Button {
                         if let first = detail.list.first {
                             app.playTrack(first, fromList: detail.list)
                         }
@@ -731,8 +747,18 @@ struct MainWindowView: View {
                     .labelsHidden()
                     .frame(maxWidth: 380)
                     .onChange(of: app.songListSource) { _, _ in
-                        app.loadSongLists(force: true)
+                        app.loadSongLists(force: false, closeDetail: true)
                     }
+
+                    Button {
+                        app.loadSongLists(force: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(String(localized: "action.refresh"))
+                    .disabled(app.isLoadingSongLists)
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 16)
@@ -804,8 +830,18 @@ struct MainWindowView: View {
                 .labelsHidden()
                 .frame(maxWidth: 380)
                 .onChange(of: app.leaderboardSource) { _, _ in
-                    app.loadLeaderboards(force: true)
+                    app.loadLeaderboards(force: false)
                 }
+
+                Button {
+                    app.refreshActiveLeaderboard()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(String(localized: "action.refresh"))
+                .disabled(app.isLoadingLeaderboardTracks)
             }
             .padding(.horizontal, 24)
             .padding(.top, 16)
@@ -1223,6 +1259,9 @@ struct MainWindowView: View {
                                 app.isNowPlayingPresented.toggle()
                             }
                         }
+                        commandRow("play_mode.cycle", systemImage: app.playback.playMode.symbolName, shortcut: "⌘⇧P") {
+                            app.cyclePlayMode()
+                        }
                         commandRow("menu.toggle_lyrics", systemImage: "captions.bubble", shortcut: "⌘⇧L") {
                             app.toggleDesktopLyrics()
                         }
@@ -1586,6 +1625,14 @@ private struct FloatingPlayerDockView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 12) {
+                    Button { app.cyclePlayMode() } label: {
+                        Image(systemName: app.playback.playMode.symbolName)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(app.playback.playMode == .listLoop ? secondaryText : accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .help(app.playModeLabel(app.playback.playMode))
+
                     Button { app.playPreviousTrack() } label: {
                         Image(systemName: "backward.fill")
                     }
@@ -1747,16 +1794,38 @@ private struct DockProgressBar: View {
 private struct QueueInspectorView: View {
     let tracks: [MusicTrack]
     let currentTrackId: String?
+    let prefetchedTrackId: String?
+    let playMode: PlayMode
+    let playModeLabel: String
     let accentColor: Color
     let secondaryText: Color
     let onPlay: (MusicTrack) -> Void
+    let onCyclePlayMode: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("inspector.title")
-                .font(.system(size: 15, weight: .semibold))
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
+            HStack(spacing: 8) {
+                Text("inspector.title")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button(action: onCyclePlayMode) {
+                    HStack(spacing: 4) {
+                        Image(systemName: playMode.symbolName)
+                            .font(.system(size: 11, weight: .medium))
+                        Text(playModeLabel)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(playMode == .listLoop ? secondaryText : accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(playModeLabel)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
 
             if tracks.isEmpty {
                 VStack(spacing: 8) {
@@ -1770,7 +1839,7 @@ private struct QueueInspectorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(tracks) { track in
-                    HStack {
+                    HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(track.name)
                                 .font(.system(size: 13, weight: .medium))
@@ -1782,6 +1851,12 @@ private struct QueueInspectorView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
+                        if track.id == prefetchedTrackId {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(accentColor)
+                                .help(String(localized: "queue.prefetched_hint"))
+                        }
                         Text(track.interval)
                             .font(.system(size: 11))
                             .monospacedDigit()

@@ -87,8 +87,16 @@ private struct MenuBarPopoverView: View {
                 Spacer()
             }
 
-            HStack(spacing: 18) {
+            HStack(spacing: 16) {
                 Spacer()
+                Button { app.cyclePlayMode() } label: {
+                    Image(systemName: app.playback.playMode.symbolName)
+                        .font(.system(size: 12))
+                        .foregroundStyle(app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor)
+                }
+                .buttonStyle(.plain)
+                .help(app.playModeLabel(app.playback.playMode))
+
                 Button { app.playPreviousTrack() } label: {
                     Image(systemName: "backward.fill")
                 }

@@ -176,6 +176,41 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         }
     }
 
+    public func removeItems(withPrefix prefix: String) throws {
+        guard !prefix.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        let pattern = "\(Self.escapeLikeTerm(prefix))%"
+
+        var blobFiles: [String] = []
+        var selectStmt: OpaquePointer?
+        let selectSQL = "SELECT blob_file FROM kv_store WHERE k LIKE ? ESCAPE '\\' AND blob_file IS NOT NULL;"
+        if sqlite3_prepare_v2(db, selectSQL, -1, &selectStmt, nil) == SQLITE_OK {
+            defer { sqlite3_finalize(selectStmt) }
+            sqlite3_bind_text(selectStmt, 1, pattern, -1, Self.sqliteTransient)
+            while sqlite3_step(selectStmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(selectStmt, 0) {
+                    blobFiles.append(String(cString: cStr))
+                }
+            }
+        }
+
+        var delStmt: OpaquePointer?
+        let delSQL = "DELETE FROM kv_store WHERE k LIKE ? ESCAPE '\\';"
+        guard sqlite3_prepare_v2(db, delSQL, -1, &delStmt, nil) == SQLITE_OK else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(delStmt) }
+        sqlite3_bind_text(delStmt, 1, pattern, -1, Self.sqliteTransient)
+        guard sqlite3_step(delStmt) == SQLITE_DONE else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+
+        for blob in blobFiles {
+            try? FileManager.default.removeItem(at: blobDirURL.appendingPathComponent(blob))
+        }
+    }
+
     public func replacePlaylistTracks(listId: String, tracks: [MusicTrack]) throws {
         lock.lock()
         defer { lock.unlock() }

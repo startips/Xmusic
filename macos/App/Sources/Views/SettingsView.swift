@@ -571,10 +571,17 @@ struct SettingsView: View {
                             .monospacedDigit()
                             .frame(width: 60, alignment: .trailing)
                     }
-                    Button("storage.cache.clear") {
-                        app.clearAudioCache()
+                    HStack(spacing: 10) {
+                        Button("storage.cache.clear") {
+                            app.clearAudioCache()
+                        }
+                        .controlSize(.small)
+
+                        Button("storage.browse_cache.clear") {
+                            app.clearBrowseCache()
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
 
                 Divider()

@@ -75,6 +75,20 @@ struct NowPlayingOverlayView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(.white.opacity(0.10), in: Capsule())
+
+                if !track.isLocal {
+                    Button {
+                        app.switchTrackSource(track)
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .padding(6)
+                            .background(.white.opacity(0.10), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "table.menu.switch_source"))
+                }
             }
 
             Button {
@@ -174,16 +188,14 @@ struct NowPlayingOverlayView: View {
 
             HStack(spacing: 22) {
                 Button {
-                    if let cur = app.playback.currentTrack {
-                        app.toggleFavorite(cur)
-                    }
+                    app.cyclePlayMode()
                 } label: {
-                    Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
-                        .font(.system(size: 17))
-                        .foregroundStyle(app.playback.isCurrentLiked ? Color.red : .white.opacity(0.75))
+                    Image(systemName: app.playback.playMode.symbolName)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(app.playback.playMode == .listLoop ? .white.opacity(0.75) : app.effectiveAccentColor)
                 }
                 .buttonStyle(.plain)
-                .help("⌘L")
+                .help(app.playModeLabel(app.playback.playMode))
 
                 Button { app.playPreviousTrack() } label: {
                     Image(systemName: "backward.fill")
@@ -219,17 +231,16 @@ struct NowPlayingOverlayView: View {
                 .help("⌘→")
 
                 Button {
-                    if let cur = app.playback.currentTrack, !cur.isLocal {
-                        app.switchTrackSource(cur)
+                    if let cur = app.playback.currentTrack {
+                        app.toggleFavorite(cur)
                     }
                 } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.75))
+                    Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
+                        .font(.system(size: 17))
+                        .foregroundStyle(app.playback.isCurrentLiked ? Color.red : .white.opacity(0.75))
                 }
                 .buttonStyle(.plain)
-                .help(String(localized: "table.menu.switch_source"))
-                .disabled(app.playback.currentTrack?.isLocal ?? true)
+                .help("⌘L")
             }
 
             Spacer(minLength: 8)

@@ -56,6 +56,7 @@ public struct AppSettings: Equatable, Sendable {
     public var macMenuBarLyricEnabled: Bool
     public var macHideToMenuBarOnClose: Bool
     public var macOutputDeviceUID: String?
+    public var macPlayMode: PlayMode
 
     public init(
         themeMode: ThemeMode = .system,
@@ -94,7 +95,8 @@ public struct AppSettings: Equatable, Sendable {
         macUseSystemAccent: Bool = false,
         macMenuBarLyricEnabled: Bool = true,
         macHideToMenuBarOnClose: Bool = true,
-        macOutputDeviceUID: String? = nil
+        macOutputDeviceUID: String? = nil,
+        macPlayMode: PlayMode = .listLoop
     ) {
         self.themeMode = themeMode
         self.themeSeedId = themeSeedId
@@ -133,6 +135,7 @@ public struct AppSettings: Equatable, Sendable {
         self.macMenuBarLyricEnabled = macMenuBarLyricEnabled
         self.macHideToMenuBarOnClose = macHideToMenuBarOnClose
         self.macOutputDeviceUID = macOutputDeviceUID
+        self.macPlayMode = macPlayMode
     }
 }
 
@@ -243,7 +246,8 @@ public enum SettingsCodec {
             macUseSystemAccent: boolValue(obj["macos.useSystemAccent"]) ?? false,
             macMenuBarLyricEnabled: boolValue(obj["macos.menuBarLyricEnabled"]) ?? true,
             macHideToMenuBarOnClose: boolValue(obj["macos.hideToMenuBarOnClose"]) ?? true,
-            macOutputDeviceUID: nonEmptyString(obj["macos.outputDeviceUID"])
+            macOutputDeviceUID: nonEmptyString(obj["macos.outputDeviceUID"]),
+            macPlayMode: PlayMode.fromSetting(nonEmptyString(obj["macos.playMode"]))
         )
     }
 
@@ -302,6 +306,7 @@ public enum SettingsCodec {
         } else {
             obj.removeValue(forKey: "macos.outputDeviceUID")
         }
+        obj["macos.playMode"] = settings.macPlayMode.rawValue
 
         let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)

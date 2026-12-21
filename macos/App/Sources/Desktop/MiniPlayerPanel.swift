@@ -106,7 +106,13 @@ private struct MiniPlayerContentView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    HStack(spacing: 14) {
+                    HStack(spacing: 12) {
+                        Button { app.cyclePlayMode() } label: {
+                            Image(systemName: app.playback.playMode.symbolName)
+                                .font(.system(size: 11))
+                                .foregroundStyle(app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor)
+                        }
+                        .help(app.playModeLabel(app.playback.playMode))
                         Button { app.playPreviousTrack() } label: {
                             Image(systemName: "backward.fill")
                         }

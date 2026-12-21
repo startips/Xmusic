@@ -820,6 +820,114 @@ final class XmusicCoreTests: XCTestCase {
         try Data("<!DOCTYPE html><html>403</html>".utf8).write(to: htmlFile)
         XCTAssertNil(AudioStreamCache.detectAudioExtension(fileURL: htmlFile, mimeType: "text/html", fallbackURL: htmlFile))
     }
+
+    func testPlayModeQueuePlannerAndSettingsPersistence() throws {
+        // 1. PlayMode cycle order matches Android
+        XCTAssertEqual(PlayMode.listLoop.next, .random)
+        XCTAssertEqual(PlayMode.random.next, .list)
+        XCTAssertEqual(PlayMode.list.next, .singleLoop)
+        XCTAssertEqual(PlayMode.singleLoop.next, .listLoop)
+        XCTAssertEqual(PlayMode.fromSetting("SINGLE_LOOP"), .singleLoop)
+
+        // 2. macos.playMode persists locally and never leaks into Cloud Sync
+        var settings = AppSettings()
+        settings.macPlayMode = .random
+        let merged = try SettingsCodec.mergeSettingsJSON(existingRawJSON: nil, settings: settings)
+        let parsed = SettingsCodec.parseSettingsJSON(merged)
+        XCTAssertEqual(parsed.macPlayMode, .random)
+        let exported = SettingsCodec.exportSyncableSettings(rawJSON: merged, includeApiSource: true)
+        XCTAssertNil(exported["macos.playMode"])
+
+        // 3. PlaybackQueuePlanner behavior across all 4 modes
+        let tracks = (1...5).map { i in
+            MusicTrack(id: "wy_\(i)", source: "wy", songId: "\(i)", name: "Song \(i)", singer: "Artist", albumName: "Album")
+        }
+        let planner = PlaybackQueuePlanner()
+        planner.syncQueue(tracks, anchorTrackId: "wy_1")
+
+        // listLoop wraps
+        XCTAssertEqual(planner.peekNextTrack(queue: tracks, currentTrackId: "wy_5", mode: .listLoop, fromTrackEnd: true)?.id, "wy_1")
+        // list stops at end on auto-end, wraps on manual next
+        XCTAssertNil(planner.peekNextTrack(queue: tracks, currentTrackId: "wy_5", mode: .list, fromTrackEnd: true))
+        XCTAssertEqual(planner.peekNextTrack(queue: tracks, currentTrackId: "wy_5", mode: .list, fromTrackEnd: false)?.id, "wy_1")
+        // singleLoop replays current on auto-end, advances on manual next
+        XCTAssertEqual(planner.peekNextTrack(queue: tracks, currentTrackId: "wy_2", mode: .singleLoop, fromTrackEnd: true)?.id, "wy_2")
+        XCTAssertEqual(planner.peekNextTrack(queue: tracks, currentTrackId: "wy_2", mode: .singleLoop, fromTrackEnd: false)?.id, "wy_3")
+
+        // random: peekNextTrack ALWAYS equals advanceNextTrack across full round + round rollover
+        planner.resetShuffle(for: tracks, anchorTrackId: "wy_1")
+        var curId = "wy_1"
+        var visited: [String] = [curId]
+        for _ in 0..<7 {
+            let peeked = planner.peekNextTrack(queue: tracks, currentTrackId: curId, mode: .random, fromTrackEnd: true)
+            let advanced = planner.advanceNextTrack(queue: tracks, currentTrackId: curId, mode: .random, fromTrackEnd: true)
+            XCTAssertNotNil(peeked)
+            XCTAssertEqual(peeked?.id, advanced?.id)
+            curId = advanced!.id
+            visited.append(curId)
+        }
+        XCTAssertEqual(Set(visited.prefix(5)).count, 5)
+        // Next round must not immediately repeat the last track of the previous round
+        XCTAssertNotEqual(visited[4], visited[5])
+
+        // insertUpNext forces track next even in random mode
+        planner.insertUpNext("wy_4", after: curId, in: tracks)
+        if curId != "wy_4" {
+            XCTAssertEqual(planner.peekNextTrack(queue: tracks, currentTrackId: curId, mode: .random, fromTrackEnd: true)?.id, "wy_4")
+        }
+    }
+
+    func testBrowseCacheTwoTierPersistenceAndClear() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-browse-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let cache = BrowseCacheRepository(storage: storage)
+
+        let slItem = SongListItem(id: "pl_101", name: "Chill Vibes", author: "DJ", img: "https://example.com/a.jpg", playCount: "12万", source: "wy")
+        let slPage = SongListPageResult(list: [slItem], total: 1, page: 1, limit: 30, source: "wy")
+        cache.saveSongLists(slPage)
+
+        let track = MusicTrack(id: "wy_9", source: "wy", songId: "9", name: "夜曲", singer: "周杰伦", albumName: "十一月的萧邦", interval: "03:46", durationSec: 226)
+        let slDetail = SongListDetailResult(
+            list: [track],
+            page: 1,
+            limit: 100,
+            total: 1,
+            source: "wy",
+            info: SongListDetailInfo(name: "Chill Vibes", img: "https://example.com/a.jpg", author: "DJ")
+        )
+        cache.saveSongListDetail(slDetail, playlistId: "pl_101")
+
+        let boardDetail = LeaderboardDetailResult(source: "tx", list: [track], total: 1, page: 1, limit: 100)
+        cache.saveLeaderboardDetail(boardDetail, bangId: "26")
+
+        cache.saveSearch(sourceFilter: "all", keyword: "周杰伦", tracks: [track])
+        XCTAssertEqual(cache.peekSearch(sourceFilter: "all", keyword: " 周杰伦 ")?.data.first?.id, "wy_9")
+
+        // Simulate app restart with fresh in-memory BrowseCacheRepository backed by same SQLite
+        let coldCache = BrowseCacheRepository(storage: storage)
+        XCTAssertNil(coldCache.peekSongLists(source: "wy"))
+        let restoredLists = coldCache.loadSongListsFromDisk(source: "wy")
+        XCTAssertEqual(restoredLists?.data.list.first?.id, "pl_101")
+        XCTAssertEqual(restoredLists?.isStale, false)
+
+        let restoredDetail = coldCache.loadSongListDetailFromDisk(source: "wy", playlistId: "pl_101")
+        XCTAssertEqual(restoredDetail?.data.list.first?.name, "夜曲")
+
+        let restoredBoard = coldCache.loadLeaderboardDetailFromDisk(source: "tx", bangId: "26")
+        XCTAssertEqual(restoredBoard?.data.list.first?.id, "wy_9")
+
+        // clearAll removes both memory and SQLite keys without touching unrelated settings
+        try storage.setItem(SettingsCodec.keySetting, value: #"{"version":"2.1"}"#)
+        coldCache.clearAll()
+        XCTAssertNil(coldCache.peekSongLists(source: "wy"))
+        XCTAssertNil(coldCache.loadSongListsFromDisk(source: "wy"))
+        XCTAssertNil(coldCache.loadSongListDetailFromDisk(source: "wy", playlistId: "pl_101"))
+        XCTAssertNil(coldCache.loadLeaderboardDetailFromDisk(source: "tx", bangId: "26"))
+        XCTAssertEqual(try storage.getItem(SettingsCodec.keySetting), #"{"version":"2.1"}"#)
+    }
 }
 
 private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {

@@ -24,10 +24,16 @@ public actor AudioStreamCache {
     private static let defaultUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    private struct DownloadEntry {
+        let task: Task<URL, Error>
+        var foregroundWaiters: Int
+        var isPrefetch: Bool
+    }
+
     private let directoryURL: URL
     private let session: URLSession
     private var maxBytes: Int64
-    private var inFlight: [String: Task<URL, Error>] = [:]
+    private var inFlight: [String: DownloadEntry] = [:]
 
     public init(
         directoryURL: URL,
@@ -72,6 +78,10 @@ public actor AudioStreamCache {
         return existing
     }
 
+    public func hasCachedFile(forKey cacheKey: String) -> Bool {
+        cachedFileURL(forKey: cacheKey) != nil
+    }
+
     public func fetchAndCache(
         url: URL,
         cacheKey: String,
@@ -81,18 +91,117 @@ public actor AudioStreamCache {
         if let existing = cachedFileURL(forKey: cacheKey) {
             return existing
         }
-        if let task = inFlight[cacheKey] {
-            return try await task.value
+
+        let task: Task<URL, Error>
+        if var existingEntry = inFlight[cacheKey] {
+            existingEntry.foregroundWaiters += 1
+            existingEntry.isPrefetch = false
+            inFlight[cacheKey] = existingEntry
+            task = existingEntry.task
+        } else {
+            task = makeDownloadTask(
+                url: url,
+                cacheKey: cacheKey,
+                headers: headers,
+                fileExtension: fileExtension,
+                priority: .userInitiated
+            )
+            inFlight[cacheKey] = DownloadEntry(task: task, foregroundWaiters: 1, isPrefetch: false)
         }
 
+        defer {
+            if var entry = inFlight[cacheKey] {
+                entry.foregroundWaiters = max(0, entry.foregroundWaiters - 1)
+                if entry.foregroundWaiters == 0 && !entry.isPrefetch {
+                    inFlight.removeValue(forKey: cacheKey)
+                } else {
+                    inFlight[cacheKey] = entry
+                }
+            }
+        }
+        let resultURL = try await task.value
+        evictIfNeeded()
+        return resultURL
+    }
+
+    /// Best-effort background pre-cache for the upcoming track.
+    /// - Shares the download seamlessly if foreground playback joins the same `cacheKey`.
+    /// - Never interrupts foreground playback when `cancelPrefetch` is called.
+    @discardableResult
+    public func prefetch(
+        url: URL,
+        cacheKey: String,
+        headers: [String: String] = [:],
+        fileExtension: String? = nil
+    ) async -> URL? {
+        guard maxBytes > 0 else { return nil }
+        if let existing = cachedFileURL(forKey: cacheKey) {
+            return existing
+        }
+
+        let task: Task<URL, Error>
+        if let existingEntry = inFlight[cacheKey] {
+            task = existingEntry.task
+        } else {
+            task = makeDownloadTask(
+                url: url,
+                cacheKey: cacheKey,
+                headers: headers,
+                fileExtension: fileExtension,
+                priority: .utility
+            )
+            inFlight[cacheKey] = DownloadEntry(task: task, foregroundWaiters: 0, isPrefetch: true)
+        }
+
+        defer {
+            if let entry = inFlight[cacheKey], entry.foregroundWaiters == 0, entry.isPrefetch {
+                inFlight.removeValue(forKey: cacheKey)
+            }
+        }
+
+        do {
+            let resultURL = try await task.value
+            evictIfNeeded()
+            return resultURL
+        } catch {
+            return nil
+        }
+    }
+
+    /// Cancels a background prefetch download unless active playback has already attached to it.
+    public func cancelPrefetch(forKey cacheKey: String) {
+        guard let entry = inFlight[cacheKey], entry.isPrefetch, entry.foregroundWaiters == 0 else { return }
+        entry.task.cancel()
+        inFlight.removeValue(forKey: cacheKey)
+    }
+
+    /// Cancels all pure background prefetch downloads without affecting active playback.
+    public func cancelAllPrefetches() {
+        let keys = inFlight.compactMap { (key, entry) in
+            (entry.isPrefetch && entry.foregroundWaiters == 0) ? key : nil
+        }
+        for key in keys {
+            inFlight[key]?.task.cancel()
+            inFlight.removeValue(forKey: key)
+        }
+    }
+
+    private func makeDownloadTask(
+        url: URL,
+        cacheKey: String,
+        headers: [String: String],
+        fileExtension: String?,
+        priority: TaskPriority
+    ) -> Task<URL, Error> {
         let hash = SdkCryptoUtils.md5Hex(cacheKey)
-        let task = Task<URL, Error> { [session, directoryURL] in
+        return Task<URL, Error>(priority: priority) { [session, directoryURL] in
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
             req.setValue(Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
             for (k, v) in headers {
                 req.setValue(v, forHTTPHeaderField: k)
             }
+            try Task.checkCancellation()
             let (tempDownloadURL, response) = try await session.download(for: req)
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
@@ -125,12 +234,6 @@ public actor AudioStreamCache {
             try FileManager.default.moveItem(at: tempDownloadURL, to: finalURL)
             return finalURL
         }
-
-        inFlight[cacheKey] = task
-        defer { inFlight.removeValue(forKey: cacheKey) }
-        let resultURL = try await task.value
-        evictIfNeeded()
-        return resultURL
     }
 
     public func currentCacheSizeBytes() -> Int64 {
@@ -152,7 +255,7 @@ public actor AudioStreamCache {
     }
 
     public func clearAll() {
-        for task in inFlight.values { task.cancel() }
+        for entry in inFlight.values { entry.task.cancel() }
         inFlight.removeAll()
         let fm = FileManager.default
         if let urls = try? fm.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {

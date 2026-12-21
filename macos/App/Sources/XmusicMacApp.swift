@@ -144,6 +144,11 @@ struct XmusicMacApp: App {
                 }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
 
+                Button("play_mode.cycle") {
+                    appModel.cyclePlayMode()
+                }
+                .keyboardShortcut("p", modifiers: [.shift, .command])
+
                 Divider()
 
                 Button("menu.volume_up") {
@@ -168,12 +173,17 @@ struct XmusicMacApp: App {
                 Button("menu.sync_refresh") {
                     if appModel.syncState.isPaired {
                         appModel.syncNow()
-                    } else if appModel.selectedSidebar == .songLists {
-                        appModel.loadSongLists(force: true)
+                    }
+                    if appModel.selectedSidebar == .songLists {
+                        if appModel.activeSongListDetail != nil {
+                            appModel.refreshActiveSongListDetail()
+                        } else {
+                            appModel.loadSongLists(force: true)
+                        }
                     } else if appModel.selectedSidebar == .leaderboards {
-                        appModel.loadLeaderboards(force: true)
-                    } else {
-                        appModel.performSearch()
+                        appModel.refreshActiveLeaderboard()
+                    } else if appModel.selectedSidebar == .search {
+                        appModel.performSearch(force: true)
                     }
                 }
                 .keyboardShortcut("r", modifiers: .command)
