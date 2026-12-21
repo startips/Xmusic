@@ -244,6 +244,8 @@ class M4AdvancedFeaturesUnitTest {
     assertEquals("v4.0.0-dev.2", AppUpdateRepository.pickHighestRelease(hotfixFirst)?.getString("tag_name"))
 
     val stableAfterDev = JSONArray().apply {
+      put(JSONObject().put("tag_name", "macos-v9.9.9-dev.1").put("draft", false).put("prerelease", true))
+      put(JSONObject().put("tag_name", "macos-v9.9.9").put("draft", false).put("prerelease", false))
       put(JSONObject().put("tag_name", "v4.0.0-dev.3").put("draft", false).put("prerelease", true))
       put(JSONObject().put("tag_name", "v4.0.0").put("draft", false).put("prerelease", false))
       put(JSONObject().put("tag_name", "v3.2.1").put("draft", false).put("prerelease", false))

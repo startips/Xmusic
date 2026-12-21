@@ -115,12 +115,12 @@ jobs:
             if [ -n "$CUSTOM_NOTES" ]; then
               echo "$CUSTOM_NOTES"
             else
-              LAST_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+              LAST_TAG="$(git describe --tags --match "v*" --abbrev=0 2>/dev/null || true)"
               echo "### Recent Changes"
               if [ -n "$LAST_TAG" ]; then
-                git log "${LAST_TAG}..HEAD" --pretty=format:"- %s (%h)" -n 20
+                git log "${LAST_TAG}..HEAD" --pretty=format:"- %s (%h)" -n 20 -- . ':!macos'
               else
-                git log --pretty=format:"- %s (%h)" -n 15
+                git log --pretty=format:"- %s (%h)" -n 15 -- . ':!macos'
               fi
               echo ""
             fi

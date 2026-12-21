@@ -60,7 +60,7 @@ class AppUpdateRepository(
     private const val GITHUB_LATEST_RELEASE =
       "https://api.github.com/repos/startips/Xmusic/releases/latest"
     private const val GITHUB_RELEASES_LIST =
-      "https://api.github.com/repos/startips/Xmusic/releases?per_page=15"
+      "https://api.github.com/repos/startips/Xmusic/releases?per_page=50"
     private val SEMVER_TAG_REGEX = Regex("""^\d+\.\d+""")
     private val USER_AGENT = "Xmusic/${BuildConfig.VERSION_NAME}"
     internal const val AUTO_CHECK_STALE_INTERVAL_MS = 6L * 60L * 60L * 1000L

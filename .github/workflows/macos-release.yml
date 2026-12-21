@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'macos-v*'
+      - '!macos-v*-dev.*'
   workflow_dispatch:
     inputs:
       version:
