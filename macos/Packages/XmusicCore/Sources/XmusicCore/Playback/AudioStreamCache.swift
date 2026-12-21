@@ -3,19 +3,26 @@ import Foundation
 public enum AudioCacheError: Error, LocalizedError, Sendable {
     case fastFailHTTP(Int)
     case emptyStream
+    case invalidAudioContent
 
     public var errorDescription: String? {
         switch self {
         case .fastFailHTTP(let code): return "Audio stream rejected with HTTP \(code)"
         case .emptyStream: return "Audio stream returned empty data"
+        case .invalidAudioContent: return "Audio stream did not return valid audio data"
         }
     }
 }
 
-/// Disk-backed Dynamic LRU audio stream cache with fast-fail HTTP status codes (`400/401/403/404/410/416`)
-/// and low-priority next-track prefetching. Mirrors Android `DynamicLruCacheEvictor`.
+/// Disk-backed Dynamic LRU audio stream cache with:
+/// - Fast-fail HTTP status codes (`400/401/403/404/410/416`)
+/// - Magic-byte + MIME-type container detection (`flac`/`m4a`/`mp3`/`wav`/`ogg`) so `AVAudioFile` never mismatches extensions
+/// - HTML/JSON error-page rejection even when a CDN replies HTTP 200
+/// - Standard desktop `User-Agent` header injection.
 public actor AudioStreamCache {
     public static let fastFailCodes: Set<Int> = [400, 401, 403, 404, 410, 416]
+    private static let defaultUserAgent =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private let directoryURL: URL
     private let session: URLSession
@@ -41,25 +48,30 @@ public actor AudioStreamCache {
     }
 
     public func setMaxSizeMb(_ mb: Int) {
-        maxBytes = Int64(max(0, mb)) * 1024 * 1024
+        let next = Int64(max(0, mb)) * 1024 * 1024
+        guard next != maxBytes else { return }
+        maxBytes = next
         evictIfNeeded()
     }
 
     public func cachedFileURL(forKey cacheKey: String) -> URL? {
-        let target = fileURL(forKey: cacheKey)
+        guard let existing = findExistingFile(forKey: cacheKey) else { return nil }
         let fm = FileManager.default
-        guard fm.fileExists(atPath: target.path),
-              let attrs = try? fm.attributesOfItem(atPath: target.path),
+        guard let attrs = try? fm.attributesOfItem(atPath: existing.path),
               let size = attrs[.size] as? Int64,
-              size >= 1024 else {
+              size >= 4096 else {
+            try? fm.removeItem(at: existing)
             return nil
         }
-        // Touch modification date for LRU recency
-        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
-        return target
+        // Validate cached file isn't a stale HTML/JSON error page from earlier runs
+        if Self.detectAudioExtension(fileURL: existing, mimeType: nil, fallbackURL: existing) == nil {
+            try? fm.removeItem(at: existing)
+            return nil
+        }
+        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: existing.path)
+        return existing
     }
 
-    /// Downloads (or returns cached) audio stream to a local file URL suitable for zero-glitch CoreAudio `AVAudioFile` playback.
     public func fetchAndCache(
         url: URL,
         cacheKey: String,
@@ -73,35 +85,44 @@ public actor AudioStreamCache {
             return try await task.value
         }
 
-        let targetURL = fileURL(forKey: cacheKey, ext: fileExtension ?? inferredExt(from: url))
+        let hash = SdkCryptoUtils.md5Hex(cacheKey)
         let task = Task<URL, Error> { [session, directoryURL] in
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
+            req.setValue(Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
             for (k, v) in headers {
                 req.setValue(v, forHTTPHeaderField: k)
             }
             let (tempDownloadURL, response) = try await session.download(for: req)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if Self.fastFailCodes.contains(status) {
-                try? FileManager.default.removeItem(at: tempDownloadURL)
-                throw AudioCacheError.fastFailHTTP(status)
-            }
-            guard (200...299).contains(status) else {
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            if Self.fastFailCodes.contains(status) || !(200...299).contains(status) {
                 try? FileManager.default.removeItem(at: tempDownloadURL)
                 throw AudioCacheError.fastFailHTTP(status)
             }
 
+            let size = (try? FileManager.default.attributesOfItem(atPath: tempDownloadURL.path)[.size] as? Int64) ?? 0
+            if size < 4096 {
+                try? FileManager.default.removeItem(at: tempDownloadURL)
+                throw AudioCacheError.emptyStream
+            }
+
+            guard let detectedExt = Self.detectAudioExtension(
+                fileURL: tempDownloadURL,
+                mimeType: http?.mimeType,
+                fallbackURL: url,
+                preferredExt: fileExtension
+            ) else {
+                try? FileManager.default.removeItem(at: tempDownloadURL)
+                throw AudioCacheError.invalidAudioContent
+            }
+
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-            let finalURL = targetURL
+            let finalURL = directoryURL.appendingPathComponent("\(hash).\(detectedExt)")
             if FileManager.default.fileExists(atPath: finalURL.path) {
                 try? FileManager.default.removeItem(at: finalURL)
             }
             try FileManager.default.moveItem(at: tempDownloadURL, to: finalURL)
-            let size = (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64) ?? 0
-            if size < 1024 {
-                try? FileManager.default.removeItem(at: finalURL)
-                throw AudioCacheError.emptyStream
-            }
             return finalURL
         }
 
@@ -175,23 +196,89 @@ public actor AudioStreamCache {
         }
     }
 
-    private func fileURL(forKey cacheKey: String, ext: String = "audio") -> URL {
-        let hash = SdkCryptoUtils.md5Hex(cacheKey)
-        let fm = FileManager.default
-        if let existing = (try? fm.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil))?
-            .first(where: { $0.deletingPathExtension().lastPathComponent == hash }) {
-            return existing
+    /// Inspects file header magic bytes and HTTP MIME type to determine the exact container extension
+    /// required by CoreAudio `AVAudioFile`. Returns `nil` for HTML/JSON/XML error payloads.
+    public static func detectAudioExtension(
+        fileURL: URL,
+        mimeType: String?,
+        fallbackURL: URL,
+        preferredExt: String? = nil
+    ) -> String? {
+        if let mime = mimeType?.lowercased() {
+            if mime.contains("text/html") || mime.contains("application/json") || mime.contains("text/plain") || mime.contains("application/xml") {
+                return nil
+            }
         }
-        let cleanExt = ext.trimmingCharacters(in: CharacterSet.alphanumerics.inverted).lowercased()
-        let finalExt = cleanExt.isEmpty ? "audio" : cleanExt
-        return directoryURL.appendingPathComponent("\(hash).\(finalExt)")
-    }
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? handle.close() }
+        let headerData = (try? handle.read(upToCount: 32)) ?? Data()
+        let bytes = [UInt8](headerData)
+        guard bytes.count >= 12 else { return nil }
 
-    private func inferredExt(from url: URL) -> String {
-        let ext = url.pathExtension.lowercased()
-        if ["mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "alac"].contains(ext) {
-            return ext
+        // Reject HTML / XML / JSON error bodies disguised with HTTP 200
+        let trimmedPrefix = String(decoding: bytes.prefix(24), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if trimmedPrefix.hasPrefix("<!doctype")
+            || trimmedPrefix.hasPrefix("<html")
+            || trimmedPrefix.hasPrefix("<?xml")
+            || trimmedPrefix.hasPrefix("{") {
+            return nil
+        }
+
+        // Magic-byte signatures
+        // fLaC
+        if bytes[0] == 0x66 && bytes[1] == 0x4C && bytes[2] == 0x61 && bytes[3] == 0x43 {
+            return "flac"
+        }
+        // MP4 / M4A / ALAC: bytes 4..7 == "ftyp"
+        if bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70 {
+            return "m4a"
+        }
+        // RIFF....WAVE
+        if bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46
+            && bytes[8] == 0x57 && bytes[9] == 0x41 && bytes[10] == 0x56 && bytes[11] == 0x45 {
+            return "wav"
+        }
+        // OggS
+        if bytes[0] == 0x4F && bytes[1] == 0x67 && bytes[2] == 0x67 && bytes[3] == 0x53 {
+            return "ogg"
+        }
+        // ID3 tag (MP3)
+        if bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33 {
+            return "mp3"
+        }
+        // ADTS AAC or MPEG frame sync (0xFF 0xE0+)
+        if bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0 {
+            let layer = (bytes[1] >> 1) & 0x03
+            return layer == 0 ? "aac" : "mp3"
+        }
+
+        // Fallback to MIME type
+        if let mime = mimeType?.lowercased() {
+            if mime.contains("flac") { return "flac" }
+            if mime.contains("mp4") || mime.contains("m4a") { return "m4a" }
+            if mime.contains("aac") { return "aac" }
+            if mime.contains("mpeg") || mime.contains("mp3") { return "mp3" }
+            if mime.contains("wav") { return "wav" }
+            if mime.contains("ogg") { return "ogg" }
+        }
+
+        // Fallback to URL or preferred extension
+        let candidates = [preferredExt, fallbackURL.pathExtension]
+        for raw in candidates {
+            if let ext = raw?.lowercased(),
+               ["mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "alac"].contains(ext) {
+                return ext
+            }
         }
         return "mp3"
+    }
+
+    private func findExistingFile(forKey cacheKey: String) -> URL? {
+        let hash = SdkCryptoUtils.md5Hex(cacheKey)
+        let fm = FileManager.default
+        return (try? fm.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil))?
+            .first(where: { $0.deletingPathExtension().lastPathComponent == hash })
     }
 }

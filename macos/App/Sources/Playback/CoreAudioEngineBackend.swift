@@ -213,7 +213,9 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     }
 
     func setOutputDevice(uid: String?) {
-        selectedOutputDeviceUID = uid
+        let normalized = (uid?.isEmpty == false) ? uid : nil
+        guard normalized != selectedOutputDeviceUID else { return }
+        selectedOutputDeviceUID = normalized
         applySelectedOutputDevice()
     }
 
@@ -250,8 +252,10 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             audioFile = try AVAudioFile(forReading: localURL)
         } catch {
             usingFallback = true
-            let localReq = AudioStreamRequest(url: localURL, isLocalFile: true)
-            try await fallbackBackend.load(localReq, autoPlay: autoPlay)
+            let fallbackReq = request.isLocalFile
+                ? AudioStreamRequest(url: localURL, isLocalFile: true)
+                : AudioStreamRequest(url: request.url, headers: request.headers, isLocalFile: false)
+            try await fallbackBackend.load(fallbackReq, autoPlay: autoPlay)
             return
         }
 
@@ -412,7 +416,9 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         engine.connect(node, to: engine.mainMixerNode, format: format)
         engine.mainMixerNode.outputVolume = volume
         sourceNode = node
-        applySelectedOutputDevice()
+        if selectedOutputDeviceUID != nil {
+            applySelectedOutputDevice()
+        }
         engine.prepare()
     }
 

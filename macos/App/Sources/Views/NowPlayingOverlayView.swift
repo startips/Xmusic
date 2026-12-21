@@ -128,19 +128,8 @@ struct NowPlayingOverlayView: View {
         return VStack(spacing: 20) {
             Spacer(minLength: 8)
 
-            Group {
-                if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().scaledToFill()
-                        default:
-                            coverPlaceholder
-                        }
-                    }
-                } else {
-                    coverPlaceholder
-                }
+            CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 720) {
+                coverPlaceholder
             }
             .frame(width: coverSide, height: coverSide)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

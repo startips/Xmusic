@@ -3,7 +3,8 @@ import SwiftUI
 import XmusicCore
 
 /// Borderless, click-through-capable floating Desktop Lyrics `NSPanel` (`⌘⇧L`).
-/// Respects synced `settings.desktopLyricFontSize` (12–32pt) and local `settings.desktopLyricLocked`.
+/// Supports smooth screen-coordinate dragging anywhere on the panel when unlocked,
+/// and true click-through (`ignoresMouseEvents = true`) when locked.
 @MainActor
 final class DesktopLyricsPanelController {
     nonisolated private static let originXKey = "xmusic.desktopLyrics.originX"
@@ -11,7 +12,8 @@ final class DesktopLyricsPanelController {
 
     private var panel: NSPanel?
     private weak var appModel: AppStateModel?
-    private var moveObserver: NSObjectProtocol?
+    private var dragStartMouse: NSPoint?
+    private var dragStartOrigin: NSPoint?
 
     func attach(appModel: AppStateModel) {
         self.appModel = appModel
@@ -29,19 +31,39 @@ final class DesktopLyricsPanelController {
     }
 
     func teardown() {
-        if let moveObserver {
-            NotificationCenter.default.removeObserver(moveObserver)
-            self.moveObserver = nil
-        }
         panel?.close()
         panel = nil
+    }
+
+    func handleDragChanged() {
+        guard let panel, !panel.ignoresMouseEvents else { return }
+        let mouse = NSEvent.mouseLocation
+        if dragStartMouse == nil {
+            dragStartMouse = mouse
+            dragStartOrigin = panel.frame.origin
+        }
+        guard let startMouse = dragStartMouse, let startOrigin = dragStartOrigin else { return }
+        let nextOrigin = NSPoint(
+            x: startOrigin.x + (mouse.x - startMouse.x),
+            y: startOrigin.y + (mouse.y - startMouse.y)
+        )
+        panel.setFrameOrigin(nextOrigin)
+    }
+
+    func handleDragEnded() {
+        dragStartMouse = nil
+        dragStartOrigin = nil
+        if let frame = panel?.frame {
+            UserDefaults.standard.set(Double(frame.origin.x), forKey: Self.originXKey)
+            UserDefaults.standard.set(Double(frame.origin.y), forKey: Self.originYKey)
+        }
     }
 
     private func ensurePanel() {
         guard panel == nil, let appModel else { return }
 
         let defaultWidth: CGFloat = 680
-        let defaultHeight: CGFloat = 112
+        let defaultHeight: CGFloat = 118
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let savedX = UserDefaults.standard.object(forKey: Self.originXKey) as? Double
         let savedY = UserDefaults.standard.object(forKey: Self.originYKey) as? Double
@@ -60,36 +82,36 @@ final class DesktopLyricsPanelController {
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.hidesOnDeactivate = false
+        p.acceptsMouseMovedEvents = true
 
-        let host = NSHostingView(rootView: DesktopLyricsOverlayView().environment(appModel))
+        let host = NSHostingView(
+            rootView: DesktopLyricsOverlayView(
+                onDragChanged: { [weak self] in self?.handleDragChanged() },
+                onDragEnded: { [weak self] in self?.handleDragEnded() }
+            )
+            .environment(appModel)
+        )
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
         p.contentView = host
-
-        moveObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: p,
-            queue: .main
-        ) { [weak p] _ in
-            Task { @MainActor in
-                guard let frame = p?.frame else { return }
-                UserDefaults.standard.set(Double(frame.origin.x), forKey: DesktopLyricsPanelController.originXKey)
-                UserDefaults.standard.set(Double(frame.origin.y), forKey: DesktopLyricsPanelController.originYKey)
-            }
-        }
-
         self.panel = p
     }
 
     private func applyLockState(_ locked: Bool) {
         guard let panel else { return }
         panel.ignoresMouseEvents = locked
-        panel.isMovableByWindowBackground = !locked
+        panel.isMovableByWindowBackground = false
+        if locked {
+            dragStartMouse = nil
+            dragStartOrigin = nil
+        }
     }
 }
 
 private struct DesktopLyricsOverlayView: View {
     @Environment(AppStateModel.self) private var app
+    let onDragChanged: () -> Void
+    let onDragEnded: () -> Void
     @State private var isHovered = false
 
     var body: some View {
@@ -100,6 +122,8 @@ private struct DesktopLyricsOverlayView: View {
         VStack(spacing: 4) {
             if isHovered && !locked {
                 HStack(spacing: 12) {
+                    Image(systemName: "line.3.horizontal")
+                        .foregroundStyle(.white.opacity(0.65))
                     Button { app.playPreviousTrack() } label: {
                         Image(systemName: "backward.fill")
                     }
@@ -139,7 +163,7 @@ private struct DesktopLyricsOverlayView: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
-                .background(Color.black.opacity(0.55), in: Capsule())
+                .background(Color.black.opacity(0.60), in: Capsule())
             }
 
             if let line = activeLine {
@@ -167,11 +191,18 @@ private struct DesktopLyricsOverlayView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
+            // Non-zero hit alpha (0.02) when unlocked ensures macOS WindowServer delivers hover & drag events reliably.
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isHovered && !locked ? Color.black.opacity(0.36) : Color.clear)
+                .fill(locked ? Color.clear : (isHovered ? Color.black.opacity(0.42) : Color.black.opacity(0.02)))
         )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { inside in
             isHovered = inside
         }
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { _ in onDragChanged() }
+                .onEnded { _ in onDragEnded() }
+        )
     }
 }

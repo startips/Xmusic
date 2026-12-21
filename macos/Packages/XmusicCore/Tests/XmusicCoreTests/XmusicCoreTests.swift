@@ -806,6 +806,19 @@ final class XmusicCoreTests: XCTestCase {
         await cache.evictIfNeeded()
         XCTAssertFalse(FileManager.default.fileExists(atPath: oldFile.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: newFile.path))
+
+        // Magic-byte container detection & HTML/JSON rejection
+        let flacFile = tempDir.appendingPathComponent("probe_flac")
+        try Data([0x66, 0x4C, 0x61, 0x43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).write(to: flacFile)
+        XCTAssertEqual(AudioStreamCache.detectAudioExtension(fileURL: flacFile, mimeType: nil, fallbackURL: flacFile), "flac")
+
+        let m4aFile = tempDir.appendingPathComponent("probe_m4a")
+        try Data([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x4D, 0x34, 0x41, 0x20, 0, 0, 0, 0]).write(to: m4aFile)
+        XCTAssertEqual(AudioStreamCache.detectAudioExtension(fileURL: m4aFile, mimeType: nil, fallbackURL: m4aFile), "m4a")
+
+        let htmlFile = tempDir.appendingPathComponent("probe_html")
+        try Data("<!DOCTYPE html><html>403</html>".utf8).write(to: htmlFile)
+        XCTAssertNil(AudioStreamCache.detectAudioExtension(fileURL: htmlFile, mimeType: "text/html", fallbackURL: htmlFile))
     }
 }
 

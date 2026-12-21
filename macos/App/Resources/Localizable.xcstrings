@@ -3249,6 +3249,22 @@
         }
       }
     },
+    "toast.auto_switched_source": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-switched to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已自动换源至 %@"
+          }
+        }
+      }
+    },
     "toast.backup_exported": {
       "localizations": {
         "en": {

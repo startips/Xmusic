@@ -35,6 +35,18 @@ targets:
       - package: XmusicCore
     info:
       path: App/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Xmusic
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.music
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSHumanReadableCopyright: "Copyright © Xmusic Contributors. All rights reserved."
+        NSPrincipalClass: NSApplication
     entitlements:
       path: App/Resources/XmusicMac.entitlements
       properties:

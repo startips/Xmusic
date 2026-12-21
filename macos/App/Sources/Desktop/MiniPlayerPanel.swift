@@ -78,17 +78,8 @@ private struct MiniPlayerContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Group {
-                    if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image): image.resizable().scaledToFill()
-                            default: placeholderCover
-                            }
-                        }
-                    } else {
-                        placeholderCover
-                    }
+                CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 140) {
+                    placeholderCover
                 }
                 .frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

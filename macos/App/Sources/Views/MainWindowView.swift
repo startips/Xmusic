@@ -663,17 +663,8 @@ struct MainWindowView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
-                    Group {
-                        if let img = detail.info.img, let url = URL(string: img) {
-                            AsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image): image.resizable().scaledToFill()
-                                default: RoundedRectangle(cornerRadius: 10, style: .continuous).fill(app.effectiveAccentColor.opacity(0.14))
-                                }
-                            }
-                        } else {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(app.effectiveAccentColor.opacity(0.14))
-                        }
+                    CachedAsyncImage(urlString: detail.info.img, maxPixelSize: 160) {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(app.effectiveAccentColor.opacity(0.14))
                     }
                     .frame(width: 64, height: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1304,17 +1295,8 @@ private struct SongListCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
-                Group {
-                    if let img = item.img, let url = URL(string: img) {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image): image.resizable().scaledToFill()
-                            default: RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accentColor.opacity(0.14))
-                            }
-                        }
-                    } else {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accentColor.opacity(0.14))
-                    }
+                CachedAsyncImage(urlString: item.img, maxPixelSize: 360) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(accentColor.opacity(0.14))
                 }
                 .aspectRatio(1, contentMode: .fill)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -1365,8 +1347,6 @@ private struct TrackListTableView: View {
     let onSwitchSource: (MusicTrack) -> Void
     let onRemoveFromList: ((MusicTrack) -> Void)?
 
-    @State private var hoveredTrackId: String?
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -1396,7 +1376,6 @@ private struct TrackListTableView: View {
                             index: index + 1,
                             track: track,
                             isCurrent: track.id == currentTrackId,
-                            isHovered: hoveredTrackId == track.id,
                             isLiked: likedIds.contains(track.id),
                             accentColor: accentColor,
                             primaryText: primaryText,
@@ -1405,13 +1384,6 @@ private struct TrackListTableView: View {
                             onEnqueueNext: { onEnqueueNext(track) },
                             onToggleLike: { onToggleLike(track) }
                         )
-                        .onHover { inside in
-                            if inside {
-                                hoveredTrackId = track.id
-                            } else if hoveredTrackId == track.id {
-                                hoveredTrackId = nil
-                            }
-                        }
                         .contextMenu {
                             Button("table.menu.play") { onPlay(track) }
                             Button("table.menu.play_next") { onEnqueueNext(track) }
@@ -1453,7 +1425,6 @@ private struct TrackRowView: View {
     let index: Int
     let track: MusicTrack
     let isCurrent: Bool
-    let isHovered: Bool
     let isLiked: Bool
     let accentColor: Color
     let primaryText: Color
@@ -1461,6 +1432,8 @@ private struct TrackRowView: View {
     let onPlay: () -> Void
     let onEnqueueNext: () -> Void
     let onToggleLike: () -> Void
+
+    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1472,16 +1445,7 @@ private struct TrackRowView: View {
                     .frame(width: 20, alignment: .trailing)
 
                 ZStack {
-                    if let img = track.img, let url = URL(string: img) {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().scaledToFill()
-                            default:
-                                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accentColor.opacity(0.14))
-                            }
-                        }
-                    } else {
+                    CachedAsyncImage(urlString: track.img, maxPixelSize: 80) {
                         RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accentColor.opacity(0.14))
                     }
                     if isHovered || isCurrent {
@@ -1556,6 +1520,7 @@ private struct TrackRowView: View {
                 .fill(isCurrent ? accentColor.opacity(0.10) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
         )
         .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
         .onTapGesture(count: 2) {
             onPlay()
         }
@@ -1589,19 +1554,8 @@ private struct FloatingPlayerDockView: View {
                         app.isNowPlayingPresented = true
                     }
                 } label: {
-                    Group {
-                        if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
-                            AsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image.resizable().scaledToFill()
-                                default:
-                                    artworkPlaceholder
-                                }
-                            }
-                        } else {
-                            artworkPlaceholder
-                        }
+                    CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 120) {
+                        artworkPlaceholder
                     }
                     .frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

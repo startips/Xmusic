@@ -244,12 +244,15 @@ final class AppStateModel {
     private let settingsBox: SettingsMirrorBox
     private let audioBackend: CoreAudioEngineBackend
     private let statsTracker = ListeningStatsSessionTracker()
+    private let ioQueue = DispatchQueue(label: "com.startips.xmusic.sqlite.io", qos: .utility)
     private let desktopLyricsController = DesktopLyricsPanelController()
     private let menuBarController = MenuBarLyricController()
     private let miniPlayerController = MiniPlayerPanelController()
     private var desktopSurfacesAttached = false
 
     private var lastProgressTickWall: Date?
+    private var pendingStatsTrack: MusicTrack?
+    private var pendingStatsSeconds: Int64 = 0
     private var searchTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
     private var lyricTask: Task<Void, Never>?
@@ -416,17 +419,24 @@ final class AppStateModel {
                 self.playback.isPlaying = false
                 self.playback.isLoading = false
                 self.lastProgressTickWall = nil
+                self.flushPendingListeningStats()
             case .buffering:
                 self.playback.isLoading = true
                 self.lastProgressTickWall = nil
             case .ended:
                 self.playback.isPlaying = false
                 self.lastProgressTickWall = nil
+                self.flushPendingListeningStats()
+                if let cur = self.playback.currentTrack {
+                    let store = self.tasteStore
+                    self.ioQueue.async { store?.recordPositiveSignal(cur, strong: false) }
+                }
                 self.playNextTrack()
             case .failed(let msg):
                 self.playback.isPlaying = false
                 self.playback.isLoading = false
                 self.lastProgressTickWall = nil
+                self.flushPendingListeningStats()
                 self.playback.errorMessage = msg
             }
         }
@@ -486,29 +496,36 @@ final class AppStateModel {
     }
 
     func persistSettings() {
-        settingsBox.set(settings)
-        audioBackend.softPlayPause = settings.softPlayPause
-        audioBackend.setOutputDevice(uid: settings.macOutputDeviceUID)
+        let snapshot = settings
+        settingsBox.set(snapshot)
+        audioBackend.softPlayPause = snapshot.softPlayPause
+        audioBackend.setOutputDevice(uid: snapshot.macOutputDeviceUID)
         syncDspToBackend()
-        let maxCacheMb = settings.cacheMaxSizeMb
+        let maxCacheMb = snapshot.cacheMaxSizeMb
         Task { [audioBackend] in
             await audioBackend.streamCache.setMaxSizeMb(maxCacheMb)
         }
         desktopLyricsController.sync(
-            enabled: settings.desktopLyricEnabled,
-            locked: settings.desktopLyricLocked
+            enabled: snapshot.desktopLyricEnabled,
+            locked: snapshot.desktopLyricLocked
         )
         refreshMenuBarTitle()
-        if !settings.dynamicCoverColor || playback.currentTrack?.img == nil {
-            playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: settings.themeSeedId).color)
+        if !snapshot.dynamicCoverColor || playback.currentTrack?.img == nil {
+            playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: snapshot.themeSeedId).color)
         }
-        guard let storage else { return }
-        let existing = try? storage.getItem(SettingsCodec.keySetting)
-        if let json = try? SettingsCodec.mergeSettingsJSON(existingRawJSON: existing, settings: settings) {
-            try? storage.setItem(SettingsCodec.keySetting, value: json)
-        }
-        if !isApplyingRemoteSettings, let syncClient {
-            Task { await syncClient.markDirty(.settings) }
+        let db = self.storage
+        let markSync = !isApplyingRemoteSettings
+        let client = self.syncClient
+        ioQueue.async {
+            if let db {
+                let existing = try? db.getItem(SettingsCodec.keySetting)
+                if let json = try? SettingsCodec.mergeSettingsJSON(existingRawJSON: existing, settings: snapshot) {
+                    try? db.setItem(SettingsCodec.keySetting, value: json)
+                }
+            }
+            if markSync, let client {
+                Task { await client.markDirty(.settings) }
+            }
         }
     }
 
@@ -748,6 +765,7 @@ final class AppStateModel {
     }
 
     func onAppWillTerminate() {
+        flushPendingListeningStats()
         desktopLyricsController.teardown()
         menuBarController.teardown()
         miniPlayerController.teardown()
@@ -1002,6 +1020,7 @@ final class AppStateModel {
     // MARK: - Playback & Listening Stats
 
     func playTrack(_ track: MusicTrack, fromList list: [MusicTrack]? = nil) {
+        flushPendingListeningStats()
         if let list, !list.isEmpty {
             playback.queue = list
         } else if !playback.queue.contains(where: { $0.id == track.id }) {
@@ -1023,7 +1042,10 @@ final class AppStateModel {
         loadLyrics(for: track)
         loadCoverPalette(for: track)
 
-        playlistRepo?.recordRecentPlay(track)
+        let pRepo = self.playlistRepo
+        ioQueue.async {
+            pRepo?.recordRecentPlay(track)
+        }
         audioBackend.updateMetadata(
             title: track.name,
             artist: track.singer,
@@ -1043,17 +1065,7 @@ final class AppStateModel {
                     self.playback.actualQuality = (track.localExt ?? "LOCAL").uppercased()
                     try await self.audioBackend.load(AudioStreamRequest(url: fileURL, isLocalFile: true), autoPlay: true)
                 } else {
-                    let resolved = try await self.userApiRepo.resolveMusicUrl(
-                        track: track,
-                        preferredQuality: self.settings.playQuality
-                    )
-                    guard !Task.isCancelled, let url = URL(string: resolved.url) else { return }
-                    self.playback.actualQuality = resolved.actualQuality
-                    let cacheKey = "\(track.id)_\(resolved.actualQuality)"
-                    try await self.audioBackend.load(
-                        AudioStreamRequest(url: url, cacheKey: cacheKey),
-                        autoPlay: true
-                    )
+                    try await self.resolveAndPlayWithFallback(track: track)
                     self.refreshAudioCacheStats()
                 }
             } catch is CancellationError {
@@ -1065,6 +1077,85 @@ final class AppStateModel {
                 self.playback.errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func resolveAndPlayWithFallback(track: MusicTrack) async throws {
+        let preferred = self.settings.playQuality
+        var lastError: Error?
+
+        // 1. Primary attempt at preferred quality
+        do {
+            try await resolveAndLoadSingle(track: track, quality: preferred, forceRefresh: false)
+            return
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            lastError = error
+        }
+
+        // 2. Fallback to 128k with forceRefresh if preferred wasn't 128k
+        if preferred != "128k" {
+            do {
+                try await resolveAndLoadSingle(track: track, quality: "128k", forceRefresh: true)
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
+
+        // 3. Automatic cross-source fallback (matches Android PlaybackManager)
+        let alts = await sdkRegistry.findOtherSources(for: track, limit: 12)
+        for alt in alts.prefix(2) {
+            guard !Task.isCancelled else { throw CancellationError() }
+            do {
+                try await resolveAndLoadSingle(track: alt, quality: preferred, forceRefresh: false)
+                showToast(String(format: String(localized: "toast.auto_switched_source"), alt.source.uppercased()))
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
+
+        if let lastError {
+            throw lastError
+        }
+    }
+
+    private func resolveAndLoadSingle(track: MusicTrack, quality: String, forceRefresh: Bool) async throws {
+        let resolved = try await userApiRepo.resolveMusicUrl(
+            track: track,
+            preferredQuality: quality,
+            forceRefresh: forceRefresh
+        )
+        guard !Task.isCancelled, let url = URL(string: resolved.url) else {
+            throw UserApiError.invalidResolvedURL
+        }
+        playback.actualQuality = resolved.actualQuality
+        let cacheKey = "\(track.id)_\(resolved.actualQuality)"
+        let headers = Self.streamHeaders(for: track.source)
+        try await audioBackend.load(
+            AudioStreamRequest(url: url, headers: headers, cacheKey: cacheKey),
+            autoPlay: true
+        )
+    }
+
+    private static func streamHeaders(for source: String) -> [String: String] {
+        var headers = [
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        ]
+        switch source {
+        case "wy": headers["Referer"] = "https://music.163.com/"
+        case "tx": headers["Referer"] = "https://y.qq.com/"
+        case "kw": headers["Referer"] = "https://www.kuwo.cn/"
+        case "kg": headers["Referer"] = "https://www.kugou.com/"
+        case "mg": headers["Referer"] = "https://music.migu.cn/"
+        default: break
+        }
+        return headers
     }
 
     private func loadLyrics(for track: MusicTrack) {
@@ -1129,17 +1220,34 @@ final class AppStateModel {
             let deltaMs = Int64(now.timeIntervalSince(prev) * 1000.0)
             if deltaMs > 0 && deltaMs < 10_000 {
                 let tick = statsTracker.onPlaybackTick(trackId: track.id, elapsedMs: deltaMs)
-                if tick.justQualified || tick.secondsToRecord > 0 {
-                    statsRepo?.recordQualifiedPlay(
-                        track: track,
-                        incrementPlayCount: tick.justQualified,
-                        deltaSeconds: tick.secondsToRecord,
-                        now: now
-                    )
+                if tick.justQualified {
+                    let secs = tick.secondsToRecord + pendingStatsSeconds
+                    pendingStatsSeconds = 0
+                    pendingStatsTrack = track
+                    let repo = self.statsRepo
+                    ioQueue.async {
+                        repo?.recordQualifiedPlay(track: track, incrementPlayCount: true, deltaSeconds: secs, now: now)
+                    }
+                } else if tick.secondsToRecord > 0 {
+                    pendingStatsTrack = track
+                    pendingStatsSeconds += tick.secondsToRecord
+                    if pendingStatsSeconds >= 15 {
+                        flushPendingListeningStats(now: now)
+                    }
                 }
             }
         }
         lastProgressTickWall = now
+    }
+
+    private func flushPendingListeningStats(now: Date = Date()) {
+        guard pendingStatsSeconds > 0, let track = pendingStatsTrack else { return }
+        let secs = pendingStatsSeconds
+        pendingStatsSeconds = 0
+        let repo = self.statsRepo
+        ioQueue.async {
+            repo?.recordQualifiedPlay(track: track, incrementPlayCount: false, deltaSeconds: secs, now: now)
+        }
     }
 
     func togglePlayPause() {

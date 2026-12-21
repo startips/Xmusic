@@ -69,17 +69,8 @@ private struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Group {
-                    if let img = app.playback.currentTrack?.img, let url = URL(string: img) {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image): image.resizable().scaledToFill()
-                            default: placeholderCover
-                            }
-                        }
-                    } else {
-                        placeholderCover
-                    }
+                CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 120) {
+                    placeholderCover
                 }
                 .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
