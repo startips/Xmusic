@@ -367,7 +367,7 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertEqual(roundtrip, cfg)
 
         // Allowed public URLs
-        XCTAssertTrue(ScriptURLValidator.isAllowed(try XCTUnwrap(URL(string: "https://m-api.ceseet.me/script"))))
+        XCTAssertTrue(ScriptURLValidator.isAllowed(try XCTUnwrap(URL(string: "https://example.com/script.js"))))
         XCTAssertTrue(ScriptURLValidator.isAllowed(try XCTUnwrap(URL(string: "https://1.1.1.1/test"))))
 
         // Blocked SSRF targets

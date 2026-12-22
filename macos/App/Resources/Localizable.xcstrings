@@ -2214,13 +2214,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "https://m-api.ceseet.me/script"
+            "value": "https://example.com/script.js"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "https://m-api.ceseet.me/script"
+            "value": "https://example.com/script.js"
           }
         }
       }

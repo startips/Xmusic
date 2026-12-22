@@ -163,7 +163,7 @@ macos/
 | :--- | :--- | :--- |
 | **核心单测 & Golden Fixtures** | `swift test`（5 大音源加解密向量、QRC 解码、跨源匹配、`MusicTrack` JSON 互转、同步合并、色彩引擎、DSP 系数） | 本地 Mac / GitHub Actions (`macos-latest`) |
 | **本地化 Key 一致性校验** | 脚本校验 `Localizable.xcstrings` 中 `zh-Hans` 与 `en` 文案 100% 完整无缺漏 | GitHub Actions（PR 必过） |
-| **自动化 UI 与截屏回归** | **XCUITest**：遍历 3 档窗口尺寸（`960×640`、`1280×800`、`1600×960`）× 中英双语（`-AppleLanguages`）× 浅色/深色外观；PR 必过项走 **Mock/离线数据源**，在线源（`https://m-api.ceseet.me/script`）烟测拆至手动/定时任务防外网波动；每页调用 `XCUIScreen.main.screenshot()` 归档 Artifact | 本地 Mac & GitHub Actions (`macos-latest`) |
+| **自动化 UI 与截屏回归** | **XCUITest**：遍历 3 档窗口尺寸（`960×640`、`1280×800`、`1600×960`）× 中英双语（`-AppleLanguages`）× 浅色/深色外观；PR 必过项走 **Mock/离线数据源**，在线自定义源烟测拆至手动/定时任务防外网波动；每页调用 `XCUIScreen.main.screenshot()` 归档 Artifact | 本地 Mac & GitHub Actions (`macos-latest`) |
 | **真机听感与硬件验收** | 音频输出设备、DSP 听感、120Hz Metal 流畅度、菜单栏歌词与全局热键 | 本地 Mac 真机 |
 | **双端云同步联调** | 本地 Mac ↔ 现有 `sync-server` ↔ Android 真机/Redroid 互测三方合并与统计分片 | 本地 Mac + 现有 Android 环境 |
 
