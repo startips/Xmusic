@@ -1,6 +1,5 @@
 package com.startips.xmusic.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -28,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
+import com.startips.xmusic.MainActivity
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.LocaleManager
 import com.startips.xmusic.data.storage.AppSettings
@@ -240,16 +239,19 @@ fun XmusicTheme(
     SplashThemeStore.save(context, snapshot)
   }
 
-  LaunchedEffect(isDark, view) {
-    val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
-    val controller = WindowCompat.getInsetsController(window, view)
-    controller.isAppearanceLightStatusBars = !isDark
-    controller.isAppearanceLightNavigationBars = !isDark
+  DisposableEffect(isDark, view) {
+    val activity = view.context.findActivity()
+    if (activity is MainActivity) {
+      activity.updateSystemBarAppearance(isDark)
+    } else {
+      activity?.window?.let { applyWindowSystemBarAppearance(it, isDark) }
+    }
+    onDispose {}
   }
 
   val keepScreenOn = settings.carMode && settings.carKeepScreenOn
   DisposableEffect(keepScreenOn, view) {
-    val window = (view.context as? Activity)?.window
+    val window = view.context.findActivity()?.window
     if (window != null && keepScreenOn) {
       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     } else {

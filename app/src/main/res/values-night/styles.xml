@@ -1,4 +1,5 @@
 <resources>
+    <bool name="is_light_system_bars">false</bool>
     <style name="Theme.App.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#101412</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>

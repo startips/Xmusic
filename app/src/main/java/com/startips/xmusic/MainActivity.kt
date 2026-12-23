@@ -21,8 +21,10 @@ import com.startips.xmusic.data.local.LocalAudioTagEditor
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
 import com.startips.xmusic.playback.XmusicPlayerEventBus
+import com.startips.xmusic.ui.splash.SplashThemeStore
 import com.startips.xmusic.ui.splash.XmusicSplashController
 import com.startips.xmusic.ui.shell.XmusicApp
+import com.startips.xmusic.ui.theme.applyWindowSystemBarAppearance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -103,10 +105,22 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  @Volatile
+  private var activeDarkTheme: Boolean? = null
+
+  internal fun updateSystemBarAppearance(isDark: Boolean) {
+    activeDarkTheme = isDark
+    window?.let { applyWindowSystemBarAppearance(it, isDark) }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     val splashScreen = installSplashScreen()
     splashScreen.setOnExitAnimationListener { provider ->
       provider.remove()
+      // core-splashscreen 1.0.1 ViewImpl31.remove() resets WindowInsetsController appearance
+      // from the static XML theme; immediately re-sync with the app's active light/dark mode.
+      val isDark = activeDarkTheme ?: SplashThemeStore.resolve(this).isDark
+      window?.let { applyWindowSystemBarAppearance(it, isDark) }
     }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -300,6 +314,14 @@ class MainActivity : AppCompatActivity() {
       return true
     }
     return super.dispatchKeyEvent(event)
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      val isDark = activeDarkTheme ?: return
+      window?.let { applyWindowSystemBarAppearance(it, isDark) }
+    }
   }
 
   override fun onStart() {
