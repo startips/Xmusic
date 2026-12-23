@@ -12,7 +12,9 @@ HSPLcom/startips/xmusic/data/storage/SettingsRepository;->**(**)**
 HSPLcom/startips/xmusic/data/storage/PlaylistRepository;->**(**)**
 HSPLcom/startips/xmusic/data/storage/SearchHistoryRepository;->**(**)**
 HSPLcom/startips/xmusic/data/script/UserApiRepository;->**(**)**
-HSPLcom/startips/xmusic/data/script/QuickJsEngine;->**(**)**
+HSPLcom/startips/xmusic/data/musicsdk/MusicSdkRegistry;->**(**)**
+HSPLcom/startips/xmusic/data/musicsdk/nativebridge/AndroidHostHttpClient;->**(**)**
+HSPLcom/startips/xmusic/sdk/NativeXmusicSdk;->**(**)**
 HSPLcom/startips/xmusic/playback/PlaybackManager;->**(**)**
 HSPLcom/startips/xmusic/playback/XmusicPlaybackService;->**(**)**
 HSPLcom/startips/xmusic/playback/XmusicPlayerController;->**(**)**

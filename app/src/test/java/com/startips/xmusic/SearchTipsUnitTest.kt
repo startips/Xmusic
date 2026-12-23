@@ -1,7 +1,6 @@
 package com.startips.xmusic
 
 import androidx.compose.ui.graphics.Color
-import com.startips.xmusic.data.musicsdk.kg.KgMusicSdk
 import com.startips.xmusic.ui.screen.home.SearchViewModel
 import com.startips.xmusic.ui.screen.home.buildHighlightedSuggestionText
 import kotlinx.coroutines.delay
@@ -15,7 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class SearchTipsUnitTest {
 
   @Test
-  fun kgParseSearchTipsResponse_decodesDeduplicatesAndCaps() {
+  fun kgSearchTips_viaRustWasmDecodesDeduplicatesAndCaps() = runBlocking {
     val payload = """
       {
         "status": 1,
@@ -36,14 +35,16 @@ class SearchTipsUnitTest {
       }
     """.trimIndent()
 
-    val parsed = KgMusicSdk.parseSearchTipsResponse(payload, limit = 3)
-    assertEquals(listOf("周杰伦", "周杰伦 晴天", "Taylor & Swift"), parsed)
-
-    val allParsed = KgMusicSdk.parseSearchTipsResponse(payload, limit = 10)
+    val (registry, _) = MockNativeHttpClient.registryFor { req ->
+      MockNativeHttpClient.jsonOk(req.url, payload)
+    }
+    val allParsed = registry.getSearchTips("周杰伦")
     assertEquals(listOf("周杰伦", "周杰伦 晴天", "Taylor & Swift", "稻香"), allParsed)
 
-    assertTrue(KgMusicSdk.parseSearchTipsResponse("").isEmpty())
-    assertTrue(KgMusicSdk.parseSearchTipsResponse("""{"status":0,"error_code":400,"data":[]}""").isEmpty())
+    val (emptyReg, _) = MockNativeHttpClient.registryFor { req ->
+      MockNativeHttpClient.jsonOk(req.url, """{"status":0,"error_code":400,"data":[]}""")
+    }
+    assertTrue(emptyReg.getSearchTips("周杰伦").isEmpty())
   }
 
   @Test

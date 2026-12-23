@@ -3,9 +3,7 @@ package com.startips.xmusic
 import com.startips.xmusic.data.backup.BackupRepository
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SongListItem
-import com.startips.xmusic.data.musicsdk.tx.TxMusicSdk
-import com.startips.xmusic.data.musicsdk.tx.TxTrackRelationResult
-import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
+import com.startips.xmusic.data.musicsdk.common.TxTrackRelationResult
 import com.startips.xmusic.data.radio.ArtistAffinity
 import com.startips.xmusic.data.radio.CachedRadioChannel
 import com.startips.xmusic.data.radio.DislikeRule
@@ -75,7 +73,7 @@ class PrivateRadioUnitTest {
   }
 
   @Test
-  fun parseQqSimilarSongsAndRelatedPlaylistsMatchesLiveSchema() {
+  fun parseQqSimilarSongsAndRelatedPlaylistsMatchesLiveSchema() = runBlocking {
     val rawJson = """
       {
         "code": 0,
@@ -125,16 +123,17 @@ class PrivateRadioUnitTest {
         }
       }
     """.trimIndent()
-    val root = JSONObject(rawJson)
-
-    val songs = TxMusicSdk.parseSimilarSongsResponse(root)
+    val (registry, _) = MockNativeHttpClient.registryFor { req -> MockNativeHttpClient.jsonOk(req.url, rawJson) }
+    val seed = track("seed", source = "tx").copy(txSongId = "99999")
+    val rel = registry.tx.getTrackRelations(seed)
+    val songs = rel.similarSongs
     assertEquals(1, songs.size)
     assertEquals("tx_003PSWcB4EDl6P", songs[0].id)
     assertEquals("开始懂了", songs[0].name)
     assertEquals("孙燕姿", songs[0].singer)
     assertEquals("5646", songs[0].txSongId)
 
-    val playlists = TxMusicSdk.parseRelatedPlaylistsResponse(root)
+    val playlists = rel.relatedPlaylists
     assertEquals(1, playlists.size)
     assertEquals("8085346588", playlists[0].id)
     assertEquals("tx", playlists[0].source)
@@ -143,7 +142,7 @@ class PrivateRadioUnitTest {
   }
 
   @Test
-  fun parseWySimiPlaylistsExtractsValidPlaylists() {
+  fun parseWySimiPlaylistsExtractsValidPlaylists() = runBlocking {
     val rawJson = """
       {
         "code": 200,
@@ -159,8 +158,8 @@ class PrivateRadioUnitTest {
         ]
       }
     """.trimIndent()
-    val wy = WyMusicSdk()
-    val parsed = wy.parseSimiPlaylistsResponse(JSONObject(rawJson))
+    val (registry, _) = MockNativeHttpClient.registryFor { req -> MockNativeHttpClient.jsonOk(req.url, rawJson) }
+    val parsed = registry.wy.getRelatedPlaylists(track("1868553", source = "wy"), limit = 4)
     assertEquals(1, parsed.size)
     assertEquals("156934569", parsed[0].id)
     assertEquals("wy", parsed[0].source)

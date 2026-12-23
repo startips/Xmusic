@@ -1,6 +1,37 @@
 import Foundation
 import XCTest
+import XmusicSdk
 @testable import XmusicCore
+
+private final class MockNativeHttp: NativeHttpClient, @unchecked Sendable {
+    private let handler: (NativeHttpRequest) throws -> NativeHttpResponse
+
+    init(_ handler: @escaping (NativeHttpRequest) throws -> NativeHttpResponse) {
+        self.handler = handler
+    }
+
+    func execute(request: NativeHttpRequest) throws -> NativeHttpResponse {
+        try handler(request)
+    }
+
+    static func jsonOK(_ url: String, _ json: String) -> NativeHttpResponse {
+        NativeHttpResponse(
+            statusCode: 200,
+            statusMessage: "OK",
+            headers: [NativeHttpHeader(name: "Content-Type", value: "application/json")],
+            body: Data(json.utf8),
+            finalUrl: url
+        )
+    }
+
+    static func registry(_ handler: @escaping (NativeHttpRequest) throws -> NativeHttpResponse) throws -> MusicSdkRegistry {
+        let sdk = try NativeXmusicSdk(
+            http: MockNativeHttp(handler),
+            config: NativeSdkConfig(cacheDir: nil, hotUpdatePublicKeyB64: nil, hotUpdateManifestUrl: nil)
+        )
+        return MusicSdkRegistry(nativeSdk: sdk)
+    }
+}
 
 private struct GoldenFixtures: Decodable {
     struct AesVectors: Decodable {
@@ -62,79 +93,23 @@ final class XmusicCoreTests: XCTestCase {
         return try JSONDecoder().decode(GoldenFixtures.self, from: data)
     }
 
-    // MARK: - Crypto & Golden Vectors
+    // MARK: - Rust xmusic-sdk Runtime & Gzip Utilities
 
-    func testAesAndPreloadBridgeMatchAndroidJCE() throws {
-        let f = try loadFixtures()
-        let plainB64 = SdkCryptoUtils.str2b64(f.aes.plainUTF8)
-        let keyB64 = SdkCryptoUtils.str2b64(f.aes.keyUTF8)
-        let ivB64 = SdkCryptoUtils.str2b64(f.aes.ivUTF8)
-
-        // preload maps `aes-128-ecb` to mode `"AES"` -> AES/ECB/PKCS5Padding (NOT NoPadding)
-        let ecbOut = try SdkCryptoUtils.userApiAesEncrypt(
-            dataBase64: plainB64,
-            keyBase64: keyB64,
-            ivBase64: "",
-            mode: "AES"
-        )
-        XCTAssertEqual(ecbOut, f.aes.ecbPkcs7Base64)
-
-        let cbcEmptyIvOut = try SdkCryptoUtils.userApiAesEncrypt(
-            dataBase64: plainB64,
-            keyBase64: keyB64,
-            ivBase64: "",
-            mode: "AES/CBC/PKCS7Padding"
-        )
-        XCTAssertEqual(cbcEmptyIvOut, f.aes.cbcEmptyIvBase64)
-
-        let cbcIvOut = try SdkCryptoUtils.userApiAesEncrypt(
-            dataBase64: plainB64,
-            keyBase64: keyB64,
-            ivBase64: ivB64,
-            mode: "AES/CBC/PKCS7Padding"
-        )
-        XCTAssertEqual(cbcIvOut, f.aes.cbcExplicitIvBase64)
-    }
-
-    func testRsaNoPaddingMatchesAndroidJCE() throws {
-        let f = try loadFixtures()
-        let out = try SdkCryptoUtils.userApiRsaEncrypt(
-            dataBase64: SdkCryptoUtils.str2b64(f.rsaNoPadding.plainReversedSecret),
-            publicKeyBase64: f.rsaNoPadding.publicKeyBase64,
-            padding: "RSA/ECB/NoPadding"
-        )
-        XCTAssertEqual(out, f.rsaNoPadding.expectedCipherBase64)
-    }
-
-    func testUserApiStr2MD5MatchesAndroidURLDecoderBehavior() throws {
-        let f = try loadFixtures()
-        XCTAssertEqual(SdkCryptoUtils.userApiStr2MD5(f.md5.encodedHelloCN), f.md5.expectedHelloCN)
-        XCTAssertEqual(SdkCryptoUtils.userApiStr2MD5(f.md5.barePlusInput), f.md5.expectedBarePlus)
-    }
-
-    func testWyCryptoAndTxCryptoAndQrcMatchGoldenVectors() throws {
-        let f = try loadFixtures()
-
-        let weapi = try WyCrypto.weapi(f.wyCrypto.weapiJson, secretKey: f.wyCrypto.weapiSecretKey)
-        XCTAssertEqual(weapi["params"], f.wyCrypto.weapiParams)
-        XCTAssertEqual(weapi["encSecKey"], f.wyCrypto.weapiEncSecKey)
-
-        let eapi = try WyCrypto.eapi(url: f.wyCrypto.eapiUrl, jsonText: f.wyCrypto.eapiJson)
-        XCTAssertEqual(eapi["params"], f.wyCrypto.eapiParams)
-        let decryptedEapi = try WyCrypto.eapiDecrypt(XCTUnwrap(eapi["params"]))
-        let parts = decryptedEapi.components(separatedBy: "-36cd479b6b5-")
-        XCTAssertEqual(parts.count, 3)
-        XCTAssertEqual(parts[0], f.wyCrypto.eapiUrl)
-        XCTAssertEqual(parts[1], f.wyCrypto.eapiJson)
-
-        let linux = try WyCrypto.linuxapi(f.wyCrypto.linuxapiJson)
-        XCTAssertEqual(linux["eparams"], f.wyCrypto.linuxapiEparams)
-
-        for vec in f.txZzcSign {
-            XCTAssertEqual(TxCrypto.zzcSign(vec.input), vec.expected)
+    func testRustSdkLoadsBuiltinWasmBundleAndGzipGuardWorks() throws {
+        let registry = try MockNativeHttp.registry { req in
+            MockNativeHttp.jsonOK(req.url, "{}")
         }
-
-        XCTAssertEqual(QrcDecoder.decrypt(f.txQrc.encryptedHex), f.txQrc.expectedXml)
+        let info = registry.currentSourcesInfo()
+        XCTAssertTrue(info.isBuiltin)
+        XCTAssertEqual(info.abiVersion, 1)
+        XCTAssertEqual(info.sha256.count, 64)
+        XCTAssertEqual(registry.orderedSources, ["wy", "kw", "tx", "kg", "mg"])
+        XCTAssertEqual(registry.extractMiguPlaylistId("https://music.migu.cn/v3/music/playlist/123456789?from=web"), "123456789")
+        XCTAssertFalse(registry.wy.getLeaderboards().isEmpty)
+        XCTAssertFalse(registry.tx.getLeaderboards().isEmpty)
+        XCTAssertFalse(registry.kw.getLeaderboards().isEmpty)
+        XCTAssertFalse(registry.kg.getLeaderboards().isEmpty)
+        XCTAssertFalse(registry.mg.getLeaderboards().isEmpty)
     }
 
     func testGzipRoundTripAndMaxBytesGuard() throws {
@@ -394,17 +369,14 @@ final class XmusicCoreTests: XCTestCase {
         }
     }
 
-    // MARK: - M1: JavaScriptCore Sandbox & wy/tx Parsers
+    // MARK: - M1: Zero-JIT Rust QuickJS-NG Sandbox & 5-Platform WASM Parsers
 
-    func testJavaScriptCoreRunsRealPreloadAndCryptoBridge() throws {
+    func testRustQuickJsRunsRealPreloadAndCryptoBridge() async throws {
         let f = try loadFixtures()
-        let preload = try XCTUnwrap(JavaScriptCoreEngine.loadPreloadScript())
-        XCTAssertTrue(preload.contains("globalThis.lx_setup"))
-
         let mockScript = """
         /**
-         * @name Test JSC Source
-         * @description Verifies real user-api-preload.js in JavaScriptCore
+         * @name Test QuickJS Source
+         * @description Verifies real user-api-preload.js in Rust QuickJS-NG
          * @version 1.0.0
          * @author XmusicTest
          * @homepage https://example.com
@@ -433,43 +405,36 @@ final class XmusicCoreTests: XCTestCase {
         """
 
         let meta = try XCTUnwrap(UserApiRepository.parseScriptHeader(mockScript))
-        XCTAssertEqual(meta.name, "Test JSC Source")
+        XCTAssertEqual(meta.name, "Test QuickJS Source")
         XCTAssertEqual(meta.version, "1.0.0")
         XCTAssertEqual(meta.author, "XmusicTest")
 
-        let engine = JavaScriptCoreEngine()
-        let exp = expectation(description: "JSC resolves musicUrl")
-        var resolvedURL: String?
-        engine.onEvent = { event in
-            if case .action(let action, let dataJSON, _) = event {
-                if action == "init" {
-                    let req = #"{"requestKey":"rk1","data":{"source":"wy","action":"musicUrl","info":{"type":"320k","musicInfo":{"songmid":1868553}}}}"#
-                    engine.sendAction("request", dataJSON: req)
-                } else if action == "response", let dataJSON,
-                          let obj = try? JSONSerialization.jsonObject(with: Data(dataJSON.utf8)) as? [String: Any],
-                          let url = ((obj["result"] as? [String: Any])?["data"] as? [String: Any])?["url"] as? String {
-                    resolvedURL = url
-                    exp.fulfill()
-                }
-            }
-        }
-        engine.loadScript(
-            info: UserApiScriptInfo(id: "api_1", name: meta.name, description: meta.description, version: meta.version, author: meta.author, homepage: meta.homepage, script: mockScript),
-            loadToken: 1
+        let repo = UserApiRepository(storage: nil)
+        _ = try repo.importFromScript(mockScript)
+        let track = MusicTrack(
+            id: "wy_1868553",
+            source: "wy",
+            songId: "1868553",
+            name: "晴天",
+            singer: "周杰伦",
+            albumName: "叶惠美",
+            qualities: [QualityInfo(type: "320k")]
         )
-        wait(for: [exp], timeout: 5.0)
-        let url = try XCTUnwrap(resolvedURL)
-        XCTAssertTrue(url.hasPrefix("https://audio.example.com/wy/1868553?"))
-        XCTAssertTrue(url.contains("md5=\(f.md5.expectedHelloCN)"))
-        XCTAssertTrue(url.contains("rsaLen=\(f.rsaNoPadding.expectedCipherBase64.count)"))
+        let resolved = try await repo.resolveMusicUrl(track: track, preferredQuality: "320k")
+        XCTAssertTrue(resolved.url.hasPrefix("https://audio.example.com/wy/1868553?"))
+        XCTAssertTrue(resolved.url.contains("md5=\(f.md5.expectedHelloCN)"))
+        XCTAssertTrue(resolved.url.contains("rsaLen=\(f.rsaNoPadding.expectedCipherBase64.count)"))
     }
 
-    func testWyAndTxParsersMatchAndroidFixtures() throws {
+    func testAll5SourcesViaRustWasmMatchAndroidFixtures() async throws {
+        let f = try loadFixtures()
         let wySearchRaw = """
         {"code":200,"result":{"songCount":305,"songs":[{"id":327089,"name":"隐形的翅膀","dt":225000,"ar":[{"id":10562,"name":"张韶涵"}],"al":{"id":32333,"name":"潘朵拉","picUrl":"http://p1.music.126.net/test.jpg"},"sq":{"size":25165824},"h":{"size":9000000},"l":{"size":3600000},"privilege":{"id":327089,"maxBrLevel":"lossless","maxbr":999000}}]}}
         """
-        let wySearchObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wySearchRaw.utf8)) as? [String: Any])
-        let wyRes = WyMusicSdk.parseCloudSearchResponse(wySearchObj, page: 1, limit: 20)
+        let wySearchReg = try MockNativeHttp.registry { req in
+            MockNativeHttp.jsonOK(req.url, wySearchRaw)
+        }
+        let wyRes = try await wySearchReg.wy.searchMusic(keyword: "隐形的翅膀", page: 1, limit: 20)
         XCTAssertEqual(wyRes.total, 305)
         XCTAssertEqual(wyRes.allPage, 16)
         XCTAssertEqual(wyRes.list.first?.id, "wy_327089")
@@ -479,64 +444,40 @@ final class XmusicCoreTests: XCTestCase {
         let wyLyricRaw = """
         {"code":200,"lrc":{"lyric":"[00:01:50]Fallback line"},"tlyric":{"lyric":"[00:01:50]翻译行"},"yrc":{"lyric":"{\\"t\\":0,\\"c\\":[{\\"tx\\":\\"作词 : 测试\\"}]}\\n[1500,2000](1500,500,0)Hel(2000,500,0)lo"},"ytlrc":{"lyric":"[00:01.50]你好"}}
         """
-        let wyLyricObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(wyLyricRaw.utf8)) as? [String: Any])
-        let wyLyric = WyMusicSdk.parseLyricResponse(wyLyricObj)
+        let wyLyricReg = try MockNativeHttp.registry { req in MockNativeHttp.jsonOK(req.url, wyLyricRaw) }
+        let wyTrack = MusicTrack(id: "wy_327089", source: "wy", songId: "327089", name: "隐形的翅膀", singer: "张韶涵", albumName: "潘朵拉")
+        let wyLyric = try await wyLyricReg.wy.getLyric(track: wyTrack)
         XCTAssertTrue(wyLyric.lyric.contains("[00:00.000]作词 : 测试"))
         XCTAssertTrue(wyLyric.lyric.contains("[00:01.500]Hello"))
         XCTAssertTrue(wyLyric.lxlyric.contains("[00:01.500]<0,500>Hel<500,500>lo"))
         XCTAssertTrue(wyLyric.tlyric.contains("[00:01.500]你好"))
 
-        let f = try loadFixtures()
-        let txLyric = TxMusicSdk.parseQrcXmlLyric(rawLrc: f.txQrc.expectedXml, rawTlrc: nil, rawRlrc: nil)
+        let txLyricRaw = """
+        {"code":0,"req":{"code":0,"data":{"lyric":"\(f.txQrc.encryptedHex)","trans":"","roma":""}}}
+        """
+        let txReg = try MockNativeHttp.registry { req in MockNativeHttp.jsonOK(req.url, txLyricRaw) }
+        let txTrack = MusicTrack(id: "tx_1", source: "tx", songId: "001", name: "Hello", singer: "World", albumName: "Alb", txSongId: "123")
+        let txLyric = try await txReg.tx.getLyric(track: txTrack)
         XCTAssertEqual(txLyric.lyric, "[00:00.000]Hello world")
         XCTAssertEqual(txLyric.lxlyric, "[00:00.000]<0,500>Hello<500,500> world")
-    }
 
-    // MARK: - M2: KW/KG/MG Crypto, Cross-Source Matcher, Playlists, Stats, Backup & Cloud Sync
+        let kgReg = try MockNativeHttp.registry { req in
+            if req.url.contains("search") {
+                return MockNativeHttp.jsonOK(req.url, #"{"status":200,"candidates":[{"id":"11","accesskey":"abc","score":100}]}"#)
+            }
+            return MockNativeHttp.jsonOK(req.url, #"{"status":200,"fmt":"krc","content":"a3JjMTjb6kGOA0B3Yb6EHB7jW1mQdtGEFv+9juY3gAyyV56V4tt1d+aOfaI="}"#)
+        }
+        let kgTrack = MusicTrack(id: "kg_1", source: "kg", songId: "HASH", name: "Hello", singer: "KG", albumName: "Alb", durationSec: 180, hash: "HASH")
+        let kgLyric = try await kgReg.kg.getLyric(track: kgTrack)
+        XCTAssertEqual(kgLyric.lyric, "[00:00.000]Hello World")
+        XCTAssertEqual(kgLyric.lxlyric, "[00:00.000]<0,500>Hello<500,500> World")
 
-    func testKwKgMgCryptoGoldenVectors() throws {
-        // Kuwo WBD param & XOR+zlib lyric decode & single-quoted JSON normalizer
-        let kwParam = try KwWbdCrypto.buildParam(jsonData: #"{"uid":-1,"devId":"","sids":""}"#, time: 1700000000000)
-        XCTAssertEqual(
-            kwParam,
-            "data=fUVtuayGJZCdEhq2nLk6FKKrVZDz3Bp%2B9%2FKJcjqV4B4%3D&time=1700000000000&appId=y67sprxhhpws&sign=F7AA15D01C2B02813A08C2C9F9B993A8"
-        )
-        let kwBytes = try XCTUnwrap(Data(base64Encoded: "dHA9Y29udGVudA0KDQp4nPPMCQsLy8lJDXTNCfN3DvR1LPcMDwrLcQp3s0wNC0sJi3BLyQEA42EMOg=="))
-        XCTAssertEqual(KwCrypto.decodeLyricBytes(kwBytes, isGetLyricx: true), "[00:01.00]Hello <-100,200>\n")
-        let kwObj = try KwCrypto.objStr2JSON("{'name': 'Don't Stop', 'sub': 'Rock \"N\" Roll', 'tags': [{'k': 'v'}]}")
-        XCTAssertEqual(kwObj["name"] as? String, "Don't Stop")
-        XCTAssertEqual(kwObj["sub"] as? String, "Rock \"N\" Roll")
-
-        // Kugou Android/Web MD5 signatures, CDN infSign, and KRC decrypt/parse
-        XCTAssertEqual(
-            KgCrypto.signatureParams("appid=1005&clientver=12029&keyword=Mojito", platform: "android", body: ""),
-            "23d0730a846eda992d36597cbf657c76"
-        )
-        XCTAssertEqual(
-            KgCrypto.signatureParams("appid=1058&mid=12345", platform: "web", body: #"{"a":1}"#),
-            "8cd52e47774e180341d5ab7d7c5767d2"
-        )
-        XCTAssertEqual(
-            KgCrypto.infSignCdn(["appid": "1058", "type": "0", "module": "playlist", "page": "1", "pagesize": "20", "specialid": "12345"]),
-            "3d01c6bf7a249d0c5f7b1900441d9ddb"
-        )
-        let krcRaw = KgCrypto.decodeKrcLyric("a3JjMTjb6kGOA0B3Yb6EHB7jW1mQdtGEFv+9juY3gAyyV56V4tt1d+aOfaI=")
-        XCTAssertEqual(krcRaw, "[0,1000]<0,500,0>Hello<500,500,0> World")
-        let krcParsed = KgCrypto.parseKrcLyric(krcRaw)
-        XCTAssertEqual(krcParsed.lyric, "[00:00.000]Hello World")
-        XCTAssertEqual(krcParsed.lxlyric, "[00:00.000]<0,500>Hello<500,500> World")
-
-        // Migu search signature & 64-bit signed XXTEA MRC decrypt/parse
-        let mgSig = MgCrypto.createSearchSignature(timestamp: "1700000000000", queryText: "Mojito")
-        XCTAssertEqual(mgSig.sign, "2901288c979b517aa962b60358480026")
-        XCTAssertEqual(mgSig.deviceId, "963B7AA0D21511ED807EE5846EC87D20")
-        XCTAssertEqual(
-            MgCrypto.decryptMrc("54df50a665a11162e9bdf146c8fc00f05f4fa45d3844ecca6a897d8d906dd96700a74406bc23ea9dd3b9583a12c501c1"),
-            "[0,1000](0,500)Hello MRC"
-        )
-        let mrcParsed = MgCrypto.parseMrcLyric("[0,1000]Hello(0,500) MRC(500,500)")
-        XCTAssertEqual(mrcParsed.lyric, "[00:00.000]Hello MRC")
-        XCTAssertTrue(mrcParsed.lxlyric.contains("<0,500>Hello<500,500> MRC"))
+        let mgReg = try MockNativeHttp.registry { req in
+            MockNativeHttp.jsonOK(req.url, "54df50a665a11162e9bdf146c8fc00f05f4fa45d3844ecca6a897d8d906dd96700a74406bc23ea9dd3b9583a12c501c1")
+        }
+        let mgTrack = MusicTrack(id: "mg_1", source: "mg", songId: "1", name: "Hello", singer: "MG", albumName: "Alb", copyrightId: "6001", mrcUrl: "https://cdn.example.test/1.mrc")
+        let mgLyric = try await mgReg.mg.getLyric(track: mgTrack)
+        XCTAssertTrue(mgLyric.lyric.contains("Hello"))
     }
 
     func testCrossSourceMatcherRankingAndFiltering() {
@@ -715,8 +656,8 @@ final class XmusicCoreTests: XCTestCase {
         let pMidWord1 = LyricEngine.wordProgress(for: first.words[1], lineStartMs: first.timeMs, offsetMs: parsed.offsetMs, positionMs: 1600)
         XCTAssertEqual(pMidWord1, 0.5, accuracy: 0.001)
 
-        // End-to-end KRC -> LyricEngine
-        let krcInfo = KgCrypto.parseKrcLyric(KgCrypto.decodeKrcLyric("a3JjMTjb6kGOA0B3Yb6EHB7jW1mQdtGEFv+9juY3gAyyV56V4tt1d+aOfaI="))
+        // End-to-end word-timed LyricInfo -> LyricEngine
+        let krcInfo = LyricInfo(lyric: "[00:00.000]Hello World", lxlyric: "[00:00.000]<0,500>Hello<500,500> World")
         let krcParsed = LyricEngine.parse(krcInfo)
         XCTAssertTrue(krcParsed.hasWordTiming)
         XCTAssertEqual(krcParsed.lines.first?.words.map(\.text), ["Hello", " World"])

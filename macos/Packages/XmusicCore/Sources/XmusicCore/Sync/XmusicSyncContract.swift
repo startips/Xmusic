@@ -146,7 +146,7 @@ public enum XmusicSyncContract {
     }
 }
 
-/// SSRF validation helper aligned with Android `QuickJsHttpClient.kt` for M1 `UserApiRuntime`.
+/// SSRF validation helper aligned with Android `AndroidHostHttpClient.kt` and Rust `xmusic-user-api`.
 public enum ScriptURLValidator {
     public static let maxDecompressedResponseBytes = 16 * 1024 * 1024
 

@@ -50,7 +50,6 @@ targets:
     entitlements:
       path: App/Resources/XmusicMac.entitlements
       properties:
-        com.apple.security.cs.allow-jit: true
         com.apple.security.network.client: true
     settings:
       base:

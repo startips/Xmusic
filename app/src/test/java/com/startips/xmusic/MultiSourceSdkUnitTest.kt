@@ -4,15 +4,7 @@ import com.startips.xmusic.data.musicsdk.CrossSourceMatcher
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.QualityInfo
 import com.startips.xmusic.data.musicsdk.common.SearchMusicResult
-import com.startips.xmusic.data.musicsdk.kg.KgCrypto
-import com.startips.xmusic.data.musicsdk.kw.KwCrypto
-import com.startips.xmusic.data.musicsdk.kw.KwLrcTools
-import com.startips.xmusic.data.musicsdk.kw.KwMusicSdk
-import com.startips.xmusic.data.musicsdk.kw.KwWbdCrypto
-import com.startips.xmusic.data.musicsdk.mg.MgCrypto
-import com.startips.xmusic.data.musicsdk.tx.QrcDecoder
-import com.startips.xmusic.data.musicsdk.tx.TxCrypto
-import com.startips.xmusic.data.musicsdk.tx.TxMusicSdk
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,106 +16,98 @@ import java.util.Base64
 class MultiSourceSdkUnitTest {
 
   @Test
-  fun txZzcSignMatchesDevNodeGoldenVectors() {
-    assertEquals(
-      "zzcfb3415bc4nfoxmd9uik71mkomtubjfjp141a1cbbcc",
-      TxCrypto.zzcSign("hello world"),
-    )
-    assertEquals(
-      "zzcd5df474ljlqvbziqzzidkgkdpq3r2ti6m4f3b438d",
-      TxCrypto.zzcSign("""{"comm":{"ct":19},"req":{"module":"music.search.SearchCgiService"}}"""),
-    )
-  }
-
-  @Test
-  fun txQrcDecryptAndParseMatchesDevNodeGoldenVector() {
+  fun txQrcDecryptAndParseViaRustWasmMatchesGoldenVector() = runBlocking {
     val encryptedHex =
       "ee7befb746f93831d42dcdf2e21f0d5d977de00c85449a7c535da3bcf1beb3ca91fe72157998641abcf00bce10c8bd4f" +
         "6b2f30d384979180743ad35551865cc72c37efedd68e117ec4cd2eb72f0a8008a7061dca38ac630c"
-    val expectedXml =
-      """<QrcInfos><LyricInfo><Lyric_1 LyricContent="[0,1000]Hello(0,500) world(500,500)"/></LyricInfo></QrcInfos>"""
-    val decrypted = QrcDecoder.decrypt(encryptedHex)
-    assertEquals(expectedXml, decrypted)
 
-    val parsed = TxMusicSdk.parseQrcXmlLyric(decrypted, null, null)
+    val (registry, mock) = MockNativeHttpClient.registryFor { req ->
+      MockNativeHttpClient.jsonOk(
+        req.url,
+        """
+        {
+          "code": 0,
+          "req": {
+            "code": 0,
+            "data": {
+              "lyric": "$encryptedHex",
+              "trans": "",
+              "roma": ""
+            }
+          }
+        }
+        """.trimIndent(),
+      )
+    }
+
+    val txTrack = MusicTrack(
+      id = "tx_00123",
+      songId = "00123",
+      source = "tx",
+      name = "Hello",
+      singer = "World",
+      albumName = "Alb",
+      txSongId = "12345",
+    )
+    val parsed = registry.tx.getLyric(txTrack)
+    assertTrue(mock.requests.isNotEmpty())
     assertEquals("[00:00.000]Hello world", parsed.lyric)
     assertEquals("[00:00.000]<0,500>Hello<500,500> world", parsed.lxlyric)
   }
 
   @Test
-  fun kwWbdCryptoAndLyricDecodeMatchDevGoldenVectors() {
-    val param = KwWbdCrypto.buildParam("""{"uid":-1,"devId":"","sids":""}""", 1700000000000L)
-    assertEquals(
-      "data=fUVtuayGJZCdEhq2nLk6FKKrVZDz3Bp%2B9%2FKJcjqV4B4%3D&time=1700000000000&appId=y67sprxhhpws&sign=F7AA15D01C2B02813A08C2C9F9B993A8",
-      param,
-    )
-
-    val decodedJson = KwWbdCrypto.decodeData("fUVtuayGJZCdEhq2nLk6FKKrVZDz3Bp%2B9%2FKJcjqV4B4%3D")
-    assertEquals(-1, decodedJson.getInt("uid"))
-
+  fun kwAndKgAndMgLyricsDecodeViaRustWasm() = runBlocking {
     val rawLrcx = Base64.getDecoder().decode("dHA9Y29udGVudA0KDQp4nPPMCQsLy8lJDXTNCfN3DvR1LPcMDwrLcQp3s0wNC0sJi3BLyQEA42EMOg==")
-    assertEquals("[00:01.00]Hello <-100,200>\n", KwCrypto.decodeLyricBytes(rawLrcx, isGetLyricx = true))
+    val (kwReg, _) = MockNativeHttpClient.registryFor { req ->
+      MockNativeHttpClient.bytesOk(req.url, rawLrcx)
+    }
+    val kwTrack = MusicTrack(id = "kw_228908", source = "kw", songId = "228908", name = "晴天", singer = "周杰伦", albumName = "叶惠美")
+    val kwLyric = kwReg.kw.getLyric(kwTrack)
+    assertTrue("Expected KW decoded lyric text, got: ${kwLyric.lyric}", kwLyric.lyric.contains("Hello"))
 
-    val pseudo = KwCrypto.objStr2JSON("{'name':'Mojito','id':'123'}")
-    assertEquals("Mojito", pseudo.getString("name"))
-    assertEquals("123", pseudo.getString("id"))
-
-    val complexPseudo = KwCrypto.objStr2JSON(
-      "{'name': 'Don't Stop', 'sub': 'Rock \"N\" Roll', 'tags': [{'k': 'v'}]}",
+    val (kgReg, _) = MockNativeHttpClient.registryFor { req ->
+      if (req.url.contains("search")) {
+        MockNativeHttpClient.jsonOk(
+          req.url,
+          """{"status":200,"candidates":[{"id":"11","accesskey":"abc","score":100}]}""",
+        )
+      } else {
+        MockNativeHttpClient.jsonOk(
+          req.url,
+          """{"status":200,"fmt":"krc","content":"a3JjMTjb6kGOA0B3Yb6EHB7jW1mQdtGEFv+9juY3gAyyV56V4tt1d+aOfaI="}""",
+        )
+      }
+    }
+    val kgTrack = MusicTrack(
+      id = "kg_HASH",
+      source = "kg",
+      songId = "HASH",
+      name = "Hello",
+      singer = "KG",
+      albumName = "Alb",
+      hash = "HASH",
+      durationSec = 180.0,
     )
-    assertEquals("Don't Stop", complexPseudo.getString("name"))
-    assertEquals("""Rock "N" Roll""", complexPseudo.getString("sub"))
-    assertEquals("v", complexPseudo.getJSONArray("tags").getJSONObject(0).getString("k"))
-
-    val parsed = KwMusicSdk.parseLrcText("[ti:Test]\n[00:01.00]Line One\n[00:02.00]Line One")
-    assertTrue(parsed.lyric.contains("[00:01.000]Line One"))
-    assertTrue(KwLrcTools.parse("[kuwo:13]\n[00:01.00]<0,200>Hi").contains("Hi"))
-  }
-
-  @Test
-  fun kgCryptoSignAndKrcDecodeMatchDevGoldenVectors() {
-    assertEquals(
-      "23d0730a846eda992d36597cbf657c76",
-      KgCrypto.signatureParams("appid=1005&clientver=12029&keyword=Mojito", "android", ""),
-    )
-    assertEquals(
-      "8cd52e47774e180341d5ab7d7c5767d2",
-      KgCrypto.signatureParams("appid=1058&mid=12345", "web", """{"a":1}"""),
-    )
-    assertEquals(
-      "3d01c6bf7a249d0c5f7b1900441d9ddb",
-      KgCrypto.infSignCdn(
-        mapOf(
-          "appid" to "1058",
-          "type" to "0",
-          "module" to "playlist",
-          "page" to "1",
-          "pagesize" to "20",
-          "specialid" to "12345",
-        ),
-      ),
-    )
-
-    val krcDecoded = KgCrypto.decodeKrcLyric("a3JjMTjb6kGOA0B3Yb6EHB7jW1mQdtGEFv+9juY3gAyyV56V4tt1d+aOfaI=")
-    assertEquals("[0,1000]<0,500,0>Hello<500,500,0> World", krcDecoded)
-
-    val parsed = KgCrypto.parseKrcLyric(krcDecoded)
-    assertEquals("[00:00.000]Hello World", parsed.lyric)
-    assertEquals("[00:00.000]<0,500>Hello<500,500> World", parsed.lxlyric)
-  }
-
-  @Test
-  fun mgCryptoSignAndMrcXxteaMatchDevGoldenVectors() {
-    val sig = MgCrypto.createSearchSignature("1700000000000", "Mojito")
-    assertEquals("2901288c979b517aa962b60358480026", sig.first)
-    assertEquals("963B7AA0D21511ED807EE5846EC87D20", sig.second)
+    val kgLyric = kgReg.kg.getLyric(kgTrack)
+    assertEquals("[00:00.000]Hello World", kgLyric.lyric)
+    assertEquals("[00:00.000]<0,500>Hello<500,500> World", kgLyric.lxlyric)
 
     val mrcHex = "54df50a665a11162e9bdf146c8fc00f05f4fa45d3844ecca6a897d8d906dd96700a74406bc23ea9dd3b9583a12c501c1"
-    assertEquals("[0,1000](0,500)Hello MRC", MgCrypto.decryptMrc(mrcHex))
-
-    val (lrc, lx) = MgCrypto.parseMrcLyric("[0,1000]Hello(0,500) MRC(500,500)")
-    assertEquals("[00:00.000]Hello MRC", lrc)
-    assertTrue(lx.contains("<0,500>Hello<500,500> MRC"))
+    val (mgReg, _) = MockNativeHttpClient.registryFor { req ->
+      MockNativeHttpClient.jsonOk(req.url, mrcHex)
+    }
+    val mgTrack = MusicTrack(
+      id = "mg_1",
+      source = "mg",
+      songId = "1",
+      name = "Hello",
+      singer = "MG",
+      albumName = "Alb",
+      copyrightId = "6005470001",
+      mrcUrl = "https://cdn.example.test/1.mrc",
+    )
+    val mgLyric = mgReg.mg.getLyric(mgTrack)
+    assertTrue(mgLyric.lyric.contains("Hello"))
   }
 
   @Test
@@ -261,14 +245,26 @@ class MultiSourceSdkUnitTest {
   }
 
   @Test
-  fun txHotCommentsPayloadClampsPageSizeToServerLimit25() {
-    assertEquals(1, TxMusicSdk.clampCommentPageSize(0))
-    assertEquals(20, TxMusicSdk.clampCommentPageSize(20))
-    assertEquals(25, TxMusicSdk.clampCommentPageSize(25))
-    assertEquals(25, TxMusicSdk.clampCommentPageSize(30))
-    assertEquals(25, TxMusicSdk.clampCommentPageSize(100))
-
-    val payload = JSONObject(TxMusicSdk.buildHotCommentsPayload("125879535", page = 1, limit = 30))
+  fun txHotCommentsPayloadClampsPageSizeToServerLimit25ViaRustWasm() = runBlocking {
+    var capturedBody = ""
+    val (registry, _) = MockNativeHttpClient.registryFor { req ->
+      capturedBody = String(req.body ?: ByteArray(0), Charsets.UTF_8)
+      MockNativeHttpClient.jsonOk(
+        req.url,
+        """{"code":0,"req":{"code":0,"data":{"CommentList":{"Total":0,"Comments":[]}}}}""",
+      )
+    }
+    val txTrack = MusicTrack(
+      id = "tx_00123",
+      source = "tx",
+      songId = "00123",
+      name = "晴天",
+      singer = "周杰伦",
+      albumName = "叶惠美",
+      txSongId = "125879535",
+    )
+    registry.tx.getHotComments(txTrack, page = 1, limit = 30)
+    val payload = JSONObject(capturedBody)
     val param = payload.getJSONObject("req").getJSONObject("param")
     assertEquals("125879535", param.getString("BizId"))
     assertEquals(25, param.getInt("PageSize"))

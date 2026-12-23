@@ -356,6 +356,12 @@ data class CommentPageResult(
   val maxPage: Int,
 )
 
+@Immutable
+data class TxTrackRelationResult(
+  val similarSongs: List<MusicTrack>,
+  val relatedPlaylists: List<SongListItem>,
+)
+
 interface MusicPlatformSdk {
   val sourceId: String
 

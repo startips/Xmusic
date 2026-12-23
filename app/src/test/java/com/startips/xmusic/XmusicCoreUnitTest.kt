@@ -14,8 +14,14 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import com.startips.xmusic.playback.session.XmusicMediaNotificationManager
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
+import com.startips.xmusic.data.musicsdk.nativebridge.AndroidHostHttpClient
 import com.startips.xmusic.data.storage.XmusicStorageEngine
-import com.startips.xmusic.data.script.QuickJsHttpClient
+import com.startips.xmusic.sdk.NativeHttpMethod
+import com.startips.xmusic.sdk.NativeHttpRequest
+import com.startips.xmusic.sdk.NativeSdkConfig
+import com.startips.xmusic.sdk.NativeUserApiScriptInfo
+import com.startips.xmusic.sdk.NativeUserApiStatus
+import com.startips.xmusic.sdk.NativeXmusicSdk
 import com.startips.xmusic.widget.XmusicWidgetUpdater
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -138,33 +144,7 @@ class XmusicCoreUnitTest {
   }
 
   @Test
-  fun quickJsHttpClient_mergesHeadersCaseInsensitivelyAndEncodesForm() {
-    val merged = QuickJsHttpClient.mergeHeadersCaseInsensitive(
-      mapOf(
-        "user-agent" to "CustomUA/1.0",
-        "ACCEPT" to "text/plain",
-        "X-Token" to "abc",
-      )
-    )
-    assertEquals(3, merged.size)
-    assertEquals("CustomUA/1.0", QuickJsHttpClient.findHeaderCI(merged, "User-Agent"))
-    assertEquals("text/plain", QuickJsHttpClient.findHeaderCI(merged, "accept"))
-    assertEquals("abc", merged["X-Token"])
-
-    val encoded = QuickJsHttpClient.encodeFormUrlEncoded(
-      JSONObject().put("q", "hello world").put("p", 2)
-    )
-    assertTrue(encoded.contains("q=hello%20world"))
-    assertTrue(encoded.contains("p=2"))
-
-    val parsedObj = QuickJsHttpClient.parseJsonOrRawString("{\"ok\":true,\"n\":42}")
-    assertTrue(parsedObj is JSONObject)
-    assertEquals(42, (parsedObj as JSONObject).getInt("n"))
-    assertEquals("plain text", QuickJsHttpClient.parseJsonOrRawString("plain text"))
-  }
-
-  @Test
-  fun quickJsHttpClient_executesLoopbackRequestAndSupportsCancel() = runBlocking {
+  fun rustQuickJsUserApi_executesLoopbackHttpBridgeAndResolvesUrl() {
     val server = ServerSocket(0)
     val port = server.localPort
     val pool = Executors.newCachedThreadPool()
@@ -180,10 +160,7 @@ class XmusicCoreUnitTest {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) break
               }
-              if (requestLine.contains("/slow")) {
-                Thread.sleep(5_000)
-              }
-              val body = "{\"status\":\"ok\",\"path\":\"$requestLine\"}"
+              val body = """{"status":"ok","url":"https://cdn.example.test/resolved.flac","path":"$requestLine"}"""
               val resp = "HTTP/1.1 200 OK\r\n" +
                 "Content-Type: application/json\r\n" +
                 "Content-Length: ${body.toByteArray(StandardCharsets.UTF_8).size}\r\n" +
@@ -202,33 +179,90 @@ class XmusicCoreUnitTest {
     serverThread.isDaemon = true
     serverThread.start()
 
-    val client = QuickJsHttpClient()
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    QuickJsHttpClient.allowLoopbackForTest = true
+    val hostHttp = AndroidHostHttpClient()
+    AndroidHostHttpClient.allowLoopbackForTest = true
+    val sdk = NativeXmusicSdk(
+      http = hostHttp,
+      config = NativeSdkConfig(cacheDir = null, hotUpdatePublicKeyB64 = null, hotUpdateManifestUrl = null),
+    )
+    sdk.userApiSetAllowLoopbackForTest(true)
     try {
-      val getRes = CompletableDeferred<Pair<String?, JSONObject?>>()
-      client.execute("req-get", "http://127.0.0.1:$port/fast", JSONObject().put("method", "GET"), scope) { _, err, resp ->
-        getRes.complete(err to resp)
-      }
-      val (err1, resp1) = getRes.await()
-      assertNull(err1)
-      assertNotNull(resp1)
-      assertEquals(200, resp1!!.getInt("statusCode"))
-      assertEquals("ok", resp1.getJSONObject("body").getString("status"))
+      // Direct host HTTP loopback check
+      val resp = hostHttp.execute(
+        NativeHttpRequest(
+          method = NativeHttpMethod.GET,
+          url = "http://127.0.0.1:$port/fast",
+          headers = emptyList(),
+          body = null,
+          timeoutMs = 5_000u,
+          enforceSsrf = true,
+        ),
+      )
+      assertEquals(200u.toUShort(), resp.statusCode)
+      assertEquals("ok", JSONObject(String(resp.body, StandardCharsets.UTF_8)).getString("status"))
 
-      val cancelRes = CompletableDeferred<Pair<String?, JSONObject?>>()
-      client.execute("req-slow", "http://127.0.0.1:$port/slow", JSONObject().put("timeout", 10_000), scope) { _, err, resp ->
-        cancelRes.complete(err to resp)
-      }
-      kotlinx.coroutines.delay(150)
-      client.cancel("req-slow")
-      val (err2, resp2) = cancelRes.await()
-      assertNotNull(err2)
-      assertNull(resp2)
+      // End-to-end Rust QuickJS-NG custom source script hitting local server via AndroidHostHttpClient
+      val script = """
+        /**
+         * @name LoopbackApi
+         * @description Integration test script
+         * @version 1.0.0
+         * @author Xmusic
+         * @homepage https://example.test
+         */
+        const { EVENT_NAMES, on, send, request } = globalThis.lx;
+        on(EVENT_NAMES.request, ({ source, action, info }) => {
+          return new Promise((resolve, reject) => {
+            request('http://127.0.0.1:$port/resolve', { method: 'get' }, (err, r, body) => {
+              if (err) return reject(err);
+              resolve(body.url);
+            });
+          });
+        });
+        send(EVENT_NAMES.inited, {
+          openDevTools: false,
+          sources: { wy: { name: 'wy', type: 'music', actions: ['musicUrl'], qualitys: ['128k', 'flac'] } }
+        });
+      """.trimIndent()
+
+      val st = sdk.userApiLoadScript(
+        NativeUserApiScriptInfo("loop_test", "LoopbackApi", "desc", "1.0.0", "Xmusic", "https://example.test", script),
+        5_000u,
+      )
+      assertTrue("Expected Ready status, got $st", st is NativeUserApiStatus.Ready)
+
+      val resolved = sdk.userApiResolveMusicUrl(
+        com.startips.xmusic.sdk.NativeMusicTrack(
+          id = "wy_1",
+          source = "wy",
+          songId = "1",
+          name = "晴天",
+          singer = "周杰伦",
+          albumName = "叶惠美",
+          albumId = null,
+          interval = "04:29",
+          durationSec = 269.0,
+          img = null,
+          qualities = listOf(com.startips.xmusic.sdk.NativeQualityInfo("flac", "30MB", null)),
+          hash = null,
+          strMediaMid = null,
+          albumMid = null,
+          txSongId = null,
+          copyrightId = null,
+          lrcUrl = null,
+          mrcUrl = null,
+          trcUrl = null,
+        ),
+        "flac",
+        false,
+      )
+      assertEquals("https://cdn.example.test/resolved.flac", resolved.url)
+      assertEquals("flac", resolved.actualQuality)
+      sdk.userApiUnloadScript()
     } finally {
-      QuickJsHttpClient.allowLoopbackForTest = false
-      client.cancelAll()
-      scope.cancel()
+      sdk.userApiSetAllowLoopbackForTest(false)
+      AndroidHostHttpClient.allowLoopbackForTest = false
+      sdk.close()
       try { server.close() } catch (_: Exception) {}
       pool.shutdownNow()
     }

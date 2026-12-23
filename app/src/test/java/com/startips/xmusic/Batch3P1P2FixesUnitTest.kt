@@ -2,21 +2,18 @@ package com.startips.xmusic
 
 import com.startips.xmusic.data.backup.WebDavRepository
 import com.startips.xmusic.data.download.TrackDownloadManager
+import com.startips.xmusic.data.musicsdk.nativebridge.AndroidHostHttpClient
 import com.startips.xmusic.data.update.AppUpdateRepository
-import com.startips.xmusic.data.script.QuickJsHttpClient
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import com.startips.xmusic.sdk.NativeHttpMethod
+import com.startips.xmusic.sdk.NativeHttpRequest
+import com.startips.xmusic.sdk.NativeSdkException
+import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.BufferedReader
@@ -47,8 +44,8 @@ class Batch3P1P2FixesUnitTest {
   }
 
   @Test
-  fun quickJsHttpClient_blocksSsrfPrivateAndLoopbackTargets() {
-    QuickJsHttpClient.allowLoopbackForTest = false
+  fun androidHostHttpClient_blocksSsrfPrivateAndLoopbackTargets() {
+    AndroidHostHttpClient.allowLoopbackForTest = false
     val blocked = listOf(
       "http://127.0.0.1:8080/secret",
       "http://localhost/admin",
@@ -61,14 +58,14 @@ class Batch3P1P2FixesUnitTest {
     )
     for (url in blocked) {
       try {
-        QuickJsHttpClient.validateScriptRequestUrl(url)
+        AndroidHostHttpClient.validateSsrfUrl(url)
         fail("Expected SSRF URL to be blocked: $url")
-      } catch (_: IllegalArgumentException) {
+      } catch (_: NativeSdkException) {
         // expected
       }
     }
     // Public HTTPS URL must be allowed
-    QuickJsHttpClient.validateScriptRequestUrl("https://api.example.com/v1/track")
+    AndroidHostHttpClient.validateSsrfUrl("https://api.example.com/v1/track")
   }
 
   @Test
@@ -113,13 +110,11 @@ class Batch3P1P2FixesUnitTest {
 
   @Test
   fun trackDownloadManagerSanitizeFileName_enforcesUtf8ByteCapWithoutSplittingSurrogates() {
-    // 50 CJK chars = 150 UTF-8 bytes + 4-byte emoji
     val longCjkAndEmoji = "音乐歌名测试".repeat(12) + "\uD83C\uDFB5".repeat(10)
     val sanitized = TrackDownloadManager.sanitizeFileName(longCjkAndEmoji)
     val utf8Bytes = sanitized.toByteArray(StandardCharsets.UTF_8)
     assertTrue("UTF-8 byte length must be <= 96, got ${utf8Bytes.size}", utf8Bytes.size <= 96)
     assertTrue(sanitized.isNotBlank())
-    // Ensure no unpaired UTF-16 surrogates remain
     for (i in sanitized.indices) {
       val ch = sanitized[i]
       if (Character.isHighSurrogate(ch)) {
@@ -160,7 +155,7 @@ class Batch3P1P2FixesUnitTest {
   }
 
   @Test
-  fun quickJsHttpClient_allowsLocalHttpProxyWhileStillBlockingPrivateRedirects() = runBlocking {
+  fun androidHostHttpClient_allowsLocalHttpProxyWhileStillBlockingPrivateRedirects() {
     val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     val port = server.localPort
     val proxyThread = Thread {
@@ -192,32 +187,41 @@ class Batch3P1P2FixesUnitTest {
     proxyThread.isDaemon = true
     proxyThread.start()
 
-    val client = QuickJsHttpClient(
-      proxyForTest = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)),
-    )
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    QuickJsHttpClient.allowLoopbackForTest = false
+    val proxiedOkHttp = OkHttpClient.Builder()
+      .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
+      .build()
+    val client = AndroidHostHttpClient(baseClient = proxiedOkHttp)
+    AndroidHostHttpClient.allowLoopbackForTest = false
     try {
-      val okRes = CompletableDeferred<Pair<String?, JSONObject?>>()
-      client.execute("req-proxy-ok", "http://api.example.com/ok", JSONObject().put("method", "GET"), scope) { _, err, resp ->
-        okRes.complete(err to resp)
-      }
-      val (err1, resp1) = okRes.await()
-      assertNull("Local HTTP proxy request to public target must succeed, got: $err1", err1)
-      assertNotNull(resp1)
-      assertEquals(200, resp1!!.getInt("statusCode"))
-      assertTrue(resp1.getJSONObject("body").getBoolean("ok"))
+      val resp1 = client.execute(
+        NativeHttpRequest(
+          method = NativeHttpMethod.GET,
+          url = "http://api.example.com/ok",
+          headers = emptyList(),
+          body = null,
+          timeoutMs = 5_000u,
+          enforceSsrf = true,
+        ),
+      )
+      assertEquals(200u.toUShort(), resp1.statusCode)
+      assertTrue(JSONObject(String(resp1.body, StandardCharsets.UTF_8)).getBoolean("ok"))
 
-      val redirRes = CompletableDeferred<Pair<String?, JSONObject?>>()
-      client.execute("req-proxy-redir", "http://api.example.com/redirect-private", JSONObject().put("method", "GET"), scope) { _, err, resp ->
-        redirRes.complete(err to resp)
+      try {
+        client.execute(
+          NativeHttpRequest(
+            method = NativeHttpMethod.GET,
+            url = "http://api.example.com/redirect-private",
+            headers = emptyList(),
+            body = null,
+            timeoutMs = 5_000u,
+            enforceSsrf = true,
+          ),
+        )
+        fail("Private redirect must be blocked even through a local HTTP proxy")
+      } catch (e: NativeSdkException.SsrfBlocked) {
+        assertTrue(e.message.orEmpty().contains("local/private", ignoreCase = true))
       }
-      val (err2, resp2) = redirRes.await()
-      assertNull(resp2)
-      assertEquals("Blocked local/private network request", err2)
     } finally {
-      client.cancelAll()
-      scope.cancel()
       try { server.close() } catch (_: Exception) {}
     }
   }

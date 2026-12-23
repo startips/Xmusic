@@ -10,8 +10,10 @@ import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
+import com.startips.xmusic.data.musicsdk.WyPlatformSdk
 import com.startips.xmusic.data.musicsdk.common.SdkHttp
-import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
+import com.startips.xmusic.data.musicsdk.nativebridge.XmusicNativeSdkHolder
+import com.startips.xmusic.sdk.NativeHotUpdateStatus
 import com.startips.xmusic.data.radio.CachedMusicSdkRadioClient
 import com.startips.xmusic.data.radio.PrivateRadioChannelCache
 import com.startips.xmusic.data.radio.PrivateRadioEngine
@@ -30,7 +32,6 @@ import com.startips.xmusic.data.update.AppUpdateRepository
 import com.startips.xmusic.data.script.UserApiRepository
 import com.startips.xmusic.playback.lyric.DesktopLyricOverlay
 import com.startips.xmusic.data.storage.XmusicStorageEngine
-import com.startips.xmusic.data.script.QuickJsEngine
 import com.startips.xmusic.core.util.DevicePermissionHelper
 import com.startips.xmusic.core.util.NativeDownloadHelper
 import com.startips.xmusic.core.util.PosterShareHelper
@@ -38,6 +39,7 @@ import com.startips.xmusic.core.util.SystemUiHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Lightweight manual dependency graph for Xmusic v4.0.
@@ -60,7 +62,7 @@ object AppGraph {
     private set
   lateinit var searchHistoryRepository: SearchHistoryRepository
     private set
-  lateinit var quickJsEngine: QuickJsEngine
+  lateinit var nativeSdkHolder: XmusicNativeSdkHolder
     private set
   lateinit var userApiRepository: UserApiRepository
     private set
@@ -68,7 +70,7 @@ object AppGraph {
     private set
   lateinit var browseCacheRepository: BrowseCacheRepository
     private set
-  val wySdk: WyMusicSdk
+  val wySdk: WyPlatformSdk
     get() = musicSdkRegistry.wy
   lateinit var downloadHelper: NativeDownloadHelper
     private set
@@ -133,9 +135,31 @@ object AppGraph {
       }
       playlistRepository = PlaylistRepository(storageEngine, appScope)
       searchHistoryRepository = SearchHistoryRepository(storageEngine, appScope)
-      quickJsEngine = QuickJsEngine(ctx)
-      userApiRepository = UserApiRepository(storageEngine, settingsRepository, quickJsEngine, appScope, appLogRepository)
-      musicSdkRegistry = MusicSdkRegistry(appLogRepository)
+      nativeSdkHolder = XmusicNativeSdkHolder.createForApp(ctx)
+      userApiRepository = UserApiRepository(storageEngine, settingsRepository, nativeSdkHolder.sdk, appScope, appLogRepository)
+      musicSdkRegistry = MusicSdkRegistry(appLogRepository, nativeSdkHolder.sdk)
+      appScope.launch(Dispatchers.IO) {
+        val current = runCatching { musicSdkRegistry.currentSourcesInfo() }.getOrNull()
+        if (current != null) {
+          appLogRepository.log(
+            LogLevel.INFO,
+            LogCategory.SDK,
+            "XmusicSDK",
+            "Loaded WASM sources v${current.version} (builtin=${current.isBuiltin}, abi=${current.abiVersion})",
+            alwaysRecord = true,
+          )
+        }
+        val outcome = runCatching { musicSdkRegistry.checkAndApplyHotUpdate() }.getOrNull()
+        if (outcome != null && outcome.status == NativeHotUpdateStatus.UPDATED) {
+          appLogRepository.log(
+            LogLevel.INFO,
+            LogCategory.SDK,
+            "XmusicSDK",
+            "Hot-updated WASM sources -> v${outcome.activeBundle.version} (${outcome.message})",
+            alwaysRecord = true,
+          )
+        }
+      }
       browseCacheRepository = BrowseCacheRepository(storageEngine, musicSdkRegistry, appScope)
       downloadHelper = NativeDownloadHelper()
       localMusicRepository = LocalMusicRepository(

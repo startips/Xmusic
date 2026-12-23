@@ -486,14 +486,158 @@ public struct SongListDetailResult: Equatable, Sendable {
     }
 }
 
+public struct SongListTag: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let parentId: String
+    public let parentName: String
+    public let source: String
+
+    public init(id: String, name: String, parentId: String = "", parentName: String = "", source: String) {
+        self.id = id
+        self.name = name
+        self.parentId = parentId
+        self.parentName = parentName
+        self.source = source
+    }
+}
+
+public struct SongListTagGroup: Equatable, Sendable {
+    public let name: String
+    public let list: [SongListTag]
+    public let source: String
+
+    public init(name: String, list: [SongListTag], source: String) {
+        self.name = name
+        self.list = list
+        self.source = source
+    }
+}
+
+public struct SongListTagsResult: Equatable, Sendable {
+    public let tags: [SongListTagGroup]
+    public let hotTags: [SongListTag]
+    public let source: String
+
+    public init(tags: [SongListTagGroup], hotTags: [SongListTag], source: String) {
+        self.tags = tags
+        self.hotTags = hotTags
+        self.source = source
+    }
+}
+
+public struct CommentItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let text: String
+    public let timeMs: Int64
+    public let timeStr: String
+    public let location: String?
+    public let userName: String
+    public let avatar: String?
+    public let likedCount: Int?
+    public let reply: [CommentItem]
+
+    public init(
+        id: String,
+        text: String,
+        timeMs: Int64,
+        timeStr: String,
+        location: String? = nil,
+        userName: String,
+        avatar: String? = nil,
+        likedCount: Int? = nil,
+        reply: [CommentItem] = []
+    ) {
+        self.id = id
+        self.text = text
+        self.timeMs = timeMs
+        self.timeStr = timeStr
+        self.location = location
+        self.userName = userName
+        self.avatar = avatar
+        self.likedCount = likedCount
+        self.reply = reply
+    }
+}
+
+public struct CommentPageResult: Equatable, Sendable {
+    public let source: String
+    public let comments: [CommentItem]
+    public let total: Int
+    public let page: Int
+    public let limit: Int
+    public let maxPage: Int
+
+    public init(source: String, comments: [CommentItem], total: Int, page: Int, limit: Int, maxPage: Int) {
+        self.source = source
+        self.comments = comments
+        self.total = total
+        self.page = page
+        self.limit = limit
+        self.maxPage = maxPage
+    }
+}
+
+public struct TxTrackRelationResult: Equatable, Sendable {
+    public let similarSongs: [MusicTrack]
+    public let relatedPlaylists: [SongListItem]
+
+    public init(similarSongs: [MusicTrack], relatedPlaylists: [SongListItem]) {
+        self.similarSongs = similarSongs
+        self.relatedPlaylists = relatedPlaylists
+    }
+}
+
+public struct SourcesBundleInfo: Equatable, Sendable {
+    public let version: String
+    public let abiVersion: UInt32
+    public let sha256: String
+    public let isBuiltin: Bool
+    public let loadedAtMs: Int64
+
+    public init(version: String, abiVersion: UInt32, sha256: String, isBuiltin: Bool, loadedAtMs: Int64) {
+        self.version = version
+        self.abiVersion = abiVersion
+        self.sha256 = sha256
+        self.isBuiltin = isBuiltin
+        self.loadedAtMs = loadedAtMs
+    }
+}
+
+public enum HotUpdateStatus: Equatable, Sendable {
+    case upToDate
+    case updated
+    case rolledBack
+    case disabled
+}
+
+public struct HotUpdateOutcome: Equatable, Sendable {
+    public let status: HotUpdateStatus
+    public let activeVersion: String
+    public let message: String
+
+    public init(status: HotUpdateStatus, activeVersion: String, message: String) {
+        self.status = status
+        self.activeVersion = activeVersion
+        self.message = message
+    }
+}
+
 public protocol MusicPlatformSdk: Sendable {
     var sourceId: String { get }
     func searchMusic(keyword: String, page: Int, limit: Int) async throws -> SearchMusicResult
+    func getHotSearch() async throws -> [String]
+    func getSearchTips(keyword: String) async throws -> [String]
     func getLeaderboards() -> [LeaderboardItem]
     func getLeaderboardDetail(bangId: String, page: Int) async throws -> LeaderboardDetailResult
+    func getSongListTags() async throws -> SongListTagsResult
     func getSongLists(sortId: String, tagId: String, page: Int) async throws -> SongListPageResult
     func getSongListDetail(id: String, page: Int) async throws -> SongListDetailResult
+    func searchSongLists(keyword: String, page: Int, limit: Int) async throws -> SongListPageResult
     func getLyric(track: MusicTrack) async throws -> LyricInfo
+    func getComments(track: MusicTrack, page: Int, limit: Int) async throws -> CommentPageResult
+    func getHotComments(track: MusicTrack, page: Int, limit: Int) async throws -> CommentPageResult
+    func getPicUrl(track: MusicTrack) async throws -> String?
 }
 
 public func formatPlayTime(_ seconds: Double) -> String {

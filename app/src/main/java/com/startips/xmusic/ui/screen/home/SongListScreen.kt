@@ -677,7 +677,7 @@ internal fun SongListDetailSheet(
       val info = detailResult?.info
       val effectivePlaylist = remember(playlist, info) {
         val resolvedId = when (playlist.source) {
-          "mg" -> com.startips.xmusic.data.musicsdk.mg.MgMusicSdk.extractMiguPlaylistId(playlist.id) ?: playlist.id
+          "mg" -> AppGraph.musicSdkRegistry.extractMiguPlaylistId(playlist.id) ?: playlist.id
           else -> Regex("""(?:id|disstid|playlistId)=(\d+)""").find(playlist.id)?.groupValues?.getOrNull(1)
             ?: Regex("""/playlist/(\d+)""").find(playlist.id)?.groupValues?.getOrNull(1)
             ?: playlist.id

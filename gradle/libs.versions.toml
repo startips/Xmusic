@@ -11,7 +11,7 @@ coil = "3.3.0"
 media3 = "1.8.0"
 media = "1.7.0"
 okhttp = "4.12.0"
-quickjs = "3.2.3"
+xmusicSdk = "0.1.0"
 splashscreen = "1.0.1"
 profileinstaller = "1.4.1"
 haze = "1.7.2"
@@ -51,7 +51,8 @@ media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasourc
 androidx-media = { group = "androidx.media", name = "media", version.ref = "media" }
 
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
-quickjs = { group = "wang.harlon.quickjs", name = "wrapper-android", version.ref = "quickjs" }
+xmusic-sdk = { group = "com.startips.xmusic", name = "xmusic-sdk", version.ref = "xmusicSdk" }
+xmusic-sdk-jvm = { group = "com.startips.xmusic", name = "xmusic-sdk-jvm", version.ref = "xmusicSdk" }
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }

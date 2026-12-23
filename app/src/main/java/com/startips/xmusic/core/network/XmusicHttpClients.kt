@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Shared process-wide OkHttp connection pool and dispatcher derived across:
  * - ExoPlayer (`OkHttpDataSource`)
- * - QuickJS UserApi sandbox (`QuickJsHttpClient`)
+ * - Rust `xmusic-sdk` host HTTP bridge (`AndroidHostHttpClient`)
  * - Native downloader (`NativeDownloadHelper`)
  * - Coil 3 artwork loading
  */

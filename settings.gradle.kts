@@ -17,6 +17,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven {
+            name = "XmusicSdk"
+            url = uri("https://raw.githubusercontent.com/startips/xmusic-sdk/maven")
+        }
     }
 }
 

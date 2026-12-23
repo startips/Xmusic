@@ -11,217 +11,156 @@ import com.startips.xmusic.data.musicsdk.common.MusicPlatformSdk
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SearchMusicResult
 import com.startips.xmusic.data.musicsdk.common.SongListDetailResult
+import com.startips.xmusic.data.musicsdk.common.SongListItem
 import com.startips.xmusic.data.musicsdk.common.SongListPageResult
 import com.startips.xmusic.data.musicsdk.common.SongListTagsResult
-import com.startips.xmusic.data.musicsdk.kg.KgMusicSdk
-import com.startips.xmusic.data.musicsdk.kw.KwMusicSdk
-import com.startips.xmusic.data.musicsdk.mg.MgMusicSdk
-import com.startips.xmusic.data.musicsdk.tx.TxMusicSdk
-import com.startips.xmusic.data.musicsdk.wy.WyMusicSdk
+import com.startips.xmusic.data.musicsdk.common.TxTrackRelationResult
+import com.startips.xmusic.data.musicsdk.nativebridge.XmusicNativeSdkHolder
+import com.startips.xmusic.data.musicsdk.nativebridge.toModel
+import com.startips.xmusic.data.musicsdk.nativebridge.toNative
+import com.startips.xmusic.sdk.NativeHotUpdateOutcome
+import com.startips.xmusic.sdk.NativeSourcesBundleInfo
+import com.startips.xmusic.sdk.NativeXmusicSdk
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.abs
 
 /**
- * Pure cross-source track matching algorithm ported 1:1 from dev `src/utils/musicSdk/index.js`
- * (`findMusic`) and `src/utils/musicSdk/versionChars.ts`.
+ * Pure cross-source track matcher delegated to the Rust `xmusic-sdk` core
+ * (1:1 port of `findMusic` and `versionChars` across Android/macOS/iOS/Desktop/Web).
  */
 object CrossSourceMatcher {
+  @Volatile
+  internal var nativeSdkProvider: (() -> NativeXmusicSdk)? = null
 
-  private val versionChars = listOf(
-    // instrumental
-    "instrumental", "inst", "karaoke", "backing track", "minus one", "minus vocal",
-    "no vocal", "off vocal", "vocal removed", "伴奏", "伴唱", "卡拉ok", "纯音乐",
-    "无人声", "去人声", "消音", "オフボーカル", "インスト", "반주", "노래방",
-    // live
-    "live", "concert", "tour", "festival", "stage", "session",
-    "现场", "演唱会", "巡演", "音乐会", "ライブ", "공연", "라이브",
-    // cover
-    "cover", "tribute", "rendition", "remake", "翻唱", "致敬", "改编", "カバー", "커버",
-    // remix
-    "remix", "mix", "club", "dance", "extended", "house", "edm", "dj", "dub", "trap",
-    "混音", "重混", "电音", "リミックス", "리믹스",
-    // acoustic
-    "acoustic", "unplugged", "stripped", "原声", "不插电", "アコースティック", "어쿠스틱",
-    // demo
-    "demo", "小样", "试听", "デモ", "데모",
-    // speed
-    "slowed", "slowed reverb", "sped up", "speed up", "nightcore",
-    "慢速", "加速", "变速", "ナイトコア",
-    // special instrumental
-    "piano", "guitar", "orchestra", "symphony", "violin",
-    "钢琴", "吉他", "管弦乐", "小提琴", "ピアノ", "ギター", "피아노", "기타",
-  )
-
-  private val singersSplitRxp = Regex("、|&|;|；|/|,|，|\\|")
-  private val filterCharsRxp = Regex("[\\s'.,，&\"、()（）`~\\-<>|/\\]\\[!！]")
-  private val normalizedVersionChars: List<String> = versionChars
-    .map { filterStr(it).lowercase() }
-    .filter { it.isNotEmpty() }
-    .distinct()
-
-  private data class NormalizedCandidate(
-    val track: MusicTrack,
-    val fSinger: String,
-    val fMusicName: String,
-    val fAlbumName: String,
-    val fInterval: Int,
-  )
-
-  private fun sortSingle(singer: String): String {
-    val parts = singer.split(singersSplitRxp)
-      .map { filterStr(it).lowercase() }
-      .filter { it.isNotEmpty() }
-    if (parts.size <= 1) return parts.firstOrNull().orEmpty()
-    return parts.sorted().joinToString("、")
+  private val fallbackSdk: NativeXmusicSdk by lazy {
+    XmusicNativeSdkHolder.createStandalone().sdk
   }
 
-  private fun filterStr(str: String?): String =
-    (str ?: "").replace(filterCharsRxp, "")
-
-  private fun getIntervalSeconds(interval: String?): Int {
-    if (interval.isNullOrBlank()) return 0
-    val parts = interval.trim().split(":")
-    var total = 0
-    var unit = 1
-    for (i in parts.indices.reversed()) {
-      val v = parts[i].toIntOrNull() ?: return 0
-      total += v * unit
-      unit *= 60
-    }
-    return total
-  }
-
-  /**
-   * Matches [target] against per-platform search results and orders hits by match confidence.
-   */
   fun findMatchingTracks(
     target: MusicTrack,
     sourceResults: List<SearchMusicResult>,
   ): List<MusicTrack> {
-    val fMusicName = filterStr(target.name).lowercase()
-    val fSinger = filterStr(sortSingle(target.singer)).lowercase()
-    val fAlbumName = filterStr(target.albumName).lowercase()
-    val fInterval = getIntervalSeconds(target.interval)
-
-    fun isEqualsInterval(intv: Int): Boolean {
-      val a = if (fInterval != 0) fInterval else intv
-      val b = if (intv != 0) intv else fInterval
-      return abs(a - b) <= 5
-    }
-
-    fun isEqualsVersionMusicNameChar(candidateName: String): Boolean {
-      for (vc in normalizedVersionChars) {
-        if (candidateName.contains(vc) != fMusicName.contains(vc)) return false
-      }
-      return true
-    }
-
-    fun isIncludesName(candidateName: String): Boolean {
-      if (candidateName.isEmpty() || fMusicName.isEmpty()) return false
-      return (fMusicName.contains(candidateName) || candidateName.contains(fMusicName)) &&
-        isEqualsVersionMusicNameChar(candidateName)
-    }
-
-    fun isIncludesSinger(candidateSinger: String): Boolean {
-      if (fSinger.isEmpty()) return true
-      if (candidateSinger.isEmpty()) return false
-      return fSinger.contains(candidateSinger) || candidateSinger.contains(fSinger)
-    }
-
-    fun isEqualsAlbum(candidateAlbum: String): Boolean =
-      if (fAlbumName.isEmpty()) true else fAlbumName == candidateAlbum
-
-    val perSourceHits = ArrayList<NormalizedCandidate>()
-
-    for (srcRes in sourceResults) {
-      if (srcRes.list.isEmpty()) continue
-      val valid = ArrayList<NormalizedCandidate>(srcRes.list.size)
-      var matched: NormalizedCandidate? = null
-
-      for (rawItem in srcRes.list) {
-        val cleanTrack = rawItem.copy(
-          name = rawItem.name.trim(),
-          singer = rawItem.singer.trim(),
-        )
-        val cand = NormalizedCandidate(
-          track = cleanTrack,
-          fSinger = filterStr(sortSingle(cleanTrack.singer).lowercase()),
-          fMusicName = filterStr(cleanTrack.name.lowercase()),
-          fAlbumName = filterStr((cleanTrack.albumName ?: "").lowercase()),
-          fInterval = getIntervalSeconds(cleanTrack.interval),
-        )
-        if (!isEqualsInterval(cand.fInterval)) continue
-        valid.add(cand)
-        if (matched == null && cand.fMusicName == fMusicName && isIncludesSinger(cand.fSinger)) {
-          matched = cand
-        }
-      }
-
-      if (matched == null) {
-        matched = valid.firstOrNull { cand ->
-          cand.fSinger == fSinger && isIncludesName(cand.fMusicName)
-        }
-      }
-      if (matched == null) {
-        matched = valid.firstOrNull { cand ->
-          isEqualsAlbum(cand.fAlbumName) && isIncludesSinger(cand.fSinger) && isIncludesName(cand.fMusicName)
-        }
-      }
-      if (matched != null) {
-        perSourceHits.add(matched)
-      }
-    }
-
-    if (perSourceHits.isEmpty()) return emptyList()
-
-    val remaining = perSourceHits.toMutableList()
-    val ordered = ArrayList<MusicTrack>(perSourceHits.size)
-
-    fun extractMatching(predicate: (NormalizedCandidate) -> Boolean) {
-      val iter = remaining.iterator()
-      while (iter.hasNext()) {
-        val item = iter.next()
-        if (predicate(item)) {
-          ordered.add(item.track)
-          iter.remove()
-        }
-      }
-    }
-
-    extractMatching { it.fSinger == fSinger && it.fMusicName == fMusicName && it.track.interval == target.interval }
-    extractMatching { it.fMusicName == fMusicName && it.fSinger == fSinger && it.fAlbumName == fAlbumName }
-    extractMatching { it.fSinger == fSinger && it.fMusicName == fMusicName }
-    extractMatching { it.fMusicName == fMusicName && it.track.interval == target.interval }
-    extractMatching { it.fSinger == fSinger && it.track.interval == target.interval }
-    extractMatching { it.track.interval == target.interval }
-    extractMatching { it.fMusicName == fMusicName }
-    extractMatching { it.fSinger == fSinger }
-    extractMatching { it.fAlbumName == fAlbumName }
-    for (rest in remaining) {
-      ordered.add(rest.track)
-    }
-    return ordered
+    val sdk = nativeSdkProvider?.invoke() ?: fallbackSdk
+    return sdk.findMatchingTracks(
+      target = target.toNative(),
+      sourceResults = sourceResults.map { it.toNative() },
+    ).map { it.toModel() }
   }
 }
 
 /**
+ * Thin Kotlin adapter implementing [MusicPlatformSdk] over a hot-updatable Rust `wasmi` platform source.
+ */
+open class RustMusicPlatformSdk(
+  override val sourceId: String,
+  protected val nativeSdk: NativeXmusicSdk,
+) : MusicPlatformSdk {
+
+  override suspend fun searchMusic(keyword: String, page: Int, limit: Int): SearchMusicResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.searchMusic(sourceId, keyword, page, limit).toModel()
+    }
+
+  override suspend fun getHotSearch(): List<String> =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getHotSearch(sourceId)
+    }
+
+  override suspend fun getSearchTips(keyword: String): List<String> =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getSearchTipsForSource(sourceId, keyword)
+    }
+
+  override suspend fun getLeaderboards(): List<LeaderboardItem> =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getLeaderboards(sourceId).map { it.toModel() }
+    }
+
+  override suspend fun getLeaderboardDetail(bangId: String, page: Int): LeaderboardDetailResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getLeaderboardDetail(sourceId, bangId, page).toModel()
+    }
+
+  override suspend fun getSongListTags(): SongListTagsResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getSongListTags(sourceId).toModel()
+    }
+
+  override suspend fun getSongLists(sortId: String, tagId: String, page: Int): SongListPageResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getSongLists(sourceId, sortId, tagId, page).toModel()
+    }
+
+  override suspend fun getSongListDetail(id: String, page: Int): SongListDetailResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getSongListDetail(sourceId, id, page).toModel()
+    }
+
+  override suspend fun searchSongLists(keyword: String, page: Int, limit: Int): SongListPageResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.searchSongLists(sourceId, keyword, page, limit).toModel()
+    }
+
+  override suspend fun getLyric(track: MusicTrack): LyricInfo =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getLyric(sourceId, track.toNative()).toModel()
+    }
+
+  override suspend fun getComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getComments(sourceId, track.toNative(), page, limit).toModel()
+    }
+
+  override suspend fun getHotComments(track: MusicTrack, page: Int, limit: Int): CommentPageResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getHotComments(sourceId, track.toNative(), page, limit).toModel()
+    }
+
+  override suspend fun getPicUrl(track: MusicTrack): String? =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getPicUrl(sourceId, track.toNative())
+    }
+}
+
+class WyPlatformSdk(nativeSdk: NativeXmusicSdk) : RustMusicPlatformSdk("wy", nativeSdk) {
+  suspend fun getRelatedPlaylists(track: MusicTrack, limit: Int = 4): List<SongListItem> =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getWyRelatedPlaylists(track.toNative(), limit).map { it.toModel() }
+    }
+}
+
+class TxPlatformSdk(nativeSdk: NativeXmusicSdk) : RustMusicPlatformSdk("tx", nativeSdk) {
+  suspend fun getTrackRelations(
+    track: MusicTrack,
+    songNum: Int = 16,
+    playlistNum: Int = 4,
+  ): TxTrackRelationResult =
+    withContext(Dispatchers.IO) {
+      nativeSdk.getTxTrackRelations(track.toNative(), songNum, playlistNum).toModel()
+    }
+}
+
+/**
  * Central registry owning all 5 built-in music platform SDKs (`wy`, `kw`, `tx`, `kg`, `mg`),
- * aggregated search, and cross-source track matching.
+ * aggregated search, cross-source track matching, and Ed25519 hot-update controls backed by `startips/xmusic-sdk`.
  */
 class MusicSdkRegistry(
   private val appLogRepository: AppLogRepository? = null,
+  val nativeSdk: NativeXmusicSdk = XmusicNativeSdkHolder.createStandalone().sdk,
 ) {
-  val wy = WyMusicSdk()
-  val kw = KwMusicSdk()
-  val tx = TxMusicSdk()
-  val kg = KgMusicSdk()
-  val mg = MgMusicSdk()
+  init {
+    CrossSourceMatcher.nativeSdkProvider = { nativeSdk }
+  }
 
-  val orderedSources: List<String> = listOf("wy", "kw", "tx", "kg", "mg")
+  val wy = WyPlatformSdk(nativeSdk)
+  val kw = RustMusicPlatformSdk("kw", nativeSdk)
+  val tx = TxPlatformSdk(nativeSdk)
+  val kg = RustMusicPlatformSdk("kg", nativeSdk)
+  val mg = RustMusicPlatformSdk("mg", nativeSdk)
+
+  val orderedSources: List<String> = nativeSdk.orderedSources()
 
   private val wrappedBySource: Map<String, MusicPlatformSdk> = mapOf(
     "wy" to wrap(wy),
@@ -238,6 +177,31 @@ class MusicSdkRegistry(
   private fun wrap(sdk: MusicPlatformSdk): MusicPlatformSdk =
     if (appLogRepository != null) LoggingMusicPlatformSdk(sdk, appLogRepository) else sdk
 
+  fun extractMiguPlaylistId(raw: String): String? =
+    runCatching { nativeSdk.extractMiguPlaylistId(raw) }.getOrNull()
+
+  /**
+   * Returns metadata about the currently loaded WASM music sources bundle (built-in or hot-updated).
+   */
+  fun currentSourcesInfo(): NativeSourcesBundleInfo = nativeSdk.currentSourcesInfo()
+
+  /**
+   * Checks the signed hot-update channel (`sources-channel/manifest.json`), verifies Ed25519 + SHA-256 +
+   * ABI + sandbox self-test, atomically swaps the active WASM plugin, and persists it for future launches.
+   */
+  suspend fun checkAndApplyHotUpdate(manifestUrlOverride: String? = null): NativeHotUpdateOutcome =
+    withContext(Dispatchers.IO) {
+      nativeSdk.checkAndApplyHotUpdate(manifestUrlOverride)
+    }
+
+  /**
+   * Rolls back to the compiled-in offline WASM sources bundle and removes any cached hot-update.
+   */
+  suspend fun rollbackToBuiltin(): NativeSourcesBundleInfo =
+    withContext(Dispatchers.IO) {
+      nativeSdk.rollbackToBuiltin()
+    }
+
   /**
    * Fetches search keyword suggestions from the single fixed Kugou (`kg`) endpoint
    * to avoid fan-out requests across multiple providers on every keystroke.
@@ -252,43 +216,8 @@ class MusicSdkRegistry(
     keyword: String,
     page: Int = 1,
     limit: Int = 20,
-  ): SearchMusicResult = coroutineScope {
-    val deferred = allSdks.map { sdk ->
-      async {
-        try {
-          Result.success(sdk.searchMusic(keyword, page = page, limit = limit))
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          Result.failure(e)
-        }
-      }
-    }
-    val outcomes = deferred.awaitAll()
-    val successes = outcomes.mapNotNull { it.getOrNull() }
-    if (successes.isEmpty()) {
-      val firstErr = outcomes.firstOrNull()?.exceptionOrNull()
-      if (firstErr != null) throw firstErr
-    }
-
-    val interleaved = ArrayList<MusicTrack>()
-    val maxLen = successes.maxOfOrNull { it.list.size } ?: 0
-    for (i in 0 until maxLen) {
-      for (res in successes) {
-        if (i < res.list.size) {
-          interleaved.add(res.list[i])
-        }
-      }
-    }
-
-    SearchMusicResult(
-      list = interleaved,
-      page = page,
-      allPage = successes.maxOfOrNull { it.allPage } ?: 1,
-      total = successes.sumOf { it.total },
-      limit = limit,
-      source = "all",
-    )
+  ): SearchMusicResult = withContext(Dispatchers.IO) {
+    nativeSdk.searchAggregated(keyword, page, limit).toModel()
   }
 
   /**
@@ -298,28 +227,12 @@ class MusicSdkRegistry(
     track: MusicTrack,
     allowedSources: Set<String>? = null,
     limit: Int = 25,
-  ): List<MusicTrack> = coroutineScope {
-    val query = "${track.name.trim()} ${track.singer.trim()}".trim()
-    if (query.isEmpty()) return@coroutineScope emptyList()
-
-    val candidateSdks = allSdks.filter { sdk ->
-      sdk.sourceId != track.source && (allowedSources == null || sdk.sourceId in allowedSources)
-    }
-    if (candidateSdks.isEmpty()) return@coroutineScope emptyList()
-
-    val results = candidateSdks.map { sdk ->
-      async {
-        try {
-          sdk.searchMusic(query, page = 1, limit = limit)
-        } catch (e: CancellationException) {
-          throw e
-        } catch (_: Exception) {
-          null
-        }
-      }
-    }.awaitAll().filterNotNull()
-
-    CrossSourceMatcher.findMatchingTracks(track, results)
+  ): List<MusicTrack> = withContext(Dispatchers.IO) {
+    nativeSdk.findOtherSources(
+      track = track.toNative(),
+      allowedSources = allowedSources?.toList(),
+      limit = limit,
+    ).map { it.toModel() }
   }
 
   private class LoggingMusicPlatformSdk(

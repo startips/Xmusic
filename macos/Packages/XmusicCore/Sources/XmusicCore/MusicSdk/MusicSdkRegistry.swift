@@ -1,18 +1,183 @@
 import Foundation
+import XmusicSdk
+
+/// Pure cross-source track matcher delegated to the Rust `xmusic-sdk` core
+/// (1:1 port of `findMusic` and `versionChars` across Android/macOS/iOS/Desktop/Web).
+public enum CrossSourceMatcher {
+    private static let fallbackLock = NSLock()
+    private static var fallbackSdk: NativeXmusicSdk?
+
+    private static func sharedFallbackSdk() -> NativeXmusicSdk {
+        fallbackLock.lock()
+        defer { fallbackLock.unlock() }
+        if let existing = fallbackSdk {
+            return existing
+        }
+        let created = try! NativeXmusicSdk(
+            http: AppleHostHttpClient(),
+            config: NativeSdkConfig(cacheDir: nil, hotUpdatePublicKeyB64: nil, hotUpdateManifestUrl: nil)
+        )
+        fallbackSdk = created
+        return created
+    }
+
+    public static func findMatchingTracks(
+        target: MusicTrack,
+        sourceResults: [SearchMusicResult]
+    ) -> [MusicTrack] {
+        let sdk = sharedFallbackSdk()
+        let res = (try? sdk.findMatchingTracks(
+            target: target.toNative(),
+            sourceResults: sourceResults.map { $0.toNative() }
+        )) ?? []
+        return res.map { $0.toModel() }
+    }
+}
+
+/// Thin Swift adapter implementing all 13 `MusicPlatformSdk` methods over a hot-updatable Rust `wasmi` source.
+public class RustMusicPlatformSdk: MusicPlatformSdk, @unchecked Sendable {
+    public let sourceId: String
+    fileprivate let nativeSdk: NativeXmusicSdk
+
+    init(sourceId: String, nativeSdk: NativeXmusicSdk) {
+        self.sourceId = sourceId
+        self.nativeSdk = nativeSdk
+    }
+
+    public func searchMusic(keyword: String, page: Int = 1, limit: Int = 30) async throws -> SearchMusicResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.searchMusic(source: sourceId, keyword: keyword, page: Int32(page), limit: Int32(limit)).toModel()
+        }
+    }
+
+    public func getHotSearch() async throws -> [String] {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getHotSearch(source: sourceId)
+        }
+    }
+
+    public func getSearchTips(keyword: String) async throws -> [String] {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getSearchTipsForSource(source: sourceId, keyword: keyword)
+        }
+    }
+
+    public func getLeaderboards() -> [LeaderboardItem] {
+        ((try? nativeSdk.getLeaderboards(source: sourceId)) ?? []).map { $0.toModel() }
+    }
+
+    public func getLeaderboardDetail(bangId: String, page: Int = 1) async throws -> LeaderboardDetailResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getLeaderboardDetail(source: sourceId, bangId: bangId, page: Int32(page)).toModel()
+        }
+    }
+
+    public func getSongListTags() async throws -> SongListTagsResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getSongListTags(source: sourceId).toModel()
+        }
+    }
+
+    public func getSongLists(sortId: String = "hot", tagId: String = "", page: Int = 1) async throws -> SongListPageResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getSongLists(source: sourceId, sortId: sortId, tagId: tagId, page: Int32(page)).toModel()
+        }
+    }
+
+    public func getSongListDetail(id: String, page: Int = 1) async throws -> SongListDetailResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getSongListDetail(source: sourceId, id: id, page: Int32(page)).toModel()
+        }
+    }
+
+    public func searchSongLists(keyword: String, page: Int = 1, limit: Int = 20) async throws -> SongListPageResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.searchSongLists(source: sourceId, keyword: keyword, page: Int32(page), limit: Int32(limit)).toModel()
+        }
+    }
+
+    public func getLyric(track: MusicTrack) async throws -> LyricInfo {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getLyric(source: sourceId, track: track.toNative()).toModel()
+        }
+    }
+
+    public func getComments(track: MusicTrack, page: Int = 1, limit: Int = 20) async throws -> CommentPageResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getComments(source: sourceId, track: track.toNative(), page: Int32(page), limit: Int32(limit)).toModel()
+        }
+    }
+
+    public func getHotComments(track: MusicTrack, page: Int = 1, limit: Int = 100) async throws -> CommentPageResult {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getHotComments(source: sourceId, track: track.toNative(), page: Int32(page), limit: Int32(limit)).toModel()
+        }
+    }
+
+    public func getPicUrl(track: MusicTrack) async throws -> String? {
+        try await runBlocking { [nativeSdk, sourceId] in
+            try nativeSdk.getPicUrl(source: sourceId, track: track.toNative())
+        }
+    }
+}
+
+public final class WyPlatformSdk: RustMusicPlatformSdk, @unchecked Sendable {
+    public func getRelatedPlaylists(track: MusicTrack, limit: Int = 4) async throws -> [SongListItem] {
+        try await runBlocking { [nativeSdk] in
+            try nativeSdk.getWyRelatedPlaylists(track: track.toNative(), limit: Int32(limit)).map { $0.toModel() }
+        }
+    }
+}
+
+public final class TxPlatformSdk: RustMusicPlatformSdk, @unchecked Sendable {
+    public func getTrackRelations(track: MusicTrack, songNum: Int = 16, playlistNum: Int = 4) async throws -> TxTrackRelationResult {
+        try await runBlocking { [nativeSdk] in
+            try nativeSdk.getTxTrackRelations(track: track.toNative(), songNum: Int32(songNum), playlistNum: Int32(playlistNum)).toModel()
+        }
+    }
+}
 
 /// Central registry owning all 5 built-in music platform SDKs (`wy`, `kw`, `tx`, `kg`, `mg`),
-/// aggregated round-robin search, and cross-source track matching.
-public final class MusicSdkRegistry: Sendable {
-    public let wy = WyMusicSdk()
-    public let kw = KwMusicSdk()
-    public let tx = TxMusicSdk()
-    public let kg = KgMusicSdk()
-    public let mg = MgMusicSdk()
+/// aggregated round-robin search, cross-source track matching, and Ed25519 hot-update controls
+/// backed by `startips/xmusic-sdk`.
+public final class MusicSdkRegistry: @unchecked Sendable {
+    public let nativeSdk: NativeXmusicSdk
+    public let wy: WyPlatformSdk
+    public let kw: RustMusicPlatformSdk
+    public let tx: TxPlatformSdk
+    public let kg: RustMusicPlatformSdk
+    public let mg: RustMusicPlatformSdk
 
-    public let orderedSources: [String] = ["wy", "kw", "tx", "kg", "mg"]
+    public let orderedSources: [String]
     private let bySource: [String: any MusicPlatformSdk]
 
-    public init() {
+    public convenience init(cacheDirectory: URL? = nil) {
+        let dir = cacheDirectory ?? FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("Xmusic/sdk-cache", isDirectory: true)
+        if let dir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let sdk = try! NativeXmusicSdk(
+            http: AppleHostHttpClient(),
+            config: NativeSdkConfig(
+                cacheDir: dir?.path,
+                hotUpdatePublicKeyB64: nil,
+                hotUpdateManifestUrl: nil
+            )
+        )
+        self.init(nativeSdk: sdk)
+    }
+
+    public init(nativeSdk: NativeXmusicSdk) {
+        self.nativeSdk = nativeSdk
+        self.wy = WyPlatformSdk(sourceId: "wy", nativeSdk: nativeSdk)
+        self.kw = RustMusicPlatformSdk(sourceId: "kw", nativeSdk: nativeSdk)
+        self.tx = TxPlatformSdk(sourceId: "tx", nativeSdk: nativeSdk)
+        self.kg = RustMusicPlatformSdk(sourceId: "kg", nativeSdk: nativeSdk)
+        self.mg = RustMusicPlatformSdk(sourceId: "mg", nativeSdk: nativeSdk)
+        self.orderedSources = nativeSdk.orderedSources()
         self.bySource = [
             "wy": wy,
             "kw": kw,
@@ -30,52 +195,36 @@ public final class MusicSdkRegistry: Sendable {
         orderedSources.compactMap { bySource[$0] }
     }
 
+    public func getSearchTips(keyword: String) async throws -> [String] {
+        try await runBlocking { [nativeSdk] in
+            try nativeSdk.getSearchTips(keyword: keyword)
+        }
+    }
+
+    public func extractMiguPlaylistId(_ raw: String) -> String? {
+        try? nativeSdk.extractMiguPlaylistId(raw: raw)
+    }
+
+    public func currentSourcesInfo() -> SourcesBundleInfo {
+        nativeSdk.currentSourcesInfo().toModel()
+    }
+
+    public func checkAndApplyHotUpdate(manifestUrlOverride: String? = nil) async throws -> HotUpdateOutcome {
+        try await runBlocking { [nativeSdk] in
+            try nativeSdk.checkAndApplyHotUpdate(manifestUrlOverride: manifestUrlOverride).toModel()
+        }
+    }
+
+    public func rollbackToBuiltin() async throws -> SourcesBundleInfo {
+        try await runBlocking { [nativeSdk] in
+            try nativeSdk.rollbackToBuiltin().toModel()
+        }
+    }
+
     public func searchAggregated(keyword: String, page: Int = 1, limit: Int = 20) async throws -> SearchMusicResult {
-        let sdks = allSdks
-        var resultsBySource: [String: SearchMusicResult] = [:]
-        var firstError: Error?
-
-        await withTaskGroup(of: (String, Result<SearchMusicResult, Error>).self) { group in
-            for sdk in sdks {
-                group.addTask {
-                    do {
-                        let res = try await sdk.searchMusic(keyword: keyword, page: page, limit: limit)
-                        return (sdk.sourceId, .success(res))
-                    } catch {
-                        return (sdk.sourceId, .failure(error))
-                    }
-                }
-            }
-            for await (src, outcome) in group {
-                switch outcome {
-                case .success(let res):
-                    resultsBySource[src] = res
-                case .failure(let err):
-                    if firstError == nil { firstError = err }
-                }
-            }
+        try await runBlocking { [nativeSdk] in
+            try nativeSdk.searchAggregated(keyword: keyword, page: Int32(page), limit: Int32(limit)).toModel()
         }
-
-        let orderedResults = orderedSources.compactMap { resultsBySource[$0] }
-        if orderedResults.isEmpty, let firstError {
-            throw firstError
-        }
-
-        var interleaved: [MusicTrack] = []
-        let maxLen = orderedResults.map(\.list.count).max() ?? 0
-        for i in 0..<maxLen {
-            for res in orderedResults where i < res.list.count {
-                interleaved.append(res.list[i])
-            }
-        }
-        return SearchMusicResult(
-            source: "all",
-            list: interleaved,
-            total: orderedResults.reduce(0) { $0 + $1.total },
-            page: page,
-            limit: limit,
-            allPage: orderedResults.map(\.allPage).max() ?? 1
-        )
     }
 
     public func findOtherSources(
@@ -83,24 +232,23 @@ public final class MusicSdkRegistry: Sendable {
         allowedSources: Set<String>? = nil,
         limit: Int = 25
     ) async -> [MusicTrack] {
-        let query = "\(track.name.trimmingCharacters(in: .whitespaces)) \(track.singer.trimmingCharacters(in: .whitespaces))".trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return [] }
-        let candidates = allSdks.filter { sdk in
-            sdk.sourceId != track.source && (allowedSources == nil || allowedSources!.contains(sdk.sourceId))
-        }
-        guard !candidates.isEmpty else { return [] }
+        let allowed = allowedSources.map { Array($0) }
+        return (try? await runBlocking { [nativeSdk] in
+            try nativeSdk.findOtherSources(track: track.toNative(), allowedSources: allowed, limit: Int32(limit)).map { $0.toModel() }
+        }) ?? []
+    }
+}
 
-        var results: [SearchMusicResult] = []
-        await withTaskGroup(of: SearchMusicResult?.self) { group in
-            for sdk in candidates {
-                group.addTask {
-                    try? await sdk.searchMusic(keyword: query, page: 1, limit: limit)
-                }
-            }
-            for await res in group {
-                if let res { results.append(res) }
+private let sdkWorkQueue = DispatchQueue(label: "com.startips.xmusic.sdk.ffi", qos: .userInitiated, attributes: .concurrent)
+
+func runBlocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { cont in
+        sdkWorkQueue.async {
+            do {
+                cont.resume(returning: try work())
+            } catch {
+                cont.resume(throwing: error)
             }
         }
-        return CrossSourceMatcher.findMatchingTracks(target: track, sourceResults: results)
     }
 }

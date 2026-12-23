@@ -287,7 +287,11 @@ final class AppStateModel {
             .appendingPathComponent("Xmusic", isDirectory: true)
         let db = appSupport.flatMap { try? XmusicStorageEngine(directoryURL: $0) }
         self.storage = db
-        self.userApiRepo = UserApiRepository(storage: db)
+        self.userApiRepo = UserApiRepository(storage: db, nativeSdk: self.sdkRegistry.nativeSdk)
+        let registryForHotUpdate = self.sdkRegistry
+        Task.detached(priority: .utility) {
+            _ = try? await registryForHotUpdate.checkAndApplyHotUpdate()
+        }
 
         let loadedSettings: AppSettings
         if let rawSettings = try? db?.getItem(SettingsCodec.keySetting) {

@@ -159,8 +159,9 @@ dependencies {
     implementation(libs.androidx.media)
 
     implementation(libs.okhttp)
-    implementation(libs.quickjs)
+    implementation(libs.xmusic.sdk)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    testImplementation(libs.xmusic.sdk.jvm)
 }

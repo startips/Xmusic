@@ -6,7 +6,6 @@ import com.startips.xmusic.data.backup.BackupRepository
 import com.startips.xmusic.data.backup.WebDavRepository
 import com.startips.xmusic.data.dsp.AudioEffectsRepository
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
-import com.startips.xmusic.data.musicsdk.kw.KwMusicSdk
 import com.startips.xmusic.data.stats.ListeningStatsRepository
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.PlaylistSortField
@@ -165,13 +164,12 @@ class M5UpgradePerfAndCompletenessUnitTest {
   }
 
   @Test
-  fun defaultSettingsAndKuwoSearchCoverResolutionWorkCorrectly() {
+  fun defaultSettingsAndKuwoSearchCoverResolutionWorkCorrectly() = kotlinx.coroutines.runBlocking {
     val defaults = SettingsRepository.parseSettingsJson("{}")
     assertEquals(1024, defaults.cacheMaxSizeMb)
     assertEquals(2, defaults.crossfadeDurationSec)
 
-    val kwJson = JSONObject(
-      """
+    val kwJsonStr = """
       {
         "TOTAL": "2",
         "abslist": [
@@ -200,9 +198,11 @@ class M5UpgradePerfAndCompletenessUnitTest {
           }
         ]
       }
-      """.trimIndent(),
-    )
-    val res = KwMusicSdk.parseSearchResponse(kwJson, page = 1, limit = 30)
+    """.trimIndent()
+    val (registry, _) = MockNativeHttpClient.registryFor { req ->
+      MockNativeHttpClient.jsonOk(req.url, kwJsonStr)
+    }
+    val res = registry.kw.searchMusic("Mojito", page = 1, limit = 30)
     assertEquals(2, res.list.size)
     assertEquals(
       "https://img4.kuwo.cn/star/albumcover/500/s4s78/37/2177495357.jpg",
@@ -269,74 +269,66 @@ class M5UpgradePerfAndCompletenessUnitTest {
   }
 
   @Test
-  fun kgKwMgCoverUrlExtractionAndNormalizationWorkAcrossAllEndpoints() {
-    val kgItem = JSONObject(
-      """
+  fun kgKwMgCoverUrlExtractionAndNormalizationWorkAcrossAllEndpoints() = kotlinx.coroutines.runBlocking {
+    val kgSearchJson = """
       {
-        "FileHash": "65634C769BC962C5AC395F72A1EAA459",
-        "Audioid": 74516471,
-        "FileSize": 2968552,
-        "OriSongName": "Mojito",
-        "AlbumName": "最伟大的作品",
-        "AlbumID": "58849245",
-        "Duration": 185,
-        "Singers": [{ "name": "周杰伦" }],
-        "Image": "http://imge.kugou.com/stdmusic/{size}/20220714/20220714213006413283.jpg",
-        "trans_param": {
-          "union_cover": "http://imge.kugou.com/stdmusic/{size}/20220714/20220714213006413283.jpg"
+        "status": 1,
+        "error_code": 0,
+        "data": {
+          "total": 1,
+          "lists": [
+            {
+              "FileHash": "65634C769BC962C5AC395F72A1EAA459",
+              "Audioid": 74516471,
+              "FileSize": 2968552,
+              "OriSongName": "Mojito",
+              "AlbumName": "最伟大的作品",
+              "AlbumID": "58849245",
+              "Duration": 185,
+              "Singers": [{ "name": "周杰伦" }],
+              "Image": "http://imge.kugou.com/stdmusic/{size}/20220714/20220714213006413283.jpg",
+              "trans_param": {
+                "union_cover": "http://imge.kugou.com/stdmusic/{size}/20220714/20220714213006413283.jpg"
+              }
+            }
+          ]
         }
       }
-      """.trimIndent(),
-    )
-    val kgTrack = com.startips.xmusic.data.musicsdk.kg.KgMusicSdk.parseSearchTrack(kgItem)
+    """.trimIndent()
+    val (kgReg, _) = MockNativeHttpClient.registryFor { req -> MockNativeHttpClient.jsonOk(req.url, kgSearchJson) }
+    val kgRes = kgReg.kg.searchMusic("Mojito", page = 1, limit = 10)
     assertEquals(
       "https://imge.kugou.com/stdmusic/400/20220714/20220714213006413283.jpg",
-      kgTrack?.img,
+      kgRes.list.firstOrNull()?.img,
     )
 
-    val kgMobileItem = JSONObject(
-      """
+    val mgSearchJson = """
       {
-        "hash": "1f7e7659b9fff4fb6f71562a61bbc25f",
-        "album_audio_id": 32029513,
-        "songname": "发如雪",
-        "singername": "周杰伦",
-        "album_name": "十一月的萧邦",
-        "album_id": "958909",
-        "duration": 299,
-        "filesize": 4791000,
-        "trans_param": {
-          "union_cover": "http://imge.kugou.com/stdmusic/{size}/20250125/20250125121901851911.jpg"
+        "code": "000000",
+        "songResultData": {
+          "totalCount": "1",
+          "resultList": [
+            [
+              {
+                "songId": "1001",
+                "copyrightId": "6005470001",
+                "name": "稻香",
+                "singerList": [{"name": "周杰伦"}],
+                "album": "魔杰座",
+                "albumId": "10",
+                "img3": "/data/oss/cover.jpg",
+                "audioFormats": [{"formatType": "PQ", "asize": 4194304}]
+              }
+            ]
+          ]
         }
       }
-      """.trimIndent(),
-    )
-    val kgMobTrack = com.startips.xmusic.data.musicsdk.kg.KgMusicSdk.parseMobileSearchTrack(kgMobileItem)
-    assertEquals(
-      "https://imge.kugou.com/stdmusic/400/20250125/20250125121901851911.jpg",
-      kgMobTrack?.img,
-    )
-
-    val kwPlaylistItem = JSONObject(
-      """
-      {
-        "albumpic": "http://img3.kuwo.cn/star/albumcover/120/5/26/3892882077.jpg",
-        "artistPic": "http://img3.kuwo.cn/star/starheads/120/66/52/1284182140.jpg"
-      }
-      """.trimIndent(),
-    )
-    assertEquals(
-      "https://img3.kuwo.cn/star/albumcover/500/5/26/3892882077.jpg",
-      KwMusicSdk.resolveKuwoSearchPic(kwPlaylistItem),
-    )
-
+    """.trimIndent()
+    val (mgReg, _) = MockNativeHttpClient.registryFor { req -> MockNativeHttpClient.jsonOk(req.url, mgSearchJson) }
+    val mgRes = mgReg.mg.searchMusic("稻香", page = 1, limit = 10)
     assertEquals(
       "https://d.musicapp.migu.cn/data/oss/cover.jpg",
-      com.startips.xmusic.data.musicsdk.mg.MgMusicSdk.normalizeMiguImg("/data/oss/cover.jpg"),
-    )
-    assertEquals(
-      "https://d.musicapp.migu.cn/data/oss/cover.jpg",
-      com.startips.xmusic.data.musicsdk.mg.MgMusicSdk.normalizeMiguImg("http://d.musicapp.migu.cn/data/oss/cover.jpg"),
+      mgRes.list.firstOrNull()?.img,
     )
   }
 

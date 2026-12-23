@@ -4,7 +4,7 @@ import com.startips.xmusic.data.musicsdk.CrossSourceMatcher
 import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SongListItem
-import com.startips.xmusic.data.musicsdk.tx.TxTrackRelationResult
+import com.startips.xmusic.data.musicsdk.common.TxTrackRelationResult
 import com.startips.xmusic.playback.SmartShuffleEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

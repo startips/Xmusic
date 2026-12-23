@@ -6,8 +6,14 @@ import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SdkHttp
+import com.startips.xmusic.data.musicsdk.nativebridge.toModel
+import com.startips.xmusic.data.musicsdk.nativebridge.toNative
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.XmusicStorageEngine
+import com.startips.xmusic.sdk.NativeSdkException
+import com.startips.xmusic.sdk.NativeUserApiScriptInfo
+import com.startips.xmusic.sdk.NativeXmusicSdk
+import com.startips.xmusic.sdk.parseUserApiScriptHeader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +25,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 @Immutable
@@ -66,31 +70,21 @@ data class ResolvedMusicUrl(
   val actualQuality: String,
 )
 
+/**
+ * Manages imported custom-source scripts (`@user_api__` in SQLite), sync export/import,
+ * and delegates sandboxed JS execution + URL resolution + quality fallback + 10-min TTL caching
+ * directly to the zero-JIT Rust QuickJS-NG engine inside `startips/xmusic-sdk`.
+ */
 class UserApiRepository(
   private val storageEngine: XmusicStorageEngine,
   private val settingsRepository: SettingsRepository,
-  private val quickJsEngine: QuickJsEngine,
+  private val nativeSdk: NativeXmusicSdk,
   private val scope: CoroutineScope,
   private val appLogRepository: AppLogRepository? = null,
 ) {
   companion object {
     const val KEY_USER_API_LIST = "@user_api__"
-    private val HEADER_COMMENT_RXP = Regex("""^/\*[\s\S]+?\*/""")
-    private val TAG_LINE_RXP = Regex("""^\s?\*\s?@(\w+)\s(.+)$""")
-    private val INFO_LIMITS = mapOf(
-      "name" to 24,
-      "description" to 36,
-      "author" to 56,
-      "homepage" to 1024,
-      "version" to 36,
-    )
-    private val QUALITY_FALLBACK_ORDER = listOf("flac24bit", "flac", "320k", "128k")
     internal const val URL_CACHE_TTL_MS = 10L * 60L * 1000L
-
-    internal data class CachedMusicUrl(
-      val resolved: ResolvedMusicUrl,
-      val cachedAtMs: Long,
-    )
 
     internal fun isUrlCacheEntryFresh(
       cachedAtMs: Long,
@@ -102,27 +96,8 @@ class UserApiRepository(
       return ageMs in 0L until ttlMs
     }
 
-    internal fun parseScriptHeader(script: String): ParsedUserApiMeta? {
-      val trimmed = script.trimStart()
-      val headerMatch = HEADER_COMMENT_RXP.find(trimmed) ?: return null
-      val values = HashMap<String, String>()
-      for (line in headerMatch.value.split('\n', '\r')) {
-        val m = TAG_LINE_RXP.find(line) ?: continue
-        val key = m.groupValues[1]
-        if (key !in INFO_LIMITS) continue
-        var v = m.groupValues[2].trim()
-        val maxLen = INFO_LIMITS[key] ?: 64
-        if (v.length > maxLen) v = v.substring(0, maxLen) + "..."
-        values[key] = v
-      }
-      return ParsedUserApiMeta(
-        name = values["name"].orEmpty(),
-        description = values["description"].orEmpty(),
-        version = values["version"].orEmpty(),
-        author = values["author"].orEmpty(),
-        homepage = values["homepage"].orEmpty(),
-      )
-    }
+    internal fun parseScriptHeader(script: String): ParsedUserApiMeta? =
+      parseUserApiScriptHeader(script)?.toModel()
   }
 
   private val apisLock = Any()
@@ -135,11 +110,6 @@ class UserApiRepository(
 
   private val _status = MutableStateFlow<UserApiStatus>(UserApiStatus.Idle)
   val status: StateFlow<UserApiStatus> = _status.asStateFlow()
-
-  private val pendingRequests = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
-  private val urlCache = object : LinkedHashMap<String, CachedMusicUrl>(64, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMusicUrl>?): Boolean = size > 120
-  }
 
   @Volatile
   private var activeApiId: String = ""
@@ -156,11 +126,6 @@ class UserApiRepository(
   private var initWaiter: CompletableDeferred<UserApiStatus>? = null
 
   init {
-    scope.launch {
-      quickJsEngine.controlEvents.collect { event ->
-        handleEngineEvent(event)
-      }
-    }
     scope.launch(storageEngine.ioWriteDispatcher) {
       val loaded = runCatching { loadStoredApiList() }.getOrDefault(emptyList())
       val listToUse = synchronized(apisLock) {
@@ -245,8 +210,6 @@ class UserApiRepository(
     activeLoadToken = token
     activeApiId = target.id
     settingsRepository.update { it.copy(apiSource = target.id) }
-    synchronized(urlCache) { urlCache.clear() }
-    cancelAllPendingRequests("API source changed")
 
     _status.value = UserApiStatus.Initializing(target.id, target.name)
     appLogRepository?.log(
@@ -269,18 +232,42 @@ class UserApiRepository(
         waiter.complete(failed)
         return@launch
       }
-      quickJsEngine.loadScript(
-        info = UserApiScriptInfo(
-          id = target.id,
-          name = target.name,
-          description = target.description,
-          version = target.version,
-          author = target.author,
-          homepage = target.homepage,
-          script = script,
-        ),
-        loadToken = token,
-      )
+      val resolvedStatus = try {
+        nativeSdk.userApiLoadScript(
+          NativeUserApiScriptInfo(
+            id = target.id,
+            name = target.name,
+            description = target.description,
+            version = target.version,
+            author = target.author,
+            homepage = target.homepage,
+            script = script,
+          ),
+          15_000u,
+        ).toModel()
+      } catch (e: Exception) {
+        UserApiStatus.Failed(target.id, target.name, e.message ?: e.javaClass.simpleName)
+      }
+      drainNativeLogs(target.name)
+      if (activeLoadToken != token) return@launch
+      _status.value = resolvedStatus
+      when (resolvedStatus) {
+        is UserApiStatus.Ready -> appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.USER_API,
+          target.name,
+          "Ready: sources=[${resolvedStatus.sources.keys.joinToString(",")}]",
+          alwaysRecord = true,
+        )
+        is UserApiStatus.Failed -> appLogRepository?.log(
+          LogLevel.ERROR,
+          LogCategory.USER_API,
+          target.name,
+          "Init failed: ${resolvedStatus.error}",
+        )
+        else -> Unit
+      }
+      waiter.complete(resolvedStatus)
     }
   }
 
@@ -304,15 +291,15 @@ class UserApiRepository(
     }
     if (activeApiId == apiId) {
       activeApiId = ""
-      synchronized(urlCache) { urlCache.clear() }
-      cancelAllPendingRequests("API source removed")
       if (next.isNotEmpty()) {
         activateApi(next.first().id)
       } else {
         activeLoadToken = loadTokenSeq.incrementAndGet()
         initWaiter?.cancel()
         initWaiter = null
-        quickJsEngine.unloadScript()
+        scope.launch(Dispatchers.IO) {
+          nativeSdk.userApiUnloadScript()
+        }
         settingsRepository.update { it.copy(apiSource = "") }
         _status.value = UserApiStatus.Idle
       }
@@ -393,7 +380,7 @@ class UserApiRepository(
     if (currentStatus is UserApiStatus.Initializing) {
       val waiter = initWaiter
       if (waiter != null) {
-        currentStatus = withTimeout(12_000L) { waiter.await() }
+        currentStatus = withTimeout(15_000L) { waiter.await() }
       }
     }
 
@@ -410,191 +397,39 @@ class UserApiRepository(
       throw IllegalStateException("当前音源不支持解析 ${track.source} 播放链接")
     }
 
-    val quality = selectQuality(preferredQuality, track, sourceCap.qualities)
-    val cacheKey = "${ready.apiId}|${track.id}|$quality"
-    if (forceRefresh) {
-      synchronized(urlCache) { urlCache.remove(cacheKey) }
-    } else {
-      val nowMs = System.currentTimeMillis()
-      val cached = synchronized(urlCache) {
-        val entry = urlCache[cacheKey]
-        if (entry != null && isUrlCacheEntryFresh(entry.cachedAtMs, nowMs)) {
-          entry.resolved
-        } else {
-          if (entry != null) urlCache.remove(cacheKey)
-          null
-        }
-      }
-      if (cached != null) return cached
-    }
-
-    val requestKey = "req_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-    val deferred = CompletableDeferred<JSONObject>()
-    pendingRequests[requestKey] = deferred
-
-    val payload = JSONObject().apply {
-      put("requestKey", requestKey)
-      put("data", JSONObject().apply {
-        put("source", track.source)
-        put("action", "musicUrl")
-        put("info", JSONObject().apply {
-          put("type", quality)
-          put("musicInfo", track.toLegacyUserApiJson())
-        })
-      })
-    }.toString()
-
     val startNs = System.nanoTime()
-    try {
-      quickJsEngine.sendAction("request", payload)
-      val result = withTimeout(22_000L) { deferred.await() }
-      val url = result.optJSONObject("data")?.optString("url", "").orEmpty().trim()
-      if (!url.startsWith("http://") && !url.startsWith("https://")) {
-        throw IllegalStateException("自定义源返回了无效播放链接")
-      }
-      val resolved = ResolvedMusicUrl(url = url, actualQuality = quality)
-      synchronized(urlCache) {
-        urlCache[cacheKey] = CachedMusicUrl(resolved = resolved, cachedAtMs = System.currentTimeMillis())
-      }
-      val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
-      appLogRepository?.log(
-        LogLevel.INFO,
-        LogCategory.USER_API,
-        ready.name,
-        "Resolved [${track.source}] ${track.name} ($quality, ${elapsedMs}ms)",
-      )
-      return resolved
-    } finally {
-      if (pendingRequests.remove(requestKey) != null) {
-        quickJsEngine.sendAction("cancelUserApiRequest", JSONObject.quote(requestKey))
+    return withContext(Dispatchers.IO) {
+      try {
+        val resolved = nativeSdk.userApiResolveMusicUrl(
+          track = track.toNative(),
+          preferredQuality = preferredQuality,
+          forceRefresh = forceRefresh,
+        ).toModel()
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        drainNativeLogs(ready.name)
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.USER_API,
+          ready.name,
+          "Resolved [${track.source}] ${track.name} (${resolved.actualQuality}, ${elapsedMs}ms)",
+        )
+        resolved
+      } catch (e: NativeSdkException) {
+        drainNativeLogs(ready.name)
+        throw IllegalStateException(e.message ?: "获取链接失败", e)
       }
     }
   }
 
-  private fun selectQuality(
-    preferred: String,
-    track: MusicTrack,
-    supportedByApi: List<String>,
-  ): String {
-    if (supportedByApi.isEmpty()) return preferred
-    val trackQualities = track.qualities.mapTo(HashSet()) { it.type }
-    if (preferred in supportedByApi && (trackQualities.isEmpty() || preferred in trackQualities)) {
-      return preferred
-    }
-    val prefIdx = QUALITY_FALLBACK_ORDER.indexOf(preferred).let { if (it >= 0) it else 2 }
-    for (i in prefIdx until QUALITY_FALLBACK_ORDER.size) {
-      val candidate = QUALITY_FALLBACK_ORDER[i]
-      if (candidate in supportedByApi && (trackQualities.isEmpty() || candidate in trackQualities)) {
-        return candidate
+  private fun drainNativeLogs(tag: String) {
+    val entries = runCatching { nativeSdk.userApiDrainLogs() }.getOrDefault(emptyList())
+    for (entry in entries) {
+      val level = when (entry.level.lowercase()) {
+        "error" -> LogLevel.ERROR
+        "warn" -> LogLevel.WARN
+        else -> LogLevel.INFO
       }
-    }
-    for (candidate in QUALITY_FALLBACK_ORDER.reversed()) {
-      if (candidate in supportedByApi) return candidate
-    }
-    return supportedByApi.first()
-  }
-
-  private fun handleEngineEvent(event: UserApiEvent) {
-    when (event) {
-      is UserApiEvent.Action -> {
-        if (event.loadToken != activeLoadToken) return
-        when (event.action) {
-          "init" -> handleInitPayload(event.data)
-          "response" -> handleResponsePayload(event.data)
-        }
-      }
-      is UserApiEvent.InitFailed -> {
-        if (event.loadToken != activeLoadToken) return
-        val currentName = _apis.value.firstOrNull { it.id == activeApiId }?.name ?: "UserApi"
-        appLogRepository?.log(LogLevel.ERROR, LogCategory.USER_API, currentName, "Init failed: ${event.errorMessage}")
-        val failed = UserApiStatus.Failed(activeApiId, currentName, event.errorMessage)
-        _status.value = failed
-        initWaiter?.complete(failed)
-      }
-      is UserApiEvent.Log -> {
-        val level = when (event.type.lowercase()) {
-          "error" -> LogLevel.ERROR
-          "warn" -> LogLevel.WARN
-          else -> LogLevel.INFO
-        }
-        val currentName = _apis.value.firstOrNull { it.id == activeApiId }?.name ?: "UserApi"
-        appLogRepository?.log(level, LogCategory.USER_API, currentName, event.log)
-      }
-    }
-  }
-
-  private fun handleInitPayload(rawData: String?) {
-    if (rawData.isNullOrBlank()) return
-    val obj = try {
-      JSONObject(rawData)
-    } catch (_: Exception) {
-      return
-    }
-    val ok = obj.optBoolean("status", false)
-    val currentName = _apis.value.firstOrNull { it.id == activeApiId }?.name ?: "UserApi"
-    if (!ok) {
-      val err = obj.optString("errorMessage", "Init failed")
-      appLogRepository?.log(LogLevel.ERROR, LogCategory.USER_API, currentName, "Script init error: $err")
-      val failed = UserApiStatus.Failed(activeApiId, currentName, err)
-      _status.value = failed
-      initWaiter?.complete(failed)
-      return
-    }
-
-    val sourcesObj = obj.optJSONObject("info")?.optJSONObject("sources") ?: JSONObject()
-    val parsedSources = LinkedHashMap<String, UserApiSourceCap>()
-    val keys = sourcesObj.keys()
-    while (keys.hasNext()) {
-      val src = keys.next()
-      val capObj = sourcesObj.optJSONObject(src) ?: continue
-      if (capObj.optString("type") != "music") continue
-      val actionsArr = capObj.optJSONArray("actions") ?: JSONArray()
-      val qualsArr = capObj.optJSONArray("qualitys") ?: JSONArray()
-      parsedSources[src] = UserApiSourceCap(
-        actions = List(actionsArr.length()) { actionsArr.optString(it) }.filter { it.isNotEmpty() },
-        qualities = List(qualsArr.length()) { qualsArr.optString(it) }.filter { it.isNotEmpty() },
-      )
-    }
-    val ready = UserApiStatus.Ready(
-      apiId = activeApiId,
-      name = currentName,
-      sources = parsedSources,
-    )
-    _status.value = ready
-    appLogRepository?.log(
-      LogLevel.INFO,
-      LogCategory.USER_API,
-      currentName,
-      "Ready: sources=[${parsedSources.keys.joinToString(",")}]",
-      alwaysRecord = true,
-    )
-    initWaiter?.complete(ready)
-  }
-
-  private fun handleResponsePayload(rawData: String?) {
-    if (rawData.isNullOrBlank()) return
-    val obj = try {
-      JSONObject(rawData)
-    } catch (_: Exception) {
-      return
-    }
-    val reqKey = obj.optString("requestKey", "")
-    val deferred = pendingRequests.remove(reqKey) ?: return
-    if (obj.optBoolean("status", false)) {
-      val result = obj.optJSONObject("result") ?: JSONObject()
-      deferred.complete(result)
-    } else {
-      val msg = obj.optString("errorMessage", "获取链接失败")
-      appLogRepository?.log(LogLevel.WARN, LogCategory.USER_API, "Response", "Request $reqKey failed: $msg")
-      deferred.completeExceptionally(IllegalStateException(msg))
-    }
-  }
-
-  private fun cancelAllPendingRequests(reason: String) {
-    val entries = pendingRequests.entries.toList()
-    pendingRequests.clear()
-    for ((_, d) in entries) {
-      d.completeExceptionally(IllegalStateException(reason))
+      appLogRepository?.log(level, LogCategory.USER_API, tag, entry.message)
     }
   }
 

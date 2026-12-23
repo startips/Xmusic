@@ -1,0 +1,423 @@
+import Foundation
+import XmusicSdk
+
+/// Host-injected `URLSession` implementation of `XmusicSdk.NativeHttpClient` for Apple platforms (macOS/iOS).
+/// Uses Apple's native TLS stack & system proxy settings, enforces a 16 MB streaming cap,
+/// and applies SSRF URL + 3xx redirect validation when `request.enforceSsrf == true`.
+public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
+    public static let maxResponseBytes = ScriptURLValidator.maxDecompressedResponseBytes
+
+    private final class RequestSessionDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+        let enforceSsrf: Bool
+        let allowLoopback: Bool
+        let maxBytes: Int
+        let semaphore = DispatchSemaphore(value: 0)
+        var data = Data()
+        var httpResponse: HTTPURLResponse?
+        var ssrfError: String?
+        var overflowed = false
+        var transportError: Error?
+
+        init(enforceSsrf: Bool, allowLoopback: Bool, maxBytes: Int) {
+            self.enforceSsrf = enforceSsrf
+            self.allowLoopback = allowLoopback
+            self.maxBytes = maxBytes
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            if enforceSsrf && !allowLoopback, let url = request.url, !ScriptURLValidator.isAllowed(url) {
+                ssrfError = "Blocked local/private network redirect"
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            completionHandler(request)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            httpResponse = response as? HTTPURLResponse
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            if data.count + chunk.count > maxBytes {
+                overflowed = true
+                dataTask.cancel()
+                return
+            }
+            data.append(chunk)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            transportError = error
+            semaphore.signal()
+        }
+    }
+
+    public var allowLoopbackForTest = false
+
+    public init() {}
+
+    public func execute(request: NativeHttpRequest) throws -> NativeHttpResponse {
+        guard let url = URL(string: request.url) else {
+            throw NativeSdkError.InvalidInput(reason: "Invalid URL: \(request.url)")
+        }
+        if request.enforceSsrf && !allowLoopbackForTest && !ScriptURLValidator.isAllowed(url) {
+            throw NativeSdkError.SsrfBlocked(reason: "Blocked local/private network request")
+        }
+
+        let timeoutSec = min(max(Double(request.timeoutMs) / 1000.0, 2.0), 60.0)
+        var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSec)
+        switch request.method {
+        case .get: urlRequest.httpMethod = "GET"
+        case .post: urlRequest.httpMethod = "POST"
+        case .put: urlRequest.httpMethod = "PUT"
+        case .delete: urlRequest.httpMethod = "DELETE"
+        case .patch: urlRequest.httpMethod = "PATCH"
+        case .head: urlRequest.httpMethod = "HEAD"
+        }
+        for hdr in request.headers where !hdr.name.isEmpty {
+            urlRequest.addValue(hdr.value, forHTTPHeaderField: hdr.name)
+        }
+        if let body = request.body {
+            urlRequest.httpBody = body
+        }
+
+        let delegate = RequestSessionDelegate(
+            enforceSsrf: request.enforceSsrf,
+            allowLoopback: allowLoopbackForTest,
+            maxBytes: Self.maxResponseBytes
+        )
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = timeoutSec
+        config.timeoutIntervalForResource = timeoutSec + 2.0
+
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let task = session.dataTask(with: urlRequest)
+        task.resume()
+
+        let waitResult = delegate.semaphore.wait(timeout: .now() + timeoutSec + 3.0)
+        if waitResult == .timedOut {
+            task.cancel()
+            throw NativeSdkError.Timeout(reason: "HTTP request timed out")
+        }
+        if let ssrf = delegate.ssrfError {
+            throw NativeSdkError.SsrfBlocked(reason: ssrf)
+        }
+        if delegate.overflowed {
+            throw NativeSdkError.Network(reason: "Response body exceeds \(Self.maxResponseBytes) bytes")
+        }
+        if let err = delegate.transportError {
+            throw NativeSdkError.Network(reason: err.localizedDescription)
+        }
+
+        let status = delegate.httpResponse?.statusCode ?? 0
+        var respHeaders: [NativeHttpHeader] = []
+        if let all = delegate.httpResponse?.allHeaderFields {
+            for (k, v) in all {
+                respHeaders.append(NativeHttpHeader(name: String(describing: k), value: String(describing: v)))
+            }
+        }
+        return NativeHttpResponse(
+            statusCode: UInt16(clamping: status),
+            statusMessage: HTTPURLResponse.localizedString(forStatusCode: status),
+            headers: respHeaders,
+            body: delegate.data,
+            finalUrl: delegate.httpResponse?.url?.absoluteString ?? request.url
+        )
+    }
+}
+
+// MARK: - Model Converters
+
+extension QualityInfo {
+    func toNative() -> NativeQualityInfo {
+        NativeQualityInfo(qualityType: type, size: size, hash: hash)
+    }
+}
+
+extension NativeQualityInfo {
+    func toModel() -> QualityInfo {
+        QualityInfo(type: qualityType, size: size, hash: hash)
+    }
+}
+
+extension MusicTrack {
+    func toNative() -> NativeMusicTrack {
+        NativeMusicTrack(
+            id: id,
+            source: source,
+            songId: songId,
+            name: name,
+            singer: singer,
+            albumName: albumName,
+            albumId: albumId,
+            interval: interval,
+            durationSec: durationSec,
+            img: img,
+            qualities: qualities.map { $0.toNative() },
+            hash: hash,
+            strMediaMid: strMediaMid,
+            albumMid: albumMid,
+            txSongId: txSongId,
+            copyrightId: copyrightId,
+            lrcUrl: lrcUrl,
+            mrcUrl: mrcUrl,
+            trcUrl: trcUrl
+        )
+    }
+}
+
+extension NativeMusicTrack {
+    func toModel() -> MusicTrack {
+        MusicTrack(
+            id: id,
+            source: source,
+            songId: songId,
+            name: name,
+            singer: singer,
+            albumName: albumName,
+            albumId: albumId,
+            interval: interval,
+            durationSec: durationSec,
+            img: img,
+            qualities: qualities.map { $0.toModel() },
+            hash: hash,
+            strMediaMid: strMediaMid,
+            albumMid: albumMid,
+            txSongId: txSongId,
+            copyrightId: copyrightId,
+            lrcUrl: lrcUrl,
+            mrcUrl: mrcUrl,
+            trcUrl: trcUrl
+        )
+    }
+}
+
+extension SearchMusicResult {
+    func toNative() -> NativeSearchMusicResult {
+        NativeSearchMusicResult(
+            source: source,
+            list: list.map { $0.toNative() },
+            total: Int32(total),
+            page: Int32(page),
+            limit: Int32(limit),
+            allPage: Int32(allPage)
+        )
+    }
+}
+
+extension NativeSearchMusicResult {
+    func toModel() -> SearchMusicResult {
+        SearchMusicResult(
+            source: source,
+            list: list.map { $0.toModel() },
+            total: Int(total),
+            page: Int(page),
+            limit: Int(limit),
+            allPage: Int(allPage)
+        )
+    }
+}
+
+extension NativeLeaderboardItem {
+    func toModel() -> LeaderboardItem {
+        LeaderboardItem(id: id, name: name, bangId: bangId, source: source)
+    }
+}
+
+extension NativeLeaderboardDetailResult {
+    func toModel() -> LeaderboardDetailResult {
+        LeaderboardDetailResult(
+            source: source,
+            list: list.map { $0.toModel() },
+            total: Int(total),
+            page: Int(page),
+            limit: Int(limit)
+        )
+    }
+}
+
+extension NativeSongListTag {
+    func toModel() -> SongListTag {
+        SongListTag(id: id, name: name, parentId: parentId, parentName: parentName, source: source)
+    }
+}
+
+extension NativeSongListTagGroup {
+    func toModel() -> SongListTagGroup {
+        SongListTagGroup(name: name, list: list.map { $0.toModel() }, source: source)
+    }
+}
+
+extension NativeSongListTagsResult {
+    func toModel() -> SongListTagsResult {
+        SongListTagsResult(
+            tags: tags.map { $0.toModel() },
+            hotTags: hotTags.map { $0.toModel() },
+            source: source
+        )
+    }
+}
+
+extension NativeSongListItem {
+    func toModel() -> SongListItem {
+        SongListItem(
+            id: id,
+            name: name,
+            author: author,
+            img: img,
+            playCount: playCount,
+            time: time,
+            total: Int(total),
+            desc: desc,
+            source: source
+        )
+    }
+}
+
+extension NativeSongListPageResult {
+    func toModel() -> SongListPageResult {
+        SongListPageResult(
+            list: list.map { $0.toModel() },
+            total: Int(total),
+            page: Int(page),
+            limit: Int(limit),
+            source: source
+        )
+    }
+}
+
+extension NativeSongListDetailInfo {
+    func toModel() -> SongListDetailInfo {
+        SongListDetailInfo(name: name, img: img, desc: desc, author: author, playCount: playCount)
+    }
+}
+
+extension NativeSongListDetailResult {
+    func toModel() -> SongListDetailResult {
+        SongListDetailResult(
+            list: list.map { $0.toModel() },
+            page: Int(page),
+            limit: Int(limit),
+            total: Int(total),
+            source: source,
+            info: info.toModel()
+        )
+    }
+}
+
+extension NativeLyricInfo {
+    func toModel() -> LyricInfo {
+        LyricInfo(lyric: lyric, tlyric: tlyric, rlyric: rlyric, lxlyric: lxlyric)
+    }
+}
+
+extension NativeCommentItem {
+    func toModel() -> CommentItem {
+        CommentItem(
+            id: id,
+            text: text,
+            timeMs: timeMs,
+            timeStr: timeStr,
+            location: location,
+            userName: userName,
+            avatar: avatar,
+            likedCount: likedCount.map { Int($0) },
+            reply: reply.map { $0.toModel() }
+        )
+    }
+}
+
+extension NativeCommentPageResult {
+    func toModel() -> CommentPageResult {
+        CommentPageResult(
+            source: source,
+            comments: comments.map { $0.toModel() },
+            total: Int(total),
+            page: Int(page),
+            limit: Int(limit),
+            maxPage: Int(maxPage)
+        )
+    }
+}
+
+extension NativeTxTrackRelationResult {
+    func toModel() -> TxTrackRelationResult {
+        TxTrackRelationResult(
+            similarSongs: similarSongs.map { $0.toModel() },
+            relatedPlaylists: relatedPlaylists.map { $0.toModel() }
+        )
+    }
+}
+
+extension NativeSourcesBundleInfo {
+    func toModel() -> SourcesBundleInfo {
+        SourcesBundleInfo(
+            version: version,
+            abiVersion: abiVersion,
+            sha256: sha256,
+            isBuiltin: isBuiltin,
+            loadedAtMs: loadedAtMs
+        )
+    }
+}
+
+extension NativeHotUpdateOutcome {
+    func toModel() -> HotUpdateOutcome {
+        let mapped: HotUpdateStatus
+        switch status {
+        case .upToDate: mapped = .upToDate
+        case .updated: mapped = .updated
+        case .rolledBack: mapped = .rolledBack
+        case .disabled: mapped = .disabled
+        }
+        return HotUpdateOutcome(status: mapped, activeVersion: activeBundle.version, message: message)
+    }
+}
+
+extension NativeParsedUserApiMeta {
+    func toModel() -> ParsedUserApiMeta {
+        ParsedUserApiMeta(
+            name: name,
+            description: description,
+            version: version,
+            author: author,
+            homepage: homepage
+        )
+    }
+}
+
+extension NativeUserApiStatus {
+    func toModel() -> UserApiStatus {
+        switch self {
+        case .idle:
+            return .idle
+        case .initializing(let apiId, let name):
+            return .initializing(apiId: apiId, name: name)
+        case .ready(let apiId, let name, let sources):
+            var mapped: [String: UserApiSourceCap] = [:]
+            for (k, v) in sources {
+                mapped[k] = UserApiSourceCap(actions: v.actions, qualities: v.qualities)
+            }
+            return .ready(apiId: apiId, name: name, sources: mapped)
+        case .failed(let apiId, let name, let error):
+            return .failed(apiId: apiId, name: name, error: error)
+        }
+    }
+}

@@ -13,14 +13,16 @@ let package = Package(
             targets: ["XmusicCore"]
         ),
     ],
+    dependencies: [
+        .package(url: "https://github.com/startips/xmusic-sdk.git", from: "0.1.0"),
+    ],
     targets: [
         .target(
             name: "XmusicCore",
-            dependencies: [],
-            path: "Sources/XmusicCore",
-            resources: [
-                .copy("Resources/user-api-preload.js"),
+            dependencies: [
+                .product(name: "XmusicSdk", package: "xmusic-sdk"),
             ],
+            path: "Sources/XmusicCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
                 .linkedLibrary("z"),
@@ -28,7 +30,10 @@ let package = Package(
         ),
         .testTarget(
             name: "XmusicCoreTests",
-            dependencies: ["XmusicCore"],
+            dependencies: [
+                "XmusicCore",
+                .product(name: "XmusicSdk", package: "xmusic-sdk"),
+            ],
             path: "Tests/XmusicCoreTests",
             resources: [
                 .process("Fixtures"),

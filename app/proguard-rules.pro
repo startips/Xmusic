@@ -10,6 +10,9 @@
 -keep class com.startips.xmusic.playback.XmusicPlaybackService { *; }
 -keep class com.startips.xmusic.playback.session.** { *; }
 -keep class com.startips.xmusic.core.network.** { *; }
--keep class com.startips.xmusic.data.script.QuickJsConsole { *; }
--keep class com.whl.quickjs.** { *; }
+-keep class com.startips.xmusic.data.musicsdk.nativebridge.** { *; }
+-keep class uniffi.xmusic_sdk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-dontwarn com.sun.jna.**
 -keep class com.startips.xmusic.widget.** { *; }
