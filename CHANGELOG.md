@@ -6,6 +6,20 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [4.2.0](https://github.com/startips/Xmusic/compare/v4.1.1...v4.2.0) - 2026-12-23
+
+### 架构升级
+
+- **全新独立跨平台 Rust 音源 SDK（`startips/xmusic-sdk`）**：将五大内置音乐平台（`wy` / `kw` / `tx` / `kg` / `mg`）的搜索、排行榜、歌单广场、逐字歌词解密、评论、跨源匹配与第三方自定义源运行时统一抽离为独立 Rust 核心库（16 KB ELF 页对齐），彻底替代旧 Kotlin 多音源实现与 QuickJS 依赖
+- **音源插件 WASM 热更新**：五大内置平台协议层运行于零 JIT 的 `wasmi` 沙箱，并支持启动后台异步热更新检测、Ed25519 签名与 SHA-256 完整性校验、原子切换与异常自动回滚；当平台接口或加密协议变更时无需重新发版即可快速修复（国内或离线环境无法访问 GitHub 时静默降级使用内置插件，日常听歌与搜索全部由设备本地直连发起）
+- **升级零 JIT QuickJS-NG 自定义源沙箱**：统一由 Rust 内置 `QuickJS-NG` 运行第三方 LX 兼容自定义源脚本，延续 10 分钟播放直链缓存与音质自动回退，并通过宿主 OkHttp 连接池提供全链路 SSRF / 私有网段重定向防护（完整兼容本地代理）与 16 MB 响应体积上限
+
+### 优化与修复
+
+- **修复日间模式状态栏图标显示为白色问题**：补齐日/夜间 XML 主题默认状态栏图标对比度，并在 Android 12+ 系统启动屏退出（`SplashScreen` 移出）及窗口重新获焦后立刻按当前应用主题重同步状态栏与导航栏图标颜色，确保日间模式状态栏清晰显示深色图标、夜间模式自动切换白色
+- **界面性能提升**：将 `XmusicApp` 中的单消费者 `StateFlow` 订阅下沉至对应子组件，减少根部组合作用域的无效重组，提升页面切换与交互流畅度
+- **更新检查与构建隔离**：优化应用内开发版更新检测分页查询与 Android / macOS 双端发版通道隔离，并精简历史过时文档与冗余构建配置
+
 ## [4.1.1](https://github.com/startips/Xmusic/compare/v4.1.0...v4.1.1) - 2026-12-19
 
 ### 修复

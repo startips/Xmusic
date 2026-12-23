@@ -15,7 +15,7 @@
 
 ## 架构与设计亮点
 
-- **纯原生 Kotlin + Compose 架构**：彻底移除 React Native / Node.js 运行时，全量采用 **Kotlin `2.2` + Jetpack Compose（Material 3 Expressive）** 构建界面与业务逻辑；配合 Baseline Profile 与 R8 代码/资源压缩，单 `arm64-v8a` 安装包约 **4.9 MB**，启动轻快、内存占用低。
+- **纯原生 Kotlin + Compose + Rust 跨平台音源底座**：彻底移除 React Native / Node.js 运行时，全量采用 **Kotlin `2.2` + Jetpack Compose（Material 3 Expressive）** 构建界面与播放内核；音源与自定义源运行时由独立 Rust 仓库 [startips/xmusic-sdk](https://github.com/startips/xmusic-sdk) 提供（16 KB 页对齐），配合 Baseline Profile 与 R8 代码/资源压缩，单 `arm64-v8a` 安装包约 **9.3 MB**，启动轻快、内存占用低。
 - **Material 3 Expressive 流体视觉**：支持专辑封面动态取色、多套预设与自定义主题色；Android 13+ 采用单 Pass **AGSL `RuntimeShader`** 渲染流体渐变背景；播放页内置融合式进度条实时频谱特效（波浪 / 柱状 / 点阵）与氛围光晕，自适应竖屏底栏与横屏侧边栏/双栏布局。
 - **克制且顺手的交互设计**：设置与菜单保持分组清晰、操作克制，兼顾低学习成本与高频操作流畅度，并针对手势返回与多机型屏幕密度做了细致打磨。
 
@@ -27,9 +27,9 @@
   - 基于 AndroidX Media3 `ExoPlayer` + `OkHttpDataSource` 共享连接池，支持无缝播放队列、边听边存与下一曲预加载。
   - 音频线程内置 5 段参量均衡器、低音增强、响度增强与防削波限幅器，支持 ReplayGain / AGC 音量均衡、自定义方案及分设备（外放 / 有线 / 蓝牙）自动记忆。
   - 支持柔和淡入淡出、切歌平滑过渡与免录音权限的实时音频频谱。
-- **多音源聚合与自定义源沙箱**
-  - 原生 Kotlin 实现多音源聚合搜索、歌单广场、排行榜、歌曲评论与逐字歌词解析。
-  - 内置 QuickJS 沙箱引擎，支持在线链接、剪贴板与本地脚本导入自定义音源并统一管理。
+- **多音源聚合、WASM 热更新与自定义源沙箱**
+  - 集成独立 Rust SDK（`startips/xmusic-sdk`），在设备本地直连完成五大平台聚合搜索、歌单广场、排行榜、歌曲评论、跨源匹配与逐字歌词解密；音源插件运行于零 JIT `wasmi` 沙箱，支持 Ed25519 验签热更新与异常自动回滚。
+  - 内置零 JIT `QuickJS-NG` 自定义源运行时，支持在线链接、剪贴板与本地脚本导入自定义音源，配合宿主 OkHttp 提供 SSRF 防护与 16 MB 响应上限保护。
 - **曲库管理与数据自主**
   - 基于 SQLite WAL 存储引擎，支持自建歌单、拖拽排序、批量多选、专属「稍后播放」队列、曲目下载、本地音频扫描与标签编辑。
   - 支持逐字歌词、金句歌词海报、听歌足迹 Top 20 报表及 5 MB 本地运行日志管理。
@@ -43,15 +43,15 @@
 
 ## 下载与环境要求
 
-- **系统要求**：Android 8.0 及以上（`minSdk = 26`，`targetSdk = 35`，`compileSdk = 36`），专注于 Android 平台。
-- **安装包架构**：仅构建 `arm64-v8a` 精简安装包（约 **4.9 MB**，适用于现代 64 位 Android 设备）。
+- **系统要求**：Android 8.0 及以上（`minSdk = 26`，`targetSdk = 35`，`compileSdk = 36`）；同仓库亦包含原生 macOS 客户端原型（`macos/`）。
+- **安装包架构**：仅构建 `arm64-v8a` 精简安装包（约 **9.3 MB**，适用于现代 64 位 Android 设备）。
 - **相关链接**：[GitHub Releases](https://github.com/startips/Xmusic/releases) · [更新日志](./CHANGELOG.md) · [问题反馈](https://github.com/startips/Xmusic/issues)
 
 ---
 
 ## 本地构建（纯 Gradle）
 
-核心技术栈：Kotlin `2.2`（JVM 17）+ Jetpack Compose M3E + AndroidX Media3 `ExoPlayer 1.8` + Coil 3 + OkHttp 4 + QuickJS + SQLite WAL + AGSL `RuntimeShader`。无需安装 Node.js 或 npm。
+核心技术栈：Kotlin `2.2`（JVM 17）+ Jetpack Compose M3E + AndroidX Media3 `ExoPlayer 1.8` + Coil 3 + OkHttp 4 + Rust `xmusic-sdk`（`wasmi` + `QuickJS-NG`）+ SQLite WAL + AGSL `RuntimeShader`。无需安装 Node.js 或 npm。
 
 ```bash
 # 运行全部单元测试

@@ -9,8 +9,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val customVersionCode = project.findProperty("MYAPP_VERSION_CODE")?.toString()?.trim()?.toIntOrNull() ?: 105
-val customVersionName = project.findProperty("MYAPP_VERSION_NAME")?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "4.1.1"
+val customVersionCode = project.findProperty("MYAPP_VERSION_CODE")?.toString()?.trim()?.toIntOrNull() ?: 106
+val customVersionName = project.findProperty("MYAPP_VERSION_NAME")?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "4.2.0"
 val customVersionSuffix = project.findProperty("MYAPP_VERSION_SUFFIX")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
 val fullVersionName = if (customVersionSuffix != null) "$customVersionName-$customVersionSuffix" else customVersionName
 val activeAbis = (project.findProperty("xmusicAbis")?.toString()?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }

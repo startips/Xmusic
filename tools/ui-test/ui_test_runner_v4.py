@@ -945,7 +945,7 @@ class UiTestRunnerV4:
                             hit_body, cmt_body_nodes, _ = self.wait_until(
                                 profile,
                                 "V4-05B_cmt_body",
-                                lambda ns: find_by_res_id(ns, "comments_list") or find_by_texts(ns, ["暂时无法获取该歌曲的评论", "Unable to get comments", "暂无内容", "No item"], exact=False),
+                                lambda ns: find_by_res_id(ns, "comments_list") or find_by_texts(ns, ["暂时无法获取该歌曲的评论", "Unable to get comments", "暂无内容", "列表竟然是空的", "No item"], exact=False),
                                 timeout_s=10.0,
                             )
                             comments_ok = hit_body is not None and find_by_res_id(cmt_body_nodes, "comments_tab_hot") is not None

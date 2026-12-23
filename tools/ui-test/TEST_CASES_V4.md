@@ -17,6 +17,8 @@
 | `xiaomi14u_2k` | `1440x3200` | `560` | `411 x 914 dp` | 竖屏 | 小米 14 Ultra 2K WQHD+ (`3.5x` 高密屏) |
 | `ultra_430dp` | `1290x2796` | `480` | `430 x 932 dp` | 竖屏 | 大尺寸 Pro Max / Ultra 旗舰屏 (`430dp`) |
 | `landscape_851dp` | `2340x1080` | `440` | `851 x 393 dp` | 横屏 | 手机横屏 / 折叠屏展开态 (`NavigationRail` + 播放页分栏) |
+| `car_zeekr7x_1024dp` | `2560x1536` | `400` | `1024 x 614 dp` | 宽横屏 (5:3) | 极氪 7X 16 英寸 3.5K 中控屏（等效 `3200x1920 @ 480dpi`，车机模式默认 `125%` 缩放） |
+| `car_container_960dp` | `1920x1152` | `320` | `960 x 576 dp` | 宽横屏 (5:3) | 车机应用容器/极拓紧凑视口叠加 `140%` 高缩放边界（等效 `685 x 411 dp`） |
 
 ## 3. 用例清单 (`V4-01` ~ `V4-14`)
 
@@ -49,3 +51,24 @@
 | `V4-13D` | 设置 - 本地与 WebDAV 备份及 LX 同步 (`BackupSyncSheet`) | 切换 `crossfade_4` 后打开 `settings_open_backup_sync_btn`，点击 `backup_local_export_btn` 并核验 WebDAV/Sync 输入框 | 导出完整 JSON 备份至本地并返回成功提示（`backup_sync_feedback`），WebDAV 与 LX Sync 配置区完整渲染 |
 | `V4-13E` | 设置 - 权限引导与版本更新检测 (`UpdateSheet`) | 重开设置滚动至 `settings_open_update_btn` 打开 `update_sheet` | 展示稳定版/测试版通道切换（`update_channel_stable` / `update_channel_dev`）及版本检查区 |
 | `V4-14` | 冷重启持久化 (`flagship_411dp`) | `am force-stop` 后重新 `am start -W` | 无崩溃、保持 `zh_cn` 语言、`api_status_pill` 10s 内恢复就绪、`nav_love` 保留收藏、设置保留 `quality_flac` |
+
+## 4. 车机模式专项测试用例 (`V4-CAR-01` ~ `V4-CAR-08`)
+
+适用 Profile：`car_zeekr7x_1024dp`（主测，默认 `125%` 缩放）与 `car_container_960dp`（`140%` 高缩放紧凑视口回归），覆盖中/英双语与实时在线播放。
+
+| 用例编号 | 检查页面 / 模块 | 操作步骤 | 预期结果与检查点 |
+|---|---|---|---|
+| `V4-CAR-01` | 设置 - 车机适配卡片与实时窗口诊断 (`SettingsSheet`) | 在 `car_zeekr7x_1024dp` 打开设置弹窗，滚动至 `settings_car_section` 并开启 `settings_car_mode_switch` | 平滑展开车机配置项：界面缩放（`settings_car_scale_value`、`settings_car_scale_minus`/`plus` 及 `car_scale_100`~`car_scale_155`）、保持屏幕常亮（`settings_car_keep_screen_on_switch`）、忽略音频打断（`settings_car_ignore_audio_focus_switch`）及窗口诊断条（`settings_car_display_diag` 准确显示当前 `px / dp / dpi / 缩放%`）；关闭开关后恢复普通横屏布局 |
+| `V4-CAR-02` | 主框架 - 左舵主驾导航柱与状态徽章 (`XmusicApp` / `FloatingNavRail` / `HomeTopBar`) | 关闭设置返回首页，观察左侧导航柱与顶栏，并点击 `car_rail_settings` 与 `car_mode_badge` | 左侧导航柱加宽至 `96dp`、4 个主 Tab 图标与字号放大；底部主驾触手可及区域渲染当前封面快捷入口（`car_rail_now_playing`）与设置入口（`car_rail_settings`）；顶栏显示 `car_mode_badge`（如 `车机模式 · 125%` / `Car Mode · 125%`），点击均可直达设置页 |
+| `V4-CAR-03` | 主框架 - 左舵主驾播控条与系统栏避让 (`FloatingPlayerBar`) | 切至 `nav_top` 点播 `track_item_0` 开始在线播放，检查底部播控条布局与系统 Dock 相对位置 | `player_bar_prev`、`player_bar_toggle`、`player_bar_next`、`player_bar_fav` 置于左侧紧邻主驾一侧且按钮热区放大；右侧完整展示封面、歌名、实时歌词、时长与波浪进度条；底部正确避让系统 Dock / Taskbar，无遮挡裁切 |
+| `V4-CAR-04` | 首页 - 车机大热区浏览页 (`SongListScreen` / `LeaderboardScreen` / `MyLibraryScreen` / `TrackListItem`) | 依次切换 `nav_songlist`、`nav_top`、`nav_love` 并滚动浏览 | 歌单广场自适应展示 4 列及以上大封面网格；我的列表保持双栏 Master-Detail 布局；`TrackListItem` 行高（`68dp`）与收藏/更多按钮热区显著放大，无文字截断或元素重叠 |
+| `V4-CAR-05` | 播放详情页 - 左舵沉浸双栏与大字歌词 (`PlayDetailOverlay` / `SyncedLyricList`) | 点击 `car_rail_now_playing` 或 `player_bar` 进入 `play_detail_root`，间隔采样播放进度并点击歌词行跳转 | 左半屏（45%）完整呈现 `play_detail_close` 大圆返回键、封面与曲目信息、大尺寸操作行（音质/收藏/模式/评论/队列）、粗高易拖进度条与超大三键播控（`play_detail_prev` / `play_detail_toggle` / `play_detail_next`）；右半屏（55%）全高展示大字号高对比双语同步歌词（`play_detail_lyrics_list`）及右上 `play_detail_settings_btn`，进度正常推进 |
+| `V4-CAR-06` | 硬件按键与音频焦点策略 (`MainActivity` / `XmusicPlayerController`) | 在沉浸播放页前台依次发送 `input keyevent KEYCODE_MEDIA_NEXT`、`KEYCODE_MEDIA_PREVIOUS`、`KEYCODE_MEDIA_PLAY_PAUSE`；再进入设置切换 `settings_car_ignore_audio_focus_switch` | 方向盘/外设媒体键可直接触发切歌与播放暂停，封面及歌词同步更新；开启「忽略导航/语音音频打断」后播放不断流、无崩溃 |
+| `V4-CAR-07` | 边界视口 - 高缩放紧凑布局防溢出 (`car_container_960dp` + `140%`) | 切至 `1920x1152 @ 320dpi`，打开设置点击 `car_scale_140` 切换为 `140%` 缩放，分别检查首页与沉浸播放页 | 保持横屏车机布局不误回退手机竖屏；沉浸播放页左栏自动切换为横向紧凑封面头，所有播控按钮、操作行、进度条及左侧导航柱全部完整显示，零溢出、零裁切 |
+| `V4-CAR-08` | 双语一致性与设备本地隔离 (`Language` + `CarModeUnitTest`) | 在车机模式下切换 `lang_en_us`（English）与 `lang_zh_cn`（简体中文）并核验设置/首页/播放页；同步运行单元测试 `./gradlew testDebugUnitTest --tests com.startips.xmusic.CarModeUnitTest` | 中英双语文案（含车机设置卡片、窗口诊断条、`Car Mode · 125%` ↔ `车机模式 · 125%`）无异常换行或截断；单元测试验证 `car.*` 4 项配置持久化、缩放边界裁剪、跨设备同步本地隔离（`LOCAL_ONLY_SETTING_KEYS`）及媒体键映射全部通过 |
+
+### 车机专项测试收尾检查
+- 每次执行完车机分辨率测试后，务必重置显示参数并停止应用进程，避免软件渲染空转：
+  - `adb shell wm size reset && adb shell wm density reset`
+  - `adb shell am force-stop com.startips.xmusic`
+  - `adb shell rm -f /sdcard/ui_*.xml`
