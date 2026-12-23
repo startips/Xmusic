@@ -27,7 +27,7 @@ concurrency:
 jobs:
   MacDevRelease:
     name: Build & Publish macOS Dev DMG
-    runs-on: macos-latest
+    runs-on: macos-15-intel
 
     steps:
       - name: Check out git repository
@@ -84,7 +84,9 @@ jobs:
             -project macos/XmusicMac.xcodeproj \
             -scheme XmusicMac \
             -configuration Release \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination 'generic/platform=macOS' \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
             -derivedDataPath macos/build/DerivedData \
             MARKETING_VERSION="${TARGET_VERSION}" \
             CURRENT_PROJECT_VERSION="${DEV_NUM}" \
