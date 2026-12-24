@@ -48,6 +48,7 @@ public struct SpectrumSnapshot: Equatable, Sendable {
 public final class AudioSpectrumAnalyzer: @unchecked Sendable {
     public static let fftSize = DspConfig.fftSize // 1024
     public static let barCount = 32
+    private static let staleTimeoutNs: UInt64 = 650_000_000
 
     private let lock = NSLock()
     private var consumerCount = 0
@@ -55,10 +56,9 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
     private var writeIndex = 0
     private var sampleRate: Double = 44100.0
     private var hasNewAudio = false
+    private var lastPushUptimeNs: UInt64 = 0
 
     private let hannWindow: [Float]
-    private var fftReal = [Float](repeating: 0, count: AudioSpectrumAnalyzer.fftSize)
-    private var fftImag = [Float](repeating: 0, count: AudioSpectrumAnalyzer.fftSize)
     private var smoothedBars = [Float](repeating: 0, count: AudioSpectrumAnalyzer.barCount)
 
     public init() {
@@ -79,6 +79,7 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
             consumerCount = max(0, consumerCount - 1)
             if consumerCount == 0 {
                 hasNewAudio = false
+                lastPushUptimeNs = 0
                 for i in 0..<smoothedBars.count { smoothedBars[i] = 0 }
             }
         }
@@ -88,12 +89,20 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
         lock.withLock { consumerCount > 0 }
     }
 
+    /// Non-blocking consumer check safe for CoreAudio real-time render threads.
+    public func hasActiveConsumersTry() -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        return consumerCount > 0
+    }
+
     public func reset() {
         lock.withLock {
             for i in 0..<ring.count { ring[i] = 0 }
             for i in 0..<smoothedBars.count { smoothedBars[i] = 0 }
             writeIndex = 0
             hasNewAudio = false
+            lastPushUptimeNs = 0
         }
     }
 
@@ -106,10 +115,12 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
         let n = Self.fftSize
         let start = max(0, count - n)
         for i in start..<count {
-            ring[writeIndex] = samples[i]
+            let s = samples[i]
+            ring[writeIndex] = s.isFinite ? s : 0.0
             writeIndex = (writeIndex + 1) & (n - 1)
         }
         hasNewAudio = true
+        lastPushUptimeNs = DispatchTime.now().uptimeNanoseconds
     }
 
     public func pushMonoSample(_ sample: Float, sampleRate: Double) {
@@ -117,39 +128,54 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
         defer { lock.unlock() }
         guard consumerCount > 0 else { return }
         self.sampleRate = max(8000.0, sampleRate)
-        ring[writeIndex] = sample
+        ring[writeIndex] = sample.isFinite ? sample : 0.0
         writeIndex = (writeIndex + 1) & (Self.fftSize - 1)
         hasNewAudio = true
+        lastPushUptimeNs = DispatchTime.now().uptimeNanoseconds
     }
 
     public func sampleSpectrum() -> SpectrumSnapshot {
         let n = Self.fftSize
+        var localReal = [Float](repeating: 0, count: n)
+        var localImag = [Float](repeating: 0, count: n)
         var localSampleRate = 44100.0
         var active = false
+        let nowNs = DispatchTime.now().uptimeNanoseconds
 
         lock.withLock {
-            guard hasNewAudio else { return }
-            active = true
-            localSampleRate = sampleRate
-            for i in 0..<n {
-                let idx = (writeIndex + i) & (n - 1)
-                fftReal[i] = ring[idx] * hannWindow[i]
-                fftImag[i] = 0.0
+            if hasNewAudio && lastPushUptimeNs > 0 && (nowNs &- lastPushUptimeNs) <= Self.staleTimeoutNs {
+                active = true
+                localSampleRate = sampleRate
+                for i in 0..<n {
+                    let idx = (writeIndex + i) & (n - 1)
+                    localReal[i] = ring[idx] * hannWindow[i]
+                }
+            } else {
+                hasNewAudio = false
             }
         }
 
         if !active {
-            // Smooth decay toward zero
-            var anyNonZero = false
-            for i in 0..<Self.barCount {
-                smoothedBars[i] *= 0.78
-                if smoothedBars[i] < 0.004 { smoothedBars[i] = 0 } else { anyNonZero = true }
+            var decayedCopy: [Float]?
+            lock.withLock {
+                var anyNonZero = false
+                for i in 0..<Self.barCount {
+                    smoothedBars[i] *= 0.78
+                    if !smoothedBars[i].isFinite || smoothedBars[i] < 0.004 {
+                        smoothedBars[i] = 0
+                    } else {
+                        anyNonZero = true
+                    }
+                }
+                if anyNonZero {
+                    decayedCopy = smoothedBars
+                }
             }
-            if !anyNonZero { return .silent }
-            return buildSnapshot(from: smoothedBars)
+            guard let decayedCopy else { return .silent }
+            return buildSnapshot(from: decayedCopy)
         }
 
-        radix2FFT(real: &fftReal, imag: &fftImag)
+        radix2FFT(real: &localReal, imag: &localImag)
 
         let half = n / 2
         let nyquist = localSampleRate * 0.5
@@ -158,6 +184,7 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
         let logRatio = log(maxFreq / minFreq)
         let normScale = 2.0 / Float(n)
 
+        var rawBars = [Float](repeating: 0, count: Self.barCount)
         for b in 0..<Self.barCount {
             let f0 = minFreq * exp(logRatio * Double(b) / Double(Self.barCount))
             let f1 = minFreq * exp(logRatio * Double(b + 1) / Double(Self.barCount))
@@ -166,18 +193,26 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
 
             var peak: Float = 0.0
             for k in bin0..<bin1 {
-                let mag = hypotf(fftReal[k], fftImag[k]) * normScale
-                if mag > peak { peak = mag }
+                let mag = hypotf(localReal[k], localImag[k]) * normScale
+                if mag.isFinite && mag > peak { peak = mag }
             }
             // Convert linear magnitude to perceptual dB scale (-58 dB .. -6 dB -> 0..1)
             let db = 20.0 * log10f(max(peak, 1e-5))
             let normalized = min(max((db + 58.0) / 52.0, 0.0), 1.0)
-            let prev = smoothedBars[b]
-            let coeff: Float = normalized > prev ? 0.58 : 0.24
-            smoothedBars[b] = prev + (normalized - prev) * coeff
+            rawBars[b] = normalized.isFinite ? normalized : 0.0
         }
 
-        return buildSnapshot(from: smoothedBars)
+        let snapshotBars: [Float] = lock.withLock {
+            for b in 0..<Self.barCount {
+                let prev = smoothedBars[b].isFinite ? smoothedBars[b] : 0.0
+                let normalized = rawBars[b]
+                let coeff: Float = normalized > prev ? 0.58 : 0.24
+                smoothedBars[b] = prev + (normalized - prev) * coeff
+            }
+            return smoothedBars
+        }
+
+        return buildSnapshot(from: snapshotBars)
     }
 
     private func buildSnapshot(from bars: [Float]) -> SpectrumSnapshot {
@@ -249,8 +284,10 @@ public final class XmusicDspProcessor: @unchecked Sendable {
     private let paramLock = NSLock()
     private var pendingParams = XmusicDspParameters()
     private var configVersion: UInt64 = 1
+    private var resetEpoch: UInt64 = 1
 
     private var appliedConfigVersion: UInt64 = 0
+    private var appliedResetEpoch: UInt64 = 0
     private var appliedSampleRate: Double = 0
     private var localEnabled = false
     private var localNormEnabled = false
@@ -274,6 +311,7 @@ public final class XmusicDspProcessor: @unchecked Sendable {
     private var z1 = [Double](repeating: 0.0, count: numStages * maxChannels)
     private var z2 = [Double](repeating: 0.0, count: numStages * maxChannels)
     private var frameBuf = [Double](repeating: 0.0, count: maxChannels)
+    private var monoScratch = [Float](repeating: 0.0, count: 4096)
 
     private var wetMix: Float = 0.0
     private var rampTotalFrames: Int = 0
@@ -296,15 +334,24 @@ public final class XmusicDspProcessor: @unchecked Sendable {
         paramLock.withLock { pendingParams }
     }
 
+    /// Requests an audio-thread-safe state reset (delay lines, limiter, AGC, and flush de-click ramp).
+    /// Safe to invoke from `@MainActor` while CoreAudio is actively rendering: the actual state mutation
+    /// is deferred to the top of `processNonInterleaved(...)` on the render thread via `resetEpoch`.
     public func resetState(sampleRate: Double = 44100.0) {
-        zeroDelayLines()
+        _ = sampleRate
+        paramLock.withLock {
+            resetEpoch &+= 1
+        }
         spectrum.reset()
+    }
+
+    private func applyResetOnAudioThread(sampleRate: Double, params: XmusicDspParameters) {
+        zeroDelayLines()
         appliedConfigVersion = 0
         appliedSampleRate = 0
-        let snap = paramLock.withLock { pendingParams }
-        localEnabled = snap.enabled
-        localNormEnabled = snap.volumeNorm
-        wetMix = snap.enabled ? 1.0 : 0.0
+        localEnabled = params.enabled
+        localNormEnabled = params.volumeNorm
+        wetMix = params.enabled ? 1.0 : 0.0
         anyStageActive = false
         replayGainLinear = 1.0
         limiterEnv = 0.0
@@ -326,7 +373,7 @@ public final class XmusicDspProcessor: @unchecked Sendable {
         guard chCount > 0, frameCount > 0, sampleRate > 0 else { return }
 
         rebuildCoeffsIfNeeded(sampleRate: sampleRate)
-        let tapSpectrum = spectrum.hasConsumers
+        let tapSpectrum = spectrum.hasActiveConsumersTry()
 
         if !localEnabled
             && !localNormEnabled
@@ -344,10 +391,25 @@ public final class XmusicDspProcessor: @unchecked Sendable {
             limiterGain = 1.0
             if tapSpectrum {
                 let invCh = 1.0 / Float(chCount)
-                for f in 0..<frameCount {
-                    var mono: Float = 0.0
-                    for c in 0..<chCount { mono += channels[c][f] }
-                    spectrum.pushMonoSample(mono * invCh, sampleRate: sampleRate)
+                let scratchCap = monoScratch.count
+                var offset = 0
+                while offset < frameCount {
+                    let chunk = min(scratchCap, frameCount - offset)
+                    for i in 0..<chunk {
+                        let f = offset + i
+                        var mono: Float = 0.0
+                        for c in 0..<chCount {
+                            let s = channels[c][f]
+                            if s.isFinite { mono += s }
+                        }
+                        monoScratch[i] = mono * invCh
+                    }
+                    monoScratch.withUnsafeBufferPointer { ptr in
+                        if let base = ptr.baseAddress {
+                            spectrum.pushMonoSamples(base, count: chunk, sampleRate: sampleRate)
+                        }
+                    }
+                    offset += chunk
                 }
             }
             return
@@ -360,6 +422,8 @@ public final class XmusicDspProcessor: @unchecked Sendable {
         let agcAlpha = 1.0 - exp(-1.0 / max(1.0, sampleRate * 1.5))
         let fastNormSlew = 1.0 - exp(-1.0 / max(1.0, sampleRate * 0.040))
         let hasReplayGain = localReplayGainDb.isFinite
+        var monoCount = 0
+        let scratchCap = monoScratch.count
 
         for f in 0..<frameCount {
             if wetMix < targetWet {
@@ -381,7 +445,8 @@ public final class XmusicDspProcessor: @unchecked Sendable {
             var frameSqSum = 0.0
 
             for c in 0..<chCount {
-                let x = Double(channels[c][f])
+                let rawX = Double(channels[c][f])
+                let x = rawX.isFinite ? rawX : 0.0
                 let sample: Double
                 if runDsp {
                     var wet = x
@@ -394,7 +459,7 @@ public final class XmusicDspProcessor: @unchecked Sendable {
                             if !v.isFinite {
                                 z1[idx] = 0.0
                                 z2[idx] = 0.0
-                                v = wet
+                                v = 0.0
                             } else {
                                 z1[idx] = nz1
                                 z2[idx] = nz2
@@ -460,12 +525,31 @@ public final class XmusicDspProcessor: @unchecked Sendable {
             var monoSum = 0.0
             for c in 0..<chCount {
                 var y = frameBuf[c] * env
-                if y > 1.0 { y = 1.0 } else if y < -1.0 { y = -1.0 }
+                if !y.isFinite { y = 0.0 }
+                else if y > 1.0 { y = 1.0 }
+                else if y < -1.0 { y = -1.0 }
                 channels[c][f] = Float(y)
                 if tapSpectrum { monoSum += y }
             }
             if tapSpectrum {
-                spectrum.pushMonoSample(Float(monoSum * invCh), sampleRate: sampleRate)
+                monoScratch[monoCount] = Float(monoSum * invCh)
+                monoCount += 1
+                if monoCount == scratchCap {
+                    monoScratch.withUnsafeBufferPointer { ptr in
+                        if let base = ptr.baseAddress {
+                            spectrum.pushMonoSamples(base, count: scratchCap, sampleRate: sampleRate)
+                        }
+                    }
+                    monoCount = 0
+                }
+            }
+        }
+        if tapSpectrum && monoCount > 0 {
+            let pendingCount = monoCount
+            monoScratch.withUnsafeBufferPointer { ptr in
+                if let base = ptr.baseAddress {
+                    spectrum.pushMonoSamples(base, count: pendingCount, sampleRate: sampleRate)
+                }
             }
         }
     }
@@ -488,15 +572,23 @@ public final class XmusicDspProcessor: @unchecked Sendable {
 
     private func rebuildCoeffsIfNeeded(sampleRate: Double) {
         var ver: UInt64 = 0
+        var reqReset: UInt64 = 0
         var snap = XmusicDspParameters()
         guard paramLock.try() else { return }
         ver = configVersion
-        if appliedConfigVersion == ver && appliedSampleRate == sampleRate {
+        reqReset = resetEpoch
+        let needsReset = appliedResetEpoch != reqReset
+        if !needsReset && appliedConfigVersion == ver && appliedSampleRate == sampleRate {
             paramLock.unlock()
             return
         }
         snap = pendingParams
         paramLock.unlock()
+
+        if needsReset {
+            applyResetOnAudioThread(sampleRate: sampleRate, params: snap)
+            appliedResetEpoch = reqReset
+        }
 
         localNormEnabled = snap.volumeNorm
         localReplayGainDb = snap.replayGainDb

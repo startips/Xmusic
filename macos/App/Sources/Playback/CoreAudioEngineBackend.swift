@@ -122,6 +122,15 @@ private final class CoreAudioPlaybackStateBox: @unchecked Sendable {
     }
 }
 
+private final class ChannelPointerScratch: @unchecked Sendable {
+    var ptrs: [UnsafeMutablePointer<Float>]
+
+    init(capacity: Int) {
+        self.ptrs = []
+        self.ptrs.reserveCapacity(max(1, capacity))
+    }
+}
+
 /// Phase 2 audiophile audio engine built on native CoreAudio + `AVAudioEngine`:
 /// - Uses `AudioStreamCache` (disk LRU + fast-fail HTTP 400/401/403/404/410/416) for remote streams
 /// - Decodes FLAC / ALAC / MP3 / AAC / WAV via native `AVAudioFile` on a dedicated high-priority queue
@@ -168,9 +177,10 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
 
     private let engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
-    private let fallbackBackend = AVPlayerBackend()
+    private let fallbackBackend = AVPlayerBackend(configureRemoteCommands: false)
     private var usingFallback = false
     private var selectedOutputDeviceUID: String?
+    private var loadToken: UInt64 = 0
 
     private let decodeQueue = DispatchQueue(label: "com.startips.xmusic.coreaudio.decode", qos: .userInteractive)
     private var activeFileURL: URL?
@@ -200,9 +210,6 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             self.bufferedSec = buf
             self.onProgressChanged?(cur, dur, buf)
         }
-        fallbackBackend.onRemoteNext = { [weak self] in self?.onRemoteNext?() }
-        fallbackBackend.onRemotePrevious = { [weak self] in self?.onRemotePrevious?() }
-        fallbackBackend.onRemoteTogglePlayPause = { [weak self] in self?.onRemoteTogglePlayPause?() }
 
         configureRemoteCommands()
         startProgressTimer()
@@ -221,6 +228,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
 
     func load(_ request: AudioStreamRequest, autoPlay: Bool) async throws {
         stopInternal(resetTrackInfo: false)
+        let token = loadToken
         state = .buffering
 
         let localURL: URL
@@ -235,15 +243,27 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
                     headers: request.headers
                 )
             } catch {
-                // Fast-fail HTTP 400/401/403/404/410/416 should propagate so caller can retry/switch source
-                if case AudioCacheError.fastFailHTTP = error {
-                    throw error
+                if error is CancellationError || Task.isCancelled || token != loadToken {
+                    throw CancellationError()
                 }
-                // Fallback to direct AVPlayer streaming for non-cacheable streams
+                // Propagate fast-fail HTTP and empty/non-audio responses so caller can fallback to 128k or another source.
+                if let cacheErr = error as? AudioCacheError {
+                    switch cacheErr {
+                    case .fastFailHTTP, .emptyStream, .invalidAudioContent:
+                        throw cacheErr
+                    }
+                }
+                // Ensure CoreAudio engine is stopped before handing off to AVPlayer fallback so both never play simultaneously.
+                engine.stop()
                 usingFallback = true
                 try await fallbackBackend.load(request, autoPlay: autoPlay)
                 return
             }
+        }
+
+        try Task.checkCancellation()
+        guard token == loadToken else {
+            throw CancellationError()
         }
 
         // Open with CoreAudio AVAudioFile; if container unsupported, fall back seamlessly to AVPlayer
@@ -251,6 +271,11 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         do {
             audioFile = try AVAudioFile(forReading: localURL)
         } catch {
+            try Task.checkCancellation()
+            guard token == loadToken else {
+                throw CancellationError()
+            }
+            engine.stop()
             usingFallback = true
             let fallbackReq = request.isLocalFile
                 ? AudioStreamRequest(url: localURL, isLocalFile: true)
@@ -370,30 +395,30 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         let sr = format.sampleRate
         let chCount = Int(format.channelCount)
         let stateBox = self.playbackState
+        let channelScratch = ChannelPointerScratch(capacity: chCount)
 
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
             let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
             let frames = Int(frameCount)
-            var channelPtrs: [UnsafeMutablePointer<Float>] = []
-            channelPtrs.reserveCapacity(chCount)
+            channelScratch.ptrs.removeAll(keepingCapacity: true)
             for i in 0..<min(abl.count, chCount) {
                 if let ptr = abl[i].mData?.assumingMemoryBound(to: Float.self) {
-                    channelPtrs.append(ptr)
+                    channelScratch.ptrs.append(ptr)
                 }
             }
-            guard !channelPtrs.isEmpty else { return noErr }
+            guard !channelScratch.ptrs.isEmpty else { return noErr }
 
             let playing = stateBox.withLock { $0.isEnginePlaying }
             if !playing {
-                for ptr in channelPtrs {
+                for ptr in channelScratch.ptrs {
                     ptr.initialize(repeating: 0, count: frames)
                 }
                 return noErr
             }
 
-            let (readFrames, reachedEnd) = ring.read(into: channelPtrs, frameCount: frames)
+            let (readFrames, reachedEnd) = ring.read(into: channelScratch.ptrs, frameCount: frames)
             if readFrames > 0 {
-                dsp.processNonInterleaved(channels: channelPtrs, frameCount: frames, sampleRate: sr)
+                dsp.processNonInterleaved(channels: channelScratch.ptrs, frameCount: frames, sampleRate: sr)
                 stateBox.withLock { $0.decodedFramesConsumed += Int64(readFrames) }
             }
             if reachedEnd {
@@ -507,6 +532,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     }
 
     private func stopInternal(resetTrackInfo: Bool) {
+        loadToken &+= 1
         fallbackBackend.stop()
         usingFallback = false
         playbackState.withLock { box in

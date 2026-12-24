@@ -47,11 +47,13 @@ final class AVPlayerBackend: AudioPlayerBackend {
     private var currentTrackInfo: (title: String, artist: String, album: String, duration: Double)?
     private var remoteCommandsConfigured = false
 
-    init() {
+    init(configureRemoteCommands shouldConfigureRemoteCommands: Bool = true) {
         player.automaticallyWaitsToMinimizeStalling = true
         player.volume = volume
         installPeriodicObserver()
-        configureRemoteCommands()
+        if shouldConfigureRemoteCommands {
+            configureRemoteCommands()
+        }
     }
 
     func load(_ request: AudioStreamRequest, autoPlay: Bool) async throws {

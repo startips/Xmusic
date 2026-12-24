@@ -1010,6 +1010,90 @@ final class XmusicCoreTests: XCTestCase {
         let reloaded = PlaylistRepository(storage: storage)
         XCTAssertEqual(reloaded.userPlaylists().first?.locationUpdateTime, 1_750_000_000_000)
     }
+
+    func testBatch1AuditFixes() async throws {
+        // P0-10: ScriptURLValidator rejects hex/octal IPv4 and IPv6 zone-ID fail-closed
+        for raw in [
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://127.1/",
+            "http://[fe80::1%25en0]/",
+            "http://[::1%25lo0]/",
+            "http://198.18.0.1/",
+        ] {
+            if let u = URL(string: raw) {
+                XCTAssertFalse(ScriptURLValidator.isAllowed(u), "Expected blocked: \(raw)")
+            }
+        }
+        XCTAssertTrue(ScriptURLValidator.isAllowed(URL(string: "https://example.com/api")!))
+
+        // P1-4: StoredSyncConfig statsEpoch round-trip & ListeningStatsRepository backup/rollback shard reset
+        let cfg = StoredSyncConfig(serverUrl: "https://sync.example.com", deviceId: "dev_1", token: "tok", statsEpoch: 4)
+        let cfgStr = try XmusicSyncContract.serializeConfigJSON(cfg)
+        XCTAssertEqual(XmusicSyncContract.parseConfigJSON(cfgStr).statsEpoch, 4)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-batch1-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let stats = ListeningStatsRepository(storage: storage)
+        let t1 = MusicTrack(id: "wy_1", source: "wy", songId: "1", name: "Song", singer: "A", albumName: "")
+        stats.recordQualifiedPlay(track: t1, incrementPlayCount: true, deltaSeconds: 120)
+        XCTAssertEqual(stats.exportLocalShardObject()["totalSeconds"] as? Int64, 120)
+        stats.resetLocalShard()
+        XCTAssertEqual(stats.exportLocalShardObject()["totalSeconds"] as? Int64, 0)
+
+        // Backup restore reloads display and resets local shard to restored stats
+        let restoredStatsJSON = #"{"totalSeconds":500,"totalPlays":9,"dailySeconds":{},"hourlySeconds":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tracks":{},"recentHistory":[]}"#
+        try storage.setItem(ListeningStatsRepository.keyStats, value: restoredStatsJSON)
+        stats.reloadFromStorage(resetLocalShard: true)
+        XCTAssertEqual(stats.exportLocalShardObject()["totalSeconds"] as? Int64, 500)
+
+        // P1-5: SettingsCodec preserves Android Material You "dynamic" theme seed
+        var settings = AppSettings()
+        settings.themeSeedId = XmusicThemeSeeds.androidDynamicSeedId
+        let mergedSettingsStr = try SettingsCodec.mergeSettingsJSON(existingRawJSON: nil, settings: settings)
+        let parsedSettings = SettingsCodec.parseSettingsJSON(mergedSettingsStr)
+        XCTAssertEqual(parsedSettings.themeSeedId, XmusicThemeSeeds.androidDynamicSeedId)
+
+        // P1-2: UserApiInfo decodes legacy JSON without updatedAt and preserves updatedAt when present
+        let legacyApiJSON = #"{"id":"a1","name":"Src","description":"","version":"1.0","author":"Me","homepage":"","allowShowUpdateAlert":true}"#
+        let decodedLegacy = try JSONDecoder().decode(UserApiInfo.self, from: Data(legacyApiJSON.utf8))
+        XCTAssertEqual(decodedLegacy.updatedAt, 0)
+        let modernApi = UserApiInfo(id: "a2", name: "Src2", description: "", version: "2.0", author: "Me", homepage: "", updatedAt: 123456)
+        let modernData = try JSONEncoder().encode(modernApi)
+        XCTAssertEqual(try JSONDecoder().decode(UserApiInfo.self, from: modernData).updatedAt, 123456)
+
+        // P0-9: XmusicDspProcessor deferred resetState & NaN sanitization
+        let dsp = XmusicDspProcessor()
+        dsp.updateParameters(XmusicDspParameters(enabled: true, bands: [300, 0, 0, 0, 0], volumeNorm: true))
+        dsp.resetState(sampleRate: 44100.0)
+        var left: [Float] = [.nan, 0.5, -0.5, .infinity]
+        var right: [Float] = [0.25, .nan, -0.25, -.infinity]
+        left.withUnsafeMutableBufferPointer { lBuf in
+            right.withUnsafeMutableBufferPointer { rBuf in
+                dsp.processNonInterleaved(
+                    channels: [lBuf.baseAddress!, rBuf.baseAddress!],
+                    frameCount: 4,
+                    sampleRate: 44100.0
+                )
+            }
+        }
+        XCTAssertTrue(left.allSatisfy { $0.isFinite && abs($0) <= 1.0 })
+        XCTAssertTrue(right.allSatisfy { $0.isFinite && abs($0) <= 1.0 })
+
+        // AudioStreamCache evictIfNeeded(protecting:) keeps active file even when maxSizeMb == 0
+        let cacheDir = tempDir.appendingPathComponent("audio_cache", isDirectory: true)
+        let cache = AudioStreamCache(directoryURL: cacheDir, maxSizeMb: 0)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let activeFile = cacheDir.appendingPathComponent("active.mp3")
+        let staleFile = cacheDir.appendingPathComponent("stale.mp3")
+        try Data(repeating: 0x11, count: 8192).write(to: activeFile)
+        try Data(repeating: 0x22, count: 8192).write(to: staleFile)
+        await cache.evictIfNeeded(protecting: activeFile)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: activeFile.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleFile.path))
+    }
 }
 
 private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {

@@ -26,7 +26,7 @@ public actor AudioStreamCache {
 
     private struct DownloadEntry {
         let task: Task<URL, Error>
-        var foregroundWaiters: Int
+        var foregroundWaiterIds: Set<UUID>
         var isPrefetch: Bool
     }
 
@@ -92,9 +92,10 @@ public actor AudioStreamCache {
             return existing
         }
 
+        let waiterId = UUID()
         let task: Task<URL, Error>
         if var existingEntry = inFlight[cacheKey] {
-            existingEntry.foregroundWaiters += 1
+            existingEntry.foregroundWaiterIds.insert(waiterId)
             existingEntry.isPrefetch = false
             inFlight[cacheKey] = existingEntry
             task = existingEntry.task
@@ -106,22 +107,35 @@ public actor AudioStreamCache {
                 fileExtension: fileExtension,
                 priority: .userInitiated
             )
-            inFlight[cacheKey] = DownloadEntry(task: task, foregroundWaiters: 1, isPrefetch: false)
+            inFlight[cacheKey] = DownloadEntry(task: task, foregroundWaiterIds: [waiterId], isPrefetch: false)
         }
 
         defer {
-            if var entry = inFlight[cacheKey] {
-                entry.foregroundWaiters = max(0, entry.foregroundWaiters - 1)
-                if entry.foregroundWaiters == 0 && !entry.isPrefetch {
-                    inFlight.removeValue(forKey: cacheKey)
-                } else {
-                    inFlight[cacheKey] = entry
-                }
+            releaseForegroundWaiter(cacheKey: cacheKey, waiterId: waiterId, cancelIfLast: false)
+        }
+        let resultURL = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            Task { [weak self] in
+                await self?.releaseForegroundWaiter(cacheKey: cacheKey, waiterId: waiterId, cancelIfLast: true)
             }
         }
-        let resultURL = try await task.value
-        evictIfNeeded()
+        try Task.checkCancellation()
+        evictIfNeeded(protecting: resultURL)
         return resultURL
+    }
+
+    private func releaseForegroundWaiter(cacheKey: String, waiterId: UUID, cancelIfLast: Bool) {
+        guard var entry = inFlight[cacheKey] else { return }
+        entry.foregroundWaiterIds.remove(waiterId)
+        if entry.foregroundWaiterIds.isEmpty && !entry.isPrefetch {
+            if cancelIfLast {
+                entry.task.cancel()
+            }
+            inFlight.removeValue(forKey: cacheKey)
+        } else {
+            inFlight[cacheKey] = entry
+        }
     }
 
     /// Best-effort background pre-cache for the upcoming track.
@@ -150,18 +164,18 @@ public actor AudioStreamCache {
                 fileExtension: fileExtension,
                 priority: .utility
             )
-            inFlight[cacheKey] = DownloadEntry(task: task, foregroundWaiters: 0, isPrefetch: true)
+            inFlight[cacheKey] = DownloadEntry(task: task, foregroundWaiterIds: [], isPrefetch: true)
         }
 
         defer {
-            if let entry = inFlight[cacheKey], entry.foregroundWaiters == 0, entry.isPrefetch {
+            if let entry = inFlight[cacheKey], entry.foregroundWaiterIds.isEmpty, entry.isPrefetch {
                 inFlight.removeValue(forKey: cacheKey)
             }
         }
 
         do {
             let resultURL = try await task.value
-            evictIfNeeded()
+            evictIfNeeded(protecting: resultURL)
             return resultURL
         } catch {
             return nil
@@ -170,7 +184,7 @@ public actor AudioStreamCache {
 
     /// Cancels a background prefetch download unless active playback has already attached to it.
     public func cancelPrefetch(forKey cacheKey: String) {
-        guard let entry = inFlight[cacheKey], entry.isPrefetch, entry.foregroundWaiters == 0 else { return }
+        guard let entry = inFlight[cacheKey], entry.isPrefetch, entry.foregroundWaiterIds.isEmpty else { return }
         entry.task.cancel()
         inFlight.removeValue(forKey: cacheKey)
     }
@@ -178,7 +192,7 @@ public actor AudioStreamCache {
     /// Cancels all pure background prefetch downloads without affecting active playback.
     public func cancelAllPrefetches() {
         let keys = inFlight.compactMap { (key, entry) in
-            (entry.isPrefetch && entry.foregroundWaiters == 0) ? key : nil
+            (entry.isPrefetch && entry.foregroundWaiterIds.isEmpty) ? key : nil
         }
         for key in keys {
             inFlight[key]?.task.cancel()
@@ -263,12 +277,20 @@ public actor AudioStreamCache {
         }
     }
 
-    public func evictIfNeeded() {
+    public func evictIfNeeded(protecting protectedURL: URL? = nil) {
+        let protectedPath = protectedURL?.standardizedFileURL.path
+        let fm = FileManager.default
         guard maxBytes > 0 else {
-            clearAll()
+            // When cache cap is 0 MB, remove older cached files while preserving the just-downloaded
+            // active track (and never aborting unrelated in-flight downloads).
+            if let urls = try? fm.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
+                for u in urls {
+                    if let protectedPath, u.standardizedFileURL.path == protectedPath { continue }
+                    try? fm.removeItem(at: u)
+                }
+            }
             return
         }
-        let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: directoryURL,
             includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
@@ -294,6 +316,7 @@ public actor AudioStreamCache {
         entries.sort { $0.mtime < $1.mtime }
         for e in entries {
             guard total > maxBytes else { break }
+            if let protectedPath, e.url.standardizedFileURL.path == protectedPath { continue }
             try? fm.removeItem(at: e.url)
             total -= e.size
         }

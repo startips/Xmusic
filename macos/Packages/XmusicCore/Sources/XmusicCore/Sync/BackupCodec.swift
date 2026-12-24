@@ -269,7 +269,7 @@ public enum BackupCodec {
         if let statsObj = root["listeningStats"] as? [String: Any],
            let stData = try? JSONSerialization.data(withJSONObject: statsObj, options: [.sortedKeys]) {
             try? storage.setItem(ListeningStatsRepository.keyStats, value: String(decoding: stData, as: UTF8.self))
-            stats?.reloadFromStorage()
+            stats?.reloadFromStorage(resetLocalShard: true)
         }
         if let eqObj = root["eqProfiles"] as? [String: Any],
            let eqData = try? JSONSerialization.data(withJSONObject: eqObj, options: [.sortedKeys]) {

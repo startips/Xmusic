@@ -216,14 +216,17 @@ public final class ListeningStatsRepository: @unchecked Sendable {
 
     public init(storage: XmusicStorageEngine) {
         self.storage = storage
-        reloadFromStorage()
+        reloadFromStorage(resetLocalShard: false)
     }
 
-    public func reloadFromStorage() {
+    public func reloadFromStorage(resetLocalShard: Bool = false) {
         let display = Self.parseStatsJSON(try? storage.getItem(Self.keyStats))
         let shardStr = try? storage.getItem(Self.keyLocalStatsShard)
         let shard: RawStatsData
-        if let shardStr, !shardStr.isEmpty {
+        if resetLocalShard {
+            shard = display
+            try? storage.setItem(Self.keyLocalStatsShard, value: Self.serializeStatsJSON(shard))
+        } else if let shardStr, !shardStr.isEmpty {
             shard = Self.parseStatsJSON(shardStr)
         } else {
             // Legacy bootstrap: seed local shard from display stats once if missing
@@ -344,6 +347,16 @@ public final class ListeningStatsRepository: @unchecked Sendable {
     public func exportLocalShardObject() -> [String: Any] {
         let shard = lock.withLock { localShardRaw }
         return Self.toJSONObject(shard)
+    }
+
+    /// Resets this Mac's local sync shard (e.g. after server-side listening_stats rollback
+    /// advances `statsEpoch`) so pre-rollback plays are not double-counted onto `__baseline__`.
+    public func resetLocalShard() {
+        let empty = RawStatsData()
+        lock.withLock {
+            localShardRaw = empty
+        }
+        try? storage.setItem(Self.keyLocalStatsShard, value: Self.serializeStatsJSON(empty))
     }
 
     public func applySyncedAggregatedStats(_ remoteObj: [String: Any]) {

@@ -31,7 +31,7 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            if enforceSsrf && !allowLoopback, let url = request.url, !ScriptURLValidator.isAllowed(url) {
+            if enforceSsrf && !allowLoopback, let url = request.url, !ScriptURLValidator.isAllowedResolvingDNS(url) {
                 ssrfError = "Blocked local/private network redirect"
                 completionHandler(nil)
                 task.cancel()
@@ -73,7 +73,7 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
         guard let url = URL(string: request.url) else {
             throw NativeSdkError.InvalidInput(reason: "Invalid URL: \(request.url)")
         }
-        if request.enforceSsrf && !allowLoopbackForTest && !ScriptURLValidator.isAllowed(url) {
+        if request.enforceSsrf && !allowLoopbackForTest && !ScriptURLValidator.isAllowedResolvingDNS(url) {
             throw NativeSdkError.SsrfBlocked(reason: "Blocked local/private network request")
         }
 

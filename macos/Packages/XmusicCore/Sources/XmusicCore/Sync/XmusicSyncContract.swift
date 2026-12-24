@@ -29,6 +29,7 @@ public struct StoredSyncConfig: Codable, Equatable, Sendable {
     public var revisions: [String: Int64]
     public var dirtyModules: Set<String>
     public var lastSyncAt: Int64
+    public var statsEpoch: Int64
 
     public init(
         serverUrl: String = "",
@@ -39,7 +40,8 @@ public struct StoredSyncConfig: Codable, Equatable, Sendable {
         enabledModules: Set<String> = Set(SyncModule.defaultEnabled.map(\.rawValue)),
         revisions: [String: Int64] = [:],
         dirtyModules: Set<String> = [],
-        lastSyncAt: Int64 = 0
+        lastSyncAt: Int64 = 0,
+        statsEpoch: Int64 = 0
     ) {
         self.serverUrl = serverUrl
         self.serverName = serverName
@@ -50,6 +52,27 @@ public struct StoredSyncConfig: Codable, Equatable, Sendable {
         self.revisions = revisions
         self.dirtyModules = dirtyModules
         self.lastSyncAt = lastSyncAt
+        self.statsEpoch = statsEpoch
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case serverUrl, serverName, deviceId, deviceName, token
+        case enabledModules, revisions, dirtyModules, lastSyncAt, statsEpoch
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl) ?? ""
+        serverName = try c.decodeIfPresent(String.self, forKey: .serverName) ?? ""
+        deviceId = try c.decodeIfPresent(String.self, forKey: .deviceId) ?? ""
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
+        token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
+        enabledModules = try c.decodeIfPresent(Set<String>.self, forKey: .enabledModules)
+            ?? Set(SyncModule.defaultEnabled.map(\.rawValue))
+        revisions = try c.decodeIfPresent([String: Int64].self, forKey: .revisions) ?? [:]
+        dirtyModules = try c.decodeIfPresent(Set<String>.self, forKey: .dirtyModules) ?? []
+        lastSyncAt = try c.decodeIfPresent(Int64.self, forKey: .lastSyncAt) ?? 0
+        statsEpoch = max(0, try c.decodeIfPresent(Int64.self, forKey: .statsEpoch) ?? 0)
     }
 
     public var isPaired: Bool {
@@ -116,6 +139,7 @@ public enum XmusicSyncContract {
             }
         }
         let lastSync = (obj["lastSyncAt"] as? NSNumber)?.int64Value ?? 0
+        let statsEpoch = max(0, (obj["statsEpoch"] as? NSNumber)?.int64Value ?? 0)
         return StoredSyncConfig(
             serverUrl: (obj["serverUrl"] as? String) ?? "",
             serverName: (obj["serverName"] as? String) ?? "",
@@ -125,7 +149,8 @@ public enum XmusicSyncContract {
             enabledModules: enabled,
             revisions: revs,
             dirtyModules: dirty,
-            lastSyncAt: lastSync
+            lastSyncAt: lastSync,
+            statsEpoch: statsEpoch
         )
     }
 
@@ -140,6 +165,7 @@ public enum XmusicSyncContract {
             "revisions": cfg.revisions,
             "dirtyModules": cfg.dirtyModules.sorted(),
             "lastSyncAt": cfg.lastSyncAt,
+            "statsEpoch": cfg.statsEpoch,
         ]
         let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
@@ -154,30 +180,96 @@ public enum ScriptURLValidator {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return false
         }
-        guard let host = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: " []")).lowercased(),
-              !host.isEmpty else {
+        guard let rawHost = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: " []")).lowercased(),
+              !rawHost.isEmpty else {
             return false
         }
-        if host == "localhost"
-            || host.hasSuffix(".localhost")
-            || host.hasSuffix(".local")
-            || host.hasSuffix(".internal") {
+        if rawHost == "localhost"
+            || rawHost.hasSuffix(".localhost")
+            || rawHost.hasSuffix(".local")
+            || rawHost.hasSuffix(".internal") {
             return false
         }
 
         var v4 = in_addr()
-        if host.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
+        if rawHost.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
             return !isDisallowedIPv4(v4)
         }
-        var v6 = in6_addr()
-        if host.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 {
-            return !isDisallowedIPv6(v6)
-        }
-        // Reject unusual numeric-only IPv4 literals (e.g. decimal/octal/short forms)
-        if host.allSatisfy({ $0.isNumber || $0 == "." }) {
+        // Reject non-canonical IPv4 literals parsed by BSD inet_aton (hex 0x7f000001, octal 0177.0.0.1,
+        // short 127.1, decimal 2130706433) and numeric-only forms.
+        var legacyV4 = in_addr()
+        if rawHost.withCString({ inet_aton($0, &legacyV4) }) != 0 {
             return false
         }
+        if rawHost.allSatisfy({ $0.isNumber || $0 == "." }) {
+            return false
+        }
+        // Fail closed on any IPv6 literal or scoped zone-ID host (e.g. fe80::1%en0 or ::1%25lo0).
+        if rawHost.contains("%") {
+            return false
+        }
+        if rawHost.contains(":") {
+            var v6 = in6_addr()
+            guard rawHost.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 else {
+                return false
+            }
+            return !isDisallowedIPv6(v6)
+        }
         return true
+    }
+
+    /// Performs full SSRF validation including synchronous `getaddrinfo` DNS resolution,
+    /// rejecting any hostname that resolves to loopback, link-local, RFC1918, CGNAT, ULA,
+    /// multicast, or reserved IPv4/IPv6 addresses.
+    public static func isAllowedResolvingDNS(_ url: URL) -> Bool {
+        guard isAllowed(url),
+              let rawHost = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: " []")).lowercased(),
+              !rawHost.isEmpty else {
+            return false
+        }
+        var v4 = in_addr()
+        if rawHost.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
+            return !isDisallowedIPv4(v4)
+        }
+        if rawHost.contains(":") {
+            let strippedZone = rawHost.split(separator: "%", maxSplits: 1).first.map(String.init) ?? rawHost
+            var v6 = in6_addr()
+            guard strippedZone.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 else {
+                return false
+            }
+            return !isDisallowedIPv6(v6)
+        }
+
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        let rc = rawHost.withCString { cHost in
+            getaddrinfo(cHost, nil, &hints, &res)
+        }
+        guard rc == 0, let first = res else {
+            return false
+        }
+        defer { freeaddrinfo(first) }
+
+        var sawAddress = false
+        var cur: UnsafeMutablePointer<addrinfo>? = first
+        while let ptr = cur {
+            let info = ptr.pointee
+            if let sa = info.ai_addr {
+                if info.ai_family == AF_INET {
+                    let sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                    if isDisallowedIPv4(sin.sin_addr) { return false }
+                    sawAddress = true
+                } else if info.ai_family == AF_INET6 {
+                    let sin6 = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+                    if isDisallowedIPv6(sin6.sin6_addr) { return false }
+                    sawAddress = true
+                }
+            }
+            cur = info.ai_next
+        }
+        return sawAddress
     }
 
     private static func isDisallowedIPv4(_ addr: in_addr) -> Bool {
@@ -189,6 +281,7 @@ public enum ScriptURLValidator {
         if b0 == 169 && b1 == 254 { return true }                                 // 169.254.0.0/16 link-local
         if b0 == 172 && (16...31).contains(b1) { return true }                    // 172.16.0.0/12
         if b0 == 192 && b1 == 168 { return true }                                 // 192.168.0.0/16
+        if b0 == 198 && (b1 & 0xFE) == 18 { return true }                         // 198.18.0.0/15 benchmark
         if b0 >= 224 { return true }                                              // multicast / reserved
         return false
     }
@@ -205,6 +298,12 @@ public enum ScriptURLValidator {
         }
         // IPv4-mapped IPv6 ::ffff:a.b.c.d
         if bytes.prefix(10).allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            let mapped = UInt32(bytes[12]) << 24 | UInt32(bytes[13]) << 16 | UInt32(bytes[14]) << 8 | UInt32(bytes[15])
+            return isDisallowedIPv4(in_addr(s_addr: mapped.bigEndian))
+        }
+        // NAT64 well-known prefix 64:ff9b::/96
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B
+            && bytes[4..<12].allSatisfy({ $0 == 0 }) {
             let mapped = UInt32(bytes[12]) << 24 | UInt32(bytes[13]) << 16 | UInt32(bytes[14]) << 8 | UInt32(bytes[15])
             return isDisallowedIPv4(in_addr(s_addr: mapped.bigEndian))
         }

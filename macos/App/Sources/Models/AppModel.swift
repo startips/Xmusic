@@ -368,6 +368,11 @@ final class AppStateModel {
                         self?.applyRemoteSettings(parsed)
                     }
                 },
+                onEqProfilesRestored: { [weak self] in
+                    Task { @MainActor in
+                        self?.reloadEqProfilesFromStorage()
+                    }
+                },
                 onStateChanged: { [weak self] newState in
                     Task { @MainActor in
                         self?.syncState = newState
@@ -1885,7 +1890,8 @@ final class AppStateModel {
             preferredQuality: quality,
             forceRefresh: forceRefresh
         )
-        guard !Task.isCancelled, let url = URL(string: resolved.url) else {
+        try Task.checkCancellation()
+        guard let url = URL(string: resolved.url) else {
             throw UserApiError.invalidResolvedURL
         }
         playback.actualQuality = resolved.actualQuality
@@ -2040,25 +2046,30 @@ final class AppStateModel {
 
     private func handleTrackEnded() {
         guard !playback.queue.isEmpty else { return }
-        if playback.playMode == .singleLoop, let cur = playback.currentTrack {
-            playback.activeLyricIndex = -1
-            progress.currentSeconds = 0.0
-            statsTracker.onTrackSessionStarted(trackId: cur.id, preserveIfSameTrack: false)
-            Task { [weak self] in
-                guard let self else { return }
-                await self.audioBackend.seek(to: 0.0)
-                self.audioBackend.play()
-            }
-            return
-        }
-        if let next = queuePlanner.advanceNextTrack(
+        guard let next = queuePlanner.advanceNextTrack(
             queue: playback.queue,
             currentTrackId: playback.currentTrack?.id,
             mode: playback.playMode,
             fromTrackEnd: true
-        ) {
-            playTrack(next)
+        ) else {
+            return
         }
+        // In-place fast replay for single-loop AND 1-track listLoop/random queues so the
+        // current track restarts from 0s without re-resolving URL or reloading lyrics/cover.
+        if let cur = playback.currentTrack, next.id == cur.id, playback.errorMessage == nil {
+            playback.activeLyricIndex = -1
+            progress.currentSeconds = 0.0
+            statsTracker.onTrackSessionStarted(trackId: cur.id, preserveIfSameTrack: false)
+            playTask?.cancel()
+            playTask = Task { [weak self] in
+                guard let self else { return }
+                await self.audioBackend.seek(to: 0.0)
+                guard !Task.isCancelled, self.playback.currentTrack?.id == cur.id else { return }
+                self.audioBackend.play()
+            }
+            return
+        }
+        playTrack(next)
     }
 
     func playNextTrack() {
@@ -2285,7 +2296,13 @@ final class AppStateModel {
                     playlists: playlistRepo,
                     stats: statsRepo
                 ) { [weak self] parsed, _ in
+                    self?.settingsBox.set(parsed)
                     self?.applyRemoteSettings(parsed)
+                }
+                reloadEqProfilesFromStorage()
+                tasteStore?.reloadFromStorage()
+                if let tasteStore {
+                    self.tasteSummary = tasteStore.buildSummary()
                 }
                 showToast(String(format: String(localized: "toast.backup_restored"), summary.restoredPlaylistCount, summary.restoredTrackCount))
             } else {

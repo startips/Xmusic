@@ -258,8 +258,11 @@ public enum SettingsCodec {
             obj["version"] = "2.1"
         }
         obj["common.themeMode"] = settings.themeMode.rawValue
-        // Guard against macOS-only IDs ever leaking into synced `theme.id`.
-        obj["theme.id"] = XmusicThemeSeeds.options.contains(where: { $0.id == settings.themeSeedId })
+        // Guard against macOS-only IDs ever leaking into synced `theme.id`,
+        // while preserving Android's valid Material You `"dynamic"` seed ID.
+        let isValidSyncedSeed = settings.themeSeedId == XmusicThemeSeeds.androidDynamicSeedId
+            || XmusicThemeSeeds.options.contains(where: { $0.id == settings.themeSeedId })
+        obj["theme.id"] = isValidSyncedSeed
             ? settings.themeSeedId
             : XmusicThemeSeeds.defaultSeedId
         if let custom = settings.customSeedColor, !custom.isEmpty {

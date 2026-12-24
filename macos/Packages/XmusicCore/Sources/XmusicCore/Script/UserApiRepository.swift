@@ -9,6 +9,7 @@ public struct UserApiInfo: Codable, Equatable, Identifiable, Sendable {
     public let author: String
     public let homepage: String
     public var allowShowUpdateAlert: Bool
+    public var updatedAt: Int64
 
     public init(
         id: String,
@@ -17,7 +18,8 @@ public struct UserApiInfo: Codable, Equatable, Identifiable, Sendable {
         version: String,
         author: String,
         homepage: String,
-        allowShowUpdateAlert: Bool = true
+        allowShowUpdateAlert: Bool = true,
+        updatedAt: Int64 = 0
     ) {
         self.id = id
         self.name = name
@@ -26,6 +28,23 @@ public struct UserApiInfo: Codable, Equatable, Identifiable, Sendable {
         self.author = author
         self.homepage = homepage
         self.allowShowUpdateAlert = allowShowUpdateAlert
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, description, version, author, homepage, allowShowUpdateAlert, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        homepage = try c.decodeIfPresent(String.self, forKey: .homepage) ?? ""
+        allowShowUpdateAlert = try c.decodeIfPresent(Bool.self, forKey: .allowShowUpdateAlert) ?? true
+        updatedAt = max(0, try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0)
     }
 }
 
@@ -161,7 +180,8 @@ public final class UserApiRepository: @unchecked Sendable {
             version: meta.version,
             author: meta.author,
             homepage: meta.homepage,
-            allowShowUpdateAlert: existing?.allowShowUpdateAlert ?? true
+            allowShowUpdateAlert: existing?.allowShowUpdateAlert ?? true,
+            updatedAt: ts
         )
         if existing != nil {
             apis = apis.map { $0.id == info.id ? info : $0 }
@@ -276,7 +296,7 @@ public final class UserApiRepository: @unchecked Sendable {
                 "homepage": info.homepage,
                 "allowShowUpdateAlert": info.allowShowUpdateAlert,
                 "script": script,
-                "updatedAt": nowMs,
+                "updatedAt": info.updatedAt > 0 ? info.updatedAt : nowMs,
             ])
         }
         return ["apis": arr]
@@ -301,7 +321,8 @@ public final class UserApiRepository: @unchecked Sendable {
                 version: (item["version"] as? String) ?? "",
                 author: (item["author"] as? String) ?? "",
                 homepage: (item["homepage"] as? String) ?? "",
-                allowShowUpdateAlert: (item["allowShowUpdateAlert"] as? Bool) ?? true
+                allowShowUpdateAlert: (item["allowShowUpdateAlert"] as? Bool) ?? true,
+                updatedAt: max(0, (item["updatedAt"] as? NSNumber)?.int64Value ?? 0)
             )
             newList.append(info)
             scripts[id] = script

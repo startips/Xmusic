@@ -70,12 +70,17 @@ public actor XmusicSyncClient {
     private let session: URLSession
     private let getCurrentSettings: @Sendable () -> AppSettings
     private let applyRestoredSettings: @Sendable (AppSettings, String) -> Void
+    private let onEqProfilesRestored: (@Sendable () -> Void)?
     private let onStateChanged: (@Sendable (XmusicSyncState) -> Void)?
 
     private var config: StoredSyncConfig
     private var state = XmusicSyncState()
     private var applyingRemoteModule: String?
     private var inForeground = true
+
+    private var isSyncLocked = false
+    private var syncLockWaiters: [CheckedContinuation<Void, Never>] = []
+    private var dirtyGenerations: [String: UInt64] = [:]
 
     private var debounceTasks: [String: Task<Void, Never>] = [:]
     private var wsTask: URLSessionWebSocketTask?
@@ -92,6 +97,7 @@ public actor XmusicSyncClient {
         session: URLSession? = nil,
         getCurrentSettings: @escaping @Sendable () -> AppSettings,
         applyRestoredSettings: @escaping @Sendable (AppSettings, String) -> Void,
+        onEqProfilesRestored: (@Sendable () -> Void)? = nil,
         onStateChanged: (@Sendable (XmusicSyncState) -> Void)? = nil
     ) {
         self.storage = storage
@@ -108,6 +114,7 @@ public actor XmusicSyncClient {
         }
         self.getCurrentSettings = getCurrentSettings
         self.applyRestoredSettings = applyRestoredSettings
+        self.onEqProfilesRestored = onEqProfilesRestored
         self.onStateChanged = onStateChanged
 
         let loaded = XmusicSyncContract.parseConfigJSON(try? storage.getItem(XmusicSyncContract.keyConfig))
@@ -189,7 +196,9 @@ public actor XmusicSyncClient {
                 next.deviceName = returnedDeviceName
                 next.token = token
                 next.revisions = [:]
-                next.dirtyModules = []
+                // Do not mark settings dirty on fresh pairing so existing server settings are pulled first.
+                next.dirtyModules = prev.enabledModules.subtracting([SyncModule.settings.rawValue])
+                next.statsEpoch = 0
                 return next
             }
             state.isConnecting = false
@@ -219,6 +228,7 @@ public actor XmusicSyncClient {
             next.token = ""
             next.revisions = [:]
             next.dirtyModules = []
+            next.statsEpoch = 0
             return next
         }
         state.isConnected = false
@@ -263,18 +273,52 @@ public actor XmusicSyncClient {
         guard applyingRemoteModule != id else { return }
         guard config.isPaired, config.enabledModules.contains(id) else { return }
 
+        dirtyGenerations[id] = (dirtyGenerations[id] ?? 0) &+ 1
         updateConfig { prev in
             var next = prev
             next.dirtyModules.insert(id)
             return next
         }
+        scheduleModuleDebounce(id)
+    }
 
-        let delayNs: UInt64 = (module == .listeningStats) ? 15_000_000_000 : 2_500_000_000
-        debounceTasks[id]?.cancel()
-        debounceTasks[id] = Task { [weak self] in
+    private func scheduleModuleDebounce(_ moduleId: String) {
+        let delayNs: UInt64 = (moduleId == SyncModule.listeningStats.rawValue) ? 15_000_000_000 : 2_500_000_000
+        debounceTasks[moduleId]?.cancel()
+        debounceTasks[moduleId] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled else { return }
-            await self?.syncSingleModuleInternal(id)
+            await self?.syncSingleModuleInternal(moduleId)
+        }
+    }
+
+    private func withSyncLock<T>(_ body: () async throws -> T) async rethrows -> T {
+        if isSyncLocked {
+            await withCheckedContinuation { cont in
+                syncLockWaiters.append(cont)
+            }
+        }
+        isSyncLocked = true
+        defer {
+            if !syncLockWaiters.isEmpty {
+                let next = syncLockWaiters.removeFirst()
+                next.resume()
+            } else {
+                isSyncLocked = false
+            }
+        }
+        return try await body()
+    }
+
+    private func handleStatsEpochIfAdvanced(_ serverEpoch: Int64) {
+        guard serverEpoch > 0, serverEpoch > config.statsEpoch else { return }
+        stats.resetLocalShard()
+        updateConfig { prev in
+            var next = prev
+            if serverEpoch > next.statsEpoch {
+                next.statsEpoch = serverEpoch
+            }
+            return next
         }
     }
 
@@ -346,117 +390,143 @@ public actor XmusicSyncClient {
     }
 
     public func rollbackModule(_ module: SyncModule, revision: Int64) async throws -> Int64 {
-        guard config.isPaired else { throw XmusicSyncError.notPaired }
-        let resp = try await executeJSONRequest(
-            urlString: "\(config.serverUrl)/api/v1/sync/modules/\(module.rawValue)/rollback",
-            method: "POST",
-            token: config.token,
-            jsonObject: ["revision": revision],
-            gzip: false
-        )
-        let newRev = (resp["revision"] as? NSNumber)?.int64Value ?? 0
-        if let payload = resp["payload"] as? [String: Any] {
-            applyRemoteModulePayload(module.rawValue, payload: payload)
+        try await withSyncLock {
+            guard config.isPaired else { throw XmusicSyncError.notPaired }
+            let activeToken = config.token
+            let resp = try await executeJSONRequest(
+                urlString: "\(config.serverUrl)/api/v1/sync/modules/\(module.rawValue)/rollback",
+                method: "POST",
+                token: activeToken,
+                jsonObject: ["revision": revision],
+                gzip: false
+            )
+            let newRev = (resp["revision"] as? NSNumber)?.int64Value ?? 0
+            if module == .listeningStats {
+                let serverEpoch = (resp["statsEpoch"] as? NSNumber)?.int64Value ?? 0
+                stats.resetLocalShard()
+                if serverEpoch > config.statsEpoch {
+                    updateConfig { prev in
+                        var next = prev
+                        next.statsEpoch = serverEpoch
+                        return next
+                    }
+                }
+            }
+            if let payload = resp["payload"] as? [String: Any] {
+                applyRemoteModulePayload(module.rawValue, payload: payload)
+            }
+            updateConfig { prev in
+                var next = prev
+                next.revisions[module.rawValue] = newRev
+                next.dirtyModules.remove(module.rawValue)
+                next.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
+                return next
+            }
+            return newRev
         }
-        updateConfig { prev in
-            var next = prev
-            next.revisions[module.rawValue] = newRev
-            next.dirtyModules.remove(module.rawValue)
-            next.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
-            return next
-        }
-        return newRev
     }
 
     // MARK: - Core Sync Engine
 
     private func syncAllInternal(forceInitialPush: Bool) async {
-        guard config.isPaired else { return }
-        state.isSyncing = true
-        state.lastError = nil
-        emitState()
-
-        do {
-            let summary = try await executeJSONRequest(
-                urlString: "\(config.serverUrl)/api/v1/sync/summary",
-                method: "GET",
-                token: config.token,
-                jsonObject: nil,
-                gzip: false
-            )
-            let deviceCount = (summary["deviceCount"] as? NSNumber)?.intValue ?? state.deviceCount
-            let serverName = (summary["serverName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? config.serverName
-            let remoteModules = (summary["modules"] as? [String: Any]) ?? [:]
-            state.deviceCount = deviceCount
-            state.serverName = serverName
-            emitState()
-
-            for module in Self.allModules {
-                guard config.enabledModules.contains(module) else { continue }
-                let localRev = config.revisions[module] ?? 0
-                let remoteRev = ((remoteModules[module] as? [String: Any])?["revision"] as? NSNumber)?.int64Value ?? 0
-                let isDirty = config.dirtyModules.contains(module)
-
-                if isDirty || (forceInitialPush && localRev == 0) {
-                    try await pushModule(module, baseRevision: localRev)
-                } else if remoteRev > localRev {
-                    try await pullModule(module)
-                } else if localRev == 0 && remoteRev == 0 {
-                    try await pushModule(module, baseRevision: 0)
-                }
-            }
-
-            updateConfig { prev in
-                var next = prev
-                next.serverName = serverName
-                next.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
-                return next
-            }
-            state.isSyncing = false
+        await withSyncLock {
+            guard config.isPaired else { return }
+            let activeToken = config.token
+            state.isSyncing = true
             state.lastError = nil
-            state.statusMessage = "Synced"
             emitState()
-        } catch XmusicSyncError.unauthorized {
-            handleUnauthorized()
-        } catch {
-            state.isSyncing = false
-            state.lastError = error.localizedDescription
-            emitState()
+
+            do {
+                let summary = try await executeJSONRequest(
+                    urlString: "\(config.serverUrl)/api/v1/sync/summary",
+                    method: "GET",
+                    token: activeToken,
+                    jsonObject: nil,
+                    gzip: false
+                )
+                let deviceCount = (summary["deviceCount"] as? NSNumber)?.intValue ?? state.deviceCount
+                let serverName = (summary["serverName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? config.serverName
+                let remoteModules = (summary["modules"] as? [String: Any]) ?? [:]
+                let serverStatsEpoch = (summary["statsEpoch"] as? NSNumber)?.int64Value ?? 0
+                handleStatsEpochIfAdvanced(serverStatsEpoch)
+                state.deviceCount = deviceCount
+                state.serverName = serverName
+                emitState()
+
+                for module in Self.allModules {
+                    guard config.isPaired, config.token == activeToken else { break }
+                    guard config.enabledModules.contains(module) else { continue }
+                    let localRev = config.revisions[module] ?? 0
+                    let remoteRev = ((remoteModules[module] as? [String: Any])?["revision"] as? NSNumber)?.int64Value ?? 0
+                    let isDirty = config.dirtyModules.contains(module)
+
+                    if module == SyncModule.settings.rawValue && localRev == 0 && remoteRev > 0 && !isDirty {
+                        try await pullModule(module)
+                    } else if isDirty || (forceInitialPush && localRev == 0) {
+                        try await pushModule(module, baseRevision: localRev)
+                    } else if remoteRev > localRev {
+                        try await pullModule(module)
+                    } else if localRev == 0 && remoteRev == 0 {
+                        try await pushModule(module, baseRevision: 0)
+                    }
+                }
+
+                updateConfig { prev in
+                    var next = prev
+                    next.serverName = serverName
+                    next.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
+                    return next
+                }
+                state.isSyncing = false
+                state.lastError = nil
+                state.statusMessage = "Synced"
+                emitState()
+            } catch XmusicSyncError.unauthorized {
+                handleUnauthorized(forToken: activeToken)
+            } catch {
+                state.isSyncing = false
+                state.lastError = error.localizedDescription
+                emitState()
+            }
         }
     }
 
     private func syncSingleModuleInternal(_ module: String) async {
-        guard config.isPaired, config.enabledModules.contains(module) else { return }
-        state.isSyncing = true
-        state.lastError = nil
-        emitState()
-
-        do {
-            let localRev = config.revisions[module] ?? 0
-            if config.dirtyModules.contains(module) {
-                try await pushModule(module, baseRevision: localRev)
-            } else {
-                try await pullModule(module)
-            }
-            updateConfig { prev in
-                var next = prev
-                next.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
-                return next
-            }
-            state.isSyncing = false
+        await withSyncLock {
+            guard config.isPaired, config.enabledModules.contains(module) else { return }
+            let activeToken = config.token
+            state.isSyncing = true
             state.lastError = nil
-            state.statusMessage = "Synced"
             emitState()
-        } catch XmusicSyncError.unauthorized {
-            handleUnauthorized()
-        } catch {
-            state.isSyncing = false
-            state.lastError = error.localizedDescription
-            emitState()
+
+            do {
+                let localRev = config.revisions[module] ?? 0
+                if config.dirtyModules.contains(module) {
+                    try await pushModule(module, baseRevision: localRev)
+                } else {
+                    try await pullModule(module)
+                }
+                updateConfig { prev in
+                    var next = prev
+                    next.lastSyncAt = Int64(Date().timeIntervalSince1970 * 1000)
+                    return next
+                }
+                state.isSyncing = false
+                state.lastError = nil
+                state.statusMessage = "Synced"
+                emitState()
+            } catch XmusicSyncError.unauthorized {
+                handleUnauthorized(forToken: activeToken)
+            } catch {
+                state.isSyncing = false
+                state.lastError = error.localizedDescription
+                emitState()
+            }
         }
     }
 
     private func pushModule(_ module: String, baseRevision: Int64) async throws {
+        let genBeforePush = dirtyGenerations[module] ?? 0
         let payloadObj = exportLocalModulePayload(module)
         let reqBody: [String: Any] = [
             "baseRevision": baseRevision,
@@ -471,7 +541,12 @@ public actor XmusicSyncClient {
         )
         let newRev = (resp["revision"] as? NSNumber)?.int64Value ?? baseRevision
         let merged = (resp["merged"] as? Bool) ?? false
-        if merged || module == SyncModule.listeningStats.rawValue {
+        if module == SyncModule.listeningStats.rawValue {
+            let serverEpoch = (resp["statsEpoch"] as? NSNumber)?.int64Value ?? 0
+            handleStatsEpochIfAdvanced(serverEpoch)
+        }
+        let mutatedDuringPush = (dirtyGenerations[module] ?? 0) != genBeforePush
+        if (merged && !mutatedDuringPush) || module == SyncModule.listeningStats.rawValue {
             if let serverPayload = resp["payload"] as? [String: Any] {
                 applyRemoteModulePayload(module, payload: serverPayload)
             }
@@ -479,12 +554,21 @@ public actor XmusicSyncClient {
         updateConfig { prev in
             var next = prev
             next.revisions[module] = newRev
-            next.dirtyModules.remove(module)
+            if mutatedDuringPush {
+                next.dirtyModules.insert(module)
+            } else {
+                next.dirtyModules.remove(module)
+            }
             return next
+        }
+        if mutatedDuringPush {
+            scheduleModuleDebounce(module)
         }
     }
 
     private func pullModule(_ module: String) async throws {
+        let localRev = config.revisions[module] ?? 0
+        let genBeforePull = dirtyGenerations[module] ?? 0
         let resp = try await executeJSONRequest(
             urlString: "\(config.serverUrl)/api/v1/sync/modules/\(module)",
             method: "GET",
@@ -493,7 +577,12 @@ public actor XmusicSyncClient {
             gzip: false
         )
         let rev = (resp["revision"] as? NSNumber)?.int64Value ?? 0
-        if rev > 0, let payload = resp["payload"] as? [String: Any] {
+        if module == SyncModule.listeningStats.rawValue {
+            let serverEpoch = (resp["statsEpoch"] as? NSNumber)?.int64Value ?? 0
+            handleStatsEpochIfAdvanced(serverEpoch)
+        }
+        let mutatedDuringPull = (dirtyGenerations[module] ?? 0) != genBeforePull || config.dirtyModules.contains(module)
+        if rev > localRev, !mutatedDuringPull, let payload = resp["payload"] as? [String: Any] {
             applyRemoteModulePayload(module, payload: payload)
             updateConfig { prev in
                 var next = prev
@@ -567,6 +656,7 @@ public actor XmusicSyncClient {
             let profiles = DspConfig.parseCustomProfiles(from: payload)
             if let merged = try? DspConfig.serializeProfilesJSON(existingRaw: existingRaw, profiles: profiles) {
                 try? storage.setItem(DspConfig.keyProfiles, value: merged)
+                onEqProfilesRestored?()
             }
         case SyncModule.dislikeRules.rawValue:
             let rules = (payload["rules"] as? String) ?? ""
@@ -640,7 +730,7 @@ public actor XmusicSyncClient {
                     let httpStatus = (task.response as? HTTPURLResponse)?.statusCode
                     let closeCode = task.closeCode
                     if closeCode == .policyViolation || httpStatus == 401 {
-                        await self?.handleUnauthorized()
+                        await self?.handleWebSocketFailure(task: task, statusCode: 401)
                     } else {
                         await self?.handleWebSocketFailure(task: task, statusCode: httpStatus)
                     }
@@ -679,9 +769,10 @@ public actor XmusicSyncClient {
 
     private func handleWebSocketFailure(task: URLSessionWebSocketTask, statusCode: Int?) {
         guard wsTask === task else { return }
+        let failedToken = config.token
         closeWebSocket(reason: "Failure")
         if statusCode == 401 {
-            handleUnauthorized()
+            handleUnauthorized(forToken: failedToken)
             return
         }
         scheduleReconnect()
@@ -720,12 +811,16 @@ public actor XmusicSyncClient {
         emitState()
     }
 
-    private func handleUnauthorized() {
+    private func handleUnauthorized(forToken failedToken: String? = nil) {
+        if let failedToken, !failedToken.isEmpty, failedToken != config.token {
+            return
+        }
         closeWebSocket(reason: "Unauthorized")
         updateConfig { prev in
             var next = prev
             next.token = ""
             next.deviceId = ""
+            next.statsEpoch = 0
             return next
         }
         state.isConnecting = false
@@ -754,7 +849,7 @@ public actor XmusicSyncClient {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let jsonObject {
-            let bodyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [])
+            let bodyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [.sortedKeys])
             req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
             if gzip {
                 let rawText = String(decoding: bodyData, as: UTF8.self)
