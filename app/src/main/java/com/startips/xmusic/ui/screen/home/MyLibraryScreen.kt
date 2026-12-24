@@ -140,12 +140,15 @@ import com.startips.xmusic.data.download.DownloadStatus
 import com.startips.xmusic.data.download.DownloadTaskItem
 import com.startips.xmusic.data.local.LocalScanState
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.stats.ListeningStatsRepository
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.PlaylistSortField
 import com.startips.xmusic.data.storage.PlaylistSortOrder
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
+import com.startips.xmusic.data.storage.fetchOnlinePlaylistFull
 import com.startips.xmusic.data.storage.fetchOnlinePlaylistTracks
+import com.startips.xmusic.data.storage.normalizePlaylistSourceListId
 import com.startips.xmusic.ui.components.list.SourceSelectorRow
 import com.startips.xmusic.ui.components.list.TrackListItem
 import com.startips.xmusic.ui.components.list.sourceDisplayNameRes
@@ -182,8 +185,10 @@ import com.startips.xmusic.ui.theme.XmusicSpacing
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 internal fun filterVisibleDownloadTasks(tasks: List<DownloadTaskItem>): List<DownloadTaskItem> {
@@ -194,8 +199,17 @@ internal fun filterVisibleDownloadTasks(tasks: List<DownloadTaskItem>): List<Dow
   }
 }
 
-private fun UserPlaylistInfo.isOnlineSynced(): Boolean =
-  !source.isNullOrBlank() && !sourceListId.isNullOrBlank()
+internal fun UserPlaylistInfo.isRefreshablePlaylist(
+  supportedOnlineSources: Collection<String> = SettingsRepository.PLATFORM_SOURCE_IDS,
+): Boolean {
+  val src = source?.trim().orEmpty()
+  val sid = sourceListId?.trim().orEmpty()
+  if (src.isEmpty() || sid.isEmpty()) return false
+  if (src == ListeningStatsRepository.SOURCE_STATS) {
+    return ListeningStatsRepository.isValidStatsSourceListId(sid)
+  }
+  return src in supportedOnlineSources
+}
 
 private class PlaylistDragReorderState {
   var draggingId by mutableStateOf<String?>(null)
@@ -269,8 +283,42 @@ fun MyLibraryScreen(
   val playlistCovers by AppGraph.playlistRepository.playlistCovers.collectAsStateWithLifecycle()
   val downloadTasks by AppGraph.trackDownloadManager.tasks.collectAsStateWithLifecycle()
   val localScanState by AppGraph.localMusicRepository.scanState.collectAsStateWithLifecycle()
+  val pendingUpdateIds by AppGraph.playlistAutoRefreshManager.pendingUpdatePlaylistIds.collectAsStateWithLifecycle()
+  val autoRefreshingId by AppGraph.playlistAutoRefreshManager.autoRefreshingPlaylistId.collectAsStateWithLifecycle()
+  var lastShownScanSeq by remember { mutableStateOf(localScanState.scanSeq) }
+  LaunchedEffect(localScanState.scanSeq) {
+    if (
+      localScanState.scanSeq > lastShownScanSeq &&
+      !localScanState.isScanning &&
+      !localScanState.lastScanSilent &&
+      localScanState.errorMessage == null
+    ) {
+      lastShownScanSeq = localScanState.scanSeq
+      val total = playlistCounts[PlaylistRepository.LIST_ID_LOCAL] ?: 0
+      val msg = if (localScanState.removedCount > 0) {
+        resources.getString(R.string.library_local_scan_done_pruned, total, localScanState.removedCount)
+      } else {
+        resources.getString(R.string.library_local_scan_done, total)
+      }
+      snackbar?.show(msg)
+    } else if (localScanState.scanSeq > lastShownScanSeq && !localScanState.isScanning) {
+      lastShownScanSeq = localScanState.scanSeq
+    }
+  }
 
   var isInDetail by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(selectedListId, isInDetail, isHorizontal) {
+    if (isHorizontal || isInDetail) {
+      when (selectedListId) {
+        PlaylistRepository.LIST_ID_LOCAL -> AppGraph.playlistAutoRefreshManager.onOpenLocalMusic()
+        PlaylistRepository.LIST_ID_LOVE,
+        PlaylistRepository.LIST_ID_DEFAULT,
+        PlaylistRepository.LIST_ID_DOWNLOAD,
+        -> Unit
+        else -> AppGraph.playlistAutoRefreshManager.onOpenUserPlaylist(selectedListId)
+      }
+    }
+  }
   var showFilterBar by remember { mutableStateOf(false) }
   var filterQuery by remember(selectedListId) { mutableStateOf("") }
   var selectionMode by remember(selectedListId) { mutableStateOf(false) }
@@ -488,21 +536,35 @@ fun MyLibraryScreen(
 
   fun applyRefreshedOnlinePlaylist(pl: UserPlaylistInfo, freshTracks: List<MusicTrack>) {
     AppGraph.playlistRepository.updateOnlinePlaylistTracks(pl.id, freshTracks)
+    AppGraph.playlistAutoRefreshManager.clearPendingUpdate(pl.id)
     snackbar?.show(resources.getString(R.string.library_playlist_refresh_success, pl.name, freshTracks.size))
   }
 
   fun refreshOnlinePlaylist(pl: UserPlaylistInfo) {
     val src = pl.source
     val srcListId = pl.sourceListId
-    if (src.isNullOrBlank() || srcListId.isNullOrBlank() || refreshingPlaylistId != null) return
+    val supportedSources = AppGraph.musicSdkRegistry.orderedSources
+    if (
+      !pl.isRefreshablePlaylist(supportedSources) ||
+      src.isNullOrBlank() ||
+      srcListId.isNullOrBlank() ||
+      refreshingPlaylistId != null ||
+      autoRefreshingId == pl.id
+    ) return
     refreshingPlaylistId = pl.id
     scope.launch {
       try {
-        val sdk = AppGraph.musicSdkRegistry.get(src)
-          ?: throw IllegalStateException("Unsupported source: $src")
-        val freshTracks = fetchOnlinePlaylistTracks(
-          fetchPage = { page -> sdk.getSongListDetail(srcListId, page) },
-        )
+        val freshTracks = if (src == ListeningStatsRepository.SOURCE_STATS) {
+          withContext(Dispatchers.Default) {
+            AppGraph.listeningStatsRepository.resolveTracksForStatsPlaylist(srcListId)
+          }
+        } else {
+          val sdk = AppGraph.musicSdkRegistry.get(src)
+            ?: throw IllegalStateException("Unsupported source: $src")
+          fetchOnlinePlaylistTracks(
+            fetchPage = { page -> sdk.getSongListDetail(srcListId, page) },
+          )
+        }
         if (freshTracks.isEmpty()) {
           snackbar?.show(resources.getString(R.string.list_update_error).replace("{name}", pl.name))
           return@launch
@@ -727,7 +789,8 @@ fun MyLibraryScreen(
       visibleDownloadTasks = visibleDownloadTasks,
       localScanState = localScanState,
       showBackButton = showBackButton,
-      isRefreshingPlaylist = activeUserPlaylist != null && refreshingPlaylistId == activeUserPlaylist.id,
+      isRefreshingPlaylist = activeUserPlaylist != null && (refreshingPlaylistId == activeUserPlaylist.id || autoRefreshingId == activeUserPlaylist.id),
+      hasPendingPlaylistUpdate = activeUserPlaylist != null && activeUserPlaylist.id in pendingUpdateIds,
       showFilterBar = showFilterBar,
       filterQuery = filterQuery,
       selectionMode = selectionMode,
@@ -901,7 +964,8 @@ fun MyLibraryScreen(
               val selected = selectedListId == pl.id
               val count = playlistCounts[pl.id] ?: 0
               val isDragged = dragState.draggingId == pl.id
-              val isRefreshing = refreshingPlaylistId == pl.id
+              val isRefreshing = refreshingPlaylistId == pl.id || autoRefreshingId == pl.id
+              val hasPendingUpdate = pl.id in pendingUpdateIds
               val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 58, dampingRatio = 0.38f, stiffness = 430f)
               val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScaleLand")
               val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElevLand")
@@ -972,12 +1036,23 @@ fun MyLibraryScreen(
                   if (isRefreshing) {
                     XmusicLoadingIndicator(size = 20.dp, contained = false)
                   } else {
-                    Icon(
-                      imageVector = Icons.Rounded.MoreHoriz,
-                      contentDescription = stringResource(R.string.library_playlist_manage),
-                      tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                      modifier = Modifier.size(17.dp),
-                    )
+                    Box {
+                      Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = stringResource(R.string.library_playlist_manage),
+                        tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp),
+                      )
+                      if (hasPendingUpdate) {
+                        Box(
+                          modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
+                        )
+                      }
+                    }
                   }
                 }
               }
@@ -1242,7 +1317,8 @@ fun MyLibraryScreen(
                   stringResource(R.string.library_track_count, count)
                 }
                 val isDragged = dragState.draggingId == pl.id
-                val isRefreshing = refreshingPlaylistId == pl.id
+                val isRefreshing = refreshingPlaylistId == pl.id || autoRefreshingId == pl.id
+                val hasPendingUpdate = pl.id in pendingUpdateIds
                 val rowInteraction = remember(pl.id) { MutableInteractionSource() }
                 val rowPressed by rowInteraction.collectIsPressedAsState()
                 val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 60, dampingRatio = 0.38f, stiffness = 430f)
@@ -1346,12 +1422,23 @@ fun MyLibraryScreen(
                         if (isRefreshing) {
                           XmusicLoadingIndicator(size = 22.dp, contained = false)
                         } else {
-                          Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = stringResource(R.string.library_playlist_manage),
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                          )
+                          Box {
+                            Icon(
+                              imageVector = Icons.Rounded.MoreHoriz,
+                              contentDescription = stringResource(R.string.library_playlist_manage),
+                              tint = scheme.onSurfaceVariant,
+                              modifier = Modifier.size(20.dp),
+                            )
+                            if (hasPendingUpdate) {
+                              Box(
+                                modifier = Modifier
+                                  .align(Alignment.TopEnd)
+                                  .size(6.dp)
+                                  .clip(CircleShape)
+                                  .background(scheme.primary),
+                              )
+                            }
+                          }
                         }
                       }
                     }
@@ -1427,7 +1514,7 @@ fun MyLibraryScreen(
           overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(XmusicSpacing.sm))
-        val canRefreshOnline = targetForManage.isOnlineSynced()
+        val canRefreshOnline = targetForManage.isRefreshablePlaylist(AppGraph.musicSdkRegistry.orderedSources)
         val manageCount = if (canRefreshOnline) 4 else 3
         SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
           var itemIdx = 0
@@ -1437,6 +1524,11 @@ fun MyLibraryScreen(
                 icon = Icons.Rounded.Refresh,
                 label = stringResource(R.string.library_playlist_refresh),
                 testTag = "playlist_manage_refresh",
+                badgeText = if (targetForManage.id in pendingUpdateIds) {
+                  stringResource(R.string.library_playlist_update_badge)
+                } else {
+                  null
+                },
                 onClick = {
                   sheetScope.dismissThen { refreshOnlinePlaylist(targetForManage) }
                 },
@@ -1519,6 +1611,7 @@ fun MyLibraryScreen(
         if (selectedListId == pendingDelete.id) {
           isInDetail = false
         }
+        AppGraph.playlistAutoRefreshManager.clearPendingUpdate(pendingDelete.id)
         onDeletePlaylist(pendingDelete.id)
         deleteConfirmTarget = null
         manageTarget = null
@@ -1739,15 +1832,23 @@ fun MyLibraryScreen(
         scope.launch {
           runCatching {
             val sdk = AppGraph.musicSdkRegistry.get(src) ?: AppGraph.wySdk
-            val detail = sdk.getSongListDetail(clean, page = 1)
-            val title = detail.info.name.ifBlank { clean }
+            val normalizedId = normalizePlaylistSourceListId(src, clean) {
+              AppGraph.musicSdkRegistry.extractMiguPlaylistId(it)
+            }
+            val fetched = fetchOnlinePlaylistFull(
+              fetchPage = { page -> sdk.getSongListDetail(clean, page) },
+            )
+            if (fetched.tracks.isEmpty()) {
+              throw IllegalStateException(resources.getString(R.string.list_import_tip__failed))
+            }
+            val title = fetched.info?.name?.ifBlank { normalizedId } ?: normalizedId
             val created = AppGraph.playlistRepository.createUserPlaylist(
               name = title,
               source = src,
-              sourceListId = clean,
-              initialTracks = detail.list,
+              sourceListId = normalizedId,
+              initialTracks = fetched.tracks,
             )
-            created to detail.list.size
+            created to fetched.tracks.size
           }.onSuccess { (created, count) ->
             urlImporting = false
             showUrlImportDialog = false
@@ -1815,6 +1916,7 @@ private fun LibraryDetailPane(
   localScanState: LocalScanState,
   showBackButton: Boolean,
   isRefreshingPlaylist: Boolean = false,
+  hasPendingPlaylistUpdate: Boolean = false,
   showFilterBar: Boolean,
   filterQuery: String,
   selectionMode: Boolean,
@@ -2050,12 +2152,23 @@ private fun LibraryDetailPane(
           if (isRefreshingPlaylist) {
             XmusicLoadingIndicator(size = 20.dp, contained = false)
           } else {
-            Icon(
-              imageVector = Icons.Rounded.MoreHoriz,
-              contentDescription = stringResource(R.string.library_playlist_manage),
-              tint = scheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
-            )
+            Box {
+              Icon(
+                imageVector = Icons.Rounded.MoreHoriz,
+                contentDescription = stringResource(R.string.library_playlist_manage),
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+              if (hasPendingPlaylistUpdate) {
+                Box(
+                  modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary),
+                )
+              }
+            }
           }
         }
       }
@@ -2915,6 +3028,7 @@ private fun ManageRow(
   label: String,
   testTag: String,
   isError: Boolean = false,
+  badgeText: String? = null,
   onClick: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -2940,7 +3054,22 @@ private fun ManageRow(
       fontWeight = FontWeight.Medium,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
     )
+    if (!badgeText.isNullOrBlank()) {
+      Spacer(Modifier.width(8.dp))
+      Text(
+        text = badgeText,
+        color = scheme.onPrimaryContainer,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = Modifier
+          .clip(RoundedCornerShape(XmusicRadius.full))
+          .background(scheme.primaryContainer)
+          .padding(horizontal = 8.dp, vertical = 2.dp),
+      )
+    }
   }
 }
 

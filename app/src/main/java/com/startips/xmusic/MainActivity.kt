@@ -327,6 +327,7 @@ class MainActivity : AppCompatActivity() {
   override fun onStart() {
     super.onStart()
     runCatching { AppGraph.xmusicSyncClient.onAppForeground() }
+    runCatching { AppGraph.playlistAutoRefreshManager.onAppForeground() }
   }
 
   override fun onStop() {

@@ -1,14 +1,18 @@
 package com.startips.xmusic.data.local
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
@@ -27,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
+import java.io.FileNotFoundException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -35,6 +40,9 @@ import java.util.Locale
 data class LocalScanState(
   val isScanning: Boolean = false,
   val scannedCount: Int = 0,
+  val removedCount: Int = 0,
+  val scanSeq: Long = 0L,
+  val lastScanSilent: Boolean = false,
   val lastSummary: String? = null,
   val managedFolders: List<String> = emptyList(),
   val errorMessage: String? = null,
@@ -100,6 +108,33 @@ class LocalMusicRepository(
         stripped.contains("/download/xmusic/")
     }
 
+    internal enum class LocalTrackPresence {
+      EXISTS,
+      MISSING,
+      UNKNOWN,
+    }
+
+    internal fun findMissingLocalTrackIds(
+      existingTracks: List<MusicTrack>,
+      discoveredIds: Set<String>,
+      excludedDownloadsDir: String? = null,
+      presenceChecker: (MusicTrack) -> LocalTrackPresence,
+    ): List<String> {
+      val missing = ArrayList<String>()
+      for (track in existingTracks) {
+        if (track.id in discoveredIds) continue
+        val path = track.localFilePath?.trim().orEmpty()
+        if (path.isEmpty() || isExcludedDownloadPath(path, excludedDownloadsDir)) {
+          missing.add(track.id)
+          continue
+        }
+        if (presenceChecker(track) == LocalTrackPresence.MISSING) {
+          missing.add(track.id)
+        }
+      }
+      return missing
+    }
+
     internal fun parseFoldersJson(rawJson: String?): List<String> {
       if (rawJson.isNullOrBlank()) return emptyList()
       return try {
@@ -128,7 +163,10 @@ class LocalMusicRepository(
     }
   }
 
-  suspend fun scanLocalAudio(extraDirectories: List<File> = emptyList()): Int = withContext(Dispatchers.IO) {
+  suspend fun scanLocalAudio(
+    extraDirectories: List<File> = emptyList(),
+    silent: Boolean = false,
+  ): Int = withContext(Dispatchers.IO) {
     if (_scanState.value.isScanning) return@withContext 0
     val startNs = System.nanoTime()
     _scanState.update { it.copy(isScanning = true, errorMessage = null) }
@@ -171,6 +209,18 @@ class LocalMusicRepository(
         buildTrackFromAudio(canonicalKey, playable)?.let { discovered.add(it) }
       }
 
+      val discoveredIds = discovered.mapTo(HashSet()) { it.id }
+      val existingTracks = playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_LOCAL)
+      val missingIds = findMissingLocalTrackIds(
+        existingTracks = existingTracks,
+        discoveredIds = discoveredIds,
+        excludedDownloadsDir = excludedDownloadsDir,
+        presenceChecker = ::checkLocalTrackPresence,
+      )
+      if (missingIds.isNotEmpty()) {
+        playlistRepository.removeTracksFromPlaylist(PlaylistRepository.LIST_ID_LOCAL, missingIds)
+      }
+
       val added = playlistRepository.addTracksToPlaylist(
         listId = PlaylistRepository.LIST_ID_LOCAL,
         tracks = discovered,
@@ -182,14 +232,17 @@ class LocalMusicRepository(
         it.copy(
           isScanning = false,
           scannedCount = discovered.size,
-          lastSummary = "scanned=${discovered.size}, added=$added, total=$totalCount",
+          removedCount = missingIds.size,
+          scanSeq = it.scanSeq + 1L,
+          lastScanSilent = silent,
+          lastSummary = "scanned=${discovered.size}, added=$added, removed=${missingIds.size}, total=$totalCount",
         )
       }
       appLogRepository?.log(
         LogLevel.INFO,
         LogCategory.DATA,
         "Local",
-        "Scan finished: scanned=${discovered.size}, added=$added, total=$totalCount (${elapsedMs}ms)",
+        "Scan finished: scanned=${discovered.size}, added=$added, removed=${missingIds.size}, total=$totalCount (${elapsedMs}ms)",
       )
       discovered.size
     } catch (e: Exception) {
@@ -232,6 +285,17 @@ class LocalMusicRepository(
     for ((canonicalKey, playable) in candidates) {
       buildTrackFromAudio(canonicalKey, playable)?.let { discovered.add(it) }
     }
+    val discoveredIds = discovered.mapTo(HashSet()) { it.id }
+    val existingTracks = playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_LOCAL)
+    val missingIds = findMissingLocalTrackIds(
+      existingTracks = existingTracks,
+      discoveredIds = discoveredIds,
+      excludedDownloadsDir = excludedDownloadsDir,
+      presenceChecker = ::checkLocalTrackPresence,
+    )
+    if (missingIds.isNotEmpty()) {
+      playlistRepository.removeTracksFromPlaylist(PlaylistRepository.LIST_ID_LOCAL, missingIds)
+    }
     val added = playlistRepository.addTracksToPlaylist(
       listId = PlaylistRepository.LIST_ID_LOCAL,
       tracks = discovered,
@@ -241,14 +305,17 @@ class LocalMusicRepository(
     _scanState.update {
       it.copy(
         scannedCount = discovered.size,
-        lastSummary = "folder scanned=${discovered.size}",
+        removedCount = missingIds.size,
+        scanSeq = it.scanSeq + 1L,
+        lastScanSilent = false,
+        lastSummary = "folder scanned=${discovered.size}, removed=${missingIds.size}",
       )
     }
     appLogRepository?.log(
       LogLevel.INFO,
       LogCategory.DATA,
       "Local",
-      "SAF folder scan finished: scanned=${discovered.size}, added=$added (${elapsedMs}ms)",
+      "SAF folder scan finished: scanned=${discovered.size}, added=$added, removed=${missingIds.size} (${elapsedMs}ms)",
     )
     discovered.size
   }
@@ -294,6 +361,72 @@ class LocalMusicRepository(
       "Tag edit [${cleanTitle}]: fileUpdated=${writeRes.fileUpdated} (${writeRes.message})",
     )
     writeRes
+  }
+
+  private fun checkLocalTrackPresence(track: MusicTrack): LocalTrackPresence {
+    val path = track.localFilePath?.trim().orEmpty()
+    if (path.isEmpty()) return LocalTrackPresence.MISSING
+    if (path.startsWith("content://")) {
+      val uri = runCatching { Uri.parse(path) }.getOrNull() ?: return LocalTrackPresence.MISSING
+      return try {
+        val afd = appContext.contentResolver.openAssetFileDescriptor(uri, "r")
+        if (afd != null) {
+          afd.use { LocalTrackPresence.EXISTS }
+        } else {
+          LocalTrackPresence.MISSING
+        }
+      } catch (_: FileNotFoundException) {
+        LocalTrackPresence.MISSING
+      } catch (_: IllegalArgumentException) {
+        LocalTrackPresence.MISSING
+      } catch (_: SecurityException) {
+        LocalTrackPresence.UNKNOWN
+      } catch (_: Exception) {
+        try {
+          appContext.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+          )?.use { cursor ->
+            if (cursor.moveToFirst()) LocalTrackPresence.EXISTS else LocalTrackPresence.MISSING
+          } ?: LocalTrackPresence.UNKNOWN
+        } catch (_: SecurityException) {
+          LocalTrackPresence.UNKNOWN
+        } catch (_: Exception) {
+          LocalTrackPresence.UNKNOWN
+        }
+      }
+    }
+
+    val file = File(path)
+    if (file.exists() && file.isFile) return LocalTrackPresence.EXISTS
+
+    val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+    val privateRoots = listOfNotNull(
+      appContext.filesDir,
+      appContext.cacheDir,
+      appContext.getExternalFilesDir(null),
+      appContext.externalCacheDir,
+    ).map { root -> runCatching { root.canonicalPath }.getOrDefault(root.absolutePath).trimEnd('/') }
+    val isPrivateStorage = privateRoots.any { root ->
+      canonical == root || canonical.startsWith("$root/")
+    }
+    if (!isPrivateStorage) {
+      val mounted = Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED
+      val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+      } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+      }
+      val hasPermission = ContextCompat.checkSelfPermission(appContext, perm) ==
+        PackageManager.PERMISSION_GRANTED
+      if (!mounted || !hasPermission) {
+        return LocalTrackPresence.UNKNOWN
+      }
+    }
+    return LocalTrackPresence.MISSING
   }
 
   private fun queryMediaStoreAudio(

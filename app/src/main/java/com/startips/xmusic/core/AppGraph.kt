@@ -23,6 +23,7 @@ import com.startips.xmusic.playback.PlaybackManager
 import com.startips.xmusic.data.stats.ListeningStatsRepository
 import com.startips.xmusic.data.storage.BrowseCacheRepository
 import com.startips.xmusic.data.storage.CacheManagerRepository
+import com.startips.xmusic.data.storage.PlaylistAutoRefreshManager
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SearchHistoryRepository
 import com.startips.xmusic.data.storage.SettingsRepository
@@ -91,6 +92,8 @@ object AppGraph {
   lateinit var audioEffectsRepository: AudioEffectsRepository
     private set
   lateinit var listeningStatsRepository: ListeningStatsRepository
+    private set
+  lateinit var playlistAutoRefreshManager: PlaylistAutoRefreshManager
     private set
   lateinit var tasteProfileRepository: TasteProfileRepository
     private set
@@ -199,6 +202,18 @@ object AppGraph {
       systemUiHelper = SystemUiHelper(ctx)
       audioEffectsRepository = AudioEffectsRepository(storageEngine, settingsRepository, appScope)
       listeningStatsRepository = ListeningStatsRepository(storageEngine, playlistRepository, appScope)
+      playlistAutoRefreshManager = PlaylistAutoRefreshManager(
+        context = ctx,
+        playlistRepository = playlistRepository,
+        musicSdkRegistry = musicSdkRegistry,
+        listeningStatsRepository = listeningStatsRepository,
+        localMusicRepository = localMusicRepository,
+        scope = appScope,
+        appLogRepository = appLogRepository,
+      )
+      listeningStatsRepository.onStatsUpdated = {
+        playlistAutoRefreshManager.onStatsUpdated()
+      }
       tasteProfileRepository = TasteProfileRepository(
         storageEngine = storageEngine,
         playlistRepository = playlistRepository,
@@ -276,6 +291,7 @@ object AppGraph {
       trackDownloadManager.onDownloadFilesChanged = {
         cacheManagerRepository.refreshStats()
       }
+      playlistAutoRefreshManager.onAppStarted()
       initialized = true
     }
   }

@@ -2,6 +2,7 @@ package com.startips.xmusic.data.storage
 
 import androidx.compose.runtime.Immutable
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
+import com.startips.xmusic.data.musicsdk.common.SongListDetailInfo
 import com.startips.xmusic.data.musicsdk.common.SongListDetailResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -545,6 +546,28 @@ class PlaylistRepository(
     onLocalPlaylistMutated?.invoke()
   }
 
+  fun touchPlaylistUpdateTime(
+    listId: String,
+    updatedTimeMs: Long = System.currentTimeMillis(),
+  ) {
+    if (listId in BUILTIN_IDS) return
+    val userListsSnapshot = synchronized(stateLock) {
+      val current = _userPlaylists.value
+      if (current.none { it.id == listId }) return
+      val nextLists = current.map {
+        if (it.id == listId) it.copy(locationUpdateTime = updatedTimeMs) else it
+      }
+      _userPlaylists.value = nextLists
+      if (!initialHydrationDone) userListsMutated = true
+      nextLists
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      synchronized(dbWriteLock) {
+        storageEngine.setItem(KEY_USER_LIST, serializeUserListJson(userListsSnapshot))
+      }
+    }
+  }
+
   fun updateOnlinePlaylistTracks(
     listId: String,
     tracks: List<MusicTrack>,
@@ -887,16 +910,41 @@ class PlaylistRepository(
   }
 }
 
-internal suspend fun fetchOnlinePlaylistTracks(
+internal data class OnlinePlaylistFetchResult(
+  val info: SongListDetailInfo?,
+  val tracks: List<MusicTrack>,
+)
+
+internal fun normalizePlaylistSourceListId(
+  source: String,
+  rawInput: String,
+  miguExtractor: (String) -> String? = { null },
+): String {
+  val trimmed = rawInput.trim()
+  if (trimmed.isEmpty()) return ""
+  return if (source == "mg") {
+    miguExtractor(trimmed)?.takeIf { it.isNotBlank() } ?: trimmed
+  } else {
+    Regex("""(?:id|disstid|playlistId)=(\d+)""").find(trimmed)?.groupValues?.getOrNull(1)
+      ?: Regex("""/playlist/(\d+)""").find(trimmed)?.groupValues?.getOrNull(1)
+      ?: trimmed
+  }
+}
+
+internal suspend fun fetchOnlinePlaylistFull(
   fetchPage: suspend (page: Int) -> SongListDetailResult,
   maxPages: Int = 10,
   maxTracks: Int = 2000,
-): List<MusicTrack> {
+): OnlinePlaylistFetchResult {
   val seen = LinkedHashSet<String>()
   val all = ArrayList<MusicTrack>()
+  var firstInfo: SongListDetailInfo? = null
   var page = 1
   while (page <= maxPages && all.size < maxTracks) {
     val res = fetchPage(page)
+    if (page == 1) {
+      firstInfo = res.info
+    }
     val before = all.size
     for (track in res.list) {
       if (seen.add(track.id)) {
@@ -914,5 +962,11 @@ internal suspend fun fetchOnlinePlaylistTracks(
     if (reachedEnd) break
     page += 1
   }
-  return all
+  return OnlinePlaylistFetchResult(info = firstInfo, tracks = all)
 }
+
+internal suspend fun fetchOnlinePlaylistTracks(
+  fetchPage: suspend (page: Int) -> SongListDetailResult,
+  maxPages: Int = 10,
+  maxTracks: Int = 2000,
+): List<MusicTrack> = fetchOnlinePlaylistFull(fetchPage, maxPages, maxTracks).tracks

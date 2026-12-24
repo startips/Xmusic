@@ -65,6 +65,7 @@ fun sourceDisplayNameRes(sourceId: String): Int = when (sourceId) {
   "kg" -> R.string.source_alias_kg
   "mg" -> R.string.source_alias_mg
   "local" -> R.string.source_alias_local
+  "xmusic_stats" -> R.string.source_alias_stats
   else -> R.string.source_alias_all
 }
 

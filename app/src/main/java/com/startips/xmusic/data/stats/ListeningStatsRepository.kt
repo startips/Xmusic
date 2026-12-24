@@ -190,6 +190,10 @@ class ListeningStatsRepository(
   companion object {
     const val KEY_STATS = "@xmusic_listening_stats_v1"
     const val KEY_LOCAL_STATS_SHARD = "@xmusic_listening_stats_local_v1"
+    const val SOURCE_STATS = "xmusic_stats"
+    const val SOURCE_LIST_ID_TOP_20 = "stats_top_20"
+    const val SOURCE_LIST_ID_TOP_50_LEGACY = "stats_top_50"
+    const val SOURCE_LIST_ID_ARTIST_PREFIX = "stats_artist_"
     private const val MAX_TRACK_ENTRIES = 500
     private const val MAX_RECENT_HISTORY = 120
     private const val MAX_DAILY_KEYS = 365
@@ -213,6 +217,20 @@ class ListeningStatsRepository(
 
     internal fun normalizeArtistKey(artist: String): String =
       extractPrimarySinger(artist).lowercase(Locale.ROOT)
+
+    internal fun isValidStatsSourceListId(sourceListId: String?): Boolean {
+      val sid = sourceListId?.trim().orEmpty()
+      if (sid == SOURCE_LIST_ID_TOP_20 || sid == SOURCE_LIST_ID_TOP_50_LEGACY) return true
+      return sid.startsWith(SOURCE_LIST_ID_ARTIST_PREFIX) &&
+        sid.removePrefix(SOURCE_LIST_ID_ARTIST_PREFIX).trim().isNotEmpty()
+    }
+
+    internal fun parseArtistFilterFromSourceListId(sourceListId: String?): String? {
+      val sid = sourceListId?.trim().orEmpty()
+      if (sid == SOURCE_LIST_ID_TOP_20 || sid == SOURCE_LIST_ID_TOP_50_LEGACY) return null
+      if (!sid.startsWith(SOURCE_LIST_ID_ARTIST_PREFIX)) return null
+      return sid.removePrefix(SOURCE_LIST_ID_ARTIST_PREFIX).trim().ifEmpty { null }
+    }
 
     internal fun filterTopTracksForArtist(
       tracks: Collection<StatTrackEntry>,
@@ -489,6 +507,9 @@ class ListeningStatsRepository(
   @Volatile
   var onLocalStatsMutated: (() -> Unit)? = null
 
+  @Volatile
+  var onStatsUpdated: (() -> Unit)? = null
+
   private var pendingWrites = 0
 
   init {
@@ -601,6 +622,7 @@ class ListeningStatsRepository(
       publishAndFlushLocked(forceFlush = true)
     }
     onLocalStatsMutated?.invoke()
+    onStatsUpdated?.invoke()
   }
 
   fun recordListeningSeconds(track: MusicTrack, deltaSeconds: Double) {
@@ -619,7 +641,10 @@ class ListeningStatsRepository(
       flushed = flushNow
       publishAndFlushLocked(forceFlush = flushNow)
     }
-    if (flushed) onLocalStatsMutated?.invoke()
+    if (flushed) {
+      onLocalStatsMutated?.invoke()
+      onStatsUpdated?.invoke()
+    }
   }
 
   fun resolveRecentTrack(entry: RecentPlayEntry): MusicTrack? {
@@ -654,27 +679,34 @@ class ListeningStatsRepository(
     }
   }
 
+  fun resolveTracksForStatsPlaylist(sourceListId: String): List<MusicTrack> {
+    if (!isValidStatsSourceListId(sourceListId)) return emptyList()
+    val artistFilter = parseArtistFilterFromSourceListId(sourceListId)
+    return resolveTopTracksForArtist(artistFilter, limit = MAX_TOP_TRACKS)
+      .mapNotNull { it.toMusicTrack() }
+  }
+
   fun syncTopPlaylist(playlistName: String, artistFilter: String? = null): Int {
     val entries = resolveTopTracksForArtist(artistFilter, limit = MAX_TOP_TRACKS)
     val tracks = entries.mapNotNull { it.toMusicTrack() }
     if (tracks.isEmpty()) return 0
     val isGlobal = artistFilter.isNullOrBlank()
-    val sourceKey = if (isGlobal) "stats_top_20" else "stats_artist_$artistFilter"
+    val sourceKey = if (isGlobal) SOURCE_LIST_ID_TOP_20 else "$SOURCE_LIST_ID_ARTIST_PREFIX$artistFilter"
     val existing = playlistRepository.userPlaylists.value.firstOrNull {
-      it.source == "xmusic_stats" && (
+      it.source == SOURCE_STATS && (
         it.sourceListId == sourceKey ||
-          (isGlobal && it.sourceListId == "stats_top_50")
+          (isGlobal && it.sourceListId == SOURCE_LIST_ID_TOP_50_LEGACY)
         )
     }
     if (existing != null) {
-      playlistRepository.replacePlaylistTracks(existing.id, tracks)
+      playlistRepository.updateOnlinePlaylistTracks(existing.id, tracks)
       if (existing.name != playlistName) {
         playlistRepository.renameUserPlaylist(existing.id, playlistName)
       }
     } else {
       playlistRepository.createUserPlaylist(
         name = playlistName,
-        source = "xmusic_stats",
+        source = SOURCE_STATS,
         sourceListId = sourceKey,
         initialTracks = tracks,
       )
@@ -718,6 +750,7 @@ class ListeningStatsRepository(
       serializeStatsJson(rawData)
     }
     runCatching { storageEngine.setItem(KEY_STATS, serialized) }
+    onStatsUpdated?.invoke()
   }
 
   fun reloadFromStorage() {

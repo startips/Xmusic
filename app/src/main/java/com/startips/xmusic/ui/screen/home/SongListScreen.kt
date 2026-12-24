@@ -90,6 +90,7 @@ import com.startips.xmusic.data.musicsdk.common.SongListItem
 import com.startips.xmusic.data.musicsdk.common.SongListTag
 import com.startips.xmusic.data.storage.BrowseCacheRepository
 import com.startips.xmusic.data.storage.SettingsRepository
+import com.startips.xmusic.data.storage.normalizePlaylistSourceListId
 import com.startips.xmusic.ui.components.list.SourceSelectorRow
 import com.startips.xmusic.ui.components.list.TrackListItem
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
@@ -130,7 +131,7 @@ fun SongListScreen(
   onToggleFavorite: (MusicTrack) -> Unit,
   onOpenTrackActions: (MusicTrack) -> Unit,
   collectedSourceListKeys: Set<String> = emptySet(),
-  onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
+  onCollectPlaylist: ((SongListItem, List<MusicTrack>, Boolean) -> Unit)? = null,
   modifier: Modifier = Modifier,
   vm: SongListViewModel = viewModel(),
 ) {
@@ -658,7 +659,7 @@ internal fun SongListDetailSheet(
   detailLoadMoreError: String? = null,
   onLoadMoreDetail: (() -> Unit)? = null,
   isAlreadyCollected: Boolean = false,
-  onCollectPlaylist: ((SongListItem, List<MusicTrack>) -> Unit)? = null,
+  onCollectPlaylist: ((SongListItem, List<MusicTrack>, Boolean) -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -676,11 +677,8 @@ internal fun SongListDetailSheet(
       val tracks = detailResult?.list.orEmpty()
       val info = detailResult?.info
       val effectivePlaylist = remember(playlist, info) {
-        val resolvedId = when (playlist.source) {
-          "mg" -> AppGraph.musicSdkRegistry.extractMiguPlaylistId(playlist.id) ?: playlist.id
-          else -> Regex("""(?:id|disstid|playlistId)=(\d+)""").find(playlist.id)?.groupValues?.getOrNull(1)
-            ?: Regex("""/playlist/(\d+)""").find(playlist.id)?.groupValues?.getOrNull(1)
-            ?: playlist.id
+        val resolvedId = normalizePlaylistSourceListId(playlist.source, playlist.id) {
+          AppGraph.musicSdkRegistry.extractMiguPlaylistId(it)
         }
         playlist.copy(
           id = resolvedId,
@@ -745,7 +743,7 @@ internal fun SongListDetailSheet(
                   size = ExpressiveButtonSize.Sm,
                   enabled = !playlistCollected,
                   onClick = {
-                    onCollectPlaylist(effectivePlaylist, tracks)
+                    onCollectPlaylist(effectivePlaylist, tracks, detailHasMore)
                     playlistCollected = true
                   },
                   modifier = Modifier.testTag("songlist_detail_collect"),
@@ -777,7 +775,7 @@ internal fun SongListDetailSheet(
                 size = ExpressiveButtonSize.Sm,
                 enabled = !playlistCollected,
                 onClick = {
-                  onCollectPlaylist(effectivePlaylist, tracks)
+                  onCollectPlaylist(effectivePlaylist, tracks, detailHasMore)
                   playlistCollected = true
                 },
                 modifier = Modifier

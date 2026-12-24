@@ -178,6 +178,7 @@ import com.startips.xmusic.data.storage.ThemeMode
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
+import com.startips.xmusic.data.storage.fetchOnlinePlaylistTracks
 import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
 import com.startips.xmusic.ui.components.m3e.AnimatedPlayPauseIcon
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
@@ -877,15 +878,34 @@ private fun HomeTabContent(
       if (!s.isNullOrBlank() && !sid.isNullOrBlank()) "$s|$sid" else null
     }.toSet()
   }
-  val collectPlaylistAction: (SongListItem, List<MusicTrack>) -> Unit = { item, list ->
+  val collectPlaylistAction: (SongListItem, List<MusicTrack>, Boolean) -> Unit = { item, list, hasMore ->
     val key = "${item.source}|${item.id}"
     if (key !in collectedSourceListKeys) {
-      AppGraph.playlistRepository.createUserPlaylist(
+      val created = AppGraph.playlistRepository.createUserPlaylist(
         name = item.name,
         source = item.source,
         sourceListId = item.id,
         initialTracks = list,
       )
+      if (hasMore) {
+        val sdk = AppGraph.musicSdkRegistry.get(item.source)
+        if (sdk != null) {
+          scope.launch {
+            runCatching {
+              fetchOnlinePlaylistTracks(
+                fetchPage = { page -> sdk.getSongListDetail(item.id, page) },
+              )
+            }.onSuccess { fullTracks ->
+              if (
+                fullTracks.size > list.size &&
+                AppGraph.playlistRepository.userPlaylists.value.any { it.id == created.id }
+              ) {
+                AppGraph.playlistRepository.addTracksToPlaylist(created.id, fullTracks, atTop = false)
+              }
+            }
+          }
+        }
+      }
     }
   }
 

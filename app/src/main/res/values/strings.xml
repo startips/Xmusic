@@ -15,6 +15,7 @@
   <string name="notification_favorite">Favorite</string>
   <string name="notification_favorited">Favorited</string>
   <string name="source_alias_local">Local</string>
+  <string name="source_alias_stats">Listening Stats</string>
   <string name="list_name_local">Local Music</string>
   <string name="list_name_download">Downloads</string>
   <string name="library_scan_local">Scan Local</string>
@@ -138,6 +139,9 @@
   <string name="library_playlists_empty_tip">Create or import playlists to organize your music</string>
   <string name="library_playlist_refresh">Refresh Playlist</string>
   <string name="library_playlist_refresh_success">Updated \"%1$s\" (%2$d tracks)</string>
+  <string name="library_playlist_update_badge">Update</string>
+  <string name="library_local_scan_done">Local scan done: %1$d tracks</string>
+  <string name="library_local_scan_done_pruned">Local scan done: %1$d tracks (%2$d missing removed)</string>
   <string name="load_more">Load more</string>
   <string name="pull_load_more_idle">Pull up to load more</string>
   <string name="pull_load_more_release">Release to load more</string>

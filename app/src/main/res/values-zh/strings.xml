@@ -15,6 +15,7 @@
   <string name="notification_favorite">收藏</string>
   <string name="notification_favorited">已收藏</string>
   <string name="source_alias_local">本地音乐</string>
+  <string name="source_alias_stats">听歌足迹</string>
   <string name="list_name_local">本地音乐</string>
   <string name="list_name_download">已下载</string>
   <string name="library_scan_local">扫描本地</string>
@@ -138,6 +139,9 @@
   <string name="library_playlists_empty_tip">新建或导入歌单，按心情与场景整理音乐</string>
   <string name="library_playlist_refresh">刷新歌单</string>
   <string name="library_playlist_refresh_success">「%1$s」已更新（共 %2$d 首）</string>
+  <string name="library_playlist_update_badge">有更新</string>
+  <string name="library_local_scan_done">扫描完成（共 %1$d 首本地音乐）</string>
+  <string name="library_local_scan_done_pruned">扫描完成（共 %1$d 首，已清理 %2$d 首失效文件）</string>
   <string name="load_more">加载更多</string>
   <string name="pull_load_more_idle">上拉加载更多</string>
   <string name="pull_load_more_release">释放加载更多</string>
