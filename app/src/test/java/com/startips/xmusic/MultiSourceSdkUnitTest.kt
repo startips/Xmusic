@@ -270,4 +270,36 @@ class MultiSourceSdkUnitTest {
     assertEquals(25, param.getInt("PageSize"))
     assertEquals(0, param.getInt("PageNum"))
   }
+
+  @Test
+  fun builtinWasmBundleRunsAbiV2AndKgMobilePlaylistPagination() = runBlocking {
+    val (registry, _) = MockNativeHttpClient.registryFor { req ->
+      when {
+        req.url.contains("mobilecdnbj.kugou.com/api/v3/special/song") -> MockNativeHttpClient.jsonOk(
+          req.url,
+          """{"errcode":0,"status":1,"data":{"total":473,"info":[{"hash":"942D247FD23431C128FD04D5B63D784F","audio_id":1109365935,"album_audio_id":994713512,"album_id":"217524132","filename":"祁隆 - 悟人生","remark":"悟人生","duration":266,"filesize":4266719,"320hash":"9B97930D6BB1AF76152ABE8AAB01A80A","320filesize":10666510,"sqhash":"6E771620242EF4196908E828DB7C55D6","sqfilesize":27395599,"trans_param":{"union_cover":"http://imge.kugou.com/stdmusic/{size}/cover.jpg"}}]}}""",
+        )
+        req.url.contains("mobilecdnbj.kugou.com/api/v3/special/info") -> MockNativeHttpClient.jsonOk(
+          req.url,
+          """{"errcode":0,"status":1,"data":{"specialid":636158,"specialname":"抖音热歌","nickname":"泪已成海","playcount":1250000,"intro":"精选热歌","imgurl":"http://c1.kgimg.com/custom/{size}/list.jpg"}}""",
+        )
+        else -> MockNativeHttpClient.jsonOk(req.url, "{}")
+      }
+    }
+
+    val info = registry.currentSourcesInfo()
+    assertTrue(info.isBuiltin)
+    assertEquals(2u, info.abiVersion)
+    assertEquals("0.2.0", info.version)
+    assertEquals(64, info.sha256.length)
+
+    val detail = registry.kg.getSongListDetail("id_636158", page = 1)
+    assertEquals("kg", detail.source)
+    assertEquals(1, detail.page)
+    assertEquals(100, detail.limit)
+    assertEquals(473, detail.total)
+    assertEquals("抖音热歌", detail.info.name)
+    assertEquals("https://c1.kgimg.com/custom/400/list.jpg", detail.info.img)
+    assertEquals(1, detail.list.size)
+  }
 }

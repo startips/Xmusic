@@ -101,7 +101,7 @@ final class XmusicCoreTests: XCTestCase {
         }
         let info = registry.currentSourcesInfo()
         XCTAssertTrue(info.isBuiltin)
-        XCTAssertEqual(info.abiVersion, 1)
+        XCTAssertEqual(info.abiVersion, 2)
         XCTAssertEqual(info.sha256.count, 64)
         XCTAssertEqual(registry.orderedSources, ["wy", "kw", "tx", "kg", "mg"])
         XCTAssertEqual(registry.extractMiguPlaylistId("https://music.migu.cn/v3/music/playlist/123456789?from=web"), "123456789")
