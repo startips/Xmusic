@@ -184,6 +184,12 @@ struct XmusicMacApp: App {
                         appModel.refreshActiveLeaderboard()
                     } else if appModel.selectedSidebar == .search {
                         appModel.performSearch(force: true)
+                    } else if appModel.selectedSidebar == .local {
+                        appModel.refreshLocalTracks()
+                    } else if case .userPlaylist(let listId) = appModel.selectedSidebar,
+                              let pl = appModel.userPlaylists.first(where: { $0.id == listId }),
+                              appModel.canRefreshUserPlaylist(pl) {
+                        appModel.refreshUserPlaylist(pl)
                     }
                 }
                 .keyboardShortcut("r", modifiers: .command)

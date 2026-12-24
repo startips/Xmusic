@@ -869,6 +869,147 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertNil(coldCache.loadLeaderboardDetailFromDisk(source: "tx", bangId: "26"))
         XCTAssertEqual(try storage.getItem(SettingsCodec.keySetting), #"{"version":"2.1"}"#)
     }
+
+    func testPlaylistRefreshPaginationDeduplicationAndStatsResolution() async throws {
+        // 1. UserPlaylistInfo.isRefreshable
+        let supported: Set<String> = ["wy", "tx", "kw", "kg", "mg"]
+        XCTAssertTrue(UserPlaylistInfo(id: "u1", name: "WY", source: "wy", sourceListId: "123").isRefreshable(supportedOnlineSources: supported))
+        XCTAssertTrue(UserPlaylistInfo(id: "u2", name: "Top", source: ListeningStatsRepository.sourceStats, sourceListId: "stats_top_20").isRefreshable(supportedOnlineSources: supported))
+        XCTAssertTrue(UserPlaylistInfo(id: "u3", name: "Legacy", source: ListeningStatsRepository.sourceStats, sourceListId: "stats_top_50").isRefreshable(supportedOnlineSources: supported))
+        XCTAssertTrue(UserPlaylistInfo(id: "u4", name: "Artist", source: ListeningStatsRepository.sourceStats, sourceListId: "stats_artist_周杰伦").isRefreshable(supportedOnlineSources: supported))
+        XCTAssertFalse(UserPlaylistInfo(id: "u5", name: "BadArtist", source: ListeningStatsRepository.sourceStats, sourceListId: "stats_artist_   ").isRefreshable(supportedOnlineSources: supported))
+        XCTAssertFalse(UserPlaylistInfo(id: "u6", name: "BadSrc", source: "unknown", sourceListId: "123").isRefreshable(supportedOnlineSources: supported))
+        XCTAssertFalse(UserPlaylistInfo(id: "u7", name: "Manual", source: nil, sourceListId: nil).isRefreshable(supportedOnlineSources: supported))
+
+        // 2. fetchOnlinePlaylistFull & fetchOnlinePlaylistTracks
+        let t1 = MusicTrack(id: "wy_1", source: "wy", songId: "1", name: "S1", singer: "A", albumName: "")
+        let t2 = MusicTrack(id: "wy_2", source: "wy", songId: "2", name: "S2", singer: "A", albumName: "")
+        let t3 = MusicTrack(id: "wy_3", source: "wy", songId: "3", name: "S3", singer: "A", albumName: "")
+        var calls = 0
+        let fetched = try await PlaylistRepository.fetchOnlinePlaylistFull(fetchPage: { page in
+            calls += 1
+            if page == 1 {
+                return SongListDetailResult(
+                    list: [t1, t2],
+                    page: 1,
+                    limit: 2,
+                    total: 3,
+                    source: "wy",
+                    info: SongListDetailInfo(name: "Page 1 Name", img: nil, desc: nil, author: "Me", playCount: "10")
+                )
+            }
+            return SongListDetailResult(
+                list: [t2, t3],
+                page: 2,
+                limit: 2,
+                total: 3,
+                source: "wy",
+                info: SongListDetailInfo(name: "Page 2 Name", img: nil, desc: nil, author: "Me", playCount: "10")
+            )
+        })
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(fetched.info?.name, "Page 1 Name")
+        XCTAssertEqual(fetched.tracks.map(\.id), ["wy_1", "wy_2", "wy_3"])
+
+        // 3. Reuse matching (source, sourceListId), updateOnlinePlaylistTracks, removeTracks sync guard
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-refresh-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let playlists = PlaylistRepository(storage: storage)
+        var mutatedCount = 0
+        playlists.onLocalPlaylistMutated = { mutatedCount += 1 }
+
+        let p1 = playlists.createUserPlaylist(name: "Fav Mix", source: "wy", sourceListId: "42", initialTracks: [t1])
+        let p2 = playlists.createUserPlaylist(name: "Fav Mix Dup", source: "wy", sourceListId: "42", initialTracks: [t2])
+        XCTAssertEqual(p1.id, p2.id)
+        XCTAssertEqual(playlists.userPlaylists().count, 1)
+        XCTAssertEqual(playlists.tracks(for: p1.id).map(\.id), ["wy_1", "wy_2"])
+
+        let beforeMutations = mutatedCount
+        playlists.updateOnlinePlaylistTracks(id: p1.id, tracks: [t2, t3, t3], updatedTimeMs: 1_700_000_123_456)
+        XCTAssertEqual(playlists.tracks(for: p1.id).map(\.id), ["wy_2", "wy_3"])
+        XCTAssertEqual(playlists.userPlaylists().first?.locationUpdateTime, 1_700_000_123_456)
+        XCTAssertEqual(mutatedCount, beforeMutations + 1)
+
+        let local1 = MusicTrack(id: "local_1", source: "local", songId: "1", name: "L1", singer: "X", albumName: "", localFilePath: "/tmp/l1.mp3")
+        let local2 = MusicTrack(id: "local_2", source: "local", songId: "2", name: "L2", singer: "X", albumName: "", localFilePath: "/tmp/l2.mp3")
+        playlists.addTracks([local1, local2], to: PlaylistRepository.listIdLocal)
+        let mutationsBeforeLocalRemove = mutatedCount
+        let removedLocal = playlists.removeTracks(trackIds: ["local_1", "local_2"], from: PlaylistRepository.listIdLocal)
+        XCTAssertEqual(removedLocal, 2)
+        XCTAssertEqual(mutatedCount, mutationsBeforeLocalRemove)
+
+        // 4. ListeningStatsRepository.resolveTracksForStatsPlaylist avoids substring false positives
+        let stats = ListeningStatsRepository(storage: storage)
+        let vTrack = MusicTrack(id: "wy_v", source: "wy", songId: "v", name: "Slow Dancing", singer: "V", albumName: "")
+        let avrilTrack = MusicTrack(id: "wy_avril", source: "wy", songId: "avril", name: "Complicated", singer: "Avril Lavigne", albumName: "")
+        let collabTrack = MusicTrack(id: "wy_collab", source: "wy", songId: "c", name: "Duet", singer: "周杰伦 / V", albumName: "")
+        stats.recordQualifiedPlay(track: avrilTrack, incrementPlayCount: true, deltaSeconds: 200)
+        stats.recordQualifiedPlay(track: vTrack, incrementPlayCount: true, deltaSeconds: 180)
+        stats.recordQualifiedPlay(track: collabTrack, incrementPlayCount: true, deltaSeconds: 120)
+
+        XCTAssertEqual(stats.resolveTracksForStatsPlaylist(sourceListId: "stats_top_20").count, 3)
+        XCTAssertEqual(stats.resolveTracksForStatsPlaylist(sourceListId: "stats_top_50").count, 3)
+        XCTAssertEqual(
+            Set(stats.resolveTracksForStatsPlaylist(sourceListId: "stats_artist_V").map(\.id)),
+            Set(["wy_v", "wy_collab"])
+        )
+        XCTAssertTrue(stats.resolveTracksForStatsPlaylist(sourceListId: "invalid").isEmpty)
+    }
+
+    func testAutoRefreshPolicyAndTouchUpdateTime() throws {
+        let t1 = MusicTrack(id: "wy_1", source: "wy", songId: "1", name: "S1", singer: "A", albumName: "")
+        let t2 = MusicTrack(id: "wy_2", source: "wy", songId: "2", name: "S2", singer: "A", albumName: "")
+        let t3 = MusicTrack(id: "wy_3", source: "wy", songId: "3", name: "S3", singer: "A", albumName: "")
+        let extra = MusicTrack(id: "wy_extra", source: "wy", songId: "extra", name: "Extra", singer: "A", albumName: "")
+
+        XCTAssertEqual(PlaylistAutoRefreshPolicy.evaluateRefreshDiff(existing: [t1, t2], fresh: [t1, t2]), .noChange)
+        XCTAssertEqual(PlaylistAutoRefreshPolicy.evaluateRefreshDiff(existing: [t1, t2], fresh: [t1, t2, t3]), .applySilently)
+        XCTAssertEqual(PlaylistAutoRefreshPolicy.evaluateRefreshDiff(existing: [t1, t2], fresh: [t2, t1]), .applySilently)
+        XCTAssertEqual(PlaylistAutoRefreshPolicy.evaluateRefreshDiff(existing: [t1, extra], fresh: [t1, t2]), .needsConfirm)
+
+        let nowMs: Int64 = 100 * 60 * 60 * 1000
+        let ttl = PlaylistAutoRefreshPolicy.onlineRefreshTTLMs
+        let backoff = PlaylistAutoRefreshPolicy.failureBackoffMs
+        let supported: Set<String> = ["wy", "tx", "kw", "kg", "mg"]
+
+        let fresh = UserPlaylistInfo(id: "fresh", name: "Fresh", source: "wy", sourceListId: "1", locationUpdateTime: nowMs - ttl + 1)
+        let future = UserPlaylistInfo(id: "future", name: "Future", source: "wy", sourceListId: "2", locationUpdateTime: nowMs + 10_000)
+        let statsPl = UserPlaylistInfo(id: "stats", name: "Stats", source: ListeningStatsRepository.sourceStats, sourceListId: "stats_top_20", locationUpdateTime: 1)
+        let backedOff = UserPlaylistInfo(id: "backoff", name: "Backoff", source: "wy", sourceListId: "4", locationUpdateTime: 1)
+        let nullTs = UserPlaylistInfo(id: "null_ts", name: "NullTs", source: "tx", sourceListId: "5", locationUpdateTime: nil)
+        let o1 = UserPlaylistInfo(id: "o1", name: "O1", source: "kw", sourceListId: "6", locationUpdateTime: 100)
+        let o2 = UserPlaylistInfo(id: "o2", name: "O2", source: "kg", sourceListId: "7", locationUpdateTime: 200)
+        let o3 = UserPlaylistInfo(id: "o3", name: "O3", source: "mg", sourceListId: "8", locationUpdateTime: 300)
+        let o4 = UserPlaylistInfo(id: "o4", name: "O4", source: "wy", sourceListId: "9", locationUpdateTime: 400)
+        let o5 = UserPlaylistInfo(id: "o5", name: "O5", source: "wy", sourceListId: "10", locationUpdateTime: 500)
+
+        let failures: [String: Int64] = ["backoff": nowMs - backoff + 1000]
+        let selected = PlaylistAutoRefreshPolicy.selectDueOnlinePlaylists(
+            from: [fresh, future, statsPl, backedOff, nullTs, o1, o2, o3, o4, o5],
+            supportedOnlineSources: supported,
+            nowMs: nowMs,
+            lastFailedAtMs: failures
+        )
+        XCTAssertEqual(selected.map(\.id), ["null_ts", "o1", "o2", "o3", "o4"])
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-touch-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let playlists = PlaylistRepository(storage: storage)
+        var mutatedCount = 0
+        playlists.onLocalPlaylistMutated = { mutatedCount += 1 }
+        let created = playlists.createUserPlaylist(name: "Test", source: "wy", sourceListId: "99", initialTracks: [t1])
+        let beforeTouch = mutatedCount
+        playlists.touchPlaylistUpdateTime(id: created.id, updatedTimeMs: 1_750_000_000_000)
+        XCTAssertEqual(playlists.userPlaylists().first?.locationUpdateTime, 1_750_000_000_000)
+        XCTAssertEqual(mutatedCount, beforeTouch)
+
+        let reloaded = PlaylistRepository(storage: storage)
+        XCTAssertEqual(reloaded.userPlaylists().first?.locationUpdateTime, 1_750_000_000_000)
+    }
 }
 
 private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {

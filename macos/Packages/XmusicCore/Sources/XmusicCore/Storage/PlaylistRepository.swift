@@ -21,6 +21,16 @@ public struct UserPlaylistInfo: Codable, Equatable, Identifiable, Sendable {
         self.locationUpdateTime = locationUpdateTime
     }
 
+    public func isRefreshable(supportedOnlineSources: Set<String>) -> Bool {
+        let src = source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sid = sourceListId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !src.isEmpty, !sid.isEmpty else { return false }
+        if src == ListeningStatsRepository.sourceStats {
+            return ListeningStatsRepository.isValidStatsSourceListId(sid)
+        }
+        return supportedOnlineSources.contains(src)
+    }
+
     public func toJSONObject() -> [String: Any] {
         var obj: [String: Any] = [
             "id": id,
@@ -59,6 +69,16 @@ public struct UserPlaylistInfo: Codable, Equatable, Identifiable, Sendable {
             sourceListId: (srcListId?.isEmpty == false) ? srcListId : nil,
             locationUpdateTime: updateTime
         )
+    }
+}
+
+public struct OnlinePlaylistFetchResult: Sendable {
+    public let info: SongListDetailInfo?
+    public let tracks: [MusicTrack]
+
+    public init(info: SongListDetailInfo?, tracks: [MusicTrack]) {
+        self.info = info
+        self.tracks = tracks
     }
 }
 
@@ -175,6 +195,17 @@ public final class PlaylistRepository: @unchecked Sendable {
     ) -> UserPlaylistInfo {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = cleanName.isEmpty ? "Playlist" : cleanName
+        if let sourceListId, !sourceListId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let existing: UserPlaylistInfo? = lock.withLock {
+                userPlaylistsCache.first { $0.source == source && $0.sourceListId == sourceListId }
+            }
+            if let existing {
+                if !initialTracks.isEmpty {
+                    addTracks(initialTracks, to: existing.id, prepend: false)
+                }
+                return existing
+            }
+        }
         let info = UserPlaylistInfo(
             id: "userlist_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased())",
             name: finalName,
@@ -206,6 +237,43 @@ public final class PlaylistRepository: @unchecked Sendable {
         }
         guard let updated else { return }
         try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(updated))
+        onPlaylistsChanged?()
+        onLocalPlaylistMutated?()
+    }
+
+    /// Updates only `locationUpdateTime` in memory & metadata storage without touching tracks
+    /// or firing `onLocalPlaylistMutated` (avoids unnecessary cloud sync traffic on no-op checks).
+    public func touchPlaylistUpdateTime(
+        id: String,
+        updatedTimeMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        guard !Self.builtinIds.contains(id) else { return }
+        let listsSnapshot: [UserPlaylistInfo]? = lock.withLock {
+            guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
+            userPlaylistsCache[idx].locationUpdateTime = updatedTimeMs
+            return userPlaylistsCache
+        }
+        guard let listsSnapshot else { return }
+        try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
+        onPlaylistsChanged?()
+    }
+
+    public func updateOnlinePlaylistTracks(
+        id: String,
+        tracks: [MusicTrack],
+        updatedTimeMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        guard !Self.builtinIds.contains(id) else { return }
+        let deduped = Self.deduplicate(tracks)
+        let listsSnapshot: [UserPlaylistInfo]? = lock.withLock {
+            guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
+            tracksCache[id] = deduped
+            userPlaylistsCache[idx].locationUpdateTime = updatedTimeMs
+            return userPlaylistsCache
+        }
+        guard let listsSnapshot else { return }
+        try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
+        try? storage.replacePlaylistTracks(listId: id, tracks: deduped)
         onPlaylistsChanged?()
         onLocalPlaylistMutated?()
     }
@@ -252,17 +320,25 @@ public final class PlaylistRepository: @unchecked Sendable {
     }
 
     public func removeTrack(trackId: String, from listId: String) {
-        let removed: Bool = lock.withLock {
+        _ = removeTracks(trackIds: [trackId], from: listId)
+    }
+
+    @discardableResult
+    public func removeTracks(trackIds: Set<String>, from listId: String) -> Int {
+        guard !trackIds.isEmpty else { return 0 }
+        let removedCount: Int = lock.withLock {
             var current = tracksCache[listId] ?? []
             let before = current.count
-            current.removeAll { $0.id == trackId }
-            guard current.count != before else { return false }
+            current.removeAll { trackIds.contains($0.id) }
+            let delta = before - current.count
+            guard delta > 0 else { return 0 }
             tracksCache[listId] = current
-            return true
+            return delta
         }
-        guard removed else { return }
+        guard removedCount > 0 else { return 0 }
         let syncable = (listId != Self.listIdLocal && listId != Self.listIdDownload)
         persistTracks(listId: listId, notifySync: syncable)
+        return removedCount
     }
 
     public func clearPlaylist(listId: String) {
@@ -353,6 +429,48 @@ public final class PlaylistRepository: @unchecked Sendable {
             }
         }
         onPlaylistsChanged?()
+    }
+
+    public static func fetchOnlinePlaylistFull(
+        fetchPage: (Int) async throws -> SongListDetailResult,
+        maxPages: Int = 10,
+        maxTracks: Int = 2000
+    ) async throws -> OnlinePlaylistFetchResult {
+        var seen = Set<String>()
+        var all: [MusicTrack] = []
+        var firstInfo: SongListDetailInfo?
+        var page = 1
+        while page <= maxPages && all.count < maxTracks {
+            let res = try await fetchPage(page)
+            if page == 1 {
+                firstInfo = res.info
+            }
+            let before = all.count
+            for track in res.list {
+                if seen.insert(track.id).inserted {
+                    all.append(track)
+                    if all.count >= maxTracks { break }
+                }
+            }
+            let addedThisPage = all.count - before
+            let pageLimit = max(1, res.limit)
+            let reachedEnd = res.list.isEmpty
+                || addedThisPage == 0
+                || (res.total > 0 && all.count >= res.total)
+                || res.list.count < pageLimit
+                || (page > 1 && res.page == 1)
+            if reachedEnd { break }
+            page += 1
+        }
+        return OnlinePlaylistFetchResult(info: firstInfo, tracks: all)
+    }
+
+    public static func fetchOnlinePlaylistTracks(
+        fetchPage: (Int) async throws -> SongListDetailResult,
+        maxPages: Int = 10,
+        maxTracks: Int = 2000
+    ) async throws -> [MusicTrack] {
+        try await fetchOnlinePlaylistFull(fetchPage: fetchPage, maxPages: maxPages, maxTracks: maxTracks).tracks
     }
 
     public static func sortTracks(_ tracks: [MusicTrack], field: PlaylistSortField, order: PlaylistSortOrder) -> [MusicTrack] {

@@ -13,6 +13,41 @@ enum LocalAudioScanner {
         supportedExtensions.contains(url.pathExtension.lowercased())
     }
 
+    static func findMissingLocalTrackIds(
+        in tracks: [XmusicCore.MusicTrack],
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> [String] {
+        var missing: [String] = []
+        for track in tracks {
+            let path = track.localFilePath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if path.isEmpty || !fileExists(path) {
+                missing.append(track.id)
+            }
+        }
+        return missing
+    }
+
+    static func collectExistingDirectories(
+        from tracks: [XmusicCore.MusicTrack],
+        fileManager: FileManager = .default
+    ) -> [URL] {
+        var seenPaths = Set<String>()
+        var dirs: [URL] = []
+        for track in tracks {
+            let path = track.localFilePath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !path.isEmpty else { continue }
+            let parent = URL(fileURLWithPath: path).deletingLastPathComponent().standardizedFileURL
+            let parentPath = parent.path
+            var isDir: ObjCBool = false
+            if seenPaths.insert(parentPath).inserted,
+               fileManager.fileExists(atPath: parentPath, isDirectory: &isDir),
+               isDir.boolValue {
+                dirs.append(parent)
+            }
+        }
+        return dirs
+    }
+
     static func scan(urls: [URL]) async -> [XmusicCore.MusicTrack] {
         let fileURLs = collectAudioFiles(from: urls)
         var tracks: [XmusicCore.MusicTrack] = []

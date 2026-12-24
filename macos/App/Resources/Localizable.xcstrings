@@ -785,6 +785,22 @@
         }
       }
     },
+    "local.refresh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新本地"
+          }
+        }
+      }
+    },
     "lyrics.back_to_current": {
       "localizations": {
         "en": {
@@ -1297,6 +1313,22 @@
         }
       }
     },
+    "playlist.menu.refresh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Playlist"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新歌单"
+          }
+        }
+      }
+    },
     "playlist.menu.rename": {
       "localizations": {
         "en": {
@@ -1325,6 +1357,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入歌单名称"
+          }
+        }
+      }
+    },
+    "playlist.refresh.confirm_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This will replace the tracks in \"%@\" with the latest source list. Continue?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这将会把「%@」内的歌曲替换为最新来源列表，确认更新吗？"
+          }
+        }
+      }
+    },
+    "playlist.refresh.confirm_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh Playlist"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新歌单"
+          }
+        }
+      }
+    },
+    "playlist.refresh.update_available": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates available — click Refresh to review"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有可用更新，点击刷新确认"
           }
         }
       }
@@ -3457,6 +3537,38 @@
         }
       }
     },
+    "toast.local_refreshed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local library updated (+%lld, -%lld)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地音乐已更新（新增 %lld 首，清理 %lld 首失效）"
+          }
+        }
+      }
+    },
+    "toast.local_up_to_date": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local library is up to date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地音乐已是最新"
+          }
+        }
+      }
+    },
     "toast.no_alt_source": {
       "localizations": {
         "en": {
@@ -3501,6 +3613,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "已导入歌单「%@」（%d 首）"
+          }
+        }
+      }
+    },
+    "toast.playlist_refresh_failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to refresh \"%@\""
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」更新失败"
+          }
+        }
+      }
+    },
+    "toast.playlist_refreshed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated \"%@\" (%lld tracks)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」已更新（共 %lld 首）"
           }
         }
       }

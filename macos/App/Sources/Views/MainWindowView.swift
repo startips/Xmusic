@@ -162,6 +162,8 @@ struct MainWindowView: View {
                 }
             } else if newValue == .leaderboards {
                 app.loadLeaderboards()
+            } else {
+                app.onSidebarSelectionChanged(newValue)
             }
         }
         .sheet(item: $renamingPlaylist) { target in
@@ -187,6 +189,23 @@ struct MainWindowView: View {
             }
             .padding(20)
             .frame(width: 320)
+        }
+        .alert(
+            "playlist.refresh.confirm_title",
+            isPresented: Binding(
+                get: { app.pendingPlaylistRefreshConfirm != nil },
+                set: { if !$0 { app.cancelPendingPlaylistRefresh() } }
+            ),
+            presenting: app.pendingPlaylistRefreshConfirm
+        ) { _ in
+            Button("action.cancel", role: .cancel) {
+                app.cancelPendingPlaylistRefresh()
+            }
+            Button("action.refresh") {
+                app.confirmPendingPlaylistRefresh()
+            }
+        } message: { pending in
+            Text(String(format: String(localized: "playlist.refresh.confirm_message"), pending.playlist.name))
         }
     }
 
@@ -251,16 +270,35 @@ struct MainWindowView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer()
-                        let count = app.tracksForPlaylist(list.id).count
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: 11))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
+                        if app.refreshingPlaylistId == list.id || app.autoRefreshingPlaylistId == list.id {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            HStack(spacing: 5) {
+                                if app.pendingAutoRefreshPlaylistIds.contains(list.id) {
+                                    Circle()
+                                        .fill(app.effectiveAccentColor)
+                                        .frame(width: 6, height: 6)
+                                        .help(String(localized: "playlist.refresh.update_available"))
+                                }
+                                let count = app.tracksForPlaylist(list.id).count
+                                if count > 0 {
+                                    Text("\(count)")
+                                        .font(.system(size: 11))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                     .tag(SidebarSelection.userPlaylist(list.id))
                     .contextMenu {
+                        if app.canRefreshUserPlaylist(list) {
+                            Button("playlist.menu.refresh") {
+                                app.refreshUserPlaylist(list)
+                            }
+                            .disabled(app.refreshingPlaylistId != nil || app.autoRefreshingPlaylistId != nil)
+                        }
                         Button("playlist.menu.rename") {
                             renameDraft = list.name
                             renamingPlaylist = list
@@ -363,12 +401,14 @@ struct MainWindowView: View {
         case .stats:
             statsScreen
         case .userPlaylist(let listId):
-            let title = app.userPlaylists.first(where: { $0.id == listId })?.name ?? String(localized: "nav.section.playlists")
+            let pl = app.userPlaylists.first(where: { $0.id == listId })
+            let title = pl?.name ?? String(localized: "nav.section.playlists")
             playlistScreen(
                 title: title,
                 listId: listId,
                 tracks: app.tracksForPlaylist(listId),
-                showImportLocalButton: false
+                showImportLocalButton: false,
+                userPlaylist: pl
             )
         case .privateRadio:
             privateRadioScreen
@@ -894,7 +934,8 @@ struct MainWindowView: View {
         title: String,
         listId: String,
         tracks: [MusicTrack],
-        showImportLocalButton: Bool
+        showImportLocalButton: Bool,
+        userPlaylist: UserPlaylistInfo? = nil
     ) -> some View {
         let q = playlistFilterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = q.isEmpty ? tracks : tracks.filter {
@@ -918,12 +959,56 @@ struct MainWindowView: View {
 
                 if showImportLocalButton {
                     Button {
+                        app.refreshLocalTracks()
+                    } label: {
+                        if app.isRefreshingLocalTracks {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text("local.refresh")
+                            }
+                        } else {
+                            Label("local.refresh", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(app.isRefreshingLocalTracks)
+
+                    Button {
                         chooseLocalAudioFiles()
                     } label: {
                         Label("local.import_files", systemImage: "folder.badge.plus")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                }
+
+                if let pl = userPlaylist, app.canRefreshUserPlaylist(pl) {
+                    let isRefreshing = (app.refreshingPlaylistId == pl.id || app.autoRefreshingPlaylistId == pl.id)
+                    let hasPending = app.pendingAutoRefreshPlaylistIds.contains(pl.id)
+                    Button {
+                        app.refreshUserPlaylist(pl)
+                    } label: {
+                        if isRefreshing {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text("playlist.menu.refresh")
+                            }
+                        } else {
+                            HStack(spacing: 6) {
+                                Label("playlist.menu.refresh", systemImage: "arrow.clockwise")
+                                if hasPending {
+                                    Circle()
+                                        .fill(app.effectiveAccentColor)
+                                        .frame(width: 6, height: 6)
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(hasPending ? String(localized: "playlist.refresh.update_available") : "")
+                    .disabled(app.refreshingPlaylistId != nil || app.autoRefreshingPlaylistId != nil)
                 }
 
                 if !filtered.isEmpty {

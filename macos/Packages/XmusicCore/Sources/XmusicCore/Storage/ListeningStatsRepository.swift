@@ -195,6 +195,10 @@ public final class ListeningStatsSessionTracker: @unchecked Sendable {
 public final class ListeningStatsRepository: @unchecked Sendable {
     public static let keyStats = "@xmusic_listening_stats_v1"
     public static let keyLocalStatsShard = "@xmusic_listening_stats_local_v1"
+    public static let sourceStats = "xmusic_stats"
+    public static let sourceListIdTop20 = "stats_top_20"
+    public static let sourceListIdTop50Legacy = "stats_top_50"
+    public static let sourceListIdArtistPrefix = "stats_artist_"
     private static let maxTrackEntries = 500
     private static let maxRecentHistory = 120
     private static let maxDailyKeys = 365
@@ -278,6 +282,63 @@ public final class ListeningStatsRepository: @unchecked Sendable {
         try? storage.setItem(Self.keyLocalStatsShard, value: shardSerialized)
         onStatsChanged?(snap)
         onLocalStatsMutated?()
+    }
+
+    public func resolveTracksForStatsPlaylist(sourceListId: String) -> [MusicTrack] {
+        guard Self.isValidStatsSourceListId(sourceListId) else { return [] }
+        let artistFilter = Self.parseArtistFilter(from: sourceListId)
+        let entries = lock.withLock { Array(displayRaw.tracks.values) }
+        return Self.filterTopTracksForArtist(entries, artistFilter: artistFilter, limit: Self.maxTopTracks)
+            .compactMap { $0.toMusicTrack() }
+    }
+
+    public static func isValidStatsSourceListId(_ sourceListId: String?) -> Bool {
+        let sid = sourceListId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if sid == sourceListIdTop20 || sid == sourceListIdTop50Legacy { return true }
+        guard sid.hasPrefix(sourceListIdArtistPrefix) else { return false }
+        let artist = String(sid.dropFirst(sourceListIdArtistPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return !artist.isEmpty
+    }
+
+    public static func parseArtistFilter(from sourceListId: String?) -> String? {
+        let sid = sourceListId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if sid == sourceListIdTop20 || sid == sourceListIdTop50Legacy { return nil }
+        guard sid.hasPrefix(sourceListIdArtistPrefix) else { return nil }
+        let artist = String(sid.dropFirst(sourceListIdArtistPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return artist.isEmpty ? nil : artist
+    }
+
+    public static func filterTopTracksForArtist(
+        _ entries: [StatTrackEntry],
+        artistFilter: String?,
+        limit: Int = 20
+    ) -> [StatTrackEntry] {
+        guard limit > 0 else { return [] }
+        let sortedCompare: (StatTrackEntry, StatTrackEntry) -> Bool = { a, b in
+            if a.playCount != b.playCount { return a.playCount > b.playCount }
+            if a.totalSeconds != b.totalSeconds { return a.totalSeconds > b.totalSeconds }
+            return a.lastPlayedAt > b.lastPlayedAt
+        }
+        guard let artistFilter else {
+            return Array(entries.sorted(by: sortedCompare).prefix(limit))
+        }
+        let trimmedFilter = artistFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedFilter.isEmpty else {
+            return Array(entries.sorted(by: sortedCompare).prefix(limit))
+        }
+        let targetKey = extractPrimarySinger(trimmedFilter).lowercased()
+        guard !targetKey.isEmpty else { return [] }
+        return Array(
+            entries.filter { entry in
+                let tokens = entry.singer
+                    .components(separatedBy: artistSplitChars)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                    .filter { !$0.isEmpty }
+                return tokens.contains(targetKey)
+            }
+            .sorted(by: sortedCompare)
+            .prefix(limit)
+        )
     }
 
     public func exportLocalShardObject() -> [String: Any] {

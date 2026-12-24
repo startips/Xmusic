@@ -198,12 +198,23 @@ final class AppStateModel {
     var leaderboardError: String?
 
     // Persistent Playlists & Listening Stats
+    struct PendingPlaylistRefresh: Identifiable {
+        let playlist: UserPlaylistInfo
+        let freshTracks: [MusicTrack]
+        var id: String { playlist.id }
+    }
+
     var favoriteTracks: [MusicTrack] = []
     var localTracks: [MusicTrack] = []
     var downloadTracks: [MusicTrack] = []
     var recentTracks: [MusicTrack] = []
     var userPlaylists: [UserPlaylistInfo] = []
     var playlistTracksRevision: Int = 0
+    var refreshingPlaylistId: String?
+    var autoRefreshingPlaylistId: String?
+    var pendingAutoRefreshPlaylistIds: Set<String> = []
+    var pendingPlaylistRefreshConfirm: PendingPlaylistRefresh?
+    var isRefreshingLocalTracks: Bool = false
     var statsSnapshot: ListeningStatsSnapshot = ListeningStatsSnapshot()
 
     // Settings & Custom source state
@@ -276,6 +287,13 @@ final class AppStateModel {
     private var leaderboardTask: Task<Void, Never>?
     private var leaderboardDetailTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var startupAutoRefreshTask: Task<Void, Never>?
+    private var statsAutoRefreshTask: Task<Void, Never>?
+    private var activeAutoRefreshTask: Task<Void, Never>?
+    private var lastAutoSweepAtMs: Int64 = 0
+    private var lastLocalAutoScanAtMs: Int64 = 0
+    private var autoRefreshFailureBackoffMs: [String: Int64] = [:]
+    private var isAutoSweepRunning: Bool = false
     private var preparedNextTrack: PreparedNextTrack?
     private var lyricMemoryCache: [String: ParsedLyrics] = [:]
     private var isApplyingRemoteSettings = false
@@ -383,6 +401,7 @@ final class AppStateModel {
         sRepo?.onStatsChanged = { [weak self] newSnap in
             Task { @MainActor in
                 self?.statsSnapshot = newSnap
+                self?.scheduleStatsPlaylistsAutoRefresh()
             }
         }
         sRepo?.onLocalStatsMutated = { [weak self] in
@@ -494,6 +513,9 @@ final class AppStateModel {
                 await syncClient.startIfPaired()
             }
         }
+
+        // Schedule zero-config auto-refresh after startup settles & initial sync completes
+        scheduleStartupAutoRefresh()
     }
 
     var effectiveAccentColor: Color {
@@ -804,12 +826,16 @@ final class AppStateModel {
     }
 
     func onAppDidBecomeActive() {
+        triggerAutoRefreshSweepIfNeeded()
         guard let syncClient else { return }
         Task { await syncClient.startIfPaired() }
     }
 
     func onAppWillTerminate() {
         cancelNextTrackPrefetch()
+        startupAutoRefreshTask?.cancel()
+        statsAutoRefreshTask?.cancel()
+        activeAutoRefreshTask?.cancel()
         flushPendingListeningStats()
         desktopLyricsController.teardown()
         menuBarController.teardown()
@@ -827,6 +853,9 @@ final class AppStateModel {
         downloadTracks = playlistRepo.tracks(for: PlaylistRepository.listIdDownload)
         recentTracks = playlistRepo.tracks(for: PlaylistRepository.listIdDefault)
         userPlaylists = playlistRepo.userPlaylists()
+        let validIds = Set(userPlaylists.map(\.id))
+        pendingAutoRefreshPlaylistIds = pendingAutoRefreshPlaylistIds.intersection(validIds)
+        autoRefreshFailureBackoffMs = autoRefreshFailureBackoffMs.filter { validIds.contains($0.key) }
         playback.likedIds = playlistRepo.favoriteTrackIds()
         playlistTracksRevision += 1
     }
@@ -855,6 +884,8 @@ final class AppStateModel {
         if selectedSidebar == .userPlaylist(id) {
             selectedSidebar = .favorites
         }
+        pendingAutoRefreshPlaylistIds.remove(id)
+        autoRefreshFailureBackoffMs.removeValue(forKey: id)
         playlistRepo?.deleteUserPlaylist(id: id)
     }
 
@@ -870,15 +901,327 @@ final class AppStateModel {
         playlistRepo?.removeTrack(trackId: track.id, from: listId)
     }
 
+    func canRefreshUserPlaylist(_ playlist: UserPlaylistInfo) -> Bool {
+        playlist.isRefreshable(supportedOnlineSources: Set(sdkRegistry.orderedSources))
+    }
+
+    func refreshUserPlaylist(_ playlist: UserPlaylistInfo) {
+        guard refreshingPlaylistId == nil,
+              autoRefreshingPlaylistId != playlist.id,
+              canRefreshUserPlaylist(playlist),
+              let src = playlist.source?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let srcListId = playlist.sourceListId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !src.isEmpty,
+              !srcListId.isEmpty,
+              let playlistRepo else {
+            return
+        }
+        refreshingPlaylistId = playlist.id
+        let statsRepo = self.statsRepo
+        let sdkRegistry = self.sdkRegistry
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.refreshingPlaylistId = nil }
+            do {
+                let freshTracks: [MusicTrack]
+                if src == ListeningStatsRepository.sourceStats {
+                    freshTracks = statsRepo?.resolveTracksForStatsPlaylist(sourceListId: srcListId) ?? []
+                } else {
+                    guard let sdk = sdkRegistry.get(src) else {
+                        self.showToast(String(format: String(localized: "toast.playlist_refresh_failed"), playlist.name))
+                        return
+                    }
+                    freshTracks = try await PlaylistRepository.fetchOnlinePlaylistTracks(
+                        fetchPage: { page in try await sdk.getSongListDetail(id: srcListId, page: page) }
+                    )
+                }
+                guard !freshTracks.isEmpty else {
+                    self.showToast(String(format: String(localized: "toast.playlist_refresh_failed"), playlist.name))
+                    return
+                }
+                let existing = playlistRepo.tracks(for: playlist.id)
+                let freshIds = Set(freshTracks.map(\.id))
+                let hasLocalExtras = existing.contains { !freshIds.contains($0.id) }
+                if hasLocalExtras {
+                    self.pendingPlaylistRefreshConfirm = PendingPlaylistRefresh(
+                        playlist: playlist,
+                        freshTracks: freshTracks
+                    )
+                } else {
+                    self.applyRefreshedPlaylist(playlist, freshTracks: freshTracks)
+                }
+            } catch {
+                self.showToast(String(format: String(localized: "toast.playlist_refresh_failed"), playlist.name))
+            }
+        }
+    }
+
+    func confirmPendingPlaylistRefresh() {
+        guard let pending = pendingPlaylistRefreshConfirm else { return }
+        pendingPlaylistRefreshConfirm = nil
+        applyRefreshedPlaylist(pending.playlist, freshTracks: pending.freshTracks)
+    }
+
+    func cancelPendingPlaylistRefresh() {
+        pendingPlaylistRefreshConfirm = nil
+    }
+
+    private func applyRefreshedPlaylist(_ playlist: UserPlaylistInfo, freshTracks: [MusicTrack]) {
+        playlistRepo?.updateOnlinePlaylistTracks(id: playlist.id, tracks: freshTracks)
+        pendingAutoRefreshPlaylistIds.remove(playlist.id)
+        autoRefreshFailureBackoffMs.removeValue(forKey: playlist.id)
+        showToast(String(format: String(localized: "toast.playlist_refreshed"), playlist.name, Int64(freshTracks.count)))
+    }
+
+    func onSidebarSelectionChanged(_ selection: SidebarSelection?) {
+        guard let selection else { return }
+        switch selection {
+        case .local:
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            guard !localTracks.isEmpty,
+                  !isRefreshingLocalTracks,
+                  (nowMs - lastLocalAutoScanAtMs) >= PlaylistAutoRefreshPolicy.localScanCooldownMs else {
+                return
+            }
+            refreshLocalTracks(silent: true)
+        case .userPlaylist(let listId):
+            checkAutoRefreshForUserPlaylist(id: listId)
+        default:
+            break
+        }
+    }
+
+    private func scheduleStartupAutoRefresh() {
+        startupAutoRefreshTask?.cancel()
+        startupAutoRefreshTask = Task { [weak self] in
+            let delayNs = UInt64(PlaylistAutoRefreshPolicy.startupDelaySec * 1_000_000_000.0)
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self else { return }
+            await self.refreshStatsPlaylistsSilently()
+            self.runOnlineAutoRefreshSweep(ignoreCooldown: true)
+        }
+    }
+
+    private func scheduleStatsPlaylistsAutoRefresh() {
+        statsAutoRefreshTask?.cancel()
+        statsAutoRefreshTask = Task { [weak self] in
+            let delayNs = UInt64(PlaylistAutoRefreshPolicy.statsDebounceSec * 1_000_000_000.0)
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard !Task.isCancelled, let self else { return }
+            await self.refreshStatsPlaylistsSilently()
+        }
+    }
+
+    private func triggerAutoRefreshSweepIfNeeded() {
+        runOnlineAutoRefreshSweep(ignoreCooldown: false)
+    }
+
+    private func runOnlineAutoRefreshSweep(ignoreCooldown: Bool) {
+        guard !isAutoSweepRunning, let playlistRepo else { return }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if !ignoreCooldown && (nowMs - lastAutoSweepAtMs) < PlaylistAutoRefreshPolicy.sweepCooldownMs {
+            return
+        }
+        lastAutoSweepAtMs = nowMs
+        let supported = Set(sdkRegistry.orderedSources)
+        let due = PlaylistAutoRefreshPolicy.selectDueOnlinePlaylists(
+            from: playlistRepo.userPlaylists(),
+            supportedOnlineSources: supported,
+            nowMs: nowMs,
+            lastFailedAtMs: autoRefreshFailureBackoffMs
+        )
+        guard !due.isEmpty else { return }
+        isAutoSweepRunning = true
+        let previous = activeAutoRefreshTask
+        activeAutoRefreshTask = Task { [weak self] in
+            _ = await previous?.value
+            guard let self else { return }
+            defer { self.isAutoSweepRunning = false }
+            let gapNs = UInt64(PlaylistAutoRefreshPolicy.interPlaylistDelaySec * 1_000_000_000.0)
+            for (idx, pl) in due.enumerated() {
+                guard !Task.isCancelled else { return }
+                await self.runSilentRefresh(for: pl, enforceTtl: true)
+                if idx < due.count - 1 {
+                    try? await Task.sleep(nanoseconds: gapNs)
+                }
+            }
+        }
+    }
+
+    private func refreshStatsPlaylistsSilently() async {
+        guard let playlistRepo else { return }
+        let statsLists = playlistRepo.userPlaylists().filter {
+            $0.source == ListeningStatsRepository.sourceStats &&
+                ListeningStatsRepository.isValidStatsSourceListId($0.sourceListId)
+        }
+        for pl in statsLists {
+            guard !Task.isCancelled else { return }
+            await runSilentRefresh(for: pl, enforceTtl: false)
+        }
+    }
+
+    private func checkAutoRefreshForUserPlaylist(id: String) {
+        guard let playlistRepo,
+              let pl = playlistRepo.userPlaylists().first(where: { $0.id == id }) else {
+            return
+        }
+        let src = pl.source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sid = pl.sourceListId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !src.isEmpty, !sid.isEmpty else { return }
+
+        let isStats = (src == ListeningStatsRepository.sourceStats && ListeningStatsRepository.isValidStatsSourceListId(sid))
+        if !isStats {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let supported = Set(sdkRegistry.orderedSources)
+            guard PlaylistAutoRefreshPolicy.isOnlinePlaylistDue(
+                pl,
+                supportedOnlineSources: supported,
+                nowMs: nowMs,
+                lastFailedAtMs: autoRefreshFailureBackoffMs
+            ) else {
+                return
+            }
+        }
+
+        let previous = activeAutoRefreshTask
+        activeAutoRefreshTask = Task { [weak self] in
+            _ = await previous?.value
+            guard !Task.isCancelled, let self else { return }
+            await self.runSilentRefresh(for: pl, enforceTtl: !isStats)
+        }
+    }
+
+    private func runSilentRefresh(for playlist: UserPlaylistInfo, enforceTtl: Bool) async {
+        guard let playlistRepo,
+              let currentPl = playlistRepo.userPlaylists().first(where: { $0.id == playlist.id }),
+              refreshingPlaylistId != currentPl.id else {
+            return
+        }
+        let src = currentPl.source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sid = currentPl.sourceListId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !src.isEmpty, !sid.isEmpty else { return }
+
+        let isStats = (src == ListeningStatsRepository.sourceStats)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if !isStats && enforceTtl {
+            let supported = Set(sdkRegistry.orderedSources)
+            guard PlaylistAutoRefreshPolicy.isOnlinePlaylistDue(
+                currentPl,
+                supportedOnlineSources: supported,
+                nowMs: nowMs,
+                lastFailedAtMs: autoRefreshFailureBackoffMs
+            ) else {
+                return
+            }
+        }
+
+        autoRefreshingPlaylistId = currentPl.id
+        defer {
+            if autoRefreshingPlaylistId == currentPl.id {
+                autoRefreshingPlaylistId = nil
+            }
+        }
+
+        do {
+            let freshTracks: [MusicTrack]
+            if isStats {
+                freshTracks = statsRepo?.resolveTracksForStatsPlaylist(sourceListId: sid) ?? []
+            } else {
+                guard let sdk = sdkRegistry.get(src) else { return }
+                freshTracks = try await PlaylistRepository.fetchOnlinePlaylistTracks(
+                    fetchPage: { page in try await sdk.getSongListDetail(id: sid, page: page) }
+                )
+            }
+            let finishedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+            guard !freshTracks.isEmpty else {
+                if !isStats {
+                    autoRefreshFailureBackoffMs[currentPl.id] = finishedAtMs
+                }
+                return
+            }
+            guard playlistRepo.userPlaylists().contains(where: { $0.id == currentPl.id }) else {
+                return
+            }
+
+            let existing = playlistRepo.tracks(for: currentPl.id)
+            switch PlaylistAutoRefreshPolicy.evaluateRefreshDiff(existing: existing, fresh: freshTracks) {
+            case .noChange:
+                playlistRepo.touchPlaylistUpdateTime(id: currentPl.id, updatedTimeMs: finishedAtMs)
+                pendingAutoRefreshPlaylistIds.remove(currentPl.id)
+                autoRefreshFailureBackoffMs.removeValue(forKey: currentPl.id)
+            case .applySilently:
+                playlistRepo.updateOnlinePlaylistTracks(id: currentPl.id, tracks: freshTracks, updatedTimeMs: finishedAtMs)
+                pendingAutoRefreshPlaylistIds.remove(currentPl.id)
+                autoRefreshFailureBackoffMs.removeValue(forKey: currentPl.id)
+            case .needsConfirm:
+                playlistRepo.touchPlaylistUpdateTime(id: currentPl.id, updatedTimeMs: finishedAtMs)
+                autoRefreshFailureBackoffMs.removeValue(forKey: currentPl.id)
+                pendingAutoRefreshPlaylistIds.insert(currentPl.id)
+            }
+        } catch {
+            if !isStats {
+                autoRefreshFailureBackoffMs[currentPl.id] = Int64(Date().timeIntervalSince1970 * 1000)
+            }
+        }
+    }
+
+    func refreshLocalTracks(silent: Bool = false) {
+        guard !isRefreshingLocalTracks, let playlistRepo else { return }
+        isRefreshingLocalTracks = true
+        lastLocalAutoScanAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.isRefreshingLocalTracks = false }
+            let existing = playlistRepo.tracks(for: PlaylistRepository.listIdLocal)
+            let dirs = LocalAudioScanner.collectExistingDirectories(from: existing)
+            let missingIds = Set(LocalAudioScanner.findMissingLocalTrackIds(in: existing))
+            let removed = missingIds.isEmpty ? 0 : playlistRepo.removeTracks(trackIds: missingIds, from: PlaylistRepository.listIdLocal)
+            let added: Int
+            if !dirs.isEmpty {
+                let scanned = await LocalAudioScanner.scan(urls: dirs)
+                added = scanned.isEmpty ? 0 : playlistRepo.addTracks(scanned, to: PlaylistRepository.listIdLocal, prepend: true)
+            } else {
+                added = 0
+            }
+            guard !silent else { return }
+            if added > 0 || removed > 0 {
+                self.showToast(String(format: String(localized: "toast.local_refreshed"), Int64(added), Int64(removed)))
+            } else {
+                self.showToast(String(localized: "toast.local_up_to_date"))
+            }
+        }
+    }
+
     func collectActiveSongList() {
         guard let detail = activeSongListDetail, let playlistRepo else { return }
+        let listId = activeSongListId
+        let initialTracks = detail.list
         let created = playlistRepo.createUserPlaylist(
             name: detail.info.name,
             source: detail.source,
-            sourceListId: activeSongListId,
-            initialTracks: detail.list
+            sourceListId: listId,
+            initialTracks: initialTracks
         )
         showToast(String(format: String(localized: "toast.playlist_collected"), created.name))
+
+        if let listId,
+           !listId.isEmpty,
+           detail.total > initialTracks.count,
+           let sdk = sdkRegistry.get(detail.source) {
+            Task { [weak self] in
+                guard let self else { return }
+                let fullTracks = try? await PlaylistRepository.fetchOnlinePlaylistTracks(
+                    fetchPage: { page in try await sdk.getSongListDetail(id: listId, page: page) }
+                )
+                guard let fullTracks,
+                      fullTracks.count > initialTracks.count,
+                      let repo = self.playlistRepo,
+                      repo.userPlaylists().contains(where: { $0.id == created.id }) else {
+                    return
+                }
+                repo.addTracks(fullTracks, to: created.id, prepend: false)
+            }
+        }
     }
 
     // MARK: - Search & Cross-Source Matching
