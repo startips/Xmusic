@@ -6,6 +6,19 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [4.2.1](https://github.com/startips/Xmusic/compare/v4.2.0...v4.2.1) - 2026-12-24
+
+### 新增
+
+- **本地歌单零配置自动刷新**：收藏/导入的在线歌单基于上次更新时间戳按 **12 小时**周期在启动延迟、切回前台及打开歌单时自动串行静默刷新（无后台保活不耗电，内置串行限速、30 分钟失败退避与多端云同步时间戳协同）；采用安全保护策略，当歌单存在本地手动加歌或远端下架差异时绝不静默删歌，仅在管理入口显示轻量「有更新」角标待手动确认
+- **听歌足迹与本地音乐无感保鲜**：听歌统计更新后 5 秒防抖自动刷新听歌足迹歌单；进入「本地音乐」页且已授予音频权限时按 30 分钟冷却静默重扫（绝不主动弹权限框）
+
+### 优化与修复
+
+- **修复听歌足迹歌单刷新失败与来源显示异常**：由听歌足迹生成的常听 Top / 歌手歌单不再误显示「综合」来源，点击「刷新歌单」现已直接重算最新榜单并正确显示「听歌足迹」来源标签
+- **链接导入与歌单收藏自动拉全量**：链接/ID 导入歌单首次即自动翻页拉取完整曲目并归一化歌单 ID；歌单广场收藏多页歌单时即时建单并在后台自动补全剩余分页
+- **本地音乐重扫自动清理失效文件**：重新扫描本地音乐与文件夹时自动剔除已删除音频死链与误入条目（内置 Scoped Storage 权限及存储挂载护栏，防止误删），并在手动扫描完成后展示结果提示
+
 ## [4.2.0](https://github.com/startips/Xmusic/compare/v4.1.1...v4.2.0) - 2026-12-23
 
 ### 架构升级
