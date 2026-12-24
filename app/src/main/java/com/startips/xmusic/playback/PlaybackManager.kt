@@ -2195,6 +2195,35 @@ class PlaybackManager(
       fromTrackEnd = fromTrackEnd,
       plannedRandomIndex = nextRandomIdx,
     ) ?: return
+
+    // Fast path for single-loop (and 1-track listLoop/random queues) on natural track end:
+    // replay the already-loaded track in place from 0s without re-resolving URL, re-preparing
+    // ExoPlayer, or clearing lyrics/cover palette.
+    val isInPlaceSingleReplay = fromTrackEnd &&
+      s.currentTrack != null &&
+      resolution.track.id == s.currentTrack.id &&
+      resolution.nextPlayLaterQueue == s.playLaterQueue &&
+      s.errorMessage == null &&
+      !s.isLoadingUrl &&
+      !s.isSwitchingQuality &&
+      pendingRestoreTrackId == null
+
+    if (isInPlaceSingleReplay) {
+      replayCurrentTrackInPlace(
+        track = resolution.track,
+        fallbackQueue = s.queue,
+        fallbackIndex = resolution.nextQueueIndex,
+        fallbackPlayLaterQueue = resolution.nextPlayLaterQueue,
+        fallbackFromPlayLater = resolution.fromPlayLater,
+        fallbackShuffleSyncMode = if (willAdvanceRandom && !resolution.fromPlayLater) {
+          ShuffleSyncMode.ALREADY_ALIGNED
+        } else {
+          ShuffleSyncMode.USER_SELECT
+        },
+      )
+      return
+    }
+
     playTrackInternal(
       queue = s.queue,
       index = resolution.nextQueueIndex,
@@ -2208,6 +2237,45 @@ class PlaybackManager(
         ShuffleSyncMode.USER_SELECT
       },
     )
+  }
+
+  private fun replayCurrentTrackInPlace(
+    track: MusicTrack,
+    fallbackQueue: List<MusicTrack>,
+    fallbackIndex: Int,
+    fallbackPlayLaterQueue: List<MusicTrack>,
+    fallbackFromPlayLater: Boolean,
+    fallbackShuffleSyncMode: ShuffleSyncMode,
+  ) {
+    retriedRefreshForTrackId = null
+    playlistRepository.recordPlayedTrack(track)
+    statsSessionTracker.onTrackSessionStarted(track.id, preserveIfSameTrack = false)
+    lastWidgetLyric = ""
+    _state.update {
+      it.copy(
+        activeLyricIndex = -1,
+        errorMessage = null,
+      )
+    }
+    _progress.value = _progress.value.copy(positionSec = 0.0)
+    persistPlaybackSnapshot(sync = false, forcePositionSec = 0.0)
+    syncActiveRadioChannelCache()
+
+    scope.launch(Dispatchers.Main) {
+      if (_state.value.currentTrack?.id != track.id) return@launch
+      val replayed = binder?.controller?.replayFromStart() == true
+      if (!replayed) {
+        playTrackInternal(
+          queue = fallbackQueue,
+          index = fallbackIndex,
+          track = track,
+          playLaterQueue = fallbackPlayLaterQueue,
+          isPlayingPlayLater = fallbackFromPlayLater,
+          forceRefreshUrl = false,
+          shuffleSyncMode = fallbackShuffleSyncMode,
+        )
+      }
+    }
   }
 
   private fun cancelNextTrackPrefetchAndClearQueue() {

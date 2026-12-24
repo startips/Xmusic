@@ -186,4 +186,9 @@
   <string name="runtime_log_filter_radio">漫游</string>
   <string name="runtime_log_filter_data">下载与本地</string>
   <string name="runtime_log_search_hint">搜索关键词（如 tx、400、AudioFocus）…</string>
+  <string name="external_import_script_title">确认导入自定义音源脚本？</string>
+  <string name="external_import_remote_script_msg">外部链接请求从以下地址下载并启用自定义音源脚本：\n%1$s\n\n请仅导入你信任来源的脚本。</string>
+  <string name="external_import_local_script_msg">确认导入并启用自定义音源脚本“%1$s”（作者：%2$s）？\n\n请仅导入你信任来源的脚本。</string>
+  <string name="external_import_backup_title">确认恢复完整备份？</string>
+  <string name="external_import_backup_msg">恢复备份文件“%1$s”将覆盖当前本地歌单、收藏、设置与听歌统计，是否继续？</string>
 </resources>

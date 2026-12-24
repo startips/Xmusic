@@ -87,6 +87,35 @@ class AndroidHostHttpClient(
         throw NativeSdkException.SsrfBlocked("Blocked local/private network request")
       }
     }
+
+    private val sharedSsrfClientInstance: AndroidHostHttpClient by lazy { AndroidHostHttpClient() }
+
+    /**
+     * Fetches UTF-8 text from an untrusted URL (e.g. external script import) with full DNS +
+     * redirect + connected-peer SSRF validation and a strict response byte cap.
+     */
+    internal fun fetchTextWithSsrf(
+      url: String,
+      maxBytes: Int = 2 * 1024 * 1024,
+      timeoutMs: Long = 15_000L,
+    ): Pair<Int, String> {
+      validateSsrfUrl(url)
+      val client = sharedSsrfClientInstance.ssrfBaseClient.newBuilder()
+        .connectTimeout(timeoutMs.coerceAtMost(15_000L), TimeUnit.MILLISECONDS)
+        .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+        .callTimeout(timeoutMs + 2_000L, TimeUnit.MILLISECONDS)
+        .build()
+      val req = Request.Builder()
+        .url(url)
+        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
+        .get()
+        .build()
+      client.newCall(req).execute().use { resp ->
+        val bytes = resp.body?.byteStream()?.use { sharedSsrfClientInstance.readCappedBytes(it, maxBytes) }
+          ?: ByteArray(0)
+        return resp.code to String(bytes, Charsets.UTF_8)
+      }
+    }
   }
 
   private val ssrfDns = object : Dns {
@@ -162,19 +191,17 @@ class AndroidHostHttpClient(
       else -> null
     }
 
-    val reqBuilder = try {
-      Request.Builder().url(request.url).method(methodStr, reqBody)
-    } catch (e: IllegalArgumentException) {
-      throw NativeSdkException.InvalidInput(e.message ?: "Invalid URL")
-    }
-
-    for (h in request.headers) {
-      if (h.name.isNotBlank()) {
-        reqBuilder.addHeader(h.name, h.value)
+    val okReq = try {
+      val reqBuilder = Request.Builder().url(request.url).method(methodStr, reqBody)
+      for (h in request.headers) {
+        if (h.name.isNotBlank()) {
+          reqBuilder.addHeader(h.name, h.value)
+        }
       }
+      reqBuilder.build()
+    } catch (e: IllegalArgumentException) {
+      throw NativeSdkException.InvalidInput(e.message ?: "Invalid URL or header")
     }
-
-    val okReq = reqBuilder.build()
     val startNs = System.nanoTime()
     try {
       client.newCall(okReq).execute().use { resp ->

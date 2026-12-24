@@ -164,6 +164,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
+import com.startips.xmusic.core.PendingExternalImport
 import com.startips.xmusic.core.AppLanguage
 import com.startips.xmusic.core.LocaleManager
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
@@ -242,8 +243,10 @@ import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
 import com.startips.xmusic.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -717,6 +720,71 @@ fun XmusicApp() {
           Text(
             text = stringResource(R.string.library_download_delete_single_confirm, activeDeleteDownloadedTrack.name),
           )
+        }
+      }
+
+      val pendingImport by AppGraph.pendingExternalImport.collectAsStateWithLifecycle()
+      val activeExternalImport = pendingImport
+      if (activeExternalImport != null) {
+        val titleText = when (activeExternalImport) {
+          is PendingExternalImport.RemoteScript,
+          is PendingExternalImport.LocalScript -> stringResource(R.string.external_import_script_title)
+          is PendingExternalImport.FullBackup -> stringResource(R.string.external_import_backup_title)
+        }
+        val bodyText = when (activeExternalImport) {
+          is PendingExternalImport.RemoteScript -> stringResource(
+            R.string.external_import_remote_script_msg,
+            activeExternalImport.url,
+          )
+          is PendingExternalImport.LocalScript -> stringResource(
+            R.string.external_import_local_script_msg,
+            activeExternalImport.metaName.ifBlank { activeExternalImport.displayName },
+            activeExternalImport.metaAuthor.ifBlank { "-" },
+          )
+          is PendingExternalImport.FullBackup -> stringResource(
+            R.string.external_import_backup_msg,
+            activeExternalImport.displayName,
+          )
+        }
+        val isDestructiveImport = activeExternalImport is PendingExternalImport.FullBackup
+        XmusicDialog(
+          onDismissRequest = { AppGraph.pendingExternalImport.value = null },
+          title = titleText,
+          confirmText = stringResource(R.string.common_confirm),
+          isDestructive = isDestructiveImport,
+          onConfirm = {
+            val req = activeExternalImport
+            AppGraph.pendingExternalImport.value = null
+            val importEnabledTpl = resources.getString(R.string.user_api_import_and_enabled_tip)
+            val backupRestoredMsg = resources.getString(R.string.settings_backup_full_restored)
+            val importFailedMsg = resources.getString(R.string.list_import_tip__failed)
+            AppGraph.appScope.launch(Dispatchers.IO) {
+              val toastMsg = try {
+                when (req) {
+                  is PendingExternalImport.RemoteScript -> {
+                    val info = AppGraph.userApiRepository.importFromUrl(req.url)
+                    importEnabledTpl.replace("{name}", info.name)
+                  }
+                  is PendingExternalImport.LocalScript -> {
+                    val info = AppGraph.userApiRepository.importFromScript(req.scriptText)
+                    importEnabledTpl.replace("{name}", info.name)
+                  }
+                  is PendingExternalImport.FullBackup -> {
+                    AppGraph.backupRepository.restoreAllBackupJson(req.rawJson)
+                    backupRestoredMsg
+                  }
+                }
+              } catch (e: Exception) {
+                e.message ?: importFailedMsg
+              }
+              withContext(Dispatchers.Main) {
+                snackbarController.show(toastMsg)
+              }
+            }
+          },
+          dismissText = stringResource(R.string.common_cancel),
+        ) {
+          Text(text = bodyText)
         }
       }
 

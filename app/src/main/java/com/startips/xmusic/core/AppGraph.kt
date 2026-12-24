@@ -40,12 +40,32 @@ import com.startips.xmusic.core.util.SystemUiHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+
+/**
+ * Pending destructive or code-executing external import received from an Android Intent / deep link,
+ * queued for explicit user confirmation in the UI before executing.
+ */
+sealed interface PendingExternalImport {
+  data class RemoteScript(val url: String) : PendingExternalImport
+  data class LocalScript(
+    val displayName: String,
+    val scriptText: String,
+    val metaName: String,
+    val metaAuthor: String,
+  ) : PendingExternalImport
+  data class FullBackup(
+    val displayName: String,
+    val rawJson: String,
+  ) : PendingExternalImport
+}
 
 /**
  * Lightweight manual dependency graph for Xmusic v4.0.
  */
 object AppGraph {
+  val pendingExternalImport = MutableStateFlow<PendingExternalImport?>(null)
   @Volatile
   private var initialized = false
 

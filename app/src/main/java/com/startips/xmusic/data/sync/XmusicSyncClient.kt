@@ -37,6 +37,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPOutputStream
 
 @Immutable
@@ -157,6 +158,7 @@ class XmusicSyncClient(
       val revisions: Map<String, Long> = emptyMap(),
       val dirtyModules: Set<String> = emptySet(),
       val lastSyncAt: Long = 0L,
+      val statsEpoch: Long = 0L,
     ) {
       val isPaired: Boolean get() = serverUrl.isNotBlank() && deviceId.isNotBlank() && token.isNotBlank()
     }
@@ -199,6 +201,7 @@ class XmusicSyncClient(
           revisions = revs,
           dirtyModules = dirty,
           lastSyncAt = o.optLong("lastSyncAt", 0L),
+          statsEpoch = o.optLong("statsEpoch", 0L).coerceAtLeast(0L),
         )
       } catch (_: Exception) {
         StoredSyncConfig()
@@ -215,6 +218,7 @@ class XmusicSyncClient(
       put("revisions", JSONObject().apply { cfg.revisions.forEach { (k, v) -> put(k, v) } })
       put("dirtyModules", JSONArray().apply { cfg.dirtyModules.forEach { put(it) } })
       put("lastSyncAt", cfg.lastSyncAt)
+      put("statsEpoch", cfg.statsEpoch)
     }.toString()
   }
 
@@ -227,6 +231,33 @@ class XmusicSyncClient(
 
   private val syncMutex = Mutex()
   private val debounceJobs = ConcurrentHashMap<String, Job>()
+  private val dirtyGenerations = ConcurrentHashMap<String, AtomicLong>()
+
+  private fun currentDirtyGen(module: String): Long =
+    dirtyGenerations[module]?.get() ?: 0L
+
+  private fun bumpDirtyGen(module: String): Long =
+    dirtyGenerations.computeIfAbsent(module) { AtomicLong(0L) }.incrementAndGet()
+
+  private fun scheduleModuleDebounce(module: String) {
+    val debounceMs = if (module == MODULE_LISTENING_STATS) 15_000L else 2_500L
+    debounceJobs[module]?.cancel()
+    debounceJobs[module] = scope.launch(Dispatchers.IO) {
+      delay(debounceMs)
+      syncSingleModuleInternal(module)
+    }
+  }
+
+  private fun handleStatsEpochIfAdvanced(serverEpoch: Long) {
+    if (serverEpoch <= 0L) return
+    val prevEpoch = currentConfig().statsEpoch
+    if (serverEpoch > prevEpoch) {
+      listeningStatsRepository.resetLocalShard()
+      updateConfig { prev ->
+        if (serverEpoch > prev.statsEpoch) prev.copy(statsEpoch = serverEpoch) else prev
+      }
+    }
+  }
 
   @Volatile
   private var applyingRemoteModule: String? = null
@@ -351,6 +382,9 @@ class XmusicSyncClient(
         val token = pairObj.getString("token")
         val serverName = pairObj.optString("serverName", "Xmusic Cloud Sync")
         updateConfig { prev ->
+          // Do not blindly mark settings dirty on initial pairing: if the server already has
+          // settings (remoteRev > 0), a freshly installed device must pull them first rather
+          // than overwriting existing devices with factory defaults.
           prev.copy(
             serverUrl = baseUrl,
             serverName = serverName,
@@ -358,7 +392,8 @@ class XmusicSyncClient(
             deviceName = devName,
             token = token,
             revisions = emptyMap(),
-            dirtyModules = prev.enabledModules,
+            dirtyModules = prev.enabledModules - MODULE_SETTINGS,
+            statsEpoch = 0L,
           )
         }
         _state.update { it.copy(isConnecting = false, lastError = null, statusMessage = "Paired") }
@@ -390,6 +425,7 @@ class XmusicSyncClient(
         token = "",
         revisions = emptyMap(),
         dirtyModules = emptySet(),
+        statsEpoch = 0L,
       )
     }
     _state.update { it.copy(isConnected = false, isConnecting = false, isSyncing = false, lastError = null, statusMessage = "") }
@@ -425,14 +461,9 @@ class XmusicSyncClient(
     val cfg = currentConfig()
     if (!cfg.isPaired || module !in cfg.enabledModules) return
 
+    bumpDirtyGen(module)
     updateConfig { prev -> prev.copy(dirtyModules = prev.dirtyModules + module) }
-
-    val debounceMs = if (module == MODULE_LISTENING_STATS) 15_000L else 2_500L
-    debounceJobs[module]?.cancel()
-    debounceJobs[module] = scope.launch(Dispatchers.IO) {
-      delay(debounceMs)
-      syncSingleModuleInternal(module)
-    }
+    scheduleModuleDebounce(module)
   }
 
   fun onAppForeground() {
@@ -557,6 +588,15 @@ class XmusicSyncClient(
           .build()
         val resp = executeJsonRequest(req)
         val newRev = resp.optLong("revision", 0L)
+        if (module == MODULE_LISTENING_STATS) {
+          val serverEpoch = resp.optLong("statsEpoch", 0L)
+          listeningStatsRepository.resetLocalShard()
+          if (serverEpoch > 0L) {
+            updateConfig { prev ->
+              if (serverEpoch > prev.statsEpoch) prev.copy(statsEpoch = serverEpoch) else prev
+            }
+          }
+        }
         resp.optJSONObject("payload")?.let { payload ->
           applyRemoteModulePayload(module, payload)
         }
@@ -587,6 +627,7 @@ class XmusicSyncClient(
         val deviceCount = summary.optInt("deviceCount", _state.value.deviceCount)
         val serverName = summary.optString("serverName", cfg.serverName)
         val remoteModules = summary.optJSONObject("modules") ?: JSONObject()
+        handleStatsEpochIfAdvanced(summary.optLong("statsEpoch", 0L))
         _state.update { it.copy(deviceCount = deviceCount, serverName = serverName) }
 
         for (module in ALL_MODULES) {
@@ -597,6 +638,11 @@ class XmusicSyncClient(
           val isDirty = module in latestCfg.dirtyModules
 
           when {
+            // For settings on initial pairing, pull existing server settings first so a fresh
+            // device never overwrites other devices with factory defaults.
+            module == MODULE_SETTINGS && localRev == 0L && remoteRev > 0L && !isDirty -> {
+              pullModuleLocked(latestCfg, module)
+            }
             isDirty || (forceInitialPush && localRev == 0L) -> {
               pushModuleLocked(latestCfg, module, localRev)
             }
@@ -650,6 +696,7 @@ class XmusicSyncClient(
   }
 
   private fun pushModuleLocked(cfg: StoredSyncConfig, module: String, baseRevision: Long) {
+    val genBeforePush = currentDirtyGen(module)
     val payloadObj = exportLocalModulePayload(module, cfg)
     val reqJson = JSONObject().apply {
       put("baseRevision", baseRevision)
@@ -665,7 +712,11 @@ class XmusicSyncClient(
     val resp = executeJsonRequest(req)
     val newRev = resp.optLong("revision", baseRevision)
     val merged = resp.optBoolean("merged", false)
-    if (merged || module == MODULE_LISTENING_STATS) {
+    if (module == MODULE_LISTENING_STATS) {
+      handleStatsEpochIfAdvanced(resp.optLong("statsEpoch", 0L))
+    }
+    val mutatedDuringPush = currentDirtyGen(module) != genBeforePush
+    if ((merged && !mutatedDuringPush) || module == MODULE_LISTENING_STATS) {
       resp.optJSONObject("payload")?.let { serverPayload ->
         applyRemoteModulePayload(module, serverPayload)
       }
@@ -673,12 +724,17 @@ class XmusicSyncClient(
     updateConfig { prev ->
       prev.copy(
         revisions = prev.revisions + (module to newRev),
-        dirtyModules = prev.dirtyModules - module,
+        dirtyModules = if (mutatedDuringPush) prev.dirtyModules + module else prev.dirtyModules - module,
       )
+    }
+    if (mutatedDuringPush) {
+      scheduleModuleDebounce(module)
     }
   }
 
   private fun pullModuleLocked(cfg: StoredSyncConfig, module: String) {
+    val localRev = cfg.revisions[module] ?: 0L
+    val genBeforePull = currentDirtyGen(module)
     val req = Request.Builder()
       .url("${cfg.serverUrl}/api/v1/sync/modules/$module")
       .header("Authorization", "Bearer ${cfg.token}")
@@ -687,7 +743,11 @@ class XmusicSyncClient(
     val resp = executeJsonRequest(req)
     val rev = resp.optLong("revision", 0L)
     val payload = resp.optJSONObject("payload")
-    if (rev > 0L && payload != null) {
+    if (module == MODULE_LISTENING_STATS) {
+      handleStatsEpochIfAdvanced(resp.optLong("statsEpoch", 0L))
+    }
+    val mutatedDuringPull = currentDirtyGen(module) != genBeforePull || module in currentConfig().dirtyModules
+    if (rev > localRev && payload != null && !mutatedDuringPull) {
       applyRemoteModulePayload(module, payload)
       updateConfig { prev ->
         prev.copy(

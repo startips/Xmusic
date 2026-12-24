@@ -665,21 +665,22 @@ class TrackDownloadManager(
         ""
       }
 
-      val isFlacHeader = runCatching {
-        taggedFile.inputStream().use { ins ->
-          val hdr = ByteArray(4)
-          ins.read(hdr) == 4 &&
-            hdr[0] == 'f'.code.toByte() &&
-            hdr[1] == 'L'.code.toByte() &&
-            hdr[2] == 'a'.code.toByte() &&
-            hdr[3] == 'C'.code.toByte()
+      val sniffedExt = LocalAudioTagEditor.sniffAudioContainerExtension(taggedFile)
+      val effectiveExt = (sniffedExt ?: taggedFile.extension.lowercase(Locale.ROOT).ifBlank { chosenExt.lowercase(Locale.ROOT) })
+      val normalizedFile = if (!effectiveExt.equals(taggedFile.extension, ignoreCase = true)) {
+        val renamed = File(stagingDir, "${fileBaseName}_${nativeJobId}.$effectiveExt")
+        if (taggedFile.renameTo(renamed)) {
+          stagedFinalFile = renamed
+          renamed
+        } else {
+          taggedFile
         }
-      }.getOrDefault(false)
-
-      val effectiveExt = taggedFile.extension.lowercase(Locale.ROOT).ifBlank { chosenExt.lowercase(Locale.ROOT) }
-      if (!(isFlacHeader && effectiveExt != "flac")) {
+      } else {
+        taggedFile
+      }
+      if (effectiveExt == "mp3" || effectiveExt == "flac") {
         LocalAudioTagEditor.writeTags(
-          filePath = taggedFile.absolutePath,
+          filePath = normalizedFile.absolutePath,
           title = track.name,
           artist = track.singer,
           album = track.albumName,
@@ -688,9 +689,9 @@ class TrackDownloadManager(
       }
 
       val finalFileName = "$fileBaseName.$effectiveExt"
-      val finalBytes = taggedFile.length()
+      val finalBytes = normalizedFile.length()
       val storedPathOrUri = publishDownloadedFiles(
-        stagedAudioFile = taggedFile,
+        stagedAudioFile = normalizedFile,
         finalFileName = finalFileName,
         finalBaseName = fileBaseName,
         ext = effectiveExt,

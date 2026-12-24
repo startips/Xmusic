@@ -505,6 +505,33 @@ class XmusicPlayerController(
     maybeStartPendingPlayRamp()
   }
 
+  /**
+   * Replays the currently loaded track in place from 0 ms without tearing down the MediaSource,
+   * re-resolving the URL, or calling `prepare()` on an already-buffered track.
+   */
+  fun replayFromStart(): Boolean {
+    val p = player ?: return false
+    if (!hasActiveTrack || p.mediaItemCount <= 0) return false
+    cancelActiveRamp()
+    isSwitchingTrack = false
+    pauseRamping = false
+    pendingPlayRampMs = 0
+    eofFactor = 1.0f
+    rampFactor = 1.0f
+    trackEndedEmitted = false
+    p.seekTo(0L)
+    if (p.playbackState == Player.STATE_IDLE) {
+      p.prepare()
+    }
+    p.playWhenReady = true
+    applyEffectiveVolume()
+    if (crossfadeMs > 0) {
+      mainHandler.removeCallbacks(eofMonitorTask)
+      mainHandler.postDelayed(eofMonitorTask, 150L)
+    }
+    return true
+  }
+
   fun pause() {
     val p = player ?: return
     val wasSwitching = isSwitchingTrack || isLoadingTrack

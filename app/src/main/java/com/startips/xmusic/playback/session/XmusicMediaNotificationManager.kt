@@ -439,6 +439,18 @@ class XmusicMediaNotificationManager(
     session.release()
   }
 
+  fun isInForegroundNow(): Boolean = isInForeground
+
+  fun buildCurrentOrPlaceholderNotification(): android.app.Notification {
+    return if (session.isActive) builder.build() else buildPlaceholderNotification()
+  }
+
+  fun detachForegroundIfNotPlaying() {
+    if (isInForeground && !lastPlaying) {
+      detachServiceForeground()
+    }
+  }
+
   private fun detachServiceForeground() {
     isInForeground = false
     try {

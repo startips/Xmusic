@@ -17,9 +17,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.LocaleManager
+import com.startips.xmusic.core.PendingExternalImport
+import com.startips.xmusic.data.backup.BackupRepository
 import com.startips.xmusic.data.local.LocalAudioTagEditor
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
+import com.startips.xmusic.data.musicsdk.nativebridge.AndroidHostHttpClient
+import com.startips.xmusic.data.script.UserApiRepository
 import com.startips.xmusic.playback.XmusicPlayerEventBus
 import com.startips.xmusic.ui.splash.SplashThemeStore
 import com.startips.xmusic.ui.splash.XmusicSplashController
@@ -184,7 +188,7 @@ class MainActivity : AppCompatActivity() {
       try {
         when (kind) {
           IncomingIntentKind.AUDIO -> handleExternalAudio(uri, displayName)
-          IncomingIntentKind.SCRIPT_JS -> handleExternalScript(uri)
+          IncomingIntentKind.SCRIPT_JS -> handleExternalScript(uri, displayName)
           IncomingIntentKind.BACKUP_OR_LIST -> handleExternalBackupOrList(uri, displayName)
           IncomingIntentKind.DEEPLINK_LXMUSIC -> handleLxMusicDeepLink(uri)
           IncomingIntentKind.NONE -> Unit
@@ -224,12 +228,18 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
-  private suspend fun handleExternalScript(uri: Uri) {
+  private suspend fun handleExternalScript(uri: Uri, displayName: String?) {
     val bytes = contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_SCRIPT_BYTES) }
       ?: error("Cannot open script file")
     val scriptText = String(bytes, StandardCharsets.UTF_8)
-    val info = AppGraph.userApiRepository.importFromScript(scriptText)
-    showToast(getString(R.string.user_api_import_and_enabled_tip).replace("{name}", info.name))
+    val meta = UserApiRepository.parseScriptHeader(scriptText)
+      ?: throw IllegalArgumentException("Invalid custom source script header")
+    AppGraph.pendingExternalImport.value = PendingExternalImport.LocalScript(
+      displayName = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "script.js" },
+      scriptText = scriptText,
+      metaName = meta.name,
+      metaAuthor = meta.author,
+    )
   }
 
   private suspend fun handleExternalBackupOrList(uri: Uri, displayName: String?) {
@@ -242,9 +252,11 @@ class MainActivity : AppCompatActivity() {
     val bytes = contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_BACKUP_BYTES) }
       ?: error("Cannot open backup file")
     val raw = String(bytes, StandardCharsets.UTF_8)
-    val restoredFull = runCatching { AppGraph.backupRepository.restoreAllBackupJson(raw) }.isSuccess
-    if (restoredFull) {
-      showToast(getString(R.string.settings_backup_full_restored))
+    if (BackupRepository.isFullBackupJson(raw)) {
+      AppGraph.pendingExternalImport.value = PendingExternalImport.FullBackup(
+        displayName = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "backup.json" },
+        rawJson = raw,
+      )
     } else {
       val (pl, count) = AppGraph.backupRepository.importSinglePlaylistFromUri(uri)
       showToast("${pl.name} ($count)")
@@ -256,9 +268,9 @@ class MainActivity : AppCompatActivity() {
     val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
     if (host == "script" || path.contains("script")) {
       val scriptUrl = uri.getQueryParameter("url")?.trim().orEmpty()
-      if (scriptUrl.startsWith("http://") || scriptUrl.startsWith("https://")) {
-        val info = AppGraph.userApiRepository.importFromUrl(scriptUrl)
-        showToast(getString(R.string.user_api_import_and_enabled_tip).replace("{name}", info.name))
+      if (scriptUrl.startsWith("http://", ignoreCase = true) || scriptUrl.startsWith("https://", ignoreCase = true)) {
+        AndroidHostHttpClient.validateSsrfUrl(scriptUrl)
+        AppGraph.pendingExternalImport.value = PendingExternalImport.RemoteScript(url = scriptUrl)
         return
       }
     }

@@ -136,6 +136,19 @@ class BackupRepository(
       }
     }
 
+    private const val MAX_DECOMPRESSED_PLAYLIST_BYTES = 32 * 1024 * 1024
+
+    fun isFullBackupJson(rawJson: String): Boolean {
+      return runCatching {
+        val root = JSONObject(rawJson.trim().removePrefix("\uFEFF"))
+        val type = root.optString("type", "")
+        if (type == TYPE_ALL || type == "playList") return@runCatching true
+        if (type == "playListPart" || type == "playListPart_v2") return@runCatching false
+        root.has("playList") || root.has("setting") || root.has("listeningStats") ||
+          root.has("defaultList") || root.has("loveList") || root.has("userList")
+      }.getOrDefault(false)
+    }
+
     /**
      * Parses single-playlist backup files in either GZIP-compressed `.lxmc` format
      * or plain UTF-8 `.json` (`playListPart`, `playListPart_v2`, or generic `{name, list/tracks}`).
@@ -143,7 +156,20 @@ class BackupRepository(
     fun parseSinglePlaylistBytes(rawBytes: ByteArray): Pair<String, List<MusicTrack>> {
       require(rawBytes.isNotEmpty()) { "Empty playlist file" }
       val jsonText = if (rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()) {
-        GZIPInputStream(ByteArrayInputStream(rawBytes)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        GZIPInputStream(ByteArrayInputStream(rawBytes)).use { gis ->
+          val out = java.io.ByteArrayOutputStream(minOf(rawBytes.size * 4, 65536))
+          val buf = ByteArray(16 * 1024)
+          var total = 0
+          while (true) {
+            val n = gis.read(buf)
+            if (n < 0) break
+            if (n == 0) continue
+            total += n
+            require(total <= MAX_DECOMPRESSED_PLAYLIST_BYTES) { "Decompressed playlist exceeds size limit" }
+            out.write(buf, 0, n)
+          }
+          out.toString(Charsets.UTF_8.name())
+        }
       } else {
         rawBytes.toString(Charsets.UTF_8)
       }

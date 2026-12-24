@@ -67,11 +67,14 @@ class XmusicPlaybackService : Service() {
       (action == Intent.ACTION_MEDIA_BUTTON && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
     if (needsForegroundPromotion) {
       val ctrl = ensureController()
-      if (!ctrl.notificationManager.session.isActive) {
-        promotePlaceholderIfStartedForeground()
+      if (!ctrl.notificationManager.isInForegroundNow()) {
+        promoteForegroundForStartCommand(ctrl)
       }
     }
     if (action == XmusicMediaNotificationManager.ACTION_SLOT_SPACER) {
+      if (needsForegroundPromotion) {
+        controller?.notificationManager?.detachForegroundIfNotPlaying()
+      }
       return START_NOT_STICKY
     }
     val serviceEvent = when (action) {
@@ -83,6 +86,8 @@ class XmusicPlaybackService : Service() {
       XmusicPlayerEventBus.emit(serviceEvent)
       if (!ctrl.notificationManager.session.isActive) {
         stopIfColdStart()
+      } else if (needsForegroundPromotion) {
+        ctrl.notificationManager.detachForegroundIfNotPlaying()
       }
       return START_NOT_STICKY
     }
@@ -153,18 +158,17 @@ class XmusicPlaybackService : Service() {
     } catch (_: Exception) {}
   }
 
-  private fun promotePlaceholderIfStartedForeground() {
-    val ctrl = ensureController()
-    val placeholder = ctrl.notificationManager.buildPlaceholderNotification()
+  private fun promoteForegroundForStartCommand(ctrl: XmusicPlayerController) {
+    val notification = ctrl.notificationManager.buildCurrentOrPlaceholderNotification()
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(
           XmusicMediaNotificationManager.NOTIFICATION_ID,
-          placeholder,
+          notification,
           ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
         )
       } else {
-        startForeground(XmusicMediaNotificationManager.NOTIFICATION_ID, placeholder)
+        startForeground(XmusicMediaNotificationManager.NOTIFICATION_ID, notification)
       }
       ctrl.notificationManager.markPromotedToForeground()
     } catch (_: Exception) {}

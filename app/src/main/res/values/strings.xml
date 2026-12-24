@@ -186,4 +186,9 @@
   <string name="runtime_log_filter_radio">Radio</string>
   <string name="runtime_log_filter_data">Data</string>
   <string name="runtime_log_search_hint">Filter by keyword (e.g. tx, 400, AudioFocus)…</string>
+  <string name="external_import_script_title">Import Custom Source Script?</string>
+  <string name="external_import_remote_script_msg">External link requested importing and enabling a custom source script from:\n%1$s\n\nOnly import scripts from sources you trust.</string>
+  <string name="external_import_local_script_msg">Import and enable custom source script \"%1$s\" (Author: %2$s)?\n\nOnly import scripts from sources you trust.</string>
+  <string name="external_import_backup_title">Restore Full Backup?</string>
+  <string name="external_import_backup_msg">Restoring \"%1$s\" will overwrite your current playlists, favorites, settings, and listening stats. Continue?</string>
 </resources>

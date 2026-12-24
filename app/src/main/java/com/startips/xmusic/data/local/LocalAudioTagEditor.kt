@@ -351,6 +351,55 @@ object LocalAudioTagEditor {
     return AudioTagData(title = title, artist = artist, album = album, lyric = lyric, ext = "mp3")
   }
 
+  /**
+   * Sniffs the actual audio container format from the file's leading magic bytes.
+   * Returns canonical lowercase extension (`"flac"`, `"m4a"`, `"ogg"`, `"wav"`, `"mp3"`) or `null` if unknown.
+   */
+  fun sniffAudioContainerExtension(file: File): String? {
+    if (!file.isFile || file.length() < 4L) return null
+    val hdr = ByteArray(12)
+    val n = runCatching {
+      file.inputStream().use { it.read(hdr) }
+    }.getOrDefault(-1)
+    if (n < 4) return null
+    if (hdr[0] == 'f'.code.toByte() && hdr[1] == 'L'.code.toByte() &&
+      hdr[2] == 'a'.code.toByte() && hdr[3] == 'C'.code.toByte()
+    ) {
+      return "flac"
+    }
+    if (n >= 8 && hdr[4] == 'f'.code.toByte() && hdr[5] == 't'.code.toByte() &&
+      hdr[6] == 'y'.code.toByte() && hdr[7] == 'p'.code.toByte()
+    ) {
+      return "m4a"
+    }
+    if (hdr[0] == 'O'.code.toByte() && hdr[1] == 'g'.code.toByte() &&
+      hdr[2] == 'g'.code.toByte() && hdr[3] == 'S'.code.toByte()
+    ) {
+      return "ogg"
+    }
+    if (n >= 12 && hdr[0] == 'R'.code.toByte() && hdr[1] == 'I'.code.toByte() &&
+      hdr[2] == 'F'.code.toByte() && hdr[3] == 'F'.code.toByte() &&
+      hdr[8] == 'W'.code.toByte() && hdr[9] == 'A'.code.toByte() &&
+      hdr[10] == 'V'.code.toByte() && hdr[11] == 'E'.code.toByte()
+    ) {
+      return "wav"
+    }
+    if (hdr[0] == 'I'.code.toByte() && hdr[1] == 'D'.code.toByte() && hdr[2] == '3'.code.toByte()) {
+      return "mp3"
+    }
+    if (isMpegAudioFrameSync(hdr[0], hdr[1])) {
+      return "mp3"
+    }
+    return null
+  }
+
+  private fun isMpegAudioFrameSync(b0: Byte, b1: Byte): Boolean {
+    val u0 = b0.toInt() and 0xFF
+    val u1 = b1.toInt() and 0xFF
+    // 11-bit frame sync (0xFF + top 3 bits 111), MPEG version != reserved (01), layer != reserved (00)
+    return u0 == 0xFF && (u1 and 0xE0) == 0xE0 && (u1 and 0x18) != 0x08 && (u1 and 0x06) != 0x00
+  }
+
   internal fun writeId3v2Tags(
     file: File,
     title: String,
@@ -365,60 +414,64 @@ object LocalAudioTagEditor {
       var outMajor = 3
       var audioStart = 0L
       val fileLen = file.length()
+      if (fileLen < 4L) return false
 
       RandomAccessFile(file, "r").use { raf ->
-        if (fileLen >= 10L) {
-          val hdr = ByteArray(10)
-          raf.readFully(hdr)
-          if (hdr[0] == 'I'.code.toByte() && hdr[1] == 'D'.code.toByte() && hdr[2] == '3'.code.toByte()) {
-            val major = hdr[3].toInt() and 0xFF
-            val flags = hdr[5].toInt() and 0xFF
-            if (major !in 3..4 || (flags and 0x80) != 0) {
-              return false
-            }
-            val tagSize = decodeSyncSafeInt(hdr, 6)
-            if (tagSize < 0 || tagSize > MAX_METADATA_BYTES || 10L + tagSize > fileLen) {
-              return false
-            }
-            val hasFooter = major == 4 && (flags and 0x10) != 0
-            audioStart = minOf(fileLen, 10L + tagSize.toLong() + if (hasFooter) 10L else 0L)
-            outMajor = major
+        val probeLen = minOf(fileLen, 12L).toInt()
+        val hdr = ByteArray(probeLen)
+        raf.readFully(hdr)
+        if (probeLen >= 10 && hdr[0] == 'I'.code.toByte() && hdr[1] == 'D'.code.toByte() && hdr[2] == '3'.code.toByte()) {
+          val major = hdr[3].toInt() and 0xFF
+          val flags = hdr[5].toInt() and 0xFF
+          if (major !in 3..4 || (flags and 0x80) != 0) {
+            return false
+          }
+          val tagSize = decodeSyncSafeInt(hdr, 6)
+          if (tagSize < 0 || tagSize > MAX_METADATA_BYTES || 10L + tagSize > fileLen) {
+            return false
+          }
+          val hasFooter = major == 4 && (flags and 0x10) != 0
+          audioStart = minOf(fileLen, 10L + tagSize.toLong() + if (hasFooter) 10L else 0L)
+          outMajor = major
 
-            val tagBytes = readExactBytes(raf, 0L, 10 + tagSize)
-            val tagEnd = tagBytes.size
-            var offset = 10
-            if ((flags and 0x40) != 0 && offset + 4 <= tagEnd) {
-              if (major == 4) {
-                val extSize = decodeSyncSafeInt(tagBytes, offset)
-                offset += extSize.coerceAtLeast(4)
-              } else {
-                val extSize = decodeBigEndianInt(tagBytes, offset)
-                offset += 4 + extSize.coerceAtLeast(0)
-              }
-            }
-            while (offset + 10 <= tagEnd) {
-              if (tagBytes[offset] == 0.toByte()) break
-              val frameId = String(tagBytes, offset, 4, StandardCharsets.ISO_8859_1)
-              if (!isValidFrameId(frameId)) break
-              val frameSize = if (major == 4) {
-                decodeSyncSafeInt(tagBytes, offset + 4)
-              } else {
-                decodeBigEndianInt(tagBytes, offset + 4)
-              }
-              if (frameSize <= 0 || offset + 10 + frameSize > tagEnd) break
-              if (frameId !in MANAGED_ID3_FRAMES) {
-                preservedFrames.add(
-                  PreservedId3Frame(
-                    id = frameId,
-                    flag0 = tagBytes[offset + 8],
-                    flag1 = tagBytes[offset + 9],
-                    payload = tagBytes.copyOfRange(offset + 10, offset + 10 + frameSize),
-                  ),
-                )
-              }
-              offset += 10 + frameSize
+          val tagBytes = readExactBytes(raf, 0L, 10 + tagSize)
+          val tagEnd = tagBytes.size
+          var offset = 10
+          if ((flags and 0x40) != 0 && offset + 4 <= tagEnd) {
+            if (major == 4) {
+              val extSize = decodeSyncSafeInt(tagBytes, offset)
+              offset += extSize.coerceAtLeast(4)
+            } else {
+              val extSize = decodeBigEndianInt(tagBytes, offset)
+              offset += 4 + extSize.coerceAtLeast(0)
             }
           }
+          while (offset + 10 <= tagEnd) {
+            if (tagBytes[offset] == 0.toByte()) break
+            val frameId = String(tagBytes, offset, 4, StandardCharsets.ISO_8859_1)
+            if (!isValidFrameId(frameId)) break
+            val frameSize = if (major == 4) {
+              decodeSyncSafeInt(tagBytes, offset + 4)
+            } else {
+              decodeBigEndianInt(tagBytes, offset + 4)
+            }
+            if (frameSize <= 0 || offset + 10 + frameSize > tagEnd) break
+            if (frameId !in MANAGED_ID3_FRAMES) {
+              preservedFrames.add(
+                PreservedId3Frame(
+                  id = frameId,
+                  flag0 = tagBytes[offset + 8],
+                  flag1 = tagBytes[offset + 9],
+                  payload = tagBytes.copyOfRange(offset + 10, offset + 10 + frameSize),
+                ),
+              )
+            }
+            offset += 10 + frameSize
+          }
+        } else if (!isMpegAudioFrameSync(hdr[0], hdr[1])) {
+          // Refuse to prepend an ID3v2 header onto non-MP3 containers (M4A/MP4, OGG, WAV, FLAC, etc.)
+          // to prevent permanently corrupting container headers.
+          return false
         }
       }
 

@@ -511,6 +511,7 @@ class ListeningStatsRepository(
   var onStatsUpdated: (() -> Unit)? = null
 
   private var pendingWrites = 0
+  private var needsPostHydrationFlush = false
 
   init {
     scope.launch(storageEngine.ioWriteDispatcher) {
@@ -519,13 +520,16 @@ class ListeningStatsRepository(
       val loaded = parseStatsJson(loadedRawStr)
       val needMigrateShard = loadedShardStr.isNullOrBlank()
       val loadedShard = if (needMigrateShard) deepCopyRawStats(loaded) else parseStatsJson(loadedShardStr)
+      var rawToPersist: String? = null
       var shardToPersist: String? = null
       synchronized(lock) {
         if (!hydrated) {
-          if (rawData.totalPlays > 0 || rawData.totalSeconds > 0L) {
+          val hadPreHydrationRaw = rawData.totalPlays > 0 || rawData.totalSeconds > 0L
+          val hadPreHydrationShard = localShard.totalPlays > 0 || localShard.totalSeconds > 0L
+          if (hadPreHydrationRaw) {
             foldStatsInto(loaded, rawData)
           }
-          if (localShard.totalPlays > 0 || localShard.totalSeconds > 0L) {
+          if (hadPreHydrationShard) {
             foldStatsInto(loadedShard, localShard)
           }
           rawData = loaded
@@ -534,10 +538,18 @@ class ListeningStatsRepository(
           pruneTracksLocked(rawData)
           pruneTracksLocked(localShard)
           _snapshot.value = buildSnapshot(rawData)
-          if (needMigrateShard && (localShard.totalPlays > 0 || localShard.totalSeconds > 0L)) {
+          if (needsPostHydrationFlush || hadPreHydrationRaw || hadPreHydrationShard) {
+            needsPostHydrationFlush = false
+            pendingWrites = 0
+            rawToPersist = serializeStatsJson(rawData)
+            shardToPersist = serializeStatsJson(localShard)
+          } else if (needMigrateShard && (localShard.totalPlays > 0 || localShard.totalSeconds > 0L)) {
             shardToPersist = serializeStatsJson(localShard)
           }
         }
+      }
+      if (rawToPersist != null) {
+        runCatching { storageEngine.setItem(KEY_STATS, rawToPersist!!) }
       }
       if (shardToPersist != null) {
         runCatching { storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardToPersist!!) }
@@ -740,6 +752,18 @@ class ListeningStatsRepository(
     return JSONObject(raw)
   }
 
+  /**
+   * Resets this device's local sync shard (e.g. after server-side listening_stats rollback
+   * increments `statsEpoch`) so pre-rollback deltas are not double-counted onto `__baseline__`.
+   */
+  fun resetLocalShard() {
+    val emptyJson = synchronized(lock) {
+      localShard = RawStatsData()
+      serializeStatsJson(localShard)
+    }
+    runCatching { storageEngine.setItem(KEY_LOCAL_STATS_SHARD, emptyJson) }
+  }
+
   fun applySyncedAggregatedStats(aggregatedObj: JSONObject) {
     val parsed = parseStatsJson(aggregatedObj.toString())
     val serialized = synchronized(lock) {
@@ -760,6 +784,7 @@ class ListeningStatsRepository(
       localShard = deepCopyRawStats(loaded)
       hydrated = true
       pendingWrites = 0
+      needsPostHydrationFlush = false
       _snapshot.value = buildSnapshot(rawData)
       serializeStatsJson(localShard)
     }
@@ -768,7 +793,7 @@ class ListeningStatsRepository(
 
   fun flushSync() {
     val (payload, shardPayload) = synchronized(lock) {
-      if (pendingWrites <= 0) return
+      if (!hydrated || pendingWrites <= 0) return
       pendingWrites = 0
       serializeStatsJson(rawData) to serializeStatsJson(localShard)
     }
@@ -791,6 +816,12 @@ class ListeningStatsRepository(
     val snap = buildSnapshot(rawData)
     _snapshot.value = snap
     if (forceFlush) {
+      if (!hydrated) {
+        // Defer persistence until init finishes folding pre-hydration deltas into disk history,
+        // preventing a 1-play cold-start write from wiping historical stats on disk.
+        needsPostHydrationFlush = true
+        return
+      }
       val payload = serializeStatsJson(rawData)
       val shardPayload = serializeStatsJson(localShard)
       scope.launch(storageEngine.ioWriteDispatcher) {

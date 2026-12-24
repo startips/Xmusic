@@ -5,7 +5,7 @@ import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
-import com.startips.xmusic.data.musicsdk.common.SdkHttp
+import com.startips.xmusic.data.musicsdk.nativebridge.AndroidHostHttpClient
 import com.startips.xmusic.data.musicsdk.nativebridge.toModel
 import com.startips.xmusic.data.musicsdk.nativebridge.toNative
 import com.startips.xmusic.data.storage.SettingsRepository
@@ -36,6 +36,7 @@ data class UserApiInfo(
   val author: String,
   val homepage: String,
   val allowShowUpdateAlert: Boolean = true,
+  val updatedAt: Long = 0L,
 )
 
 @Immutable
@@ -84,6 +85,7 @@ class UserApiRepository(
 ) {
   companion object {
     const val KEY_USER_API_LIST = "@user_api__"
+    internal const val MAX_SCRIPT_BYTES = 2 * 1024 * 1024
     internal const val URL_CACHE_TTL_MS = 10L * 60L * 1000L
 
     internal fun isUrlCacheEntryFresh(
@@ -101,7 +103,9 @@ class UserApiRepository(
   }
 
   private val apisLock = Any()
-  private var apisMutated = false
+  private var apisHydrated = false
+  private val hydratedDeferred = CompletableDeferred<Unit>()
+  private val preHydrationRemovedIds = HashSet<String>()
   private val _apis = MutableStateFlow<List<UserApiInfo>>(emptyList())
   val apis: StateFlow<List<UserApiInfo>> = _apis.asStateFlow()
 
@@ -127,67 +131,103 @@ class UserApiRepository(
 
   init {
     scope.launch(storageEngine.ioWriteDispatcher) {
-      val loaded = runCatching { loadStoredApiList() }.getOrDefault(emptyList())
-      val listToUse = synchronized(apisLock) {
-        if (!apisMutated) {
-          _apis.value = loaded
-          loaded
-        } else {
+      try {
+        val loaded = runCatching { loadStoredApiList() }.getOrDefault(emptyList())
+        var needPersistMerged = false
+        val listToUse = synchronized(apisLock) {
+          if (_apis.value.isEmpty() && preHydrationRemovedIds.isEmpty()) {
+            _apis.value = loaded
+          } else {
+            // Merge any pre-hydration imports/removals on top of loaded disk scripts so cold-start
+            // external script opens never wipe existing scripts.
+            val currentById = _apis.value.associateBy { it.id }
+            val merged = ArrayList<UserApiInfo>(loaded.size + _apis.value.size)
+            val seen = HashSet<String>()
+            for (diskItem in loaded) {
+              if (diskItem.id in preHydrationRemovedIds) continue
+              val effective = currentById[diskItem.id] ?: diskItem
+              if (seen.add(effective.id)) merged.add(effective)
+            }
+            for (memItem in _apis.value) {
+              if (memItem.id !in preHydrationRemovedIds && seen.add(memItem.id)) {
+                merged.add(memItem)
+              }
+            }
+            _apis.value = merged
+            needPersistMerged = true
+          }
+          apisHydrated = true
+          preHydrationRemovedIds.clear()
           _apis.value
         }
-      }
-      if (activeApiId.isNotBlank()) return@launch
-      val savedId = settingsRepository.settings.value.apiSource
-      if (savedId.isNotBlank() && listToUse.any { it.id == savedId }) {
-        activateApi(savedId)
-      } else if (listToUse.isNotEmpty() && savedId.isBlank()) {
-        activateApi(listToUse.first().id)
+        if (needPersistMerged) {
+          runCatching { storageEngine.setItem(KEY_USER_API_LIST, serializeApiList(listToUse)) }
+        }
+        if (activeApiId.isBlank()) {
+          val savedId = settingsRepository.settings.value.apiSource
+          if (savedId.isNotBlank() && listToUse.any { it.id == savedId }) {
+            activateApi(savedId)
+          } else if (listToUse.isNotEmpty() && savedId.isBlank()) {
+            activateApi(listToUse.first().id)
+          }
+        }
+      } finally {
+        hydratedDeferred.complete(Unit)
       }
     }
   }
 
-  suspend fun importFromUrl(url: String): UserApiInfo {
+  suspend fun importFromUrl(url: String): UserApiInfo = withContext(Dispatchers.IO) {
     val cleanUrl = url.trim()
-    require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+    require(cleanUrl.startsWith("http://", ignoreCase = true) || cleanUrl.startsWith("https://", ignoreCase = true)) {
       "Invalid script URL"
     }
-    val resp = SdkHttp.getText(cleanUrl)
-    if (resp.statusCode !in 200..299 || resp.body.isBlank()) {
-      throw IllegalStateException("Failed to fetch script (HTTP ${resp.statusCode})")
+    val (statusCode, body) = AndroidHostHttpClient.fetchTextWithSsrf(
+      url = cleanUrl,
+      maxBytes = MAX_SCRIPT_BYTES,
+    )
+    if (statusCode !in 200..299 || body.isBlank()) {
+      throw IllegalStateException("Failed to fetch script (HTTP $statusCode)")
     }
-    return importFromScript(resp.body)
+    importFromScript(body)
   }
 
   suspend fun importFromScript(script: String): UserApiInfo = withContext(Dispatchers.IO) {
+    require(script.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_BYTES) {
+      "Script exceeds maximum size (2 MB)"
+    }
     val meta = parseScriptHeader(script)
       ?: throw IllegalArgumentException("Invalid custom source script header")
-    val name = meta.name.ifBlank { "user_api_${System.currentTimeMillis() % 10000}" }
-    val existing = _apis.value.firstOrNull {
-      it.name.equals(name, ignoreCase = true) && it.author.equals(meta.author, ignoreCase = true)
-    }
-    val info = UserApiInfo(
-      id = existing?.id ?: "user_api_${(100..999).random()}_${System.currentTimeMillis()}",
-      name = name,
-      description = meta.description,
-      version = meta.version,
-      author = meta.author,
-      homepage = meta.homepage,
-      allowShowUpdateAlert = existing?.allowShowUpdateAlert ?: true,
-    )
-    val updated = synchronized(apisLock) {
-      apisMutated = true
+    hydratedDeferred.await()
+    val nowMs = System.currentTimeMillis()
+    val name = meta.name.ifBlank { "user_api_${nowMs % 10000}" }
+    val info: UserApiInfo
+    synchronized(apisLock) {
+      val existing = _apis.value.firstOrNull {
+        it.name.equals(name, ignoreCase = true) && it.author.equals(meta.author, ignoreCase = true)
+      }
+      info = UserApiInfo(
+        id = existing?.id ?: "user_api_${(100..999).random()}_$nowMs",
+        name = name,
+        description = meta.description,
+        version = meta.version,
+        author = meta.author,
+        homepage = meta.homepage,
+        allowShowUpdateAlert = existing?.allowShowUpdateAlert ?: true,
+        updatedAt = nowMs,
+      )
       val next = if (existing != null) {
         _apis.value.map { if (it.id == info.id) info else it }
       } else {
         _apis.value + info
       }
       _apis.value = next
-      next
     }
     withContext(storageEngine.ioWriteDispatcher) {
+      val latest = synchronized(apisLock) { _apis.value }
       storageEngine.multiSet(
         listOf(
-          KEY_USER_API_LIST to serializeApiList(updated),
+          KEY_USER_API_LIST to serializeApiList(latest),
           "$KEY_USER_API_LIST${info.id}" to script,
         ),
       )
@@ -273,7 +313,7 @@ class UserApiRepository(
 
   fun removeApi(apiId: String) {
     val next = synchronized(apisLock) {
-      apisMutated = true
+      if (!apisHydrated) preHydrationRemovedIds.add(apiId)
       val filtered = _apis.value.filterNot { it.id == apiId }
       _apis.value = filtered
       filtered
@@ -286,7 +326,8 @@ class UserApiRepository(
       alwaysRecord = true,
     )
     scope.launch(storageEngine.ioWriteDispatcher) {
-      storageEngine.setItem(KEY_USER_API_LIST, serializeApiList(next))
+      val latest = synchronized(apisLock) { _apis.value }
+      storageEngine.setItem(KEY_USER_API_LIST, serializeApiList(latest))
       storageEngine.removeItem("$KEY_USER_API_LIST$apiId")
     }
     if (activeApiId == apiId) {
@@ -310,7 +351,7 @@ class UserApiRepository(
   fun exportSyncPayloadJson(): JSONObject {
     val list = _apis.value
     val arr = JSONArray()
-    val now = System.currentTimeMillis()
+    val fallbackTs = System.currentTimeMillis()
     for (info in list) {
       val script = storageEngine.getItem("$KEY_USER_API_LIST${info.id}").orEmpty()
       if (script.isBlank()) continue
@@ -323,7 +364,7 @@ class UserApiRepository(
         put("homepage", info.homepage)
         put("allowShowUpdateAlert", info.allowShowUpdateAlert)
         put("script", script)
-        put("updatedAt", now)
+        put("updatedAt", info.updatedAt.takeIf { it > 0L } ?: fallbackTs)
       })
     }
     return JSONObject().put("apis", arr)
@@ -346,6 +387,7 @@ class UserApiRepository(
         author = o.optString("author", ""),
         homepage = o.optString("homepage", ""),
         allowShowUpdateAlert = o.optBoolean("allowShowUpdateAlert", true),
+        updatedAt = o.optLong("updatedAt", 0L).coerceAtLeast(0L),
       )
       newList.add(info)
       kvPairs.add("$KEY_USER_API_LIST$id" to script)
@@ -360,12 +402,27 @@ class UserApiRepository(
       storageEngine.removeItem("$KEY_USER_API_LIST$rmId")
     }
     synchronized(apisLock) {
-      apisMutated = true
+      apisHydrated = true
+      preHydrationRemovedIds.clear()
       _apis.value = newList
     }
+    hydratedDeferred.complete(Unit)
     val desiredActive = settingsRepository.settings.value.apiSource
     if (desiredActive.isNotBlank() && desiredActive in newIds) {
       activateApi(desiredActive)
+    } else if (activeApiId.isNotBlank() && activeApiId !in newIds) {
+      if (newList.isNotEmpty()) {
+        activateApi(newList.first().id)
+      } else {
+        activeApiId = ""
+        activeLoadToken = loadTokenSeq.incrementAndGet()
+        initWaiter?.cancel()
+        initWaiter = null
+        scope.launch(Dispatchers.IO) {
+          nativeSdk.userApiUnloadScript()
+        }
+        _status.value = UserApiStatus.Idle
+      }
     } else if (activeApiId.isBlank() && newList.isNotEmpty()) {
       activateApi(newList.first().id)
     }
@@ -449,6 +506,7 @@ class UserApiRepository(
           author = obj.optString("author", ""),
           homepage = obj.optString("homepage", ""),
           allowShowUpdateAlert = obj.optBoolean("allowShowUpdateAlert", true),
+          updatedAt = obj.optLong("updatedAt", 0L).coerceAtLeast(0L),
         )
       }.filterNotNull()
     } catch (_: Exception) {
@@ -467,6 +525,9 @@ class UserApiRepository(
         put("author", item.author)
         put("homepage", item.homepage)
         put("allowShowUpdateAlert", item.allowShowUpdateAlert)
+        if (item.updatedAt > 0L) {
+          put("updatedAt", item.updatedAt)
+        }
       })
     }
     return arr.toString()
