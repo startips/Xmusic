@@ -190,6 +190,14 @@ public enum ScriptURLValidator {
             || rawHost.hasSuffix(".internal") {
             return false
         }
+        // Fail closed on non-canonical numeric IPv4 literals (leading-zero/octal, hex, short or
+        // integer-only forms). Some Darwin inet_pton builds accept leading zeros as decimal
+        // (0177.0.0.1 -> 177.0.0.1), so this must run before the inet_pton branch below.
+        var numericHost = rawHost
+        if numericHost.hasSuffix(".") { numericHost.removeLast() }
+        if isNumericIPv4Literal(numericHost) && !isCanonicalIPv4Literal(numericHost) {
+            return false
+        }
 
         var v4 = in_addr()
         if rawHost.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
@@ -270,6 +278,36 @@ public enum ScriptURLValidator {
             cur = info.ai_next
         }
         return sawAddress
+    }
+
+    /// Canonical dotted-quad IPv4: exactly 4 ASCII decimal octets, no leading zeros, each <= 255.
+    private static func isCanonicalIPv4Literal(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        for part in parts {
+            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+            if part.count > 1 && part.first == "0" { return false }
+            guard let value = Int(part), value <= 255 else { return false }
+        }
+        return true
+    }
+
+    /// Any numeric IPv4 form accepted by legacy inet_aton: decimal/octal/hex numbers,
+    /// 1–4 dot-separated parts (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 127.1).
+    private static func isNumericIPv4Literal(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...4).contains(parts.count) else { return false }
+        for part in parts {
+            guard !part.isEmpty else { return false }
+            let lower = part.lowercased()
+            if lower.hasPrefix("0x") {
+                let hex = lower.dropFirst(2)
+                guard !hex.isEmpty, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
+            } else {
+                guard part.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+            }
+        }
+        return true
     }
 
     private static func isDisallowedIPv4(_ addr: in_addr) -> Bool {
