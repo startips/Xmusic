@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -366,15 +367,14 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		platform = platform[:32]
 	}
 
-	devID := strings.TrimSpace(req.DeviceID)
-	if devID == "" || len(devID) > 48 || !strings.HasPrefix(devID, "dev_") {
-		suffix, err := randomHex(8)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "id generation failed")
-			return
-		}
-		devID = "dev_" + suffix
+	// Always generate device IDs server-side to prevent device takeover, un-revocation,
+	// or malformed ID injection in admin UI.
+	suffix, err := randomHex(8)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "id generation failed")
+		return
 	}
+	devID := "dev_" + suffix
 
 	token, err := randomToken()
 	if err != nil {
@@ -426,13 +426,20 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request, _ *st
 	writeJSON(w, r, http.StatusOK, map[string]any{"devices": out})
 }
 
+func (s *Server) revokeDeviceWithStatsFold(ctx context.Context, targetID string) (bool, error) {
+	mu := s.modMu[merge.ModuleListeningStats]
+	mu.Lock()
+	defer mu.Unlock()
+	return s.store.RevokeDeviceFoldingStats(ctx, targetID, store.NowMs(), merge.AggregateListeningStats)
+}
+
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request, _ *store.Device) {
 	targetID := strings.TrimSpace(r.PathValue("id"))
 	if targetID == "" {
 		writeError(w, http.StatusBadRequest, "missing device id")
 		return
 	}
-	ok, err := s.store.RevokeDevice(r.Context(), targetID, store.NowMs())
+	ok, err := s.revokeDeviceWithStatsFold(r.Context(), targetID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to revoke device")
 		return
@@ -448,11 +455,13 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request, dev *stor
 		return
 	}
 	devices, _ := s.store.ListActiveDevices(r.Context())
+	statsEpoch, _ := s.store.GetStatsEpoch(r.Context())
 	writeJSON(w, r, http.StatusOK, map[string]any{
 		"serverTime":  store.NowMs(),
 		"deviceId":    dev.ID,
 		"serverName":  s.cfg.ServerName,
 		"deviceCount": len(devices),
+		"statsEpoch":  statsEpoch,
 		"modules":     mods,
 	})
 }
@@ -463,16 +472,24 @@ func (s *Server) handleGetModule(w http.ResponseWriter, r *http.Request, _ *stor
 		writeError(w, http.StatusBadRequest, "invalid module")
 		return
 	}
+	var statsEpoch int64
+	if module == merge.ModuleListeningStats {
+		statsEpoch, _ = s.store.GetStatsEpoch(r.Context())
+	}
 	data, err := s.store.GetModule(r.Context(), module)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, r, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"module":    module,
 			"revision":  0,
 			"sha256":    "",
 			"updatedAt": 0,
 			"updatedBy": "",
 			"payload":   nil,
-		})
+		}
+		if module == merge.ModuleListeningStats {
+			resp["statsEpoch"] = statsEpoch
+		}
+		writeJSON(w, r, http.StatusOK, resp)
 		return
 	}
 	if err != nil {
@@ -485,14 +502,18 @@ func (s *Server) handleGetModule(w http.ResponseWriter, r *http.Request, _ *stor
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, r, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"module":    data.Module,
 		"revision":  data.Revision,
 		"sha256":    data.SHA256,
 		"updatedAt": data.UpdatedAt,
 		"updatedBy": data.UpdatedBy,
 		"payload":   json.RawMessage(data.Payload),
-	})
+	}
+	if module == merge.ModuleListeningStats {
+		resp["statsEpoch"] = statsEpoch
+	}
+	writeJSON(w, r, http.StatusOK, resp)
 }
 
 type pushModuleRequest struct {
@@ -546,6 +567,9 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 				merged = true
 			}
 		}
+		if canon, cErr := merge.CanonicalizeJSON(finalPayload); cErr == nil {
+			finalPayload = canon
+		}
 		nextRev = 1
 	} else if req.BaseRevision >= current.Revision {
 		finalPayload = incoming
@@ -555,7 +579,14 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 				merged = true
 			}
 		}
-		if store.HashBytes(finalPayload) == current.SHA256 {
+		if canon, cErr := merge.CanonicalizeJSON(finalPayload); cErr == nil {
+			finalPayload = canon
+		}
+		currentHash := current.SHA256
+		if curCanon, cErr := merge.CanonicalizeJSON(current.Payload); cErr == nil {
+			currentHash = store.HashBytes(curCanon)
+		}
+		if store.HashBytes(finalPayload) == currentHash {
 			writeJSON(w, r, http.StatusOK, map[string]any{
 				"module":    module,
 				"revision":  current.Revision,
@@ -579,7 +610,14 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 			writeError(w, http.StatusBadRequest, "merge failed: "+mErr.Error())
 			return
 		}
-		if store.HashBytes(mergedBytes) == current.SHA256 {
+		if canon, cErr := merge.CanonicalizeJSON(mergedBytes); cErr == nil {
+			mergedBytes = canon
+		}
+		currentHash := current.SHA256
+		if curCanon, cErr := merge.CanonicalizeJSON(current.Payload); cErr == nil {
+			currentHash = store.HashBytes(curCanon)
+		}
+		if store.HashBytes(mergedBytes) == currentHash {
 			writeJSON(w, r, http.StatusOK, map[string]any{
 				"module":    module,
 				"revision":  current.Revision,
@@ -614,14 +652,26 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 }
 
 func (s *Server) handlePushListeningStatsLocked(w http.ResponseWriter, r *http.Request, dev *store.Device, shard []byte, nowMs int64) {
-	if err := s.store.UpsertStatsShard(r.Context(), dev.ID, shard, nowMs); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save stats shard")
+	// Validate shard structure BEFORE persisting to SQLite so a malformed client payload
+	// can never poison device_stats_shards for other devices.
+	if err := merge.ValidateStatsShard(shard); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid stats shard: "+err.Error())
 		return
 	}
-	shards, err := s.store.ListActiveStatsShards(r.Context())
+	shardsByDev, err := s.store.ListActiveStatsShardsByDevice(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list stats shards")
 		return
+	}
+	shardsByDev[dev.ID] = shard
+	keys := make([]string, 0, len(shardsByDev))
+	for k := range shardsByDev {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	shards := make([][]byte, 0, len(keys))
+	for _, k := range keys {
+		shards = append(shards, shardsByDev[k])
 	}
 	agg, err := merge.AggregateListeningStats(shards)
 	if err != nil {
@@ -634,15 +684,21 @@ func (s *Server) handlePushListeningStatsLocked(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "failed to read current stats")
 		return
 	}
+	statsEpoch, _ := s.store.GetStatsEpoch(r.Context())
 	aggHash := store.HashBytes(agg)
 	if current != nil && current.SHA256 == aggHash {
+		if err := s.store.UpsertStatsShard(r.Context(), dev.ID, shard, nowMs); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to save stats shard")
+			return
+		}
 		writeJSON(w, r, http.StatusOK, map[string]any{
-			"module":    merge.ModuleListeningStats,
-			"revision":  current.Revision,
-			"sha256":    current.SHA256,
-			"updatedAt": current.UpdatedAt,
-			"merged":    true,
-			"payload":   json.RawMessage(current.Payload),
+			"module":     merge.ModuleListeningStats,
+			"revision":   current.Revision,
+			"sha256":     current.SHA256,
+			"updatedAt":  current.UpdatedAt,
+			"statsEpoch": statsEpoch,
+			"merged":     true,
+			"payload":    json.RawMessage(current.Payload),
 		})
 		return
 	}
@@ -650,19 +706,29 @@ func (s *Server) handlePushListeningStatsLocked(w http.ResponseWriter, r *http.R
 	if current != nil {
 		nextRev = current.Revision + 1
 	}
-	meta, err := s.store.SaveModuleRevision(r.Context(), merge.ModuleListeningStats, nextRev, agg, dev.ID, nowMs, s.cfg.MaxRevisions)
+	meta, err := s.store.UpsertStatsShardAndSaveRevision(
+		r.Context(),
+		dev.ID,
+		shard,
+		merge.ModuleListeningStats,
+		nextRev,
+		agg,
+		nowMs,
+		s.cfg.MaxRevisions,
+	)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save aggregated stats")
 		return
 	}
 	s.hub.BroadcastModuleUpdated(merge.ModuleListeningStats, meta.Revision, dev.ID, meta.UpdatedAt, false)
 	writeJSON(w, r, http.StatusOK, map[string]any{
-		"module":    meta.Module,
-		"revision":  meta.Revision,
-		"sha256":    meta.SHA256,
-		"updatedAt": meta.UpdatedAt,
-		"merged":    true,
-		"payload":   json.RawMessage(agg),
+		"module":     meta.Module,
+		"revision":   meta.Revision,
+		"sha256":     meta.SHA256,
+		"updatedAt":  meta.UpdatedAt,
+		"statsEpoch": statsEpoch,
+		"merged":     true,
+		"payload":    json.RawMessage(agg),
 	})
 }
 
@@ -730,13 +796,6 @@ func (s *Server) serveModuleRollback(w http.ResponseWriter, r *http.Request, act
 	}
 
 	nowMs := store.NowMs()
-	if module == merge.ModuleListeningStats {
-		if err := s.store.ReplaceStatsShardsWithBaseline(r.Context(), targetPayload, nowMs); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to reset stats shards")
-			return
-		}
-	}
-
 	current, err := s.store.GetModule(r.Context(), module)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusInternalServerError, "failed to read current module")
@@ -747,21 +806,39 @@ func (s *Server) serveModuleRollback(w http.ResponseWriter, r *http.Request, act
 		nextRev = current.Revision + 1
 	}
 
-	meta, err := s.store.SaveModuleRevision(r.Context(), module, nextRev, targetPayload, actorID, nowMs, s.cfg.MaxRevisions)
+	var meta *store.ModuleMeta
+	var statsEpoch int64
+	if module == merge.ModuleListeningStats {
+		meta, statsEpoch, err = s.store.RollbackListeningStatsAtomic(
+			r.Context(),
+			module,
+			nextRev,
+			targetPayload,
+			actorID,
+			nowMs,
+			s.cfg.MaxRevisions,
+		)
+	} else {
+		meta, err = s.store.SaveModuleRevision(r.Context(), module, nextRev, targetPayload, actorID, nowMs, s.cfg.MaxRevisions)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save rollback revision")
 		return
 	}
 	s.hub.BroadcastModuleUpdated(module, meta.Revision, actorID, meta.UpdatedAt, true)
 
-	writeJSON(w, r, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"module":         meta.Module,
 		"revision":       meta.Revision,
 		"rolledBackFrom": req.Revision,
 		"sha256":         meta.SHA256,
 		"updatedAt":      meta.UpdatedAt,
 		"payload":        json.RawMessage(targetPayload),
-	})
+	}
+	if module == merge.ModuleListeningStats {
+		resp["statsEpoch"] = statsEpoch
+	}
+	writeJSON(w, r, http.StatusOK, resp)
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -784,6 +861,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminPage(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(adminHTML)
 }
@@ -895,7 +976,7 @@ func (s *Server) handleAdminRevokeDevice(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "missing device id")
 		return
 	}
-	ok, err := s.store.RevokeDevice(r.Context(), targetID, store.NowMs())
+	ok, err := s.revokeDeviceWithStatsFold(r.Context(), targetID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to revoke device")
 		return

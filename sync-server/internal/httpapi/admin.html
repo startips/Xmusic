@@ -202,7 +202,7 @@
             <td><code>${escapeHtml(dev.id)}</code></td>
             <td><span class="badge ${dev.online ? 'ok' : 'off'}">${dev.online ? 'ONLINE' : 'OFFLINE'}</span></td>
             <td>${fmtTime(dev.lastSeenAt)}</td>
-            <td><button class="danger" onclick="revokeDevice('${escapeHtml(dev.id)}')">Revoke</button></td>
+            <td><button class="danger" data-action="revoke" data-device-id="${escapeHtml(dev.id)}">Revoke</button></td>
           </tr>
         `).join('') || '<tr><td colspan="5" class="muted">No paired devices yet.</td></tr>';
 
@@ -215,7 +215,7 @@
               <td>${m ? 'r' + m.revision : '-'}</td>
               <td>${m ? fmtBytes(m.sizeBytes) : '-'}</td>
               <td>${m ? fmtTime(m.updatedAt) : '-'}</td>
-              <td><button class="secondary" ${m ? '' : 'disabled'} onclick="openHistory('${escapeHtml(name)}')">History</button></td>
+              <td><button class="secondary" ${m ? '' : 'disabled'} data-action="history" data-module="${escapeHtml(name)}">History</button></td>
             </tr>
           `;
         }).join('');
@@ -247,7 +247,7 @@
           <td><code>${escapeHtml(h.deviceId)}</code></td>
           <td>${fmtBytes(h.sizeBytes)}</td>
           <td>${fmtTime(h.createdAt)}</td>
-          <td><button class="secondary" onclick="rollback('${escapeHtml(mod)}', ${h.revision})">Rollback</button></td>
+          <td><button class="secondary" data-action="rollback" data-module="${escapeHtml(mod)}" data-revision="${Number(h.revision) || 0}">Rollback</button></td>
         </tr>
       `).join('') || '<tr><td colspan="5" class="muted">No snapshots.</td></tr>';
     };
@@ -261,6 +261,19 @@
       await openHistory(mod);
       await loadOverview();
     };
+
+    document.addEventListener('click', ev => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-action]') : null;
+      if (!btn) return;
+      const action = btn.dataset.action;
+      if (action === 'revoke' && btn.dataset.deviceId) {
+        window.revokeDevice(btn.dataset.deviceId);
+      } else if (action === 'history' && btn.dataset.module) {
+        window.openHistory(btn.dataset.module);
+      } else if (action === 'rollback' && btn.dataset.module && btn.dataset.revision) {
+        window.rollback(btn.dataset.module, Number(btn.dataset.revision));
+      }
+    });
 
     $('loginBtn').onclick = async () => {
       $('loginErr').textContent = '';

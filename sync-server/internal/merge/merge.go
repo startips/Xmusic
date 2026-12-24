@@ -93,12 +93,18 @@ func parsePlaylists(raw []byte) (playlistPayload, error) {
 	return p, nil
 }
 
-func canonicalJSON(raw json.RawMessage) string {
+func CanonicalizeJSON(raw []byte) ([]byte, error) {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return string(bytes.TrimSpace(raw))
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
 	}
-	b, err := json.Marshal(v)
+	return json.Marshal(v)
+}
+
+func canonicalJSON(raw json.RawMessage) string {
+	b, err := CanonicalizeJSON(raw)
 	if err != nil {
 		return string(bytes.TrimSpace(raw))
 	}
@@ -234,7 +240,13 @@ func mergeTrackList(base, remote, local []json.RawMessage, hasBase bool, maxCap 
 }
 
 func playlistFingerprint(u userPlaylistObj) string {
-	b, _ := json.Marshal(u)
+	b, err := json.Marshal(u)
+	if err != nil {
+		return ""
+	}
+	if canon, cErr := CanonicalizeJSON(b); cErr == nil {
+		return string(canon)
+	}
 	return string(b)
 }
 
@@ -253,6 +265,9 @@ func sameLogicalPlaylist(a, b userPlaylistObj) bool {
 	bSrc, bListID := strings.ToLower(ptrStr(b.Source)), ptrStr(b.SourceListID)
 	aHasOnline := aSrc != "" && aListID != ""
 	bHasOnline := bSrc != "" && bListID != ""
+	if aHasOnline != bHasOnline {
+		return false
+	}
 	if aHasOnline && bHasOnline {
 		return aSrc == bSrc && aListID == bListID
 	}
@@ -521,6 +536,18 @@ type rawStatsPayload struct {
 	RecentHistory []recentPlayEntry         `json:"recentHistory"`
 }
 
+func ValidateStatsShard(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("stats shard must be a json object")
+	}
+	var s rawStatsPayload
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return fmt.Errorf("parse stats shard: %w", err)
+	}
+	return nil
+}
+
 func AggregateListeningStats(shards [][]byte) ([]byte, error) {
 	agg := rawStatsPayload{
 		DailySeconds:  make(map[string]int64),
@@ -690,8 +717,12 @@ func MergeSettings(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 		out[k] = v
 	}
 	if !hasBase {
+		// Without a common base (e.g. freshly paired device or pruned base revision),
+		// preserve existing remote values and only fill keys missing on the server.
 		for k, v := range local {
-			out[k] = v
+			if _, exists := out[k]; !exists {
+				out[k] = v
+			}
 		}
 		return json.Marshal(out)
 	}
@@ -932,6 +963,17 @@ type userApisPayload struct {
 	Apis []userApiEntry `json:"apis"`
 }
 
+func userApiContentEqual(a, b userApiEntry) bool {
+	return a.ID == b.ID &&
+		a.Name == b.Name &&
+		a.Description == b.Description &&
+		a.Version == b.Version &&
+		a.Author == b.Author &&
+		a.Homepage == b.Homepage &&
+		a.AllowShowUpdateAlert == b.AllowShowUpdateAlert &&
+		a.Script == b.Script
+}
+
 func MergeUserApis(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 	hasBase := len(bytes.TrimSpace(baseRaw)) > 0
 	parse := func(raw []byte) (userApisPayload, error) {
@@ -985,6 +1027,18 @@ func MergeUserApis(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 		la, inLocal := lMap[id]
 
 		if inRemote && inLocal {
+			if hasBase && inBase {
+				localUnchanged := userApiContentEqual(la, ba)
+				remoteUnchanged := userApiContentEqual(ra, ba)
+				if localUnchanged && !remoteUnchanged {
+					out = append(out, ra)
+					continue
+				}
+				if remoteUnchanged && !localUnchanged {
+					out = append(out, la)
+					continue
+				}
+			}
 			if la.UpdatedAt >= ra.UpdatedAt {
 				out = append(out, la)
 			} else {
@@ -993,14 +1047,14 @@ func MergeUserApis(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 			continue
 		}
 		if inRemote && !inLocal {
-			if hasBase && inBase && ra.UpdatedAt <= ba.UpdatedAt {
+			if hasBase && inBase && (userApiContentEqual(ra, ba) || ra.UpdatedAt <= ba.UpdatedAt) {
 				continue
 			}
 			out = append(out, ra)
 			continue
 		}
 		if !inRemote && inLocal {
-			if hasBase && inBase && la.UpdatedAt <= ba.UpdatedAt {
+			if hasBase && inBase && (userApiContentEqual(la, ba) || la.UpdatedAt <= ba.UpdatedAt) {
 				continue
 			}
 			out = append(out, la)

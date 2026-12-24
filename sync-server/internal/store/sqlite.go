@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -136,6 +137,10 @@ func (s *Store) migrate() error {
 			payload_gzip BLOB NOT NULL,
 			updated_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS sync_meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		);`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -179,13 +184,7 @@ func GunzipBytes(compressed []byte) ([]byte, error) {
 func (s *Store) CreateDevice(ctx context.Context, id, name, platform, tokenHash string, nowMs int64) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO devices (id, name, platform, token_hash, created_at, last_seen_at, revoked_at)
-		 VALUES (?, ?, ?, ?, ?, ?, NULL)
-		 ON CONFLICT(id) DO UPDATE SET
-		   name = excluded.name,
-		   platform = excluded.platform,
-		   token_hash = excluded.token_hash,
-		   last_seen_at = excluded.last_seen_at,
-		   revoked_at = NULL`,
+		 VALUES (?, ?, ?, ?, ?, ?, NULL)`,
 		id, name, platform, tokenHash, nowMs, nowMs,
 	)
 	return err
@@ -231,7 +230,25 @@ func (s *Store) ListActiveDevices(ctx context.Context) ([]Device, error) {
 }
 
 func (s *Store) RevokeDevice(ctx context.Context, deviceID string, nowMs int64) (bool, error) {
-	res, err := s.db.ExecContext(ctx,
+	return s.RevokeDeviceFoldingStats(ctx, deviceID, nowMs, nil)
+}
+
+// RevokeDeviceFoldingStats revokes a device and, if aggregateFn is provided and the device
+// has a listening_stats shard, atomically folds that shard into __baseline__ so historical
+// listening stats from retired devices are preserved.
+func (s *Store) RevokeDeviceFoldingStats(
+	ctx context.Context,
+	deviceID string,
+	nowMs int64,
+	aggregateFn func(shards [][]byte) ([]byte, error),
+) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx,
 		`UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
 		nowMs, deviceID,
 	)
@@ -239,6 +256,59 @@ func (s *Store) RevokeDevice(ctx context.Context, deviceID string, nowMs int64) 
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 && aggregateFn != nil && deviceID != BaselineShardDeviceID {
+		var devGz []byte
+		err := tx.QueryRowContext(ctx,
+			`SELECT payload_gzip FROM device_stats_shards WHERE device_id = ?`,
+			deviceID,
+		).Scan(&devGz)
+		if err == nil {
+			devRaw, gErr := GunzipBytes(devGz)
+			if gErr != nil {
+				return false, gErr
+			}
+			shards := [][]byte{}
+			var baseGz []byte
+			if bErr := tx.QueryRowContext(ctx,
+				`SELECT payload_gzip FROM device_stats_shards WHERE device_id = ?`,
+				BaselineShardDeviceID,
+			).Scan(&baseGz); bErr == nil {
+				if baseRaw, bgErr := GunzipBytes(baseGz); bgErr == nil {
+					shards = append(shards, baseRaw)
+				}
+			} else if !errors.Is(bErr, sql.ErrNoRows) {
+				return false, bErr
+			}
+			shards = append(shards, devRaw)
+			if folded, aErr := aggregateFn(shards); aErr == nil {
+				foldedGz, zErr := GzipBytes(folded)
+				if zErr != nil {
+					return false, zErr
+				}
+				if _, err := tx.ExecContext(ctx,
+					`INSERT INTO device_stats_shards (device_id, payload_gzip, updated_at)
+					 VALUES (?, ?, ?)
+					 ON CONFLICT(device_id) DO UPDATE SET
+					   payload_gzip = excluded.payload_gzip,
+					   updated_at = excluded.updated_at`,
+					BaselineShardDeviceID, foldedGz, nowMs,
+				); err != nil {
+					return false, err
+				}
+				if _, err := tx.ExecContext(ctx,
+					`DELETE FROM device_stats_shards WHERE device_id = ?`,
+					deviceID,
+				); err != nil {
+					return false, err
+				}
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
 	return n > 0, nil
 }
 
@@ -405,6 +475,177 @@ func (s *Store) ListModuleHistory(ctx context.Context, module string, limit int)
 	return out, rows.Err()
 }
 
+const metaKeyStatsEpoch = "listening_stats_epoch"
+
+func (s *Store) GetStatsEpoch(ctx context.Context) (int64, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM sync_meta WHERE key = ?`, metaKeyStatsEpoch).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, nil
+	}
+	return v, nil
+}
+
+func saveModuleRevisionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	module string,
+	nextRev int64,
+	payload []byte,
+	deviceID string,
+	nowMs int64,
+	maxRevisions int,
+) (*ModuleMeta, error) {
+	hash := HashBytes(payload)
+	gz, err := GzipBytes(payload)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO sync_modules (module, revision, sha256, payload_gzip, updated_at, updated_by)
+		 VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(module) DO UPDATE SET
+		   revision = excluded.revision,
+		   sha256 = excluded.sha256,
+		   payload_gzip = excluded.payload_gzip,
+		   updated_at = excluded.updated_at,
+		   updated_by = excluded.updated_by`,
+		module, nextRev, hash, gz, nowMs, deviceID,
+	); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT OR REPLACE INTO sync_revisions (module, revision, sha256, payload_gzip, created_at, device_id)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		module, nextRev, hash, gz, nowMs, deviceID,
+	); err != nil {
+		return nil, err
+	}
+	if maxRevisions > 0 {
+		cutoff := nextRev - int64(maxRevisions)
+		if cutoff > 0 {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM sync_revisions WHERE module = ? AND revision <= ?`,
+				module, cutoff,
+			); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &ModuleMeta{
+		Module:    module,
+		Revision:  nextRev,
+		SHA256:    hash,
+		UpdatedAt: nowMs,
+		UpdatedBy: deviceID,
+		SizeBytes: len(gz),
+	}, nil
+}
+
+func (s *Store) UpsertStatsShardAndSaveRevision(
+	ctx context.Context,
+	deviceID string,
+	shard []byte,
+	module string,
+	nextRev int64,
+	aggPayload []byte,
+	nowMs int64,
+	maxRevisions int,
+) (*ModuleMeta, error) {
+	shardGz, err := GzipBytes(shard)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO device_stats_shards (device_id, payload_gzip, updated_at)
+		 VALUES (?, ?, ?)
+		 ON CONFLICT(device_id) DO UPDATE SET
+		   payload_gzip = excluded.payload_gzip,
+		   updated_at = excluded.updated_at`,
+		deviceID, shardGz, nowMs,
+	); err != nil {
+		return nil, err
+	}
+	meta, err := saveModuleRevisionTx(ctx, tx, module, nextRev, aggPayload, deviceID, nowMs, maxRevisions)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return meta, nil
+}
+
+func (s *Store) RollbackListeningStatsAtomic(
+	ctx context.Context,
+	module string,
+	nextRev int64,
+	baselinePayload []byte,
+	actorID string,
+	nowMs int64,
+	maxRevisions int,
+) (*ModuleMeta, int64, error) {
+	gz, err := GzipBytes(baselinePayload)
+	if err != nil {
+		return nil, 0, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM device_stats_shards`); err != nil {
+		return nil, 0, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO device_stats_shards (device_id, payload_gzip, updated_at) VALUES (?, ?, ?)`,
+		BaselineShardDeviceID, gz, nowMs,
+	); err != nil {
+		return nil, 0, err
+	}
+
+	var curEpoch int64
+	var rawEpoch string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM sync_meta WHERE key = ?`, metaKeyStatsEpoch).Scan(&rawEpoch); err == nil {
+		if parsed, pErr := strconv.ParseInt(rawEpoch, 10, 64); pErr == nil {
+			curEpoch = parsed
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, err
+	}
+	nextEpoch := curEpoch + 1
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO sync_meta (key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		metaKeyStatsEpoch, strconv.FormatInt(nextEpoch, 10),
+	); err != nil {
+		return nil, 0, err
+	}
+
+	meta, err := saveModuleRevisionTx(ctx, tx, module, nextRev, baselinePayload, actorID, nowMs, maxRevisions)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	return meta, nextEpoch, nil
+}
+
 func (s *Store) UpsertStatsShard(ctx context.Context, deviceID string, payload []byte, nowMs int64) error {
 	gz, err := GzipBytes(payload)
 	if err != nil {
@@ -441,6 +682,35 @@ func (s *Store) ReplaceStatsShardsWithBaseline(ctx context.Context, payload []by
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) ListActiveStatsShardsByDevice(ctx context.Context) (map[string][]byte, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT sh.device_id, sh.payload_gzip
+		 FROM device_stats_shards sh
+		 LEFT JOIN devices d ON d.id = sh.device_id
+		 WHERE sh.device_id = ? OR (d.id IS NOT NULL AND d.revoked_at IS NULL)
+		 ORDER BY sh.device_id ASC`,
+		BaselineShardDeviceID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string][]byte)
+	for rows.Next() {
+		var devID string
+		var gz []byte
+		if err := rows.Scan(&devID, &gz); err != nil {
+			return nil, err
+		}
+		raw, err := GunzipBytes(gz)
+		if err != nil {
+			return nil, err
+		}
+		out[devID] = raw
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) ListActiveStatsShards(ctx context.Context) ([][]byte, error) {

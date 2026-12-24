@@ -236,3 +236,79 @@ func TestMergeSettingsEqDislikeUserApis(t *testing.T) {
 		t.Fatalf("unexpected user_apis merge: %+v", up.Apis)
 	}
 }
+
+func TestBatch1MergeFixes(t *testing.T) {
+	// P0-1: MergeSettings without base must preserve existing remote keys and only add missing keys.
+	remoteSettings := []byte(`{"common.themeMode":"dark","player.playQuality":"flac24bit"}`)
+	freshDeviceSettings := []byte(`{"common.themeMode":"system","player.playQuality":"320k","common.langId":"zh_cn"}`)
+	sOut, err := MergeSettings(nil, remoteSettings, freshDeviceSettings)
+	if err != nil {
+		t.Fatalf("MergeSettings(nil): %v", err)
+	}
+	var sm map[string]string
+	if err := json.Unmarshal(sOut, &sm); err != nil {
+		t.Fatalf("unmarshal settings: %v", err)
+	}
+	if sm["common.themeMode"] != "dark" || sm["player.playQuality"] != "flac24bit" || sm["common.langId"] != "zh_cn" {
+		t.Fatalf("expected remote keys preserved and missing local key added, got %+v", sm)
+	}
+
+	// P1-2: MergeUserApis content-based check prevents resurrection and stale overwrite even when local stamps updatedAt=now.
+	uBase := []byte(`{"apis":[{"id":"a1","name":"S1","script":"v1","updatedAt":100},{"id":"a2","name":"S2","script":"old","updatedAt":100}]}`)
+	uRem := []byte(`{"apis":[{"id":"a1","name":"S1","script":"v2","updatedAt":200}]}`) // a1 updated to v2, a2 deleted
+	uLoc := []byte(`{"apis":[{"id":"a1","name":"S1","script":"v1","updatedAt":999999},{"id":"a2","name":"S2","script":"old","updatedAt":999999},{"id":"a3","name":"S3","script":"new","updatedAt":999999}]}`)
+	uOut, err := MergeUserApis(uBase, uRem, uLoc)
+	if err != nil {
+		t.Fatalf("MergeUserApis content check: %v", err)
+	}
+	var up userApisPayload
+	_ = json.Unmarshal(uOut, &up)
+	byID := map[string]userApiEntry{}
+	for _, a := range up.Apis {
+		byID[a.ID] = a
+	}
+	if _, resurrected := byID["a2"]; resurrected {
+		t.Fatalf("expected deleted a2 not to resurrect when unchanged vs base: %+v", up.Apis)
+	}
+	if byID["a1"].Script != "v2" {
+		t.Fatalf("expected remote a1 v2 preserved over unchanged local v1: %+v", byID["a1"])
+	}
+	if _, hasA3 := byID["a3"]; !hasA3 {
+		t.Fatalf("expected new local a3 kept: %+v", up.Apis)
+	}
+
+	// P1-5: Canonical playlistFingerprint prevents key-order-only differences from resurrecting deleted playlists.
+	pBase := []byte(`{"defaultList":[],"loveList":[],"userList":[{"id":"u1","name":"Mix","list":[{"id":"t1","name":"Song","singer":"A"}]}]}`)
+	pRem := []byte(`{"defaultList":[],"loveList":[{"id":"l1","name":"Fav"}],"userList":[{"id":"u1","name":"Mix","list":[{"singer":"A","name":"Song","id":"t1"}]}]}`)
+	pLoc := []byte(`{"defaultList":[],"loveList":[],"userList":[]}`)
+	pMerged, err := MergePlaylists(pBase, pRem, pLoc)
+	if err != nil {
+		t.Fatalf("MergePlaylists canonical: %v", err)
+	}
+	var pOut playlistPayload
+	_ = json.Unmarshal(pMerged, &pOut)
+	if len(pOut.UserList) != 0 {
+		t.Fatalf("expected deleted u1 not to resurrect due to track JSON key order, got %+v", pOut.UserList)
+	}
+
+	// Local vs online playlist with same name must not collapse.
+	mixRem := []byte(`{"defaultList":[],"loveList":[],"userList":[{"id":"u_local","name":"Classic","list":[{"id":"t1"}]}]}`)
+	mixLoc := []byte(`{"defaultList":[],"loveList":[],"userList":[{"id":"u_online","name":"Classic","source":"wy","sourceListId":"111","list":[{"id":"t2"}]}]}`)
+	mixMerged, err := MergePlaylists(nil, mixRem, mixLoc)
+	if err != nil {
+		t.Fatalf("MergePlaylists local vs online: %v", err)
+	}
+	var mixOut playlistPayload
+	_ = json.Unmarshal(mixMerged, &mixOut)
+	if len(mixOut.UserList) != 2 {
+		t.Fatalf("expected local and online playlists named Classic kept separate, got %+v", mixOut.UserList)
+	}
+
+	// P1-3: ValidateStatsShard rejects malformed payloads.
+	if err := ValidateStatsShard([]byte(`[]`)); err == nil {
+		t.Fatalf("expected error for array stats shard")
+	}
+	if err := ValidateStatsShard([]byte(`{"totalSeconds":"bad"}`)); err == nil {
+		t.Fatalf("expected error for wrong-type stats shard")
+	}
+}

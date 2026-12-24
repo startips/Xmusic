@@ -249,7 +249,7 @@ func TestEndToEndPairingSyncConflictStatsRollbackAndWS(t *testing.T) {
 		t.Fatalf("expected 1 track after rollback to r1, got %+v", rb["payload"])
 	}
 
-	// 9. Revoke Device A -> subsequent request returns 401
+	// 9. Revoke Device A -> subsequent request returns 401, and its historical stats are folded into __baseline__!
 	resp, _ = doJSON(t, http.MethodDelete, ts.URL+"/api/v1/devices/"+idA, tokenB, nil, nil)
 	if resp.StatusCode != 200 {
 		t.Fatalf("revoke failed: %d", resp.StatusCode)
@@ -257,5 +257,108 @@ func TestEndToEndPairingSyncConflictStatsRollbackAndWS(t *testing.T) {
 	resp, _ = doJSON(t, http.MethodGet, ts.URL+"/api/v1/sync/summary", tokenA, nil, nil)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for revoked device, got %d", resp.StatusCode)
+	}
+	// Device B pushes again -> Device A's 100s must still be preserved in total (150s)!
+	resp, aggAfterRevoke := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/listening_stats", tokenB, map[string]any{"baseRevision": 2, "payload": shardB}, nil)
+	if resp.StatusCode != 200 || int(aggAfterRevoke["payload"].(map[string]any)["totalSeconds"].(float64)) != 150 {
+		t.Fatalf("expected revoked device stats preserved (150s), got status=%d body=%+v", resp.StatusCode, aggAfterRevoke)
+	}
+}
+
+func TestBatch1SecurityStatsPoisonAndRollbackEpoch(t *testing.T) {
+	ts, _ := newTestServer(t)
+
+	// P1-1: Server ignores attacker-supplied malicious deviceId (no XSS / no hijack)
+	resp, dev1 := doJSON(t, http.MethodPost, ts.URL+"/api/v1/auth/pair", "", map[string]any{
+		"secret":     "test-master-key-12345",
+		"deviceName": "Evil",
+		"deviceId":   "dev_');alert(1)//",
+	}, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("pair dev1 failed: %d", resp.StatusCode)
+	}
+	id1 := dev1["deviceId"].(string)
+	token1 := dev1["token"].(string)
+	if strings.ContainsAny(id1, "'()/<>") || !strings.HasPrefix(id1, "dev_") {
+		t.Fatalf("expected server-generated safe deviceId, got %q", id1)
+	}
+
+	// Attempting to pair with dev1's existing ID must produce a brand new ID, not overwrite dev1's token
+	resp, dev2 := doJSON(t, http.MethodPost, ts.URL+"/api/v1/auth/pair", "", map[string]any{
+		"secret":     "test-master-key-12345",
+		"deviceName": "HijackAttempt",
+		"deviceId":   id1,
+	}, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("pair dev2 failed: %d", resp.StatusCode)
+	}
+	if dev2["deviceId"].(string) == id1 {
+		t.Fatalf("expected distinct server-generated deviceId, got duplicate %q", id1)
+	}
+	token2 := dev2["token"].(string)
+	// dev1 token must remain valid
+	resp, _ = doJSON(t, http.MethodGet, ts.URL+"/api/v1/sync/summary", token1, nil, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("dev1 token was hijacked/invalidated: %d", resp.StatusCode)
+	}
+
+	// Admin page must include security headers and no inline onclick handler interpolation
+	adminResp, err := http.Get(ts.URL + "/admin")
+	if err != nil {
+		t.Fatalf("GET /admin: %v", err)
+	}
+	defer adminResp.Body.Close()
+	if adminResp.Header.Get("X-Frame-Options") != "DENY" || adminResp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatalf("missing security headers on /admin: %+v", adminResp.Header)
+	}
+
+	// P1-3: Malformed stats shard must return 400 and NOT poison future valid pushes from other devices
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/listening_stats", token1, map[string]any{
+		"baseRevision": 0,
+		"payload":      map[string]any{"totalSeconds": "not-a-number"},
+	}, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on malformed stats shard, got %d", resp.StatusCode)
+	}
+	goodShard := map[string]any{
+		"totalSeconds":  60,
+		"totalPlays":    1,
+		"dailySeconds":  map[string]any{"2026-12-24": 60},
+		"hourlySeconds": make([]int, 24),
+		"tracks":        map[string]any{},
+		"recentHistory": []any{},
+	}
+	resp, agg := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/listening_stats", token2, map[string]any{
+		"baseRevision": 0,
+		"payload":      goodShard,
+	}, nil)
+	if resp.StatusCode != 200 || int(agg["payload"].(map[string]any)["totalSeconds"].(float64)) != 60 {
+		t.Fatalf("valid device stats push failed after malformed push: status=%d body=%+v", resp.StatusCode, agg)
+	}
+
+	// P1-4: Rollback listening_stats increments statsEpoch atomically
+	resp, rb := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/listening_stats/rollback", token2, map[string]any{"revision": 1}, nil)
+	if resp.StatusCode != 200 || int(rb["statsEpoch"].(float64)) != 1 {
+		t.Fatalf("expected statsEpoch=1 on rollback, got status=%d body=%+v", resp.StatusCode, rb)
+	}
+	resp, sum := doJSON(t, http.MethodGet, ts.URL+"/api/v1/sync/summary", token2, nil, nil)
+	if resp.StatusCode != 200 || int(sum["statsEpoch"].(float64)) != 1 {
+		t.Fatalf("expected statsEpoch=1 in summary, got status=%d body=%+v", resp.StatusCode, sum)
+	}
+
+	// P1-5: Identical playlist JSON with different key orders must NOT create a spurious revision
+	resp, p1 := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/playlists", token1, map[string]any{
+		"baseRevision": 0,
+		"payload":      json.RawMessage(`{"defaultList":[],"loveList":[{"id":"t1","name":"A","singer":"B"}],"userList":[]}`),
+	}, nil)
+	if resp.StatusCode != 200 || int(p1["revision"].(float64)) != 1 {
+		t.Fatalf("p1 failed: %d %+v", resp.StatusCode, p1)
+	}
+	resp, p2 := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/playlists", token2, map[string]any{
+		"baseRevision": 1,
+		"payload":      json.RawMessage(`{"userList":[],"loveList":[{"singer":"B","name":"A","id":"t1"}],"defaultList":[]}`),
+	}, nil)
+	if resp.StatusCode != 200 || int(p2["revision"].(float64)) != 1 {
+		t.Fatalf("expected canonical dedup keeping revision=1, got %d %+v", resp.StatusCode, p2)
 	}
 }
