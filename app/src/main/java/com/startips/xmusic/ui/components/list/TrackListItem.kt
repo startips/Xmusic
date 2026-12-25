@@ -1,8 +1,8 @@
 package com.startips.xmusic.ui.components.list
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -143,14 +143,29 @@ fun TrackListItem(
     label = "trackRowAlpha",
   )
   val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "trackRowDragElev")
-  val targetBgColor = when {
+  // Animate alpha while keeping the active tint's RGB so un-highlighting never interpolates through black (#00000000).
+  val activeBgColor = when {
     isDragged -> scheme.surfaceContainerHighest
-    selectionMode && isSelected -> scheme.secondaryContainer.copy(alpha = 0.65f)
-    isPlayingTrack -> scheme.primaryContainer.copy(alpha = 0.72f)
-    pressed -> scheme.onSurface.copy(alpha = 0.05f)
-    else -> Color.Transparent
+    selectionMode && isSelected -> scheme.secondaryContainer
+    isPlayingTrack -> scheme.primaryContainer
+    pressed -> scheme.onSurface
+    else -> null
   }
-  val bgColor by animateColorAsState(targetValue = targetBgColor, label = "trackRowBg")
+  val targetBgAlpha = when {
+    isDragged -> 1f
+    selectionMode && isSelected -> 0.65f
+    isPlayingTrack -> 0.72f
+    pressed -> 0.05f
+    else -> 0f
+  }
+  val lastBgHolder = remember { arrayOf(scheme.primaryContainer) }
+  val resolvedBgBase = activeBgColor?.also { lastBgHolder[0] = it } ?: lastBgHolder[0]
+  val bgAlpha by animateFloatAsState(
+    targetValue = targetBgAlpha,
+    animationSpec = tween(durationMillis = 140),
+    label = "trackRowBgAlpha",
+  )
+  val bgColor = if (bgAlpha <= 0.001f) Color.Transparent else resolvedBgBase.copy(alpha = bgAlpha)
   val titleColor = if (isPlayingTrack) scheme.onPrimaryContainer else scheme.onSurface
   val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
   val isTop3 = index < 3

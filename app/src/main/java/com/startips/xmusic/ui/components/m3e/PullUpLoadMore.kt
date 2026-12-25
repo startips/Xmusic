@@ -400,7 +400,7 @@ fun PullUpLoadMoreFooter(
           label = "pullUpArrowRotation",
         )
         val containerColor by animateColorAsState(
-          targetValue = if (isReady) scheme.primaryContainer.copy(alpha = 0.88f) else Color.Transparent,
+          targetValue = scheme.primaryContainer.copy(alpha = if (isReady) 0.88f else 0f),
           label = "pullUpContainerColor",
         )
         val contentColor by animateColorAsState(
