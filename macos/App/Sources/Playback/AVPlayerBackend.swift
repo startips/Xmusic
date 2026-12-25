@@ -7,6 +7,19 @@ import XmusicCore
 /// - Uses `AVURLAssetHTTPHeaderFieldsKey` for CDN Referer/User-Agent headers
 /// - Uses smooth `player.volume` ramping instead of `AVAudioMix` for remote streams
 /// - Bridges macOS media keys and Control Center via `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`
+private final class AVPlayerCleanupResources: @unchecked Sendable {
+    let player: AVPlayer
+    var timeObserver: Any?
+    var statusObservation: NSKeyValueObservation?
+    var endObserver: NSObjectProtocol?
+    var fadeTimer: Timer?
+    var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
+
+    init(player: AVPlayer) {
+        self.player = player
+    }
+}
+
 @MainActor
 final class AVPlayerBackend: AudioPlayerBackend {
     var onStateChanged: ((AudioBackendState) -> Void)?
@@ -30,7 +43,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
         didSet {
             let clamped = min(max(volume, 0.0), 1.0)
             if clamped != volume { volume = clamped }
-            if fadeTimer == nil && !isPausedByFade {
+            if cleanup.fadeTimer == nil && !isPausedByFade {
                 player.volume = clamped
             }
         }
@@ -39,21 +52,44 @@ final class AVPlayerBackend: AudioPlayerBackend {
     var softPlayPause: Bool = true
 
     private let player = AVPlayer()
-    private var timeObserver: Any?
-    private var statusObservation: NSKeyValueObservation?
-    private var endObserver: NSObjectProtocol?
-    private var fadeTimer: Timer?
+    private let cleanup: AVPlayerCleanupResources
     private var isPausedByFade = false
+    private var shouldAutoPlayWhenReady = false
+    private var selectedOutputDeviceUID: String?
+    private var fadeGeneration: UInt64 = 0
+    private var fadeStep: Int = 0
     private var currentTrackInfo: (title: String, artist: String, album: String, duration: Double)?
     private var remoteCommandsConfigured = false
 
     init(configureRemoteCommands shouldConfigureRemoteCommands: Bool = true) {
+        self.cleanup = AVPlayerCleanupResources(player: player)
         player.automaticallyWaitsToMinimizeStalling = true
         player.volume = volume
         installPeriodicObserver()
         if shouldConfigureRemoteCommands {
             configureRemoteCommands()
         }
+    }
+
+    deinit {
+        cleanup.fadeTimer?.invalidate()
+        cleanup.fadeTimer = nil
+        cleanup.statusObservation?.invalidate()
+        cleanup.statusObservation = nil
+        if let endObserver = cleanup.endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            cleanup.endObserver = nil
+        }
+        if let timeObserver = cleanup.timeObserver {
+            cleanup.player.removeTimeObserver(timeObserver)
+            cleanup.timeObserver = nil
+        }
+        for (command, token) in cleanup.remoteCommandTargets {
+            command.removeTarget(token)
+        }
+        cleanup.remoteCommandTargets.removeAll()
+        cleanup.player.pause()
+        cleanup.player.replaceCurrentItem(with: nil)
     }
 
     func load(_ request: AudioStreamRequest, autoPlay: Bool) async throws {
@@ -68,22 +104,26 @@ final class AVPlayerBackend: AudioPlayerBackend {
         }
         let item = AVPlayerItem(asset: asset)
 
-        endObserver = NotificationCenter.default.addObserver(
+        let itemId = ObjectIdentifier(item)
+        cleanup.endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.state = .ended
-                self?.updateNowPlayingInfo()
+                guard let self, self.player.currentItem.map(ObjectIdentifier.init) == itemId else { return }
+                self.shouldAutoPlayWhenReady = false
+                self.state = .ended
+                self.updateNowPlayingInfo()
             }
         }
 
-        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+        cleanup.statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.player.currentItem === observed else { return }
                 switch observed.status {
                 case .failed:
+                    self.shouldAutoPlayWhenReady = false
                     let msg = observed.error?.localizedDescription ?? "Playback failed"
                     self.state = .failed(message: msg)
                 case .readyToPlay:
@@ -91,7 +131,19 @@ final class AVPlayerBackend: AudioPlayerBackend {
                     if rawDur.isFinite && rawDur > 0 {
                         self.durationSec = rawDur
                     }
-                    if self.state == .buffering && self.player.rate > 0 {
+                    if self.shouldAutoPlayWhenReady {
+                        self.shouldAutoPlayWhenReady = false
+                        self.isPausedByFade = false
+                        if self.player.rate == 0 {
+                            self.player.play()
+                        }
+                        if self.softPlayPause {
+                            self.rampVolume(to: self.volume, durationSec: 0.18, pauseAtEnd: false)
+                        } else {
+                            self.player.volume = self.volume
+                        }
+                        self.state = .playing
+                    } else if self.state == .buffering && self.player.rate > 0 {
                         self.state = .playing
                     }
                     self.updateNowPlayingInfo()
@@ -104,18 +156,13 @@ final class AVPlayerBackend: AudioPlayerBackend {
         player.replaceCurrentItem(with: item)
         if autoPlay {
             isPausedByFade = false
+            shouldAutoPlayWhenReady = true
             cancelFade()
-            if softPlayPause {
-                player.volume = 0.0
-                player.play()
-                rampVolume(to: volume, durationSec: 0.18, pauseAtEnd: false)
-            } else {
-                player.volume = volume
-                player.play()
-            }
-            state = .playing
+            player.volume = softPlayPause ? 0.0 : volume
+            player.play()
             updateNowPlayingInfo()
         } else {
+            shouldAutoPlayWhenReady = false
             state = .paused
         }
     }
@@ -129,9 +176,18 @@ final class AVPlayerBackend: AudioPlayerBackend {
     }
 
     func play() {
-        guard player.currentItem != nil else { return }
+        guard let item = player.currentItem else { return }
         isPausedByFade = false
         cancelFade()
+        if item.status != .readyToPlay {
+            shouldAutoPlayWhenReady = true
+            player.volume = softPlayPause ? 0.0 : volume
+            player.play()
+            state = .buffering
+            updateNowPlayingInfo()
+            return
+        }
+        shouldAutoPlayWhenReady = false
         if softPlayPause {
             player.volume = 0.0
             player.play()
@@ -146,8 +202,13 @@ final class AVPlayerBackend: AudioPlayerBackend {
 
     func pause() {
         guard player.currentItem != nil else { return }
+        shouldAutoPlayWhenReady = false
         cancelFade()
-        if softPlayPause && player.rate > 0 {
+        if state == .buffering {
+            player.pause()
+            player.volume = volume
+            isPausedByFade = false
+        } else if softPlayPause && player.rate > 0 {
             isPausedByFade = true
             rampVolume(to: 0.0, durationSec: 0.14, pauseAtEnd: true)
         } else {
@@ -158,9 +219,15 @@ final class AVPlayerBackend: AudioPlayerBackend {
     }
 
     func stop() {
-        stopInternal(resetTrackInfo: true)
+        stop(preserveTrackInfo: false)
+    }
+
+    func stop(preserveTrackInfo: Bool) {
+        stopInternal(resetTrackInfo: !preserveTrackInfo)
         state = .idle
-        updateNowPlayingInfo()
+        if !preserveTrackInfo {
+            updateNowPlayingInfo()
+        }
     }
 
     func seek(to seconds: Double) async {
@@ -173,19 +240,25 @@ final class AVPlayerBackend: AudioPlayerBackend {
     }
 
     func setOutputDevice(uid: String?) {
-        // CoreAudio output device routing arrives with Phase 2 (`CoreAudioEngineBackend`).
-        _ = uid
+        let normalized = (uid?.isEmpty == false) ? uid : nil
+        selectedOutputDeviceUID = normalized
+        if let normalized, CoreAudioDeviceManager.resolveDeviceID(forUID: normalized) != nil {
+            player.audioOutputDeviceUniqueID = normalized
+        } else {
+            player.audioOutputDeviceUniqueID = nil
+        }
     }
 
     private func stopInternal(resetTrackInfo: Bool) {
         cancelFade()
         isPausedByFade = false
-        if let endObserver {
+        shouldAutoPlayWhenReady = false
+        if let endObserver = cleanup.endObserver {
             NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
+            cleanup.endObserver = nil
         }
-        statusObservation?.invalidate()
-        statusObservation = nil
+        cleanup.statusObservation?.invalidate()
+        cleanup.statusObservation = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         currentTimeSec = 0.0
@@ -199,7 +272,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
 
     private func installPeriodicObserver() {
         let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
-        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+        cleanup.timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             Task { @MainActor in
                 guard let self else { return }
                 let sec = time.seconds
@@ -218,6 +291,14 @@ final class AVPlayerBackend: AudioPlayerBackend {
                         }
                     }
                     if self.state == .buffering && self.player.rate > 0 && item.isPlaybackLikelyToKeepUp {
+                        self.shouldAutoPlayWhenReady = false
+                        if self.player.volume == 0 && self.volume > 0 && self.cleanup.fadeTimer == nil {
+                            if self.softPlayPause {
+                                self.rampVolume(to: self.volume, durationSec: 0.18, pauseAtEnd: false)
+                            } else {
+                                self.player.volume = self.volume
+                            }
+                        }
                         self.state = .playing
                     }
                 }
@@ -230,19 +311,22 @@ final class AVPlayerBackend: AudioPlayerBackend {
         let steps = 10
         let stepInterval = max(0.01, durationSec / Double(steps))
         let start = player.volume
-        var currentStep = 0
-        fadeTimer = Timer.scheduledTimer(withTimeInterval: stepInterval, repeats: true) { [weak self] timer in
+        fadeGeneration &+= 1
+        let token = fadeGeneration
+        fadeStep = 0
+        cleanup.fadeTimer?.invalidate()
+        cleanup.fadeTimer = Timer.scheduledTimer(withTimeInterval: stepInterval, repeats: true) { [weak self] timer in
             Task { @MainActor in
-                guard let self else {
+                guard let self, self.fadeGeneration == token else {
                     timer.invalidate()
                     return
                 }
-                currentStep += 1
-                let t = Float(min(1.0, Double(currentStep) / Double(steps)))
+                self.fadeStep += 1
+                let t = Float(min(1.0, Double(self.fadeStep) / Double(steps)))
                 self.player.volume = start + (target - start) * t
-                if currentStep >= steps {
+                if self.fadeStep >= steps {
                     timer.invalidate()
-                    self.fadeTimer = nil
+                    self.cleanup.fadeTimer = nil
                     if pauseAtEnd {
                         self.player.pause()
                         self.player.volume = self.volume
@@ -254,8 +338,9 @@ final class AVPlayerBackend: AudioPlayerBackend {
     }
 
     private func cancelFade() {
-        fadeTimer?.invalidate()
-        fadeTimer = nil
+        fadeGeneration &+= 1
+        cleanup.fadeTimer?.invalidate()
+        cleanup.fadeTimer = nil
     }
 
     private func configureRemoteCommands() {
@@ -263,32 +348,40 @@ final class AVPlayerBackend: AudioPlayerBackend {
         remoteCommandsConfigured = true
         let center = MPRemoteCommandCenter.shared()
 
-        center.playCommand.addTarget { [weak self] _ in
+        let playTarget = center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.play() }
             return .success
         }
-        center.pauseCommand.addTarget { [weak self] _ in
+        let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.pause() }
             return .success
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+        let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.onRemoteTogglePlayPause?() }
             return .success
         }
-        center.nextTrackCommand.addTarget { [weak self] _ in
+        let nextTarget = center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.onRemoteNext?() }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
+        let prevTarget = center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.onRemotePrevious?() }
             return .success
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        let seekTarget = center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let target = posEvent.positionTime
             Task { @MainActor in await self?.seek(to: target) }
             return .success
         }
+        cleanup.remoteCommandTargets = [
+            (center.playCommand, playTarget),
+            (center.pauseCommand, pauseTarget),
+            (center.togglePlayPauseCommand, toggleTarget),
+            (center.nextTrackCommand, nextTarget),
+            (center.previousTrackCommand, prevTarget),
+            (center.changePlaybackPositionCommand, seekTarget),
+        ]
     }
 
     private func updateNowPlayingInfo() {

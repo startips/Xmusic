@@ -140,6 +140,7 @@ public final class ListeningStatsSessionTracker: @unchecked Sendable {
         public let secondsToRecord: Int64
     }
 
+    private let lock = NSLock()
     private let minValidPlayMs: Int64
     private var activeTrackId: String?
     private var accumulatedPlayMs: Int64 = 0
@@ -150,43 +151,50 @@ public final class ListeningStatsSessionTracker: @unchecked Sendable {
         self.minValidPlayMs = minValidPlayMs
     }
 
-    public func onTrackSessionStarted(trackId: String, preserveIfSameTrack: Bool = false) {
-        if preserveIfSameTrack && activeTrackId == trackId { return }
+    private func resetSessionLocked(trackId: String?) {
         activeTrackId = trackId
         accumulatedPlayMs = 0
         qualified = false
         pendingSubSecondMs = 0
     }
 
+    public func onTrackSessionStarted(trackId: String, preserveIfSameTrack: Bool = false) {
+        lock.withLock {
+            if preserveIfSameTrack && activeTrackId == trackId { return }
+            resetSessionLocked(trackId: trackId)
+        }
+    }
+
     public func reset() {
-        activeTrackId = nil
-        accumulatedPlayMs = 0
-        qualified = false
-        pendingSubSecondMs = 0
+        lock.withLock {
+            resetSessionLocked(trackId: nil)
+        }
     }
 
     public func onPlaybackTick(trackId: String, elapsedMs: Int64) -> TickResult {
         guard elapsedMs > 0 else { return TickResult(justQualified: false, secondsToRecord: 0) }
-        if activeTrackId != trackId {
-            onTrackSessionStarted(trackId: trackId, preserveIfSameTrack: false)
-        }
-        if !qualified {
-            accumulatedPlayMs += elapsedMs
-            if accumulatedPlayMs > minValidPlayMs {
-                qualified = true
-                let wholeSec = accumulatedPlayMs / 1000
-                pendingSubSecondMs = accumulatedPlayMs % 1000
-                return TickResult(justQualified: true, secondsToRecord: wholeSec)
+        return lock.withLock {
+            if activeTrackId != trackId {
+                resetSessionLocked(trackId: trackId)
+            }
+            if !qualified {
+                accumulatedPlayMs += elapsedMs
+                if accumulatedPlayMs > minValidPlayMs {
+                    qualified = true
+                    let wholeSec = accumulatedPlayMs / 1000
+                    pendingSubSecondMs = accumulatedPlayMs % 1000
+                    return TickResult(justQualified: true, secondsToRecord: wholeSec)
+                }
+                return TickResult(justQualified: false, secondsToRecord: 0)
+            }
+            pendingSubSecondMs += elapsedMs
+            if pendingSubSecondMs >= 1000 {
+                let wholeSec = pendingSubSecondMs / 1000
+                pendingSubSecondMs %= 1000
+                return TickResult(justQualified: false, secondsToRecord: wholeSec)
             }
             return TickResult(justQualified: false, secondsToRecord: 0)
         }
-        pendingSubSecondMs += elapsedMs
-        if pendingSubSecondMs >= 1000 {
-            let wholeSec = pendingSubSecondMs / 1000
-            pendingSubSecondMs %= 1000
-            return TickResult(justQualified: false, secondsToRecord: wholeSec)
-        }
-        return TickResult(justQualified: false, secondsToRecord: 0)
     }
 }
 
@@ -210,6 +218,7 @@ public final class ListeningStatsRepository: @unchecked Sendable {
     public var onLocalStatsMutated: (@Sendable () -> Void)?
 
     private let storage: XmusicStorageEngine
+    private let writeQueue = DispatchQueue(label: "com.startips.xmusic.stats.write")
     private let lock = NSLock()
     private var displayRaw = RawStatsData()
     private var localShardRaw = RawStatsData()
@@ -219,26 +228,32 @@ public final class ListeningStatsRepository: @unchecked Sendable {
         reloadFromStorage(resetLocalShard: false)
     }
 
+    public func flushSync() {
+        writeQueue.sync {}
+    }
+
     public func reloadFromStorage(resetLocalShard: Bool = false) {
-        let display = Self.parseStatsJSON(try? storage.getItem(Self.keyStats))
-        let shardStr = try? storage.getItem(Self.keyLocalStatsShard)
-        let shard: RawStatsData
-        if resetLocalShard {
-            shard = display
-            try? storage.setItem(Self.keyLocalStatsShard, value: Self.serializeStatsJSON(shard))
-        } else if let shardStr, !shardStr.isEmpty {
-            shard = Self.parseStatsJSON(shardStr)
-        } else {
-            // Legacy bootstrap: seed local shard from display stats once if missing
-            shard = display
-            if display.totalPlays > 0 || display.totalSeconds > 0 {
+        let snap: ListeningStatsSnapshot = writeQueue.sync {
+            let display = Self.parseStatsJSON(try? storage.getItem(Self.keyStats))
+            let shardStr = try? storage.getItem(Self.keyLocalStatsShard)
+            let shard: RawStatsData
+            if resetLocalShard {
+                shard = display
                 try? storage.setItem(Self.keyLocalStatsShard, value: Self.serializeStatsJSON(shard))
+            } else if let shardStr, !shardStr.isEmpty {
+                shard = Self.parseStatsJSON(shardStr)
+            } else {
+                // Legacy bootstrap: seed local shard from display stats once if missing
+                shard = display
+                if display.totalPlays > 0 || display.totalSeconds > 0 {
+                    try? storage.setItem(Self.keyLocalStatsShard, value: Self.serializeStatsJSON(shard))
+                }
             }
-        }
-        let snap: ListeningStatsSnapshot = lock.withLock {
-            displayRaw = display
-            localShardRaw = shard
-            return Self.buildSnapshot(from: displayRaw)
+            return lock.withLock {
+                displayRaw = display
+                localShardRaw = shard
+                return Self.buildSnapshot(from: displayRaw)
+            }
         }
         onStatsChanged?(snap)
     }
@@ -254,35 +269,40 @@ public final class ListeningStatsRepository: @unchecked Sendable {
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let trackJSON = try? track.toStorageJSONString()
 
-        let (displaySerialized, shardSerialized, snap): (String, String, ListeningStatsSnapshot) = lock.withLock {
-            Self.applyEvent(
-                to: &displayRaw,
-                track: track,
-                trackJSON: trackJSON,
-                incrementPlayCount: incrementPlayCount,
-                deltaSeconds: deltaSeconds,
-                dateKey: dateKey,
-                hour: hour,
-                nowMs: nowMs
-            )
-            Self.applyEvent(
-                to: &localShardRaw,
-                track: track,
-                trackJSON: trackJSON,
-                incrementPlayCount: incrementPlayCount,
-                deltaSeconds: deltaSeconds,
-                dateKey: dateKey,
-                hour: hour,
-                nowMs: nowMs
-            )
-            return (
-                Self.serializeStatsJSON(displayRaw),
-                Self.serializeStatsJSON(localShardRaw),
-                Self.buildSnapshot(from: displayRaw)
-            )
+        let snap: ListeningStatsSnapshot = writeQueue.sync {
+            let (displaySerialized, shardSerialized, built): (String, String, ListeningStatsSnapshot) = lock.withLock {
+                Self.applyEvent(
+                    to: &displayRaw,
+                    track: track,
+                    trackJSON: trackJSON,
+                    incrementPlayCount: incrementPlayCount,
+                    deltaSeconds: deltaSeconds,
+                    dateKey: dateKey,
+                    hour: hour,
+                    nowMs: nowMs
+                )
+                Self.applyEvent(
+                    to: &localShardRaw,
+                    track: track,
+                    trackJSON: trackJSON,
+                    incrementPlayCount: incrementPlayCount,
+                    deltaSeconds: deltaSeconds,
+                    dateKey: dateKey,
+                    hour: hour,
+                    nowMs: nowMs
+                )
+                return (
+                    Self.serializeStatsJSON(displayRaw),
+                    Self.serializeStatsJSON(localShardRaw),
+                    Self.buildSnapshot(from: displayRaw)
+                )
+            }
+            try? storage.performTransaction { tx in
+                try tx.setItem(Self.keyStats, value: displaySerialized)
+                try tx.setItem(Self.keyLocalStatsShard, value: shardSerialized)
+            }
+            return built
         }
-        try? storage.setItem(Self.keyStats, value: displaySerialized)
-        try? storage.setItem(Self.keyLocalStatsShard, value: shardSerialized)
         onStatsChanged?(snap)
         onLocalStatsMutated?()
     }
@@ -352,11 +372,13 @@ public final class ListeningStatsRepository: @unchecked Sendable {
     /// Resets this Mac's local sync shard (e.g. after server-side listening_stats rollback
     /// advances `statsEpoch`) so pre-rollback plays are not double-counted onto `__baseline__`.
     public func resetLocalShard() {
-        let empty = RawStatsData()
-        lock.withLock {
-            localShardRaw = empty
+        writeQueue.sync {
+            let empty = RawStatsData()
+            lock.withLock {
+                localShardRaw = empty
+            }
+            try? storage.setItem(Self.keyLocalStatsShard, value: Self.serializeStatsJSON(empty))
         }
-        try? storage.setItem(Self.keyLocalStatsShard, value: Self.serializeStatsJSON(empty))
     }
 
     public func applySyncedAggregatedStats(_ remoteObj: [String: Any]) {
@@ -365,11 +387,14 @@ public final class ListeningStatsRepository: @unchecked Sendable {
             return
         }
         let parsed = Self.parseStatsJSON(raw)
-        let snap: ListeningStatsSnapshot = lock.withLock {
-            displayRaw = parsed
-            return Self.buildSnapshot(from: displayRaw)
+        let snap: ListeningStatsSnapshot = writeQueue.sync {
+            let built: ListeningStatsSnapshot = lock.withLock {
+                displayRaw = parsed
+                return Self.buildSnapshot(from: displayRaw)
+            }
+            try? storage.setItem(Self.keyStats, value: Self.serializeStatsJSON(parsed))
+            return built
         }
-        try? storage.setItem(Self.keyStats, value: Self.serializeStatsJSON(parsed))
         onStatsChanged?(snap)
     }
 

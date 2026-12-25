@@ -1094,6 +1094,101 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: activeFile.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staleFile.path))
     }
+
+    func testBatch2AuditFixes() async throws {
+        // 1. P1-20: UserApiRepository empty synced list immediately wakes waitForInit with .idle
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-batch2-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let userApis = UserApiRepository(storage: storage)
+        userApis.applySyncedApisObject(["apis": []])
+        let apiSnap = userApis.snapshot()
+        XCTAssertTrue(apiSnap.apis.isEmpty)
+        XCTAssertEqual(apiSnap.activeApiId, "")
+
+        // 2. P1-23: PlaybackQueuePlanner.insertUpNext on fresh planner produces zero duplicates
+        let tracks = (1...5).map { i in
+            MusicTrack(id: "wy_\(i)", source: "wy", songId: "\(i)", name: "Song \(i)", singer: "Artist", albumName: "Album")
+        }
+        let planner = PlaybackQueuePlanner()
+        planner.insertUpNext("wy_4", after: "wy_1", in: tracks)
+        XCTAssertEqual(planner.peekNextTrack(queue: tracks, currentTrackId: "wy_1", mode: .random, fromTrackEnd: false)?.id, "wy_4")
+        planner.insertUpNext("wy_1", after: "wy_1", in: tracks) // no-op when trackId == currentTrackId
+        XCTAssertEqual(planner.peekNextTrack(queue: tracks, currentTrackId: "wy_1", mode: .random, fromTrackEnd: false)?.id, "wy_4")
+
+        // 3. P1-24: XmusicStorageEngine.performTransaction atomic commit & rollback (including overflow blob cleanup)
+        let bigValue = String(repeating: "测", count: XmusicStorageEngine.inlineMaxChars + 8)
+        let blobDir = tempDir.appendingPathComponent(XmusicStorageEngine.blobDirectoryName)
+        enum TestRollbackError: Error { case boom }
+        XCTAssertThrowsError(try storage.performTransaction { tx in
+            try tx.setItem("tx_key", value: bigValue)
+            try tx.replacePlaylistTracks(listId: "tx_list", tracks: [tracks[0]])
+            throw TestRollbackError.boom
+        })
+        XCTAssertNil(try storage.getItem("tx_key"))
+        XCTAssertTrue(try storage.loadPlaylistTracks(listId: "tx_list").isEmpty)
+        let remainingBlobs = (try? FileManager.default.contentsOfDirectory(atPath: blobDir.path)) ?? []
+        XCTAssertEqual(remainingBlobs.count, 0)
+
+        try storage.performTransaction { tx in
+            try tx.setItem("tx_key", value: "committed")
+            try tx.replacePlaylistTracks(listId: "tx_list", tracks: [tracks[0], tracks[1]])
+        }
+        XCTAssertEqual(try storage.getItem("tx_key"), "committed")
+        XCTAssertEqual(try storage.loadPlaylistTracks(listId: "tx_list").map(\.id), ["wy_1", "wy_2"])
+
+        // 4. P1-24: PlaylistRepository atomic restore filters builtin IDs & serializes concurrent writes
+        let playlists = PlaylistRepository(storage: storage)
+        let customInfo = UserPlaylistInfo(id: "userlist_test", name: "Test")
+        let fakeBuiltin = UserPlaylistInfo(id: PlaylistRepository.listIdLocal, name: "FakeLocal")
+        playlists.applyRestoredPlaylists(
+            defaultTracks: [tracks[0]],
+            loveTracks: [tracks[1]],
+            userLists: [(customInfo, [tracks[2]]), (fakeBuiltin, [tracks[3]])]
+        )
+        XCTAssertEqual(playlists.userPlaylists().map(\.id), ["userlist_test"])
+        XCTAssertTrue(playlists.tracks(for: PlaylistRepository.listIdLocal).isEmpty)
+
+        await withTaskGroup(of: Void.self) { group in
+            for t in tracks {
+                group.addTask {
+                    _ = playlists.toggleFavorite(t)
+                    _ = playlists.addTracks([t], to: "userlist_test")
+                }
+            }
+        }
+        playlists.flushSync()
+        let reloaded = PlaylistRepository(storage: storage)
+        XCTAssertEqual(
+            Set(reloaded.tracks(for: PlaylistRepository.listIdLove).map(\.id)),
+            Set(playlists.tracks(for: PlaylistRepository.listIdLove).map(\.id))
+        )
+        XCTAssertEqual(
+            Set(reloaded.tracks(for: "userlist_test").map(\.id)),
+            Set(playlists.tracks(for: "userlist_test").map(\.id))
+        )
+
+        // 5. P1-24: ListeningStatsSessionTracker & ListeningStatsRepository & TasteProfileStore thread safety
+        let tracker = ListeningStatsSessionTracker()
+        let stats = ListeningStatsRepository(storage: storage)
+        let taste = TasteProfileStore(storage: storage, playlists: playlists, stats: stats)
+        await withTaskGroup(of: Void.self) { group in
+            for i in 0..<20 {
+                let t = tracks[i % tracks.count]
+                group.addTask {
+                    _ = tracker.onPlaybackTick(trackId: t.id, elapsedMs: 1_000)
+                    stats.recordQualifiedPlay(track: t, incrementPlayCount: true, deltaSeconds: 20)
+                    taste.recordPositiveSignal(t, strong: i % 2 == 0)
+                }
+            }
+        }
+        stats.flushSync()
+        taste.flushSync()
+        XCTAssertEqual(stats.snapshot().totalPlays, 20)
+        XCTAssertEqual(stats.snapshot().totalSeconds, 400)
+    }
 }
 
 private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {

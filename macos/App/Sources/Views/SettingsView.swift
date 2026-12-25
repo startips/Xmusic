@@ -28,20 +28,28 @@ struct SettingsView: View {
         .tint(app.effectiveAccentColor)
     }
 
+    private func settingBinding<T: Equatable>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+        Binding(
+            get: { app.settings[keyPath: keyPath] },
+            set: { newValue in
+                guard app.settings[keyPath: keyPath] != newValue else { return }
+                app.settings[keyPath: keyPath] = newValue
+                app.persistSettings()
+            }
+        )
+    }
+
     private var generalTab: some View {
-        @Bindable var app = app
-        return ScrollView {
+        ScrollView {
             Form {
-                Picker("settings.theme.mode", selection: $app.settings.themeMode) {
+                Picker("settings.theme.mode", selection: settingBinding(\.themeMode)) {
                     Text("settings.theme.mode.system").tag(ThemeMode.system)
                     Text("settings.theme.mode.light").tag(ThemeMode.light)
                     Text("settings.theme.mode.dark").tag(ThemeMode.dark)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: app.settings.themeMode) { _, _ in app.persistSettings() }
 
-                Toggle("settings.theme.use_system_accent", isOn: $app.settings.macUseSystemAccent)
-                    .onChange(of: app.settings.macUseSystemAccent) { _, _ in app.persistSettings() }
+                Toggle("settings.theme.use_system_accent", isOn: settingBinding(\.macUseSystemAccent))
 
                 HStack(spacing: 10) {
                     ForEach(XmusicThemeSeeds.options) { option in
@@ -65,14 +73,11 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 4)
 
-                Toggle("settings.theme.dynamic_cover_color", isOn: $app.settings.dynamicCoverColor)
-                    .onChange(of: app.settings.dynamicCoverColor) { _, _ in app.persistSettings() }
+                Toggle("settings.theme.dynamic_cover_color", isOn: settingBinding(\.dynamicCoverColor))
 
-                Toggle("settings.window.menubar_lyric", isOn: $app.settings.macMenuBarLyricEnabled)
-                    .onChange(of: app.settings.macMenuBarLyricEnabled) { _, _ in app.persistSettings() }
+                Toggle("settings.window.menubar_lyric", isOn: settingBinding(\.macMenuBarLyricEnabled))
 
-                Toggle("settings.window.hide_on_close", isOn: $app.settings.macHideToMenuBarOnClose)
-                    .onChange(of: app.settings.macHideToMenuBarOnClose) { _, _ in app.persistSettings() }
+                Toggle("settings.window.hide_on_close", isOn: settingBinding(\.macHideToMenuBarOnClose))
             }
             .formStyle(.grouped)
             .padding(16)
@@ -80,17 +85,15 @@ struct SettingsView: View {
     }
 
     private var audioAndLyricsTab: some View {
-        @Bindable var app = app
-        return ScrollView {
+        ScrollView {
             Form {
                 Section("settings.audio.section") {
-                    Picker("settings.audio.quality", selection: $app.settings.playQuality) {
+                    Picker("settings.audio.quality", selection: settingBinding(\.playQuality)) {
                         Text("128k").tag("128k")
                         Text("320k").tag("320k")
                         Text("FLAC").tag("flac")
                         Text("Hi-Res 24-bit").tag("flac24bit")
                     }
-                    .onChange(of: app.settings.playQuality) { _, _ in app.persistSettings() }
 
                     HStack {
                         Picker("settings.audio.output_device", selection: Binding(
@@ -113,30 +116,24 @@ struct SettingsView: View {
                         .buttonStyle(.borderless)
                     }
 
-                    Picker("settings.audio.visualizer", selection: $app.settings.visualizerMode) {
+                    Picker("settings.audio.visualizer", selection: settingBinding(\.visualizerMode)) {
                         Text("visualizer.off").tag("off")
                         Text("visualizer.bars").tag("bars")
                         Text("visualizer.ribbon").tag("ribbon")
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: app.settings.visualizerMode) { _, _ in app.persistSettings() }
 
-                    Toggle("settings.audio.soft_play_pause", isOn: $app.settings.softPlayPause)
-                        .onChange(of: app.settings.softPlayPause) { _, _ in app.persistSettings() }
+                    Toggle("settings.audio.soft_play_pause", isOn: settingBinding(\.softPlayPause))
                 }
 
                 Section("settings.lyrics.section") {
-                    Toggle("settings.lyrics.translation", isOn: $app.settings.showLyricTranslation)
-                        .onChange(of: app.settings.showLyricTranslation) { _, _ in app.persistSettings() }
+                    Toggle("settings.lyrics.translation", isOn: settingBinding(\.showLyricTranslation))
 
-                    Toggle("settings.lyrics.roma", isOn: $app.settings.showLyricRoma)
-                        .onChange(of: app.settings.showLyricRoma) { _, _ in app.persistSettings() }
+                    Toggle("settings.lyrics.roma", isOn: settingBinding(\.showLyricRoma))
 
-                    Toggle("menu.toggle_lyrics", isOn: $app.settings.desktopLyricEnabled)
-                        .onChange(of: app.settings.desktopLyricEnabled) { _, _ in app.persistSettings() }
+                    Toggle("menu.toggle_lyrics", isOn: settingBinding(\.desktopLyricEnabled))
 
-                    Toggle("desktop_lyrics.lock", isOn: $app.settings.desktopLyricLocked)
-                        .onChange(of: app.settings.desktopLyricLocked) { _, _ in app.persistSettings() }
+                    Toggle("desktop_lyrics.lock", isOn: settingBinding(\.desktopLyricLocked))
                         .disabled(!app.settings.desktopLyricEnabled)
 
                     HStack {
@@ -164,15 +161,12 @@ struct SettingsView: View {
     }
 
     private var dspTab: some View {
-        @Bindable var app = app
-        return ScrollView {
+        ScrollView {
             Form {
                 Section("eq.section.engine") {
-                    Toggle("eq.enable", isOn: $app.settings.eqEnabled)
-                        .onChange(of: app.settings.eqEnabled) { _, _ in app.persistSettings() }
+                    Toggle("eq.enable", isOn: settingBinding(\.eqEnabled))
 
-                    Toggle("eq.volume_norm", isOn: $app.settings.volumeNorm)
-                        .onChange(of: app.settings.volumeNorm) { _, _ in app.persistSettings() }
+                    Toggle("eq.volume_norm", isOn: settingBinding(\.volumeNorm))
 
                     Picker("eq.preset", selection: Binding(
                         get: { app.settings.eqPreset },
@@ -536,7 +530,6 @@ struct SettingsView: View {
     }
 
     private var storageTab: some View {
-        @Bindable var app = app
         let mbUsed = Double(app.audioCacheSizeBytes) / (1024.0 * 1024.0)
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {

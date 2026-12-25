@@ -113,3 +113,77 @@ enum CoreAudioDeviceManager {
         return sr
     }
 }
+
+/// Observes CoreAudio output device list and default output device changes (hot-plugging headphones, AirPods, USB DACs).
+final class CoreAudioDeviceMonitor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isStopped = false
+    private let callbackQueue = DispatchQueue.main
+    private let devicesBlock: AudioObjectPropertyListenerBlock
+    private let defaultDeviceBlock: AudioObjectPropertyListenerBlock
+
+    private static func makeDevicesAddress() -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    private static func makeDefaultDeviceAddress() -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    init(onChange: @escaping @Sendable () -> Void) {
+        self.devicesBlock = { _, _ in onChange() }
+        self.defaultDeviceBlock = { _, _ in onChange() }
+
+        let systemObject = AudioObjectID(kAudioObjectSystemObject)
+        var devicesAddress = Self.makeDevicesAddress()
+        var defaultDeviceAddress = Self.makeDefaultDeviceAddress()
+        AudioObjectAddPropertyListenerBlock(
+            systemObject,
+            &devicesAddress,
+            callbackQueue,
+            devicesBlock
+        )
+        AudioObjectAddPropertyListenerBlock(
+            systemObject,
+            &defaultDeviceAddress,
+            callbackQueue,
+            defaultDeviceBlock
+        )
+    }
+
+    func stop() {
+        let shouldRemove = lock.withLock { () -> Bool in
+            if isStopped { return false }
+            isStopped = true
+            return true
+        }
+        guard shouldRemove else { return }
+        let systemObject = AudioObjectID(kAudioObjectSystemObject)
+        var devicesAddress = Self.makeDevicesAddress()
+        var defaultDeviceAddress = Self.makeDefaultDeviceAddress()
+        AudioObjectRemovePropertyListenerBlock(
+            systemObject,
+            &devicesAddress,
+            callbackQueue,
+            devicesBlock
+        )
+        AudioObjectRemovePropertyListenerBlock(
+            systemObject,
+            &defaultDeviceAddress,
+            callbackQueue,
+            defaultDeviceBlock
+        )
+    }
+
+    deinit {
+        stop()
+    }
+}

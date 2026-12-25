@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var onSpaceKeyPressed: (() -> Void)?
     var onSeekRelative: ((Double) -> Void)?
     var onDidBecomeActive: (() -> Void)?
-    var onWillTerminateApp: (() -> Void)?
+    var onWillTerminateApp: (@MainActor () -> Void)?
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -44,7 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        onWillTerminateApp?()
+        MainActor.assumeIsolated {
+            onWillTerminateApp?()
+        }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
@@ -106,9 +108,7 @@ struct XmusicMacApp: App {
                         }
                     }
                     appDelegate.onWillTerminateApp = { [weak model] in
-                        Task { @MainActor in
-                            model?.onAppWillTerminate()
-                        }
+                        model?.onAppWillTerminate()
                     }
                     model.attachDesktopSurfaces {
                         delegate.showMainWindow()

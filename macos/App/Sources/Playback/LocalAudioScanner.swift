@@ -13,6 +13,16 @@ enum LocalAudioScanner {
         supportedExtensions.contains(url.pathExtension.lowercased())
     }
 
+    static func volumeRootPath(for path: String) -> String? {
+        guard path.hasPrefix("/Volumes/") else { return nil }
+        let rest = path.dropFirst("/Volumes/".count)
+        guard let slashIdx = rest.firstIndex(of: "/") else {
+            return rest.isEmpty ? nil : "/Volumes/\(rest)"
+        }
+        let volName = rest[..<slashIdx]
+        return volName.isEmpty ? nil : "/Volumes/\(volName)"
+    }
+
     static func findMissingLocalTrackIds(
         in tracks: [XmusicCore.MusicTrack],
         fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
@@ -20,11 +30,40 @@ enum LocalAudioScanner {
         var missing: [String] = []
         for track in tracks {
             let path = track.localFilePath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if path.isEmpty || !fileExists(path) {
+            if path.isEmpty {
+                missing.append(track.id)
+                continue
+            }
+            if let volRoot = volumeRootPath(for: path), !fileExists(volRoot) {
+                // External volume is unmounted; do not prune user's library entries.
+                continue
+            }
+            if !fileExists(path) {
                 missing.append(track.id)
             }
         }
         return missing
+    }
+
+    static func deduplicateDirectories(_ urls: [URL]) -> [URL] {
+        let standardized = urls
+            .map { $0.standardizedFileURL }
+            .sorted { $0.path.count < $1.path.count }
+        var kept: [URL] = []
+        var keptPaths: [String] = []
+        for url in standardized {
+            let p = url.path
+            let isCovered = keptPaths.contains { ancestor in
+                if p == ancestor { return true }
+                if ancestor == "/" { return p.hasPrefix("/") }
+                return p.hasPrefix(ancestor + "/")
+            }
+            if !isCovered {
+                kept.append(url)
+                keptPaths.append(p)
+            }
+        }
+        return kept
     }
 
     static func collectExistingDirectories(
@@ -45,43 +84,65 @@ enum LocalAudioScanner {
                 dirs.append(parent)
             }
         }
-        return dirs
+        return deduplicateDirectories(dirs)
     }
 
     static func scan(urls: [URL]) async -> [XmusicCore.MusicTrack] {
-        let fileURLs = collectAudioFiles(from: urls)
-        var tracks: [XmusicCore.MusicTrack] = []
-        tracks.reserveCapacity(fileURLs.count)
-        for fileURL in fileURLs {
-            if let track = await makeTrack(from: fileURL) {
-                tracks.append(track)
+        await Task.detached(priority: .utility) {
+            let fileURLs = collectAudioFiles(from: urls)
+            var tracks: [XmusicCore.MusicTrack] = []
+            tracks.reserveCapacity(fileURLs.count)
+            for fileURL in fileURLs {
+                if let track = await makeTrack(from: fileURL) {
+                    tracks.append(track)
+                }
             }
-        }
-        return tracks
+            return tracks
+        }.value
     }
 
     private static func collectAudioFiles(from urls: [URL]) -> [URL] {
-        var fileURLs: [URL] = []
+        var dirInputs: [URL] = []
+        var fileInputs: [URL] = []
         let fm = FileManager.default
         for url in urls {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
             if isDir.boolValue {
-                if let enumerator = fm.enumerator(
-                    at: url,
-                    includingPropertiesForKeys: [.isRegularFileKey],
-                    options: [.skipsHiddenFiles]
-                ) {
-                    while let child = enumerator.nextObject() as? URL {
-                        if isAudioFile(child) {
-                            fileURLs.append(child)
-                        }
-                    }
-                }
+                dirInputs.append(url.standardizedFileURL)
             } else if isAudioFile(url) {
-                fileURLs.append(url)
+                fileInputs.append(url.standardizedFileURL)
             }
         }
+
+        let dedupedDirs = deduplicateDirectories(dirInputs)
+        var seenPaths = Set<String>()
+        var fileURLs: [URL] = []
+
+        for dir in dedupedDirs {
+            if let enumerator = fm.enumerator(
+                at: dir,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            ) {
+                while let child = enumerator.nextObject() as? URL {
+                    guard isAudioFile(child) else { continue }
+                    guard (try? child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                    let std = child.standardizedFileURL
+                    if seenPaths.insert(std.path).inserted {
+                        fileURLs.append(std)
+                    }
+                }
+            }
+        }
+
+        for file in fileInputs {
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            if seenPaths.insert(file.path).inserted {
+                fileURLs.append(file)
+            }
+        }
+
         return fileURLs
     }
 

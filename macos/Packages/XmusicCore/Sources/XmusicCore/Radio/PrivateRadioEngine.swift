@@ -137,6 +137,7 @@ public final class TasteProfileStore: @unchecked Sendable {
     private let storage: XmusicStorageEngine
     private let playlists: PlaylistRepository
     private let stats: ListeningStatsRepository
+    private let writeQueue = DispatchQueue(label: "com.startips.xmusic.taste.write")
     private let lock = NSLock()
     private var profile = PersistedProfile()
 
@@ -147,21 +148,29 @@ public final class TasteProfileStore: @unchecked Sendable {
         reloadFromStorage()
     }
 
+    public func flushSync() {
+        writeQueue.sync {}
+    }
+
     public func reloadFromStorage() {
-        if let raw = try? storage.getItem(Self.keyRadioProfile),
-           let data = raw.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode(PersistedProfile.self, from: data) {
-            lock.withLock { profile = decoded }
+        writeQueue.sync {
+            if let raw = try? storage.getItem(Self.keyRadioProfile),
+               let data = raw.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode(PersistedProfile.self, from: data) {
+                lock.withLock { profile = decoded }
+            }
         }
     }
 
     public func setSeedGenres(_ genreIds: [String]) {
         let valid = Array(Set(genreIds.filter { RadioGenreCatalog.find($0) != nil })).sorted().prefix(4)
-        let snapshot: PersistedProfile = lock.withLock {
-            profile.seedGenreIds = Array(valid)
-            return profile
+        writeQueue.sync {
+            let snapshot: PersistedProfile = lock.withLock {
+                profile.seedGenreIds = Array(valid)
+                return profile
+            }
+            persist(snapshot)
         }
-        persist(snapshot)
     }
 
     public func recordPositiveSignal(_ track: MusicTrack, strong: Bool) {
@@ -170,13 +179,15 @@ public final class TasteProfileStore: @unchecked Sendable {
         let key = artist.lowercased()
         guard !key.isEmpty else { return }
         let boost = strong ? 2.2 : 0.75
-        let snapshot: PersistedProfile = lock.withLock {
-            let prev = profile.artistFeedback[key]?.delta ?? 0.0
-            let next = min(max(prev + boost, -12.0), 12.0)
-            profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
-            return profile
+        writeQueue.sync {
+            let snapshot: PersistedProfile = lock.withLock {
+                let prev = profile.artistFeedback[key]?.delta ?? 0.0
+                let next = min(max(prev + boost, -12.0), 12.0)
+                profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
+                return profile
+            }
+            persist(snapshot)
         }
-        persist(snapshot)
     }
 
     public func recordSkip(_ track: MusicTrack) {
@@ -184,20 +195,22 @@ public final class TasteProfileStore: @unchecked Sendable {
         let titleKey = Self.trackTitleKey(track)
         let artist = ListeningStatsRepository.extractPrimarySinger(track.singer)
         let key = artist.lowercased()
-        let snapshot: PersistedProfile = lock.withLock {
-            profile.recentSkips.removeAll { $0.titleKey == titleKey }
-            profile.recentSkips.insert(SkipRecord(titleKey: titleKey, skippedAtMs: nowMs), at: 0)
-            if profile.recentSkips.count > Self.maxRecentSkips {
-                profile.recentSkips.removeLast(profile.recentSkips.count - Self.maxRecentSkips)
+        writeQueue.sync {
+            let snapshot: PersistedProfile = lock.withLock {
+                profile.recentSkips.removeAll { $0.titleKey == titleKey }
+                profile.recentSkips.insert(SkipRecord(titleKey: titleKey, skippedAtMs: nowMs), at: 0)
+                if profile.recentSkips.count > Self.maxRecentSkips {
+                    profile.recentSkips.removeLast(profile.recentSkips.count - Self.maxRecentSkips)
+                }
+                if !key.isEmpty {
+                    let prev = profile.artistFeedback[key]?.delta ?? 0.0
+                    let next = min(max(prev - 0.65, -12.0), 12.0)
+                    profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
+                }
+                return profile
             }
-            if !key.isEmpty {
-                let prev = profile.artistFeedback[key]?.delta ?? 0.0
-                let next = min(max(prev - 0.65, -12.0), 12.0)
-                profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
-            }
-            return profile
+            persist(snapshot)
         }
-        persist(snapshot)
     }
 
     public func recordDislike(_ track: MusicTrack) {
@@ -212,20 +225,22 @@ public final class TasteProfileStore: @unchecked Sendable {
             singer: track.singer,
             dislikedAtMs: nowMs
         )
-        let snapshot: PersistedProfile = lock.withLock {
-            profile.dislikedTracks.removeAll { $0.trackId == track.id || $0.titleKey == titleKey }
-            profile.dislikedTracks.insert(entry, at: 0)
-            if profile.dislikedTracks.count > Self.maxDislikedTracks {
-                profile.dislikedTracks.removeLast(profile.dislikedTracks.count - Self.maxDislikedTracks)
+        writeQueue.sync {
+            let snapshot: PersistedProfile = lock.withLock {
+                profile.dislikedTracks.removeAll { $0.trackId == track.id || $0.titleKey == titleKey }
+                profile.dislikedTracks.insert(entry, at: 0)
+                if profile.dislikedTracks.count > Self.maxDislikedTracks {
+                    profile.dislikedTracks.removeLast(profile.dislikedTracks.count - Self.maxDislikedTracks)
+                }
+                if !key.isEmpty {
+                    let prev = profile.artistFeedback[key]?.delta ?? 0.0
+                    let next = min(max(prev - 2.8, -12.0), 12.0)
+                    profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
+                }
+                return profile
             }
-            if !key.isEmpty {
-                let prev = profile.artistFeedback[key]?.delta ?? 0.0
-                let next = min(max(prev - 2.8, -12.0), 12.0)
-                profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
-            }
-            return profile
+            persist(snapshot)
         }
-        persist(snapshot)
     }
 
     public func isBlocked(_ track: MusicTrack, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {

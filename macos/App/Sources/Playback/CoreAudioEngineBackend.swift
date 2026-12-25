@@ -10,42 +10,73 @@ import XmusicCore
 private final class PCMRingBuffer: @unchecked Sendable {
     let channelCount: Int
     let capacityFrames: Int
+    private let minWakeFrames = 4096
     private var lock = os_unfair_lock()
     private var storage: [[Float]]
     private var readPos: Int = 0
     private var writePos: Int = 0
     private var count: Int = 0
     private var eof: Bool = false
+    private var generation: UInt64 = 0
+    private var waitingForSpace: Bool = false
+    private let spaceSemaphore = DispatchSemaphore(value: 0)
 
-    init(channelCount: Int, capacityFrames: Int = 65_536) {
+    init(channelCount: Int, capacityFrames: Int = 65_536, generation: UInt64 = 0) {
         self.channelCount = max(1, min(channelCount, 8))
         self.capacityFrames = capacityFrames
+        self.generation = generation
         self.storage = (0..<self.channelCount).map { _ in [Float](repeating: 0, count: capacityFrames) }
     }
 
-    func reset() {
+    func reset(generation: UInt64) {
         os_unfair_lock_lock(&lock)
         readPos = 0
         writePos = 0
         count = 0
         eof = false
+        self.generation = generation
+        let shouldSignal = waitingForSpace
+        waitingForSpace = false
         os_unfair_lock_unlock(&lock)
+        if shouldSignal {
+            spaceSemaphore.signal()
+        }
     }
 
-    func markEOF() {
+    func wakeWaiters() {
         os_unfair_lock_lock(&lock)
-        eof = true
+        let shouldSignal = waitingForSpace
+        waitingForSpace = false
         os_unfair_lock_unlock(&lock)
+        if shouldSignal {
+            spaceSemaphore.signal()
+        }
     }
 
-    func availableToWrite() -> Int {
+    func markEOF(generation: UInt64) {
         os_unfair_lock_lock(&lock)
-        let free = capacityFrames - count
+        if self.generation == generation {
+            eof = true
+        }
         os_unfair_lock_unlock(&lock)
-        return free
     }
 
-    func write(from buffer: AVAudioPCMBuffer) -> Int {
+    func waitForSpace(minFrames: Int, shouldContinue: () -> Bool) -> Bool {
+        while true {
+            if !shouldContinue() { return false }
+            os_unfair_lock_lock(&lock)
+            if (capacityFrames - count) >= minFrames {
+                waitingForSpace = false
+                os_unfair_lock_unlock(&lock)
+                return true
+            }
+            waitingForSpace = true
+            os_unfair_lock_unlock(&lock)
+            spaceSemaphore.wait()
+        }
+    }
+
+    func write(from buffer: AVAudioPCMBuffer, generation: UInt64) -> Int {
         guard let floatData = buffer.floatChannelData else { return 0 }
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return 0 }
@@ -53,6 +84,8 @@ private final class PCMRingBuffer: @unchecked Sendable {
 
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
+
+        guard self.generation == generation else { return -1 }
 
         let writable = min(frames, capacityFrames - count)
         guard writable > 0 else { return 0 }
@@ -75,11 +108,9 @@ private final class PCMRingBuffer: @unchecked Sendable {
         return writable
     }
 
-    /// Real-time render thread pop: returns `(framesRead, reachedEnd)`.
-    func read(into channels: [UnsafeMutablePointer<Float>], frameCount: Int) -> (Int, Bool) {
+    /// Real-time render thread pop: returns `(framesRead, reachedEnd, generation)`.
+    func read(into channels: [UnsafeMutablePointer<Float>], frameCount: Int) -> (Int, Bool, UInt64) {
         os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-
         let readable = min(frameCount, count)
         if readable > 0 {
             let firstChunk = min(readable, capacityFrames - readPos)
@@ -103,7 +134,18 @@ private final class PCMRingBuffer: @unchecked Sendable {
             }
         }
         let ended = eof && count == 0 && readable == 0
-        return (readable, ended)
+        let gen = generation
+        var shouldSignal = false
+        if waitingForSpace && (capacityFrames - count) >= minWakeFrames {
+            waitingForSpace = false
+            shouldSignal = true
+        }
+        os_unfair_lock_unlock(&lock)
+
+        if shouldSignal {
+            spaceSemaphore.signal()
+        }
+        return (readable, ended, gen)
     }
 }
 
@@ -138,10 +180,24 @@ private final class ChannelPointerScratch: @unchecked Sendable {
 ///   + live 1024-pt FFT spectrum inside `AVAudioSourceNode`
 /// - Supports CoreAudio output device selection (`setOutputDevice(uid:)`)
 /// - Falls back seamlessly to `AVPlayerBackend` if an exotic container cannot be opened by `AVAudioFile`.
+private final class CoreAudioCleanupResources: @unchecked Sendable {
+    let engine: AVAudioEngine
+    var progressTimer: Timer?
+    var configChangeObserver: NSObjectProtocol?
+    var deviceMonitor: CoreAudioDeviceMonitor?
+    var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
+    weak var ringBuffer: PCMRingBuffer?
+
+    init(engine: AVAudioEngine) {
+        self.engine = engine
+    }
+}
+
 @MainActor
 final class CoreAudioEngineBackend: AudioPlayerBackend {
     var onStateChanged: ((AudioBackendState) -> Void)?
     var onProgressChanged: ((Double, Double, Double) -> Void)?
+    var onOutputDevicesChanged: (() -> Void)?
     var onRemoteNext: (() -> Void)?
     var onRemotePrevious: (() -> Void)?
     var onRemoteTogglePlayPause: (() -> Void)?
@@ -149,6 +205,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     private(set) var state: AudioBackendState = .idle {
         didSet {
             if oldValue != state {
+                syncProgressTimer()
                 onStateChanged?(state)
             }
         }
@@ -179,6 +236,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     private var sourceNode: AVAudioSourceNode?
     private let fallbackBackend = AVPlayerBackend(configureRemoteCommands: false)
     private var usingFallback = false
+    private var isRebuildingGraph = false
     private var selectedOutputDeviceUID: String?
     private var loadToken: UInt64 = 0
 
@@ -190,13 +248,14 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     private var sampleRate: Double = 44100.0
 
     private let playbackState = CoreAudioPlaybackStateBox()
+    private let cleanup: CoreAudioCleanupResources
 
-    private var progressTimer: Timer?
     private var currentTrackInfo: (title: String, artist: String, album: String, duration: Double)?
     private var remoteCommandsConfigured = false
 
     init(cacheDirectory: URL, maxCacheSizeMb: Int = 1024) {
         self.streamCache = AudioStreamCache(directoryURL: cacheDirectory, maxSizeMb: maxCacheSizeMb)
+        self.cleanup = CoreAudioCleanupResources(engine: engine)
         engine.mainMixerNode.outputVolume = volume
 
         fallbackBackend.onStateChanged = { [weak self] st in
@@ -211,8 +270,49 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             self.onProgressChanged?(cur, dur, buf)
         }
 
+        cleanup.configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleEngineConfigurationChange()
+            }
+        }
+
+        cleanup.deviceMonitor = CoreAudioDeviceMonitor { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.onOutputDevicesChanged?()
+                self.fallbackBackend.setOutputDevice(uid: self.selectedOutputDeviceUID)
+                if !self.usingFallback && self.activeFileURL != nil && !self.isRebuildingGraph {
+                    self.applySelectedOutputDevice()
+                }
+            }
+        }
+
         configureRemoteCommands()
-        startProgressTimer()
+    }
+
+    deinit {
+        playbackState.withLock { box in
+            box.decodeGeneration &+= 1
+            box.isEnginePlaying = false
+        }
+        cleanup.ringBuffer?.wakeWaiters()
+        cleanup.progressTimer?.invalidate()
+        cleanup.progressTimer = nil
+        cleanup.deviceMonitor?.stop()
+        cleanup.deviceMonitor = nil
+        if let observer = cleanup.configChangeObserver {
+            NotificationCenter.default.removeObserver(observer)
+            cleanup.configChangeObserver = nil
+        }
+        for (command, token) in cleanup.remoteCommandTargets {
+            command.removeTarget(token)
+        }
+        cleanup.remoteCommandTargets.removeAll()
+        cleanup.engine.stop()
     }
 
     func updateDspParameters(_ params: XmusicDspParameters) {
@@ -221,6 +321,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
 
     func setOutputDevice(uid: String?) {
         let normalized = (uid?.isEmpty == false) ? uid : nil
+        fallbackBackend.setOutputDevice(uid: normalized)
         guard normalized != selectedOutputDeviceUID else { return }
         selectedOutputDeviceUID = normalized
         applySelectedOutputDevice()
@@ -294,10 +395,6 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         bufferedSec = durationSec
         currentTimeSec = 0.0
 
-        let ring = PCMRingBuffer(channelCount: Int(fmt.channelCount))
-        self.ringBuffer = ring
-        dspProcessor.resetState(sampleRate: sampleRate)
-
         let gen = playbackState.withLock { box -> UInt64 in
             box.decodeGeneration &+= 1
             box.decodedFramesConsumed = 0
@@ -306,6 +403,11 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             box.isEnginePlaying = autoPlay
             return box.decodeGeneration
         }
+
+        let ring = PCMRingBuffer(channelCount: Int(fmt.channelCount), generation: gen)
+        self.ringBuffer = ring
+        cleanup.ringBuffer = ring
+        dspProcessor.resetState(sampleRate: sampleRate)
 
         try rebuildAudioGraph(format: fmt, ring: ring)
         startDecodeLoop(fileURL: localURL, startFrame: 0, ring: ring, generation: gen)
@@ -316,6 +418,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         } else {
             state = .paused
         }
+        syncProgressTimer()
         updateNowPlayingInfo()
     }
 
@@ -374,7 +477,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             box.endNotified = false
             return box.decodeGeneration
         }
-        ring.reset()
+        ring.reset(generation: gen)
         dspProcessor.resetState(sampleRate: sampleRate)
         currentTimeSec = clampedSec
         onProgressChanged?(currentTimeSec, durationSec, bufferedSec)
@@ -384,7 +487,30 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
 
     // MARK: - CoreAudio Graph & Real-Time Render
 
+    private func handleEngineConfigurationChange() {
+        guard !isRebuildingGraph,
+              !usingFallback,
+              activeFileURL != nil,
+              let fmt = activeFormat,
+              let ring = ringBuffer else {
+            return
+        }
+        let shouldPlay = playbackState.withLock { $0.isEnginePlaying } || state == .playing
+        do {
+            try rebuildAudioGraph(format: fmt, ring: ring)
+            if shouldPlay {
+                try startEngineIfNeeded()
+                syncProgressTimer()
+            }
+        } catch {
+            playbackState.withLock { $0.isEnginePlaying = false }
+            state = .paused
+        }
+    }
+
     private func rebuildAudioGraph(format: AVAudioFormat, ring: PCMRingBuffer) throws {
+        isRebuildingGraph = true
+        defer { isRebuildingGraph = false }
         engine.stop()
         if let oldNode = sourceNode {
             engine.detach(oldNode)
@@ -416,21 +542,25 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
                 return noErr
             }
 
-            let (readFrames, reachedEnd) = ring.read(into: channelScratch.ptrs, frameCount: frames)
+            let (readFrames, reachedEnd, ringGen) = ring.read(into: channelScratch.ptrs, frameCount: frames)
             if readFrames > 0 {
                 dsp.processNonInterleaved(channels: channelScratch.ptrs, frameCount: frames, sampleRate: sr)
-                stateBox.withLock { $0.decodedFramesConsumed += Int64(readFrames) }
+                stateBox.withLock { box in
+                    if box.decodeGeneration == ringGen {
+                        box.decodedFramesConsumed += Int64(readFrames)
+                    }
+                }
             }
             if reachedEnd {
                 let shouldNotify = stateBox.withLock { box -> Bool in
-                    guard !box.endNotified else { return false }
+                    guard !box.endNotified, box.decodeGeneration == ringGen else { return false }
                     box.endNotified = true
                     box.isEnginePlaying = false
                     return true
                 }
                 if shouldNotify {
                     Task { @MainActor [weak self] in
-                        self?.handlePlaybackEnded()
+                        self?.handlePlaybackEnded(generation: ringGen)
                     }
                 }
             }
@@ -448,6 +578,9 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     }
 
     private func applySelectedOutputDevice() {
+        let prevRebuilding = isRebuildingGraph
+        isRebuildingGraph = true
+        defer { isRebuildingGraph = prevRebuilding }
         guard let outputUnit = engine.outputNode.audioUnit else { return }
         let targetID: AudioDeviceID?
         if let uid = selectedOutputDeviceUID, !uid.isEmpty {
@@ -485,8 +618,9 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     ) {
         let stateBox = self.playbackState
         decodeQueue.async {
+            guard stateBox.withLock({ $0.decodeGeneration }) == generation else { return }
             guard let file = try? AVAudioFile(forReading: fileURL) else {
-                ring.markEOF()
+                ring.markEOF(generation: generation)
                 return
             }
             let fmt = file.processingFormat
@@ -494,36 +628,41 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             file.framePosition = clampedStart
             let chunkFrames: AVAudioFrameCount = 4096
             guard let pcmBuf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunkFrames) else {
-                ring.markEOF()
+                ring.markEOF(generation: generation)
                 return
             }
 
             while true {
-                let currentGen = stateBox.withLock { $0.decodeGeneration }
-                if currentGen != generation { return }
+                if stateBox.withLock({ $0.decodeGeneration }) != generation { return }
 
-                if ring.availableToWrite() < Int(chunkFrames) {
-                    Thread.sleep(forTimeInterval: 0.008)
-                    continue
+                let hasSpace = ring.waitForSpace(minFrames: Int(chunkFrames)) {
+                    stateBox.withLock { $0.decodeGeneration } == generation
                 }
+                if !hasSpace { return }
+
                 do {
                     pcmBuf.frameLength = 0
                     try file.read(into: pcmBuf, frameCount: chunkFrames)
+                    if stateBox.withLock({ $0.decodeGeneration }) != generation { return }
                     if pcmBuf.frameLength == 0 {
-                        ring.markEOF()
+                        ring.markEOF(generation: generation)
                         return
                     }
-                    _ = ring.write(from: pcmBuf)
+                    let written = ring.write(from: pcmBuf, generation: generation)
+                    if written < 0 { return }
                 } catch {
-                    ring.markEOF()
+                    if stateBox.withLock({ $0.decodeGeneration }) == generation {
+                        ring.markEOF(generation: generation)
+                    }
                     return
                 }
             }
         }
     }
 
-    private func handlePlaybackEnded() {
+    private func handlePlaybackEnded(generation: UInt64) {
         guard !usingFallback else { return }
+        guard playbackState.withLock({ $0.decodeGeneration }) == generation else { return }
         engine.pause()
         currentTimeSec = durationSec
         onProgressChanged?(currentTimeSec, durationSec, bufferedSec)
@@ -533,17 +672,18 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
 
     private func stopInternal(resetTrackInfo: Bool) {
         loadToken &+= 1
-        fallbackBackend.stop()
+        fallbackBackend.stop(preserveTrackInfo: !resetTrackInfo)
         usingFallback = false
-        playbackState.withLock { box in
+        let nextGen = playbackState.withLock { box -> UInt64 in
             box.decodeGeneration &+= 1
             box.isEnginePlaying = false
             box.decodedFramesConsumed = 0
             box.seekOriginFrames = 0
             box.endNotified = false
+            return box.decodeGeneration
         }
         engine.stop()
-        ringBuffer?.reset()
+        ringBuffer?.reset(generation: nextGen)
         dspProcessor.spectrum.reset()
         activeFileURL = nil
         currentTimeSec = 0.0
@@ -552,21 +692,28 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         if resetTrackInfo {
             currentTrackInfo = nil
         }
+        syncProgressTimer()
         onProgressChanged?(0.0, 0.0, 0.0)
     }
 
-    private func startProgressTimer() {
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, !self.usingFallback else { return }
-                let (playing, frames) = self.playbackState.withLock {
-                    ($0.isEnginePlaying, $0.seekOriginFrames + $0.decodedFramesConsumed)
+    private func syncProgressTimer() {
+        if state == .playing && !usingFallback {
+            guard cleanup.progressTimer == nil else { return }
+            cleanup.progressTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, !self.usingFallback else { return }
+                    let (playing, frames) = self.playbackState.withLock {
+                        ($0.isEnginePlaying, $0.seekOriginFrames + $0.decodedFramesConsumed)
+                    }
+                    guard playing, self.sampleRate > 0 else { return }
+                    let sec = min(self.durationSec, Double(frames) / self.sampleRate)
+                    self.currentTimeSec = sec
+                    self.onProgressChanged?(sec, self.durationSec, self.bufferedSec)
                 }
-                guard playing, self.sampleRate > 0 else { return }
-                let sec = min(self.durationSec, Double(frames) / self.sampleRate)
-                self.currentTimeSec = sec
-                self.onProgressChanged?(sec, self.durationSec, self.bufferedSec)
             }
+        } else {
+            cleanup.progressTimer?.invalidate()
+            cleanup.progressTimer = nil
         }
     }
 
@@ -575,32 +722,40 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         remoteCommandsConfigured = true
         let center = MPRemoteCommandCenter.shared()
 
-        center.playCommand.addTarget { [weak self] _ in
+        let playTarget = center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.play() }
             return .success
         }
-        center.pauseCommand.addTarget { [weak self] _ in
+        let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.pause() }
             return .success
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+        let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.onRemoteTogglePlayPause?() }
             return .success
         }
-        center.nextTrackCommand.addTarget { [weak self] _ in
+        let nextTarget = center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.onRemoteNext?() }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
+        let prevTarget = center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.onRemotePrevious?() }
             return .success
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        let seekTarget = center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let target = posEvent.positionTime
             Task { @MainActor in await self?.seek(to: target) }
             return .success
         }
+        cleanup.remoteCommandTargets = [
+            (center.playCommand, playTarget),
+            (center.pauseCommand, pauseTarget),
+            (center.togglePlayPauseCommand, toggleTarget),
+            (center.nextTrackCommand, nextTarget),
+            (center.previousTrackCommand, prevTarget),
+            (center.changePlaybackPositionCommand, seekTarget),
+        ]
     }
 
     private func updateNowPlayingInfo() {

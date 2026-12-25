@@ -105,16 +105,69 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         }
     }
 
+    public final class WriteTransaction {
+        private let engine: XmusicStorageEngine
+        fileprivate var blobsToDeleteOnCommit: [String] = []
+        fileprivate var blobsCreatedInTx: [String] = []
+
+        fileprivate init(engine: XmusicStorageEngine) {
+            self.engine = engine
+        }
+
+        public func setItem(_ key: String, value: String) throws {
+            let outcome = try engine.setItemLocked(key, value: value)
+            if let oldBlob = outcome.oldBlobToDelete {
+                blobsToDeleteOnCommit.append(oldBlob)
+            }
+            if let createdBlob = outcome.createdBlob {
+                blobsCreatedInTx.append(createdBlob)
+            }
+        }
+
+        public func replacePlaylistTracks(listId: String, tracks: [MusicTrack]) throws {
+            try engine.replacePlaylistTracksLocked(listId: listId, tracks: tracks)
+        }
+
+        public func deletePlaylistTracks(listId: String) throws {
+            try engine.deletePlaylistTracksLocked(listId: listId)
+        }
+    }
+
+    public func performTransaction(_ body: (WriteTransaction) throws -> Void) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        let tx = WriteTransaction(engine: self)
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try body(tx)
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            for blob in tx.blobsCreatedInTx {
+                try? FileManager.default.removeItem(at: blobDirURL.appendingPathComponent(blob))
+            }
+            throw error
+        }
+        for blob in tx.blobsToDeleteOnCommit {
+            try? FileManager.default.removeItem(at: blobDirURL.appendingPathComponent(blob))
+        }
+    }
+
     public func setItem(_ key: String, value: String) throws {
         lock.lock()
         defer { lock.unlock() }
+        let outcome = try setItemLocked(key, value: value)
+        if let oldBlob = outcome.oldBlobToDelete {
+            try? FileManager.default.removeItem(at: blobDirURL.appendingPathComponent(oldBlob))
+        }
+    }
+
+    private func setItemLocked(_ key: String, value: String) throws -> (oldBlobToDelete: String?, createdBlob: String?) {
         let oldBlob = try fetchBlobFileLocked(for: key)
 
         if value.count <= Self.inlineMaxChars {
             try upsertKVLocked(key: key, value: value, blobFile: nil)
-            if let oldBlob {
-                try? FileManager.default.removeItem(at: blobDirURL.appendingPathComponent(oldBlob))
-            }
+            return (oldBlob, nil)
         } else {
             blobSeq &+= 1
             let hash = SdkCryptoUtils.md5Hex(key)
@@ -126,10 +179,13 @@ public final class XmusicStorageEngine: @unchecked Sendable {
                 try FileManager.default.removeItem(at: targetURL)
             }
             try FileManager.default.moveItem(at: tempURL, to: targetURL)
-            try upsertKVLocked(key: key, value: nil, blobFile: fileName)
-            if let oldBlob {
-                try? FileManager.default.removeItem(at: blobDirURL.appendingPathComponent(oldBlob))
+            do {
+                try upsertKVLocked(key: key, value: nil, blobFile: fileName)
+            } catch {
+                try? FileManager.default.removeItem(at: targetURL)
+                throw error
             }
+            return (oldBlob, fileName)
         }
     }
 
@@ -212,50 +268,39 @@ public final class XmusicStorageEngine: @unchecked Sendable {
     }
 
     public func replacePlaylistTracks(listId: String, tracks: [MusicTrack]) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        try exec("BEGIN IMMEDIATE;")
-        do {
-            var delStmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "DELETE FROM playlist_tracks WHERE list_id = ?;", -1, &delStmt, nil) == SQLITE_OK else {
-                throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
-            }
-            defer { sqlite3_finalize(delStmt) }
-            sqlite3_bind_text(delStmt, 1, listId, -1, Self.sqliteTransient)
-            guard sqlite3_step(delStmt) == SQLITE_DONE else {
-                throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
-            }
+        try performTransaction { tx in
+            try tx.replacePlaylistTracks(listId: listId, tracks: tracks)
+        }
+    }
 
-            var insStmt: OpaquePointer?
-            let insSQL = """
-                INSERT OR REPLACE INTO playlist_tracks
-                (list_id, track_id, pos, payload, search_name, search_singer, search_album)
-                VALUES (?, ?, ?, ?, ?, ?, ?);
-                """
-            guard sqlite3_prepare_v2(db, insSQL, -1, &insStmt, nil) == SQLITE_OK else {
+    private func replacePlaylistTracksLocked(listId: String, tracks: [MusicTrack]) throws {
+        try deletePlaylistTracksLocked(listId: listId)
+
+        var insStmt: OpaquePointer?
+        let insSQL = """
+            INSERT OR REPLACE INTO playlist_tracks
+            (list_id, track_id, pos, payload, search_name, search_singer, search_album)
+            VALUES (?, ?, ?, ?, ?, ?, ?);
+            """
+        guard sqlite3_prepare_v2(db, insSQL, -1, &insStmt, nil) == SQLITE_OK else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(insStmt) }
+
+        for (idx, track) in tracks.enumerated() {
+            let payload = try track.toStorageJSONString()
+            sqlite3_reset(insStmt)
+            sqlite3_clear_bindings(insStmt)
+            sqlite3_bind_text(insStmt, 1, listId, -1, Self.sqliteTransient)
+            sqlite3_bind_text(insStmt, 2, track.id, -1, Self.sqliteTransient)
+            sqlite3_bind_int64(insStmt, 3, Int64(idx))
+            sqlite3_bind_text(insStmt, 4, payload, -1, Self.sqliteTransient)
+            sqlite3_bind_text(insStmt, 5, track.name.lowercased(), -1, Self.sqliteTransient)
+            sqlite3_bind_text(insStmt, 6, track.singer.lowercased(), -1, Self.sqliteTransient)
+            sqlite3_bind_text(insStmt, 7, track.albumName.lowercased(), -1, Self.sqliteTransient)
+            guard sqlite3_step(insStmt) == SQLITE_DONE else {
                 throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
             }
-            defer { sqlite3_finalize(insStmt) }
-
-            for (idx, track) in tracks.enumerated() {
-                let payload = try track.toStorageJSONString()
-                sqlite3_reset(insStmt)
-                sqlite3_clear_bindings(insStmt)
-                sqlite3_bind_text(insStmt, 1, listId, -1, Self.sqliteTransient)
-                sqlite3_bind_text(insStmt, 2, track.id, -1, Self.sqliteTransient)
-                sqlite3_bind_int64(insStmt, 3, Int64(idx))
-                sqlite3_bind_text(insStmt, 4, payload, -1, Self.sqliteTransient)
-                sqlite3_bind_text(insStmt, 5, track.name.lowercased(), -1, Self.sqliteTransient)
-                sqlite3_bind_text(insStmt, 6, track.singer.lowercased(), -1, Self.sqliteTransient)
-                sqlite3_bind_text(insStmt, 7, track.albumName.lowercased(), -1, Self.sqliteTransient)
-                guard sqlite3_step(insStmt) == SQLITE_DONE else {
-                    throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
-                }
-            }
-            try exec("COMMIT;")
-        } catch {
-            try? exec("ROLLBACK;")
-            throw error
         }
     }
 
@@ -304,6 +349,10 @@ public final class XmusicStorageEngine: @unchecked Sendable {
     public func deletePlaylistTracks(listId: String) throws {
         lock.lock()
         defer { lock.unlock() }
+        try deletePlaylistTracksLocked(listId: listId)
+    }
+
+    private func deletePlaylistTracksLocked(listId: String) throws {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "DELETE FROM playlist_tracks WHERE list_id = ?;", -1, &stmt, nil) == SQLITE_OK else {
             throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))

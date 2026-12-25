@@ -114,6 +114,7 @@ public final class PlaylistRepository: @unchecked Sendable {
     public var onLocalPlaylistMutated: (@Sendable () -> Void)?
 
     private let storage: XmusicStorageEngine
+    private let writeQueue = DispatchQueue(label: "com.startips.xmusic.playlist.write")
     private let lock = NSLock()
     private var userPlaylistsCache: [UserPlaylistInfo] = []
     private var tracksCache: [String: [MusicTrack]] = [:]
@@ -123,18 +124,24 @@ public final class PlaylistRepository: @unchecked Sendable {
         reloadFromStorage()
     }
 
+    public func flushSync() {
+        writeQueue.sync {}
+    }
+
     public func reloadFromStorage() {
-        let parsedUserLists = Self.parseUserListJSON(try? storage.getItem(Self.keyUserList))
-        var loaded: [String: [MusicTrack]] = [:]
-        for bid in [Self.listIdLove, Self.listIdDefault, Self.listIdLocal, Self.listIdDownload] {
-            loaded[bid] = (try? storage.loadPlaylistTracks(listId: bid)) ?? []
-        }
-        for info in parsedUserLists {
-            loaded[info.id] = (try? storage.loadPlaylistTracks(listId: info.id)) ?? []
-        }
-        lock.withLock {
-            userPlaylistsCache = parsedUserLists
-            tracksCache = loaded
+        writeQueue.sync {
+            let parsedUserLists = Self.parseUserListJSON(try? storage.getItem(Self.keyUserList))
+            var loaded: [String: [MusicTrack]] = [:]
+            for bid in [Self.listIdLove, Self.listIdDefault, Self.listIdLocal, Self.listIdDownload] {
+                loaded[bid] = (try? storage.loadPlaylistTracks(listId: bid)) ?? []
+            }
+            for info in parsedUserLists {
+                loaded[info.id] = (try? storage.loadPlaylistTracks(listId: info.id)) ?? []
+            }
+            lock.withLock {
+                userPlaylistsCache = parsedUserLists
+                tracksCache = loaded
+            }
         }
         onPlaylistsChanged?()
     }
@@ -157,33 +164,43 @@ public final class PlaylistRepository: @unchecked Sendable {
 
     @discardableResult
     public func toggleFavorite(_ track: MusicTrack) -> Bool {
-        let isNowFavorite: Bool = lock.withLock {
-            var current = tracksCache[Self.listIdLove] ?? []
-            if let idx = current.firstIndex(where: { $0.id == track.id }) {
-                current.remove(at: idx)
-                tracksCache[Self.listIdLove] = current
-                return false
-            } else {
-                current.insert(track, at: 0)
-                tracksCache[Self.listIdLove] = current
-                return true
+        let isNowFavorite: Bool = writeQueue.sync {
+            let (fav, snapshot): (Bool, [MusicTrack]) = lock.withLock {
+                var current = tracksCache[Self.listIdLove] ?? []
+                if let idx = current.firstIndex(where: { $0.id == track.id }) {
+                    current.remove(at: idx)
+                    tracksCache[Self.listIdLove] = current
+                    return (false, current)
+                } else {
+                    current.insert(track, at: 0)
+                    tracksCache[Self.listIdLove] = current
+                    return (true, current)
+                }
             }
+            try? storage.replacePlaylistTracks(listId: Self.listIdLove, tracks: snapshot)
+            return fav
         }
-        persistTracks(listId: Self.listIdLove, notifySync: true)
+        onPlaylistsChanged?()
+        onLocalPlaylistMutated?()
         return isNowFavorite
     }
 
     public func recordRecentPlay(_ track: MusicTrack) {
-        lock.withLock {
-            var current = tracksCache[Self.listIdDefault] ?? []
-            current.removeAll { $0.id == track.id }
-            current.insert(track, at: 0)
-            if current.count > Self.maxDefaultHistory {
-                current.removeLast(current.count - Self.maxDefaultHistory)
+        writeQueue.sync {
+            let snapshot: [MusicTrack] = lock.withLock {
+                var current = tracksCache[Self.listIdDefault] ?? []
+                current.removeAll { $0.id == track.id }
+                current.insert(track, at: 0)
+                if current.count > Self.maxDefaultHistory {
+                    current.removeLast(current.count - Self.maxDefaultHistory)
+                }
+                tracksCache[Self.listIdDefault] = current
+                return current
             }
-            tracksCache[Self.listIdDefault] = current
+            try? storage.replacePlaylistTracks(listId: Self.listIdDefault, tracks: snapshot)
         }
-        persistTracks(listId: Self.listIdDefault, notifySync: true)
+        onPlaylistsChanged?()
+        onLocalPlaylistMutated?()
     }
 
     @discardableResult
@@ -195,48 +212,58 @@ public final class PlaylistRepository: @unchecked Sendable {
     ) -> UserPlaylistInfo {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = cleanName.isEmpty ? "Playlist" : cleanName
-        if let sourceListId, !sourceListId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let existing: UserPlaylistInfo? = lock.withLock {
-                userPlaylistsCache.first { $0.source == source && $0.sourceListId == sourceListId }
-            }
-            if let existing {
-                if !initialTracks.isEmpty {
-                    addTracks(initialTracks, to: existing.id, prepend: false)
+        let (result, changed, syncable): (UserPlaylistInfo, Bool, Bool) = writeQueue.sync {
+            if let sourceListId, !sourceListId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let existing: UserPlaylistInfo? = lock.withLock {
+                    userPlaylistsCache.first { $0.source == source && $0.sourceListId == sourceListId }
                 }
-                return existing
+                if let existing {
+                    if !initialTracks.isEmpty {
+                        let added = addTracksInWriteQueue(initialTracks, to: existing.id, prepend: false)
+                        return (existing, added.changed, added.syncable)
+                    }
+                    return (existing, false, false)
+                }
             }
+            let info = UserPlaylistInfo(
+                id: "userlist_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased())",
+                name: finalName,
+                source: source,
+                sourceListId: sourceListId,
+                locationUpdateTime: Int64(Date().timeIntervalSince1970 * 1000)
+            )
+            let deduped = Self.deduplicate(initialTracks)
+            let listsSnapshot: [UserPlaylistInfo] = lock.withLock {
+                userPlaylistsCache.append(info)
+                tracksCache[info.id] = deduped
+                return userPlaylistsCache
+            }
+            try? storage.performTransaction { tx in
+                try tx.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
+                try tx.replacePlaylistTracks(listId: info.id, tracks: deduped)
+            }
+            return (info, true, true)
         }
-        let info = UserPlaylistInfo(
-            id: "userlist_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased())",
-            name: finalName,
-            source: source,
-            sourceListId: sourceListId,
-            locationUpdateTime: Int64(Date().timeIntervalSince1970 * 1000)
-        )
-        let deduped = Self.deduplicate(initialTracks)
-        let listsSnapshot: [UserPlaylistInfo] = lock.withLock {
-            userPlaylistsCache.append(info)
-            tracksCache[info.id] = deduped
-            return userPlaylistsCache
-        }
-        try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
-        try? storage.replacePlaylistTracks(listId: info.id, tracks: deduped)
-        onPlaylistsChanged?()
-        onLocalPlaylistMutated?()
-        return info
+        if changed { onPlaylistsChanged?() }
+        if syncable { onLocalPlaylistMutated?() }
+        return result
     }
 
     public func renameUserPlaylist(id: String, newName: String) {
         let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !Self.builtinIds.contains(id) else { return }
-        let updated: [UserPlaylistInfo]? = lock.withLock {
-            guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
-            userPlaylistsCache[idx].name = clean
-            userPlaylistsCache[idx].locationUpdateTime = Int64(Date().timeIntervalSince1970 * 1000)
-            return userPlaylistsCache
+        let didUpdate: Bool = writeQueue.sync {
+            let updated: [UserPlaylistInfo]? = lock.withLock {
+                guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
+                userPlaylistsCache[idx].name = clean
+                userPlaylistsCache[idx].locationUpdateTime = Int64(Date().timeIntervalSince1970 * 1000)
+                return userPlaylistsCache
+            }
+            guard let updated else { return false }
+            try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(updated))
+            return true
         }
-        guard let updated else { return }
-        try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(updated))
+        guard didUpdate else { return }
         onPlaylistsChanged?()
         onLocalPlaylistMutated?()
     }
@@ -248,13 +275,17 @@ public final class PlaylistRepository: @unchecked Sendable {
         updatedTimeMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) {
         guard !Self.builtinIds.contains(id) else { return }
-        let listsSnapshot: [UserPlaylistInfo]? = lock.withLock {
-            guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
-            userPlaylistsCache[idx].locationUpdateTime = updatedTimeMs
-            return userPlaylistsCache
+        let didUpdate: Bool = writeQueue.sync {
+            let listsSnapshot: [UserPlaylistInfo]? = lock.withLock {
+                guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
+                userPlaylistsCache[idx].locationUpdateTime = updatedTimeMs
+                return userPlaylistsCache
+            }
+            guard let listsSnapshot else { return false }
+            try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
+            return true
         }
-        guard let listsSnapshot else { return }
-        try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
+        guard didUpdate else { return }
         onPlaylistsChanged?()
     }
 
@@ -265,31 +296,43 @@ public final class PlaylistRepository: @unchecked Sendable {
     ) {
         guard !Self.builtinIds.contains(id) else { return }
         let deduped = Self.deduplicate(tracks)
-        let listsSnapshot: [UserPlaylistInfo]? = lock.withLock {
-            guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
-            tracksCache[id] = deduped
-            userPlaylistsCache[idx].locationUpdateTime = updatedTimeMs
-            return userPlaylistsCache
+        let didUpdate: Bool = writeQueue.sync {
+            let listsSnapshot: [UserPlaylistInfo]? = lock.withLock {
+                guard let idx = userPlaylistsCache.firstIndex(where: { $0.id == id }) else { return nil }
+                tracksCache[id] = deduped
+                userPlaylistsCache[idx].locationUpdateTime = updatedTimeMs
+                return userPlaylistsCache
+            }
+            guard let listsSnapshot else { return false }
+            try? storage.performTransaction { tx in
+                try tx.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
+                try tx.replacePlaylistTracks(listId: id, tracks: deduped)
+            }
+            return true
         }
-        guard let listsSnapshot else { return }
-        try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(listsSnapshot))
-        try? storage.replacePlaylistTracks(listId: id, tracks: deduped)
+        guard didUpdate else { return }
         onPlaylistsChanged?()
         onLocalPlaylistMutated?()
     }
 
     public func deleteUserPlaylist(id: String) {
         guard !Self.builtinIds.contains(id) else { return }
-        let updated: [UserPlaylistInfo]? = lock.withLock {
-            let before = userPlaylistsCache.count
-            userPlaylistsCache.removeAll { $0.id == id }
-            guard userPlaylistsCache.count != before else { return nil }
-            tracksCache.removeValue(forKey: id)
-            return userPlaylistsCache
+        let didDelete: Bool = writeQueue.sync {
+            let updated: [UserPlaylistInfo]? = lock.withLock {
+                let before = userPlaylistsCache.count
+                userPlaylistsCache.removeAll { $0.id == id }
+                guard userPlaylistsCache.count != before else { return nil }
+                tracksCache.removeValue(forKey: id)
+                return userPlaylistsCache
+            }
+            guard let updated else { return false }
+            try? storage.performTransaction { tx in
+                try tx.setItem(Self.keyUserList, value: Self.serializeUserListJSON(updated))
+                try tx.deletePlaylistTracks(listId: id)
+            }
+            return true
         }
-        guard let updated else { return }
-        try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(updated))
-        try? storage.deletePlaylistTracks(listId: id)
+        guard didDelete else { return }
         onPlaylistsChanged?()
         onLocalPlaylistMutated?()
     }
@@ -297,26 +340,40 @@ public final class PlaylistRepository: @unchecked Sendable {
     @discardableResult
     public func addTracks(_ incoming: [MusicTrack], to listId: String, prepend: Bool = false) -> Int {
         guard !incoming.isEmpty else { return 0 }
-        let addedCount: Int = lock.withLock {
+        let res = writeQueue.sync {
+            addTracksInWriteQueue(incoming, to: listId, prepend: prepend)
+        }
+        guard res.addedCount > 0 else { return 0 }
+        if res.changed { onPlaylistsChanged?() }
+        if res.syncable { onLocalPlaylistMutated?() }
+        return res.addedCount
+    }
+
+    private func addTracksInWriteQueue(
+        _ incoming: [MusicTrack],
+        to listId: String,
+        prepend: Bool
+    ) -> (addedCount: Int, changed: Bool, syncable: Bool) {
+        let (addedCount, snapshot): (Int, [MusicTrack]?) = lock.withLock {
             var current = tracksCache[listId] ?? []
             var existingIds = Set(current.map(\.id))
             var toInsert: [MusicTrack] = []
             for t in incoming where existingIds.insert(t.id).inserted {
                 toInsert.append(t)
             }
-            guard !toInsert.isEmpty else { return 0 }
+            guard !toInsert.isEmpty else { return (0, nil) }
             if prepend {
                 current.insert(contentsOf: toInsert, at: 0)
             } else {
                 current.append(contentsOf: toInsert)
             }
             tracksCache[listId] = current
-            return toInsert.count
+            return (toInsert.count, current)
         }
-        guard addedCount > 0 else { return 0 }
+        guard addedCount > 0, let snapshot else { return (0, false, false) }
+        try? storage.replacePlaylistTracks(listId: listId, tracks: snapshot)
         let syncable = (listId != Self.listIdLocal && listId != Self.listIdDownload)
-        persistTracks(listId: listId, notifySync: syncable)
-        return addedCount
+        return (addedCount, true, syncable)
     }
 
     public func removeTrack(trackId: String, from listId: String) {
@@ -326,27 +383,37 @@ public final class PlaylistRepository: @unchecked Sendable {
     @discardableResult
     public func removeTracks(trackIds: Set<String>, from listId: String) -> Int {
         guard !trackIds.isEmpty else { return 0 }
-        let removedCount: Int = lock.withLock {
-            var current = tracksCache[listId] ?? []
-            let before = current.count
-            current.removeAll { trackIds.contains($0.id) }
-            let delta = before - current.count
-            guard delta > 0 else { return 0 }
-            tracksCache[listId] = current
+        let removedCount: Int = writeQueue.sync {
+            let (delta, snapshot): (Int, [MusicTrack]?) = lock.withLock {
+                var current = tracksCache[listId] ?? []
+                let before = current.count
+                current.removeAll { trackIds.contains($0.id) }
+                let delta = before - current.count
+                guard delta > 0 else { return (0, nil) }
+                tracksCache[listId] = current
+                return (delta, current)
+            }
+            guard delta > 0, let snapshot else { return 0 }
+            try? storage.replacePlaylistTracks(listId: listId, tracks: snapshot)
             return delta
         }
         guard removedCount > 0 else { return 0 }
         let syncable = (listId != Self.listIdLocal && listId != Self.listIdDownload)
-        persistTracks(listId: listId, notifySync: syncable)
+        onPlaylistsChanged?()
+        if syncable { onLocalPlaylistMutated?() }
         return removedCount
     }
 
     public func clearPlaylist(listId: String) {
-        lock.withLock {
-            tracksCache[listId] = []
+        writeQueue.sync {
+            lock.withLock {
+                tracksCache[listId] = []
+            }
+            try? storage.replacePlaylistTracks(listId: listId, tracks: [])
         }
         let syncable = (listId != Self.listIdLocal && listId != Self.listIdDownload)
-        persistTracks(listId: listId, notifySync: syncable)
+        onPlaylistsChanged?()
+        if syncable { onLocalPlaylistMutated?() }
     }
 
     public func searchTracks(in listId: String, query: String) -> [MusicTrack] {
@@ -386,46 +453,66 @@ public final class PlaylistRepository: @unchecked Sendable {
         loveTracks: [MusicTrack]?,
         userLists: [(UserPlaylistInfo, [MusicTrack])]?
     ) {
-        let removedUserIds: Set<String> = lock.withLock {
-            if let defaultTracks {
-                tracksCache[Self.listIdDefault] = Array(Self.deduplicate(defaultTracks).prefix(Self.maxDefaultHistory))
-            }
-            if let loveTracks {
-                tracksCache[Self.listIdLove] = Self.deduplicate(loveTracks)
-            }
-            if let userLists {
-                let oldIds = Set(userPlaylistsCache.map(\.id))
-                var newInfos: [UserPlaylistInfo] = []
-                var seen = Set<String>()
-                for (info, tracks) in userLists {
-                    guard !Self.builtinIds.contains(info.id), seen.insert(info.id).inserted else { continue }
-                    newInfos.append(info)
-                    tracksCache[info.id] = Self.deduplicate(tracks)
+        writeQueue.sync {
+            let snapshot: (
+                defaultSnap: [MusicTrack]?,
+                loveSnap: [MusicTrack]?,
+                infosSnap: [UserPlaylistInfo]?,
+                userTracksSnap: [String: [MusicTrack]],
+                removedIds: Set<String>
+            ) = lock.withLock {
+                var defSnap: [MusicTrack]? = nil
+                var lvSnap: [MusicTrack]? = nil
+                if let defaultTracks {
+                    let dedup = Array(Self.deduplicate(defaultTracks).prefix(Self.maxDefaultHistory))
+                    tracksCache[Self.listIdDefault] = dedup
+                    defSnap = dedup
                 }
-                let removed = oldIds.subtracting(seen)
-                for rmId in removed {
-                    tracksCache.removeValue(forKey: rmId)
+                if let loveTracks {
+                    let dedup = Self.deduplicate(loveTracks)
+                    tracksCache[Self.listIdLove] = dedup
+                    lvSnap = dedup
                 }
-                userPlaylistsCache = newInfos
-                return removed
+                var infosSnap: [UserPlaylistInfo]? = nil
+                var userTracksSnap: [String: [MusicTrack]] = [:]
+                var removed: Set<String> = []
+                if let userLists {
+                    let oldIds = Set(userPlaylistsCache.map(\.id))
+                    var newInfos: [UserPlaylistInfo] = []
+                    var seen = Set<String>()
+                    for (info, tracks) in userLists {
+                        guard !Self.builtinIds.contains(info.id), seen.insert(info.id).inserted else { continue }
+                        let dedup = Self.deduplicate(tracks)
+                        newInfos.append(info)
+                        tracksCache[info.id] = dedup
+                        userTracksSnap[info.id] = dedup
+                    }
+                    removed = oldIds.subtracting(seen)
+                    for rmId in removed {
+                        tracksCache.removeValue(forKey: rmId)
+                    }
+                    userPlaylistsCache = newInfos
+                    infosSnap = newInfos
+                }
+                return (defSnap, lvSnap, infosSnap, userTracksSnap, removed)
             }
-            return []
-        }
 
-        if defaultTracks != nil {
-            try? storage.replacePlaylistTracks(listId: Self.listIdDefault, tracks: tracks(for: Self.listIdDefault))
-        }
-        if loveTracks != nil {
-            try? storage.replacePlaylistTracks(listId: Self.listIdLove, tracks: tracks(for: Self.listIdLove))
-        }
-        if userLists != nil {
-            let infos = userPlaylists()
-            try? storage.setItem(Self.keyUserList, value: Self.serializeUserListJSON(infos))
-            for info in infos {
-                try? storage.replacePlaylistTracks(listId: info.id, tracks: tracks(for: info.id))
-            }
-            for rmId in removedUserIds {
-                try? storage.deletePlaylistTracks(listId: rmId)
+            try? storage.performTransaction { tx in
+                if let defSnap = snapshot.defaultSnap {
+                    try tx.replacePlaylistTracks(listId: Self.listIdDefault, tracks: defSnap)
+                }
+                if let lvSnap = snapshot.loveSnap {
+                    try tx.replacePlaylistTracks(listId: Self.listIdLove, tracks: lvSnap)
+                }
+                if let infosSnap = snapshot.infosSnap {
+                    try tx.setItem(Self.keyUserList, value: Self.serializeUserListJSON(infosSnap))
+                    for info in infosSnap {
+                        try tx.replacePlaylistTracks(listId: info.id, tracks: snapshot.userTracksSnap[info.id] ?? [])
+                    }
+                    for rmId in snapshot.removedIds where !Self.builtinIds.contains(rmId) {
+                        try tx.deletePlaylistTracks(listId: rmId)
+                    }
+                }
             }
         }
         onPlaylistsChanged?()
@@ -522,15 +609,6 @@ public final class PlaylistRepository: @unchecked Sendable {
             return "[]"
         }
         return String(decoding: data, as: UTF8.self)
-    }
-
-    private func persistTracks(listId: String, notifySync: Bool) {
-        let snapshot = tracks(for: listId)
-        try? storage.replacePlaylistTracks(listId: listId, tracks: snapshot)
-        onPlaylistsChanged?()
-        if notifySync {
-            onLocalPlaylistMutated?()
-        }
     }
 
     private static func deduplicate(_ tracks: [MusicTrack]) -> [MusicTrack] {

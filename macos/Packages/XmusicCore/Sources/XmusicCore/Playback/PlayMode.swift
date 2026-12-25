@@ -86,9 +86,16 @@ public final class PlaybackQueuePlanner {
         } else {
             queueSignature = ids
             let idSet = Set(ids)
-            shuffleOrder.removeAll { !idSet.contains($0) || $0 == trackId }
+            shuffleOrder.removeAll { !idSet.contains($0) }
+            let existing = Set(shuffleOrder)
+            for id in ids where id != trackId && !existing.contains(id) {
+                shuffleOrder.append(id)
+            }
             nextRoundOrder.removeAll()
         }
+
+        guard trackId != currentTrackId else { return }
+        shuffleOrder.removeAll { $0 == trackId }
 
         if let curId = currentTrackId, let curPos = shuffleOrder.firstIndex(of: curId) {
             shuffleOrder.insert(trackId, at: min(curPos + 1, shuffleOrder.count))

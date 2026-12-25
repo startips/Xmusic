@@ -127,7 +127,7 @@ public actor AudioStreamCache {
 
     private func releaseForegroundWaiter(cacheKey: String, waiterId: UUID, cancelIfLast: Bool) {
         guard var entry = inFlight[cacheKey] else { return }
-        entry.foregroundWaiterIds.remove(waiterId)
+        guard entry.foregroundWaiterIds.remove(waiterId) != nil else { return }
         if entry.foregroundWaiterIds.isEmpty && !entry.isPrefetch {
             if cancelIfLast {
                 entry.task.cancel()

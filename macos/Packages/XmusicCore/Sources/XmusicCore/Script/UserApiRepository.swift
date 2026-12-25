@@ -118,12 +118,17 @@ public final class UserApiRepository: @unchecked Sendable {
 
     private let storage: XmusicStorageEngine?
     public let nativeSdk: NativeXmusicSdk
+    private let runtimeQueue = DispatchQueue(label: "com.startips.xmusic.userapi.runtime", qos: .userInitiated)
     private let lock = NSLock()
     private var apis: [UserApiInfo] = []
     private var status: UserApiStatus = .idle
     private var activeApiId: String = ""
     private var activeLoadToken: Int64 = 0
-    private var initWaiters: [CheckedContinuation<UserApiStatus, Error>] = []
+    private var initWaiters: [UUID: CheckedContinuation<UserApiStatus, Error>] = [:]
+
+    private func isCurrentToken(_ token: Int64) -> Bool {
+        lock.withLock { activeLoadToken == token }
+    }
 
     public init(storage: XmusicStorageEngine? = nil, nativeSdk: NativeXmusicSdk? = nil) {
         self.storage = storage
@@ -224,7 +229,8 @@ public final class UserApiRepository: @unchecked Sendable {
         }
 
         let sdk = self.nativeSdk
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        runtimeQueue.async { [weak self] in
+            guard let self, self.isCurrentToken(token) else { return }
             let nativeStatus = sdk.userApiLoadScript(
                 info: NativeUserApiScriptInfo(
                     id: target.id,
@@ -237,8 +243,8 @@ public final class UserApiRepository: @unchecked Sendable {
                 ),
                 timeoutMs: 15_000
             )
-            self?.drainNativeLogs()
-            self?.completeInit(token: token, newStatus: nativeStatus.toModel())
+            self.drainNativeLogs()
+            self.completeInit(token: token, newStatus: nativeStatus.toModel())
         }
     }
 
@@ -262,12 +268,17 @@ public final class UserApiRepository: @unchecked Sendable {
             } else {
                 lock.lock()
                 activeLoadToken += 1
+                let token = activeLoadToken
                 status = .idle
-                let waiters = initWaiters
+                let waiters = Array(initWaiters.values)
                 initWaiters.removeAll()
                 lock.unlock()
                 waiters.forEach { $0.resume(returning: .idle) }
-                nativeSdk.userApiUnloadScript()
+                let sdk = self.nativeSdk
+                runtimeQueue.async { [weak self] in
+                    guard let self, self.isCurrentToken(token) else { return }
+                    sdk.userApiUnloadScript()
+                }
                 onStateChanged?(listCopy, .idle, "")
             }
         } else {
@@ -355,12 +366,22 @@ public final class UserApiRepository: @unchecked Sendable {
             if let first = newList.first {
                 activateApi(first.id, inMemoryScript: scripts[first.id])
             } else {
-                lock.withLock {
+                var token: Int64 = 0
+                let waiters: [CheckedContinuation<UserApiStatus, Error>] = lock.withLock {
                     activeApiId = ""
                     activeLoadToken += 1
+                    token = activeLoadToken
                     status = .idle
+                    let pending = Array(initWaiters.values)
+                    initWaiters.removeAll()
+                    return pending
                 }
-                nativeSdk.userApiUnloadScript()
+                waiters.forEach { $0.resume(returning: .idle) }
+                let sdk = self.nativeSdk
+                runtimeQueue.async { [weak self] in
+                    guard let self, self.isCurrentToken(token) else { return }
+                    sdk.userApiUnloadScript()
+                }
                 onStateChanged?(newList, .idle, "")
             }
         } else {
@@ -427,27 +448,37 @@ public final class UserApiRepository: @unchecked Sendable {
     }
 
     private func waitForInit(timeoutSec: TimeInterval) async throws -> UserApiStatus {
-        try await withCheckedThrowingContinuation { cont in
-            lock.lock()
-            if case .initializing = status {
-                initWaiters.append(cont)
-                lock.unlock()
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSec) { [weak self] in
-                    guard let self else { return }
-                    self.lock.lock()
-                    let waiters = self.initWaiters
-                    self.initWaiters.removeAll()
-                    let cur = self.status
-                    self.lock.unlock()
-                    if case .initializing = cur {
-                        waiters.forEach { $0.resume(throwing: UserApiError.timeout) }
-                    }
+        let waiterId = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    cont.resume(throwing: CancellationError())
+                    return
                 }
-            } else {
-                let cur = status
-                lock.unlock()
-                cont.resume(returning: cur)
+                if case .initializing = status {
+                    initWaiters[waiterId] = cont
+                    lock.unlock()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSec) { [weak self] in
+                        guard let self else { return }
+                        self.lock.lock()
+                        let pending = self.initWaiters.removeValue(forKey: waiterId)
+                        self.lock.unlock()
+                        pending?.resume(throwing: UserApiError.timeout)
+                    }
+                } else {
+                    let cur = status
+                    lock.unlock()
+                    cont.resume(returning: cur)
+                }
             }
+        } onCancel: { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let pending = self.initWaiters.removeValue(forKey: waiterId)
+            self.lock.unlock()
+            pending?.resume(throwing: CancellationError())
         }
     }
 
@@ -458,7 +489,7 @@ public final class UserApiRepository: @unchecked Sendable {
             return
         }
         status = newStatus
-        let waiters = initWaiters
+        let waiters = Array(initWaiters.values)
         initWaiters.removeAll()
         let listCopy = apis
         let apiId = activeApiId

@@ -292,6 +292,8 @@ final class AppStateModel {
     private var activeAutoRefreshTask: Task<Void, Never>?
     private var lastAutoSweepAtMs: Int64 = 0
     private var lastLocalAutoScanAtMs: Int64 = 0
+    private static let keyLocalFolders = "@macos_local_folders_v1"
+    private var managedLocalFolders: [String] = []
     private var autoRefreshFailureBackoffMs: [String: Int64] = [:]
     private var isAutoSweepRunning: Bool = false
     private var preparedNextTrack: PreparedNextTrack?
@@ -350,6 +352,11 @@ final class AppStateModel {
 
         // All stored properties are now initialized; safe to set @Observable properties and capture `self`.
         self.settings = loadedSettings
+        if let rawFolders = try? db?.getItem(Self.keyLocalFolders),
+           let data = rawFolders.data(using: .utf8),
+           let paths = try? JSONDecoder().decode([String].self, from: data) {
+            self.managedLocalFolders = LocalAudioScanner.deduplicateDirectories(paths.map { URL(fileURLWithPath: $0) }).map(\.path)
+        }
         self.playback.playMode = loadedSettings.macPlayMode
         self.searchSource = SearchSourceFilter(rawValue: loadedSettings.searchSource) ?? .all
         self.songListSource = PlatformSource(rawValue: loadedSettings.songListSource) ?? .wy
@@ -451,6 +458,9 @@ final class AppStateModel {
             self.tasteSummary = tasteStore.buildSummary()
         }
         playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: settings.themeSeedId).color)
+        audioBackend.onOutputDevicesChanged = { [weak self] in
+            self?.refreshOutputDevices()
+        }
         audioBackend.onProgressChanged = { [weak self] cur, dur, buf in
             guard let self else { return }
             self.progress.currentSeconds = cur
@@ -553,27 +563,7 @@ final class AppStateModel {
         let prevSnapshot = settingsBox.get()
         let snapshot = settings
         settingsBox.set(snapshot)
-        audioBackend.softPlayPause = snapshot.softPlayPause
-        audioBackend.setOutputDevice(uid: snapshot.macOutputDeviceUID)
-        syncDspToBackend()
-        let maxCacheMb = snapshot.cacheMaxSizeMb
-        Task { [audioBackend] in
-            await audioBackend.streamCache.setMaxSizeMb(maxCacheMb)
-        }
-        if prevSnapshot.playQuality != snapshot.playQuality || prevSnapshot.cacheMaxSizeMb != snapshot.cacheMaxSizeMb {
-            cancelNextTrackPrefetch()
-            if playback.isPlaying {
-                scheduleNextTrackPrefetch()
-            }
-        }
-        desktopLyricsController.sync(
-            enabled: snapshot.desktopLyricEnabled,
-            locked: snapshot.desktopLyricLocked
-        )
-        refreshMenuBarTitle()
-        if !snapshot.dynamicCoverColor || playback.currentTrack?.img == nil {
-            playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: snapshot.themeSeedId).color)
-        }
+        applySettingsSideEffects(from: prevSnapshot, to: snapshot)
         let db = self.storage
         let markSync = !isApplyingRemoteSettings
         let client = self.syncClient
@@ -587,6 +577,34 @@ final class AppStateModel {
             if markSync, let client {
                 Task { await client.markDirty(.settings) }
             }
+        }
+    }
+
+    private func applySettingsSideEffects(from prev: AppSettings, to next: AppSettings) {
+        audioBackend.softPlayPause = next.softPlayPause
+        audioBackend.setOutputDevice(uid: next.macOutputDeviceUID)
+        syncDspToBackend()
+        if prev.cacheMaxSizeMb != next.cacheMaxSizeMb {
+            let maxCacheMb = next.cacheMaxSizeMb
+            Task { [audioBackend] in
+                await audioBackend.streamCache.setMaxSizeMb(maxCacheMb)
+            }
+        }
+        if prev.playQuality != next.playQuality || prev.cacheMaxSizeMb != next.cacheMaxSizeMb {
+            cancelNextTrackPrefetch()
+            if playback.isPlaying {
+                scheduleNextTrackPrefetch()
+            }
+        }
+        desktopLyricsController.sync(
+            enabled: next.desktopLyricEnabled,
+            locked: next.desktopLyricLocked
+        )
+        refreshMenuBarTitle()
+        if !next.dynamicCoverColor || playback.currentTrack?.img == nil {
+            playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: next.themeSeedId).color)
+        } else if !prev.dynamicCoverColor, let cur = playback.currentTrack {
+            loadCoverPalette(for: cur)
         }
     }
 
@@ -745,15 +763,12 @@ final class AppStateModel {
     }
 
     private func applyRemoteSettings(_ parsed: AppSettings) {
+        let prev = settings
         isApplyingRemoteSettings = true
         defer { isApplyingRemoteSettings = false }
+        settingsBox.set(parsed)
         settings = parsed
-        audioBackend.softPlayPause = parsed.softPlayPause
-        desktopLyricsController.sync(
-            enabled: parsed.desktopLyricEnabled,
-            locked: parsed.desktopLyricLocked
-        )
-        refreshMenuBarTitle()
+        applySettingsSideEffects(from: prev, to: parsed)
     }
 
     func cycleThemeMode() {
@@ -838,10 +853,16 @@ final class AppStateModel {
 
     func onAppWillTerminate() {
         cancelNextTrackPrefetch()
+        playTask?.cancel()
         startupAutoRefreshTask?.cancel()
         statsAutoRefreshTask?.cancel()
         activeAutoRefreshTask?.cancel()
-        flushPendingListeningStats()
+        flushPendingListeningStats(synchronous: true)
+        ioQueue.sync {}
+        statsRepo?.flushSync()
+        playlistRepo?.flushSync()
+        tasteStore?.flushSync()
+        audioBackend.stop()
         desktopLyricsController.teardown()
         menuBarController.teardown()
         miniPlayerController.teardown()
@@ -1174,16 +1195,25 @@ final class AppStateModel {
         guard !isRefreshingLocalTracks, let playlistRepo else { return }
         isRefreshingLocalTracks = true
         lastLocalAutoScanAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let foldersSnapshot = managedLocalFolders
         Task { [weak self] in
             guard let self else { return }
             defer { self.isRefreshingLocalTracks = false }
             let existing = playlistRepo.tracks(for: PlaylistRepository.listIdLocal)
-            let dirs = LocalAudioScanner.collectExistingDirectories(from: existing)
-            let missingIds = Set(LocalAudioScanner.findMissingLocalTrackIds(in: existing))
+            let (missingIds, existingDirs) = await Task.detached(priority: .utility) { () -> (Set<String>, [URL]) in
+                let missing = Set(LocalAudioScanner.findMissingLocalTrackIds(in: existing))
+                let fm = FileManager.default
+                let validDirs = foldersSnapshot.compactMap { path -> URL? in
+                    var isDir: ObjCBool = false
+                    guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return nil }
+                    return URL(fileURLWithPath: path)
+                }
+                return (missing, LocalAudioScanner.deduplicateDirectories(validDirs))
+            }.value
             let removed = missingIds.isEmpty ? 0 : playlistRepo.removeTracks(trackIds: missingIds, from: PlaylistRepository.listIdLocal)
             let added: Int
-            if !dirs.isEmpty {
-                let scanned = await LocalAudioScanner.scan(urls: dirs)
+            if !existingDirs.isEmpty {
+                let scanned = await LocalAudioScanner.scan(urls: existingDirs)
                 added = scanned.isEmpty ? 0 : playlistRepo.addTracks(scanned, to: PlaylistRepository.listIdLocal, prepend: true)
             } else {
                 added = 0
@@ -2020,13 +2050,19 @@ final class AppStateModel {
         lastProgressTickWall = now
     }
 
-    private func flushPendingListeningStats(now: Date = Date()) {
+    private func flushPendingListeningStats(now: Date = Date(), synchronous: Bool = false) {
         guard pendingStatsSeconds > 0, let track = pendingStatsTrack else { return }
         let secs = pendingStatsSeconds
         pendingStatsSeconds = 0
         let repo = self.statsRepo
-        ioQueue.async {
-            repo?.recordQualifiedPlay(track: track, incrementPlayCount: false, deltaSeconds: secs, now: now)
+        if synchronous {
+            ioQueue.sync {
+                repo?.recordQualifiedPlay(track: track, incrementPlayCount: false, deltaSeconds: secs, now: now)
+            }
+        } else {
+            ioQueue.async {
+                repo?.recordQualifiedPlay(track: track, incrementPlayCount: false, deltaSeconds: secs, now: now)
+            }
         }
     }
 
@@ -2236,21 +2272,41 @@ final class AppStateModel {
         guard !urls.isEmpty else { return }
         var scriptURLs: [URL] = []
         var backupURLs: [URL] = []
-        var mediaURLs: [URL] = []
+        var folderURLs: [URL] = []
+        var audioFileURLs: [URL] = []
         let fm = FileManager.default
 
         for url in urls {
             let ext = url.pathExtension.lowercased()
             var isDir: ObjCBool = false
             fm.fileExists(atPath: url.path, isDirectory: &isDir)
-            if isDir.boolValue || LocalAudioScanner.isAudioFile(url) {
-                mediaURLs.append(url)
+            if isDir.boolValue {
+                folderURLs.append(url.standardizedFileURL)
+            } else if LocalAudioScanner.isAudioFile(url) {
+                audioFileURLs.append(url.standardizedFileURL)
             } else if ext == "js" {
                 scriptURLs.append(url)
             } else if ext == "json" || ext == "lxmc" {
                 backupURLs.append(url)
             }
         }
+
+        if !folderURLs.isEmpty {
+            let combined = (managedLocalFolders.map { URL(fileURLWithPath: $0) }) + folderURLs
+            let merged = LocalAudioScanner.deduplicateDirectories(combined).map(\.path)
+            if merged != managedLocalFolders {
+                managedLocalFolders = merged
+                let db = self.storage
+                let snapshot = merged
+                ioQueue.async {
+                    if let db, let data = try? JSONEncoder().encode(snapshot) {
+                        try? db.setItem(Self.keyLocalFolders, value: String(decoding: data, as: UTF8.self))
+                    }
+                }
+            }
+        }
+
+        let mediaURLs = folderURLs + audioFileURLs
 
         // 1. Custom JS sources
         for sURL in scriptURLs {
