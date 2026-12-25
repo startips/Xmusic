@@ -43,7 +43,7 @@
 
 ## 下载与环境要求
 
-- **系统要求**：Android 8.0 及以上（`minSdk = 26`，`targetSdk = 35`，`compileSdk = 36`）；同仓库亦包含原生 macOS 客户端原型（`macos/`）。
+- **系统要求**：Android 8.0 及以上（`minSdk = 26`，`targetSdk = 35`，`compileSdk = 36`）；同仓库亦包含纯原生 SwiftUI / Metal / CoreAudio **macOS 客户端**（[macos/README.md](./macos/README.md)，macOS 14+ Apple Silicon）。
 - **安装包架构**：仅构建 `arm64-v8a` 精简安装包（约 **9.3 MB**，适用于现代 64 位 Android 设备）。
 - **相关链接**：[GitHub Releases](https://github.com/startips/Xmusic/releases) · [更新日志](./CHANGELOG.md) · [问题反馈](https://github.com/startips/Xmusic/issues)
 
@@ -60,7 +60,7 @@
 # 构建 Debug APK
 ./gradlew assembleDebug
 
-# 构建 Release APK（需提前配置签名参数 keystore.properties 或环境变量）
+# 构建 Release APK（须通过 keystore.properties 或环境变量提供发布签名，缺失时快速失败）
 ./gradlew assembleRelease
 ```
 

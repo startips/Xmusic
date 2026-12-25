@@ -144,71 +144,74 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
 
 ## 4. 形状、间距与层级（Shape, 4dp Spacing & Tonal Elevation）
 
-### 4.1 间距网格（`M3Spacing`，4dp 基准）
+### 4.1 间距网格（`XmusicSpacing`，4dp 基准）
+
+> 定义位置：[XmusicDesignTokens.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicDesignTokens.kt)
 
 | Token | 数值（dp） | 常见用途 |
 | :--- | :--- | :--- |
-| `xxs` | `4` | 紧凑图标与文字微距、分组外边距微调 |
-| `xs` | `8` | 控件组内间距、顶栏按钮间距、悬浮底栏间距 |
-| `sm` | `12` | 按钮水平内边距、紧凑卡片内边距 |
-| `md` | `16` | 标准页面左右留白、常规卡片/列表内边距 |
-| `lg` | `20` | 弹窗头部边距、大块区块间隔 |
-| `xl` | `24` | 主页面大区块呼吸留白 |
-| `xxl` | `32` | 空状态/视觉中心留白 |
+| `xxs` | `4.dp` | 紧凑图标与文字微距、分组外边距微调 |
+| `xs` | `8.dp` | 控件组内间距、顶栏按钮间距、悬浮底栏间距 |
+| `sm` | `12.dp` | 按钮水平内边距、紧凑卡片内边距 |
+| `md` | `16.dp` | 标准页面左右留白、常规卡片/列表内边距 |
+| `lg` | `20.dp` | 弹窗头部边距、大块区块间隔 |
+| `xl` | `24.dp` | 主页面大区块呼吸留白 |
+| `xxl` | `32.dp` | 空状态/视觉中心留白 |
 
-### 4.2 圆角与描边阶梯（`M3Radius` & `M3BorderWidths`）
+### 4.2 圆角阶梯（`XmusicRadius`）
 
-- **`M3Radius`**：`normal: 4` · `xs: 8` · `sm: 12` · `md: 16` · `lg: 20` · `xl: 28` · `full: 9999`
-- **`M3BorderWidths`**：`normal: 0.4` · `normal1: 0.6` · `normal2: 1` · `normal3: 1.4` · `normal4: 2`
+- **`XmusicRadius`**：`normal: 4.dp` · `xs: 8.dp` · `sm: 12.dp` · `md: 16.dp` · `lg: 20.dp` · `xl: 28.dp` · `full: 9999.dp`
 
 ### 4.3 标志性 M3E 非对称与连接几何（Signature Expressive Geometry）
 
-1. **分段卡片组（[SegmentedCard.tsx](src/components/common/m3e/SegmentedCard.tsx)）**：
-   - `SegmentedCardGroup` 使用 `gap: 2`，内部 `SegmentedCardItem` 采用 `20dp` 外角 + `6dp` 内接缝，底色 `m3-surface-container`，形成类似设置项分组的柔和“抱团”视觉。
-2. **连接式胶囊按钮组（[ExpressiveButtonGroup.tsx](src/components/common/m3e/ExpressiveButtonGroup.tsx)）**：
-   - 外轨道 `borderRadius: 20`、`padding: 3`、`gap: 3`；选中项圆角变形至 `16–18dp` 且弹性伸展（`flex: 1 → 1.14`，按下 `1.2`），未选中项保持 `6dp` 内接缝。
-3. **播放详情页翼型控制键（[ControlBtn.tsx](src/screens/PlayDetail/Vertical/Player/components/ControlBtn.tsx) & [SpringControlButton.tsx](src/components/player/SpringControlButton.tsx)）**：
-   - 上一曲/下一曲采用不对称圆角：外侧 `M3Radius.full`，靠向播放键的一侧为 `18dp`，按下时向 `14dp` 柔化形变；
-   - 主播放/暂停键在「胶囊（`M3Radius.full`）」与「圆角方（`playRadius: 22`）」之间平滑形变。
-4. **圆形→方圆图标按钮（`ExpressiveIconButton`）**：
-   - 静息态为正圆（`size / 2`），按下或激活态形变为 Squircle 方圆（`max(8, round(size * 0.36))`）。
+1. **分段卡片组（[SegmentedCard.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/SegmentedCard.kt)）**：
+   - `SegmentedCardGroup` 使用 `2.dp` 内缝，内部 `SegmentedCardItem` 采用 `20.dp` 外角 + `6.dp` 内接缝，底色 `surfaceContainer`，形成类似设置项分组的柔和“抱团”视觉。
+2. **连接式胶囊按钮组（[ExpressiveButtonGroup.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/ExpressiveButtonGroup.kt)）**：
+   - 外轨道 `20.dp` 圆角、`3.dp` 内边距与项间距；选中项圆角变形至 `16–18.dp` 并伴随弹性伸展，未选中项保持 `6.dp` 内接缝。
+3. **播放详情页翼型控制键（[PlayDetailOverlay.kt](app/src/main/java/com/startips/xmusic/ui/screen/detail/PlayDetailOverlay.kt)）**：
+   - 上一曲/下一曲采用不对称圆角：外侧 `XmusicRadius.full`，靠向播放键的一侧为 `18.dp`，按下时向 `14.dp` 柔化形变；
+   - 主播放/暂停键在「胶囊（`XmusicRadius.full`）」与「圆角方（`22.dp`）」之间平滑形变。
+4. **圆形→方圆图标按钮（[ExpressiveButton.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/ExpressiveButton.kt) `ExpressiveIconButton`）**：
+   - 静息态为正圆（`size / 2`），按下或激活态形变为 Squircle 方圆（`max(8.dp, size * 0.36f)`）。
 
 ### 4.4 色调层级与 Elevation 纪律
 
-- 页面主体信息优先通过 **`m3-surface-container-*` 色调阶差** 区分层级，避免在常规列表外再套边框卡片和投影。
-- Android `elevation` 仅保留给真正的悬浮/覆盖层：
-  - 悬浮 `PlayerBar`：`elevation: 4`，`borderRadius: 22`，`m3-surface-container-high`；
-  - 居中模态 `Dialog`：`elevation: 6`，`borderRadius: M3Radius.xl (28)`，`m3-surface-container-high`；
-  - 侧滑二级页（如 `Setting`）：`elevation: 16`；
-  - 底部抽屉 `Popup`：`elevation: 0`，依靠 `m3-scrim` 遮罩、大圆角及顶部 `36 × 4` 拖拽胶囊区分层深。
+- 页面主体信息优先通过 **`surfaceContainer*` 色调阶差** 区分层级，避免在常规列表外再套边框卡片和投影。
+- `shadowElevation` / `tonalElevation` 仅保留给真正的悬浮/覆盖层：
+  - 悬浮 `FloatingPlayerBar`：`RoundedCornerShape(22.dp)`，`surfaceContainerHighest`；
+  - 居中模态 `XmusicDialog`：`XmusicRadius.xl (28.dp)`，`surfaceContainerHigh`；
+  - 底部抽屉 `XmusicBottomSheet`：依靠 `LocalXmusicExtraColors.current.scrim` 遮罩、大圆角及顶部拖拽指示条区分层深。
 
 ---
 
 ## 5. 动效与触感反馈（Spring Motion & Haptics）
 
-### 5.1 `M3Motion` 弹簧参数表（[m3.ts](src/theme/m3.ts)）
+### 5.1 `XmusicMotion` 弹簧参数表（[XmusicDesignTokens.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicDesignTokens.kt)）
 
-| 预设名 | `damping` | `stiffness` | `mass` | `useNativeDriver` | 适用场景 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `spatialFast` | `18` | `280` | `0.85` | `true` | 快速空间位移/面板切换 |
-| `spatialDefault` | `20` | `210` | `1` | `true` | 标准空间位移 |
-| `expressiveBounce` | `13` | `320` | `0.78` | `true` | 按钮/图标松手回弹 |
-| `shapeMorph` | `17` | `290` | `0.8` | `false` | 圆角半径、胶囊尺寸、开关滑块形变 |
-| `pressSpring` | `14` | `340` | `0.72` | `true` | 按下瞬时缩放反馈 |
-| `effectsFast` | — | — | `180ms` | `true` | 纯透明/色彩类轻量过渡 |
+| 预设名 | `dampingRatio` | `stiffness` | 适用场景 |
+| :--- | :---: | :---: | :--- |
+| `spatialFast()` | `0.58f` | `329f` | 快速空间位移/面板切换 |
+| `spatialDefault()` | `0.69f` | `210f` | 标准空间位移 |
+| `spatialSmooth()` | `0.78f` | `360f` | 平滑阻尼过渡 |
+| `expressiveBounce()` | `0.42f` | `410f` | 按钮/图标松手回弹 |
+| `shapeMorph()` | `0.56f` | `362f` | 圆角半径、胶囊尺寸、开关滑块形变 |
+| `pressSpring()` | `0.45f` | `472f` | 按下瞬时缩放反馈 |
+| `jellyLead()` / `jellyTrail()` / `jellySettle()` | `0.54f` / `0.62f` / `0.50f` | `540f` / `320f` / `430f` | 导航指示胶囊果冻拉伸与落位（[JellyIndicator.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/JellyIndicator.kt)） |
+| `dialogPop()` | `0.64f` | `480f` | 对话框弹出入场 |
 
-- **顶栏切换动效**（[Header.tsx](src/screens/Home/Vertical/Header.tsx)）：Tab 切换时标题与右侧配件伴随方向性位移（`±14dp translateX`，`220ms`，`Easing.bezier(0.05, 0.7, 0.1, 1.0)`）与 `170ms` 淡入。
-- **底部导航联动形变**（[BottomNavBar.tsx](src/screens/Home/Vertical/BottomNavBar.tsx)）：横向滑页驱动指示胶囊 `homePillStretch` 弹性拉伸（`scaleX: 1 → 1.22`，`scaleY: 1 → 0.88`）。
-- **原生波形进度条**（[WavyProgressBar.tsx](src/components/player/WavyProgressBar.tsx)）：`XmusicWavyProgressView` 默认振幅 `2.3`、波长 `34`、线宽 `3.4`、指示条 `4.5 × 17`，支持 `'off' | 'bars' | 'ribbon'` 三种频谱可视化模式。
+- **顶栏切换动效**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) `HomeTopBar` & `HomeHeaderMetrics`）：Tab 切换时标题与内容区伴随方向性平滑位移（`TAB_ENTER_MS = 260ms` / `TAB_EXIT_MS = 180ms`）与淡入淡出。
+- **底部导航联动形变**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) + [JellyIndicator.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/JellyIndicator.kt)）：切换 Tab 时由果冻指示胶囊驱动头尾不同刚度的弹性拉伸。
+- **原生波形进度条**（[WavyProgressBar.kt](app/src/main/java/com/startips/xmusic/ui/components/player/WavyProgressBar.kt) + [WavyProgressView.kt](app/src/main/java/com/startips/xmusic/ui/view/WavyProgressView.kt)）：支持 `'off' | 'bars' | 'ribbon'` 三种频谱可视化模式。
 
-### 5.2 触感反馈分级（[haptics.ts](src/utils/haptics.ts)）
+### 5.2 触感反馈分级（[SystemUiHelper.kt](app/src/main/java/com/startips/xmusic/core/util/SystemUiHelper.kt) & `LocalXmusicHaptics`）
 
-所有触感由 `common.enableHaptics` 开关统一控制，按交互权重分级调用：
-- `hapticTick()`：底部导航切换、`ExpressiveSwitch`、`ExpressiveButtonGroup` 选项切换；
-- `hapticLight()`：`ExpressiveButton`、`ExpressiveIconButton`、播控按钮常规点击；
-- `hapticConfirm()`：长按操作（`onLongPress`）；
-- `hapticHeart()`：收藏/红心操作；
-- `hapticHeavy()`：高权重确认动作。
+所有触感通过 `LocalXmusicHaptics.current.perform(HapticType.*)` 统一派发并受 `common.enableHaptics` 开关控制：
+- `HapticType.TICK`：底部导航切换、`ExpressiveSwitch`、`ExpressiveButtonGroup` 选项切换；
+- `HapticType.SCRUB_TICK`：进度条/均衡器精细拖动刻度反馈；
+- `HapticType.LIGHT`：`ExpressiveButton`、`ExpressiveIconButton`、播控按钮常规点击；
+- `HapticType.CONFIRM`：长按操作与确认类反馈；
+- `HapticType.HEART`：收藏/红心操作；
+- `HapticType.HEAVY`：高权重破坏性或强确认动作。
 
 ---
 
@@ -235,15 +238,15 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
 
 ## 7. 响应式多 DP、安全区与触控规范（Responsive, Safe Area & Touch）
 
-- **横屏/平板断点**（[tools.ts](src/utils/tools.ts)）：
-  - `isHorizontalMode(width, height)`：`width >= 600 && width / height > 1.15`；
-  - 满足条件时首页切换至 `Horizontal` 侧边栏布局（`Aside` + `Main`），列表可通过 `getRowInfo()` 切换为双列网格（`50%` 宽度，`medium` 模式额外要求宽高比 `>= 1.8`）。
-- **安全区与状态栏测量**（[SizeView.tsx](src/components/SizeView.tsx)、[PageContent.tsx](src/components/PageContent.tsx)）：
-  - 始终通过 `useStatusbarHeight()`、`useNavigationBarHeight()`、`useSafeAreaInsets()` 读取原生实时 insets，**严禁硬编码状态栏或手势导航条高度**；
-  - `SizeView` 在键盘弹出期间会自动跳过高度重设，禁止私自覆盖 `windowSizeTools` 窗口尺寸。
+- **横屏/平板/车机断点**（[XmusicTheme.kt](app/src/main/java/com/startips/xmusic/ui/theme/XmusicTheme.kt) `resolveHorizontalLayout`）：
+  - 常规模式：`maxWidthDp >= 600f && maxWidthDp / maxHeightDp > 1.15f`；
+  - 车机模式（`carMode = true`）：`maxWidthDp >= 420f && maxWidthDp / maxHeightDp > 1.05f`（防止高缩放车机容器误退回竖屏）；
+  - 满足条件时首页切换至左侧 `NavigationRail` + 右侧主内容区，播放详情与「我的列表」切为双栏布局。
+- **安全区与系统栏测量**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) & [SystemBarSync.kt](app/src/main/java/com/startips/xmusic/ui/theme/SystemBarSync.kt)）：
+  - 始终通过 Compose `WindowInsets.statusBars` / `navigationBars` / `ime` / `displayCutout` 与 `LocalHomeBottomInset` 动态预留留白，**严禁硬编码状态栏或手势导航条高度**。
 - **多 DP 验收矩阵与触控热区**：
-  - 常规手机竖屏（小屏 `~360dp`、主流 `392–412dp`、大屏 `448dp+`）及宽屏横屏（`>= 600dp`）均须保证无横向溢出、无文字截断失效、无底部操作被导航条遮挡；
-  - 交互元素（含小型图标/清除键）通过自身尺寸或 `hitSlop` 保证等效触控热区尽量达到 **`>= 44dp`**（至少不少于 `36dp + hitSlop` 扩区）。
+  - 常规手机竖屏（小屏 `360dp`、主流 `393–411dp`、大屏 `430dp+`）、宽屏横屏（`851dp`）及车机大屏（`960–1024dp`）均须保证无横向溢出、无文字截断失效、无底部操作被导航条遮挡；
+  - 交互元素（含小型图标/清除键）通过自身尺寸或 `minimumInteractiveComponentSize` / 外扩点击区保证等效触控热区达到 **`>= 44.dp`**。
 
 ---
 
@@ -251,16 +254,14 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
 
 | 禁止项（DO NOT） | 正确做法（DO） |
 | :--- | :--- |
-| 在组件 `StyleSheet` 中硬编码 `#xxx` / `rgba(...)` 颜色 | 全部从 `useTheme()` 读取 `m3-*` 角色，透明变体用 `withAlpha()` |
+| 在 Composable 中硬编码 `Color(0xFF...)` 静态色值 | 全部从 `MaterialTheme.colorScheme` 与 `LocalXmusicExtraColors.current` 读取，透明变体用 `.copy(alpha = ...)` |
 | 使用纯黑 `#000000` 或高饱和 AI 霓虹紫/青外发光渐变 | 暗色用带种子倾向的深炭色阶梯；强调色严格受单种子系统约束 |
-| 在新建或重构代码里继续新增 `c-*` 旧版兼容 Token | 新代码一律使用 `m3-*`（如 `m3-surface-container-high`、`m3-on-surface`） |
-| 无意义地“卡片套卡片”、四处堆砌 `elevation` 阴影或粗边框 | 用 `m3-surface-container-*` 色调阶差与留白/分组卡片区分层级 |
+| 无意义地“卡片套卡片”、四处堆砌 `shadowElevation` 或粗边框 | 用 `surfaceContainer*` 色调阶差与留白/分组卡片区分层级 |
 | 直接使用 `FontWeight.Normal (400)` 写中文主/副文案导致 `MiSans` 发虚偏细 | 副文案统一用 `XmusicSecondaryWeight (450)`，主文案/标签/开关项用 `Medium (500)`，激活态/分组标题用 `SemiBold (600)` |
 | 给歌单双行标题套固定高度容器或在子页面二次叠乘 `fontScale` | 歌单卡片标题采用 `14.sp Medium` / `lineHeight = 19.5.sp` / `maxLines = 2` 且不写死高度；DP 缩放仅由 `XmusicTheme` 的 `computeAdaptiveFontBoost` 统一注入 |
 | 按钮/标题/Tab 不加 `maxLines = 1` 导致英文折行撑高 | 关键单行文本必须设 `maxLines = 1` + `TextOverflow.Ellipsis` + `Modifier.weight(1f)` |
-| 引入 `vw`/`vh`、`box-shadow`、`:hover` 或未安装的库（`reanimated` / `NativeWind`） | 使用 RN Flexbox、`Platform` 样式与 `Animated` + `M3Motion` |
-| 后台或被弹窗遮挡时继续跑高频全屏动画 | 使用页面焦点/栈顶状态与 `acquireFluidPause()` 暂停底层动画，防软件渲染 CPU 打满 |
-| 用单调居中大转圈应付加载或空白状态 | 提供贴合布局的骨架/占位提示与清晰可操作的空状态/错误恢复入口 |
+| 后台或被弹窗遮挡时继续跑高频全屏动画 / 订阅高频流 | 使用 `FluidBackdrop(occluded = ...)`、`collectAsStateWithLifecycle()` 与省电状态监听暂停底层动画，防软件渲染 CPU 打满 |
+| 用单调居中大转圈应付加载或空白状态 | 使用 `XmusicLoadingIndicator` 搭配贴合布局的占位提示与清晰可操作的空状态/错误恢复入口 |
 
 ---
 
