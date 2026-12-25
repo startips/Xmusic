@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -68,10 +69,36 @@ class WebDavRepository(
     }
 
     internal fun buildTargetUrl(baseUrl: String, remoteDir: String, fileName: String = ""): String {
-      val cleanBase = baseUrl.trim().trimEnd('/')
-      val cleanDir = normalizeRemoteDir(remoteDir).trimStart('/')
-      val dirUrl = "$cleanBase/$cleanDir"
-      return if (fileName.isBlank()) dirUrl else "$dirUrl${fileName.trimStart('/')}"
+      val base = baseUrl.trim().toHttpUrlOrNull()
+        ?: throw IllegalArgumentException("Invalid WebDAV URL")
+      val builder = base.newBuilder()
+      var segCount = base.pathSegments.size
+      while (segCount > 0 && base.pathSegments[segCount - 1].isEmpty()) {
+        builder.removePathSegment(segCount - 1)
+        segCount--
+      }
+      val dirParts = normalizeRemoteDir(remoteDir).trim('/').split('/').filter { it.isNotEmpty() }
+      for (seg in dirParts) {
+        require(seg != "." && seg != ".." && '/' !in seg && '\\' !in seg && '\u0000' !in seg) {
+          "Invalid WebDAV directory segment"
+        }
+        builder.addPathSegment(seg)
+      }
+      if (fileName.isBlank()) {
+        builder.addPathSegment("")
+      } else {
+        require(
+          fileName != "." &&
+            fileName != ".." &&
+            '/' !in fileName &&
+            '\\' !in fileName &&
+            '\u0000' !in fileName,
+        ) {
+          "Invalid WebDAV file name"
+        }
+        builder.addPathSegment(fileName)
+      }
+      return builder.build().toString()
     }
 
     internal fun parsePropfindXml(xml: String, baseUriPath: String = ""): List<WebDavSnapshot> {
@@ -94,10 +121,21 @@ class WebDavRepository(
         for (i in 0 until responses.length) {
           val el = responses.item(i) as? Element ?: continue
           val href = firstTagText(el, "href").trim()
-          if (href.isEmpty() || href.endsWith('/')) continue
-          val decodedName = URLDecoder.decode(href.substringAfterLast('/'), "UTF-8")
+          val cleanHref = href.substringBefore('?').substringBefore('#')
+          if (cleanHref.isEmpty() || cleanHref.endsWith('/')) continue
+          val rawSegment = cleanHref.substringAfterLast('/')
+          val decodedName = runCatching {
+            URLDecoder.decode(rawSegment.replace("+", "%2B"), "UTF-8")
+          }.getOrNull() ?: continue
+          if (decodedName.isBlank() ||
+            decodedName == "." ||
+            decodedName == ".." ||
+            '/' in decodedName ||
+            '\\' in decodedName ||
+            '\u0000' in decodedName
+          ) continue
           if (!decodedName.endsWith(".json", ignoreCase = true)) continue
-          if (cleanBasePath.isNotEmpty() && href.trimEnd('/') == cleanBasePath) continue
+          if (cleanBasePath.isNotEmpty() && cleanHref.trimEnd('/') == cleanBasePath) continue
           val lastMod = firstTagText(el, "getlastmodified").trim()
           val len = firstTagText(el, "getcontentlength").trim().toLongOrNull() ?: 0L
           results.add(
@@ -277,7 +315,9 @@ class WebDavRepository(
         .build()
       val xml = XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful && resp.code != 207) error("PROPFIND failed HTTP ${resp.code}")
-        resp.body?.string().orEmpty()
+        resp.body?.byteStream()?.use { stream ->
+          String(BackupRepository.readCappedBytes(stream, 4 * 1024 * 1024), Charsets.UTF_8)
+        }.orEmpty()
       }
       val basePath = runCatching { URI(targetUrl).path.orEmpty() }.getOrDefault("")
       val list = parsePropfindXml(xml, basePath)
@@ -297,7 +337,9 @@ class WebDavRepository(
           .build()
         val body = XmusicHttpClients.baseClient.newCall(req).execute().use { resp ->
           if (!resp.isSuccessful) error("GET failed HTTP ${resp.code}")
-          resp.body?.string().orEmpty()
+          resp.body?.byteStream()?.use { stream ->
+            String(BackupRepository.readCappedBytes(stream, BackupRepository.MAX_BACKUP_BYTES), Charsets.UTF_8)
+          }.orEmpty()
         }
         backupRepository.restoreAllBackupJson(body)
       }.onSuccess { summary ->
@@ -313,13 +355,13 @@ class WebDavRepository(
     }
 
   private fun ensureDirectory(cfg: WebDavConfig) {
-    val cleanBase = cfg.url.trim().trimEnd('/')
     val parts = normalizeRemoteDir(cfg.remoteDir).trim('/').split('/').filter { it.isNotEmpty() }
-    var current = cleanBase
+    val acc = ArrayList<String>(parts.size)
     for (p in parts) {
-      current = "$current/$p"
+      acc.add(p)
+      val dirUrl = buildTargetUrl(cfg.url, "/${acc.joinToString("/")}/")
       val req = Request.Builder()
-        .url("$current/")
+        .url(dirUrl)
         .header("Authorization", authHeader(cfg))
         .method("MKCOL", ByteArray(0).toRequestBody(null))
         .build()

@@ -14,7 +14,11 @@ import com.startips.xmusic.sdk.NativeSdkException
 import com.startips.xmusic.sdk.NativeUserApiScriptInfo
 import com.startips.xmusic.sdk.NativeXmusicSdk
 import com.startips.xmusic.sdk.parseUserApiScriptHeader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -251,7 +255,11 @@ class UserApiRepository(
     activeApiId = target.id
     settingsRepository.update { it.copy(apiSource = target.id) }
 
+    val prevWaiter = initWaiter
+    val waiter = CompletableDeferred<UserApiStatus>()
+    initWaiter = waiter
     _status.value = UserApiStatus.Initializing(target.id, target.name)
+    prevWaiter?.cancel()
     appLogRepository?.log(
       LogLevel.INFO,
       LogCategory.USER_API,
@@ -259,9 +267,6 @@ class UserApiRepository(
       "Activating custom source (id=${target.id})",
       alwaysRecord = true,
     )
-    initWaiter?.cancel()
-    val waiter = CompletableDeferred<UserApiStatus>()
-    initWaiter = waiter
 
     scope.launch(Dispatchers.IO) {
       val script = storageEngine.getItem("$KEY_USER_API_LIST${target.id}")
@@ -437,7 +442,12 @@ class UserApiRepository(
     if (currentStatus is UserApiStatus.Initializing) {
       val waiter = initWaiter
       if (waiter != null) {
-        currentStatus = withTimeout(15_000L) { waiter.await() }
+        currentStatus = try {
+          withTimeoutOrNull(18_000L) { waiter.await() } ?: _status.value
+        } catch (ce: CancellationException) {
+          currentCoroutineContext().ensureActive()
+          _status.value
+        }
       }
     }
 

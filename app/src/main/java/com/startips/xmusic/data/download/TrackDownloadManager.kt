@@ -31,6 +31,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -214,6 +216,27 @@ class TrackDownloadManager(
         }
       }
       return false
+    }
+
+    internal fun buildDownloadFileBaseName(
+      name: String,
+      singer: String,
+      songId: String,
+      maxUtf8Bytes: Int = 200,
+    ): String {
+      val safeSongId = sanitizeFileName(songId, maxUtf8Bytes = 48)
+      val suffix = "_$safeSongId"
+      val suffixBytes = suffix.toByteArray(StandardCharsets.UTF_8).size
+      val baseBudget = (maxUtf8Bytes - suffixBytes).coerceAtLeast(16)
+      val rawBase = buildString {
+        append(sanitizeFileName(name, baseBudget))
+        if (singer.isNotBlank()) {
+          append(" - ")
+          append(sanitizeFileName(singer, baseBudget))
+        }
+      }
+      val cappedBase = sanitizeFileName(rawBase, maxUtf8Bytes = baseBudget)
+      return "$cappedBase$suffix"
     }
 
     internal fun sanitizeFileName(raw: String, maxUtf8Bytes: Int = 96): String {
@@ -602,14 +625,7 @@ class TrackDownloadManager(
       updateTask(track.id) { it.copy(status = DownloadStatus.DOWNLOADING, errorMessage = null) }
 
       val (resolved, effectiveTrack) = resolveDownloadUrl(track, preferredQuality)
-      val baseName = buildString {
-        append(sanitizeFileName(track.name))
-        if (track.singer.isNotBlank()) {
-          append(" - ")
-          append(sanitizeFileName(track.singer))
-        }
-      }
-      val fileBaseName = "${baseName}_${sanitizeFileName(track.songId)}"
+      val fileBaseName = buildDownloadFileBaseName(track.name, track.singer, track.songId)
 
       var chosenExt = resolveAudioExtension(resolved.actualQuality, resolved.url, contentType = null)
       val tempTarget = File(stagingDir, "${fileBaseName}_${nativeJobId}.$chosenExt")
@@ -646,6 +662,8 @@ class TrackDownloadManager(
         },
       )
 
+      currentCoroutineContext().ensureActive()
+
       if (!tempTarget.isFile || dlResult.bytesWritten < 1024L) {
         tempTarget.delete()
         throw IllegalStateException("Downloaded audio file is empty or too small")
@@ -661,9 +679,13 @@ class TrackDownloadManager(
 
       val lyricText = try {
         musicSdkRegistry.get(effectiveTrack.source)?.getLyric(effectiveTrack)?.lyric.orEmpty()
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (_: Exception) {
         ""
       }
+
+      currentCoroutineContext().ensureActive()
 
       val sniffedExt = LocalAudioTagEditor.sniffAudioContainerExtension(taggedFile)
       val effectiveExt = (sniffedExt ?: taggedFile.extension.lowercase(Locale.ROOT).ifBlank { chosenExt.lowercase(Locale.ROOT) })
@@ -687,6 +709,8 @@ class TrackDownloadManager(
           lyric = lyricText,
         )
       }
+
+      currentCoroutineContext().ensureActive()
 
       val finalFileName = "$fileBaseName.$effectiveExt"
       val finalBytes = normalizedFile.length()

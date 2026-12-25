@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Headers
@@ -85,6 +86,10 @@ class NativeDownloadHelper {
 
     val targetFile = File(request.toFile)
     val partFile = File("${targetFile.absolutePath}.part")
+    var call: Call? = null
+    val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+      if (cause != null) call?.cancel()
+    }
 
     try {
       targetFile.parentFile?.mkdirs()
@@ -100,7 +105,7 @@ class NativeDownloadHelper {
         .get()
         .build()
 
-      val call = client.newCall(httpRequest)
+      call = client.newCall(httpRequest)
       entry.call = call
       ensureActive()
 
@@ -185,10 +190,17 @@ class NativeDownloadHelper {
     } catch (ce: CancellationException) {
       if (partFile.exists()) partFile.delete()
       throw ce
+    } catch (ioe: IOException) {
+      if (partFile.exists()) partFile.delete()
+      if (!isActive || call?.isCanceled() == true) {
+        throw CancellationException("Download canceled", ioe)
+      }
+      throw ioe
     } catch (t: Throwable) {
       if (partFile.exists()) partFile.delete()
       throw t
     } finally {
+      cancelHandle?.dispose()
       activeDownloads.remove(request.jobId, entry)
     }
   }

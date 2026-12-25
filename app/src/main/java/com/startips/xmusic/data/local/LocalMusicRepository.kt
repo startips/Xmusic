@@ -63,6 +63,20 @@ class LocalMusicRepository(
   companion object {
     const val KEY_MANAGED_FOLDERS = "@selected_managed_folder"
     private val SUPPORTED_EXTS = setOf("mp3", "flac", "m4a", "ogg", "wav", "opus", "aac", "ape")
+    private val SUPPORTED_AUDIO_MIMES = setOf(
+      "audio/mpeg", "audio/mp3", "audio/flac", "audio/x-flac",
+      "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac",
+      "audio/ogg", "application/ogg", "audio/opus",
+      "audio/wav", "audio/x-wav", "audio/wave",
+      "audio/x-ape", "audio/ape",
+    )
+
+    internal fun isSupportedMediaStoreAudio(ext: String, mimeType: String): Boolean {
+      val cleanExt = ext.trim().lowercase(Locale.ROOT)
+      if (cleanExt.isNotEmpty()) return cleanExt in SUPPORTED_EXTS
+      val cleanMime = mimeType.trim().lowercase(Locale.ROOT)
+      return cleanMime in SUPPORTED_AUDIO_MIMES
+    }
 
     internal fun buildLocalTrackId(canonicalPathOrUri: String): String {
       val digest = MessageDigest.getInstance("SHA-256")
@@ -438,6 +452,7 @@ class LocalMusicRepository(
         arrayOf(
           MediaStore.Audio.Media._ID,
           MediaStore.Audio.Media.DATA,
+          MediaStore.Audio.Media.DISPLAY_NAME,
           MediaStore.Audio.Media.RELATIVE_PATH,
           MediaStore.Audio.Media.MIME_TYPE,
           MediaStore.Audio.Media.DURATION,
@@ -447,6 +462,7 @@ class LocalMusicRepository(
         arrayOf(
           MediaStore.Audio.Media._ID,
           MediaStore.Audio.Media.DATA,
+          MediaStore.Audio.Media.DISPLAY_NAME,
           MediaStore.Audio.Media.MIME_TYPE,
           MediaStore.Audio.Media.DURATION,
           MediaStore.Audio.Media.SIZE,
@@ -462,6 +478,8 @@ class LocalMusicRepository(
       )?.use { cursor ->
         val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
         val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+        val displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+        val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
         val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
           cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
         } else {
@@ -475,10 +493,15 @@ class LocalMusicRepository(
           if (relPath.isNotEmpty() && isExcludedDownloadPath(relPath, excludedDownloadsDir)) continue
           val rawPath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty().trim() else ""
           if (rawPath.isNotEmpty() && isExcludedDownloadPath(rawPath, excludedDownloadsDir)) continue
+          val displayName = if (displayNameCol >= 0) cursor.getString(displayNameCol).orEmpty().trim() else ""
+          val mimeType = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty().trim() else ""
+          val ext = (if (rawPath.isNotEmpty()) File(rawPath).extension else "")
+            .ifBlank { displayName.substringAfterLast('.', "") }
+            .lowercase(Locale.ROOT)
+          if (!isSupportedMediaStoreAudio(ext, mimeType)) continue
           if (rawPath.isNotEmpty()) {
             val file = File(rawPath)
-            val ext = file.extension.lowercase(Locale.ROOT)
-            if (file.isFile && ext in SUPPORTED_EXTS) {
+            if (file.isFile) {
               val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
               if (isExcludedDownloadPath(canonical, excludedDownloadsDir)) continue
               out.putIfAbsent(canonical, file.absolutePath)

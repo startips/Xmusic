@@ -3,6 +3,7 @@ package com.startips.xmusic.data.local
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -64,8 +65,30 @@ object LocalAudioTagEditor {
     }
   }
 
+  internal fun queryContentDisplayName(context: Context, uri: Uri): String? {
+    return try {
+      context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (idx >= 0) cursor.getString(idx)?.trim()?.takeIf { it.isNotEmpty() } else null
+        } else {
+          null
+        }
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   fun readMetadata(context: Context, pathOrUri: String): AudioTagData {
-    val ext = extractExtension(pathOrUri)
+    val contentDisplayName = if (pathOrUri.startsWith("content://")) {
+      queryContentDisplayName(context, Uri.parse(pathOrUri))
+    } else {
+      null
+    }
+    var ext = extractExtension(pathOrUri).ifBlank {
+      contentDisplayName?.let { extractExtension(it) }.orEmpty()
+    }
     var title = ""
     var artist = ""
     var album = ""
@@ -100,6 +123,7 @@ object LocalAudioTagEditor {
         if (artist.isBlank()) artist = embedded.artist
         if (album.isBlank()) album = embedded.album
         if (lyric.isBlank()) lyric = embedded.lyric
+        if (ext.isBlank() && embedded.ext.isNotBlank()) ext = embedded.ext
       }
     } else {
       val file = File(pathOrUri.removePrefix("file://"))
@@ -125,7 +149,8 @@ object LocalAudioTagEditor {
     }
 
     if (title.isBlank()) {
-      val fallbackName = pathOrUri.substringAfterLast('/').substringAfterLast('\\')
+      val fallbackName = contentDisplayName?.takeIf { it.isNotBlank() }
+        ?: pathOrUri.substringAfterLast('/').substringAfterLast('\\')
       val parsed = parseFilename(fallbackName, artistFirst = false)
       title = parsed.first.ifBlank { fallbackName.substringBeforeLast('.') }
       if (artist.isBlank() && parsed.second.isNotBlank()) {
@@ -219,7 +244,9 @@ object LocalAudioTagEditor {
       return writeTags(filePath, title, artist, album, lyric)
     }
     val uri = Uri.parse(filePath)
-    val ext = extHint.lowercase(Locale.ROOT).ifBlank { extractExtension(filePath) }
+    val ext = extHint.lowercase(Locale.ROOT)
+      .ifBlank { extractExtension(filePath) }
+      .ifBlank { queryContentDisplayName(context, uri)?.let { extractExtension(it) }.orEmpty() }
     if (ext != "mp3" && ext != "flac") {
       return TagWriteResult(false, "metadata updated only")
     }

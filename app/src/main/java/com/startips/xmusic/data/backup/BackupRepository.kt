@@ -136,7 +136,25 @@ class BackupRepository(
       }
     }
 
-    private const val MAX_DECOMPRESSED_PLAYLIST_BYTES = 32 * 1024 * 1024
+    const val MAX_BACKUP_BYTES = 24 * 1024 * 1024
+    const val MAX_DECOMPRESSED_PLAYLIST_BYTES = 32 * 1024 * 1024
+
+    internal fun readCappedBytes(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+      val out = java.io.ByteArrayOutputStream()
+      val buf = ByteArray(16 * 1024)
+      var total = 0
+      while (true) {
+        val n = stream.read(buf)
+        if (n < 0) break
+        if (n == 0) continue
+        total += n
+        if (total > maxBytes) {
+          throw java.io.IOException("File exceeds maximum allowed size ($maxBytes bytes)")
+        }
+        out.write(buf, 0, n)
+      }
+      return out.toByteArray()
+    }
 
     fun isFullBackupJson(rawJson: String): Boolean {
       return runCatching {
@@ -155,6 +173,7 @@ class BackupRepository(
      */
     fun parseSinglePlaylistBytes(rawBytes: ByteArray): Pair<String, List<MusicTrack>> {
       require(rawBytes.isNotEmpty()) { "Empty playlist file" }
+      require(rawBytes.size <= MAX_DECOMPRESSED_PLAYLIST_BYTES) { "Playlist file exceeds size limit" }
       val jsonText = if (rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()) {
         GZIPInputStream(ByteArrayInputStream(rawBytes)).use { gis ->
           val out = java.io.ByteArrayOutputStream(minOf(rawBytes.size * 4, 65536))
@@ -280,9 +299,9 @@ class BackupRepository(
 
   suspend fun importBackupFromUri(uri: Uri): BackupRestoreSummary = withContext(Dispatchers.IO) {
     try {
-      val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+      val bytes = appContext.contentResolver.openInputStream(uri)?.use { readCappedBytes(it, MAX_BACKUP_BYTES) }
         ?: error("Cannot read backup file")
-      restoreAllBackupJson(raw)
+      restoreAllBackupJson(String(bytes, Charsets.UTF_8))
     } catch (e: Exception) {
       appLogRepository?.log(
         LogLevel.ERROR,
@@ -297,7 +316,7 @@ class BackupRepository(
 
   suspend fun importSinglePlaylistFromUri(uri: Uri): Pair<UserPlaylistInfo, Int> = withContext(Dispatchers.IO) {
     try {
-      val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+      val bytes = appContext.contentResolver.openInputStream(uri)?.use { readCappedBytes(it, MAX_DECOMPRESSED_PLAYLIST_BYTES) }
         ?: error("Cannot read playlist file")
       val (name, tracks) = parseSinglePlaylistBytes(bytes)
       val created = playlistRepository.createUserPlaylist(name = name, initialTracks = tracks)

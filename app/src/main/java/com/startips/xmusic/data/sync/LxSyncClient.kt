@@ -63,6 +63,22 @@ class LxSyncClient(
   companion object {
     const val HELLO_MSG = "Hello~::^-^::~v4~"
     const val ID_PREFIX = "OjppZDo6"
+
+    private val BLOCKED_REMOTE_LIST_IDS = setOf(
+      PlaylistRepository.LIST_ID_LOCAL,
+      PlaylistRepository.LIST_ID_DOWNLOAD,
+    )
+    private val BUILTIN_LIST_IDS = setOf(
+      PlaylistRepository.LIST_ID_LOVE,
+      PlaylistRepository.LIST_ID_DEFAULT,
+      PlaylistRepository.LIST_ID_LOCAL,
+      PlaylistRepository.LIST_ID_DOWNLOAD,
+    )
+
+    internal fun isAllowedRemoteListId(listId: String): Boolean {
+      val id = listId.trim()
+      return id.isNotEmpty() && id !in BLOCKED_REMOTE_LIST_IDS
+    }
     const val AUTH_MSG = "lx-music auth::"
     const val MSG_CONNECT = "lx-music connect"
 
@@ -170,8 +186,12 @@ class LxSyncClient(
   private val _state = MutableStateFlow(LxSyncUiState())
   val state: StateFlow<LxSyncUiState> = _state.asStateFlow()
 
+  private val socketLock = Any()
+  @Volatile
   private var activeWebSocket: WebSocket? = null
+  @Volatile
   private var activeKeyInfo: SyncKeyInfo? = null
+  @Volatile
   private var heartbeatJob: Job? = null
 
   init {
@@ -236,10 +256,14 @@ class LxSyncClient(
   }
 
   fun disconnect() {
-    heartbeatJob?.cancel()
-    heartbeatJob = null
-    activeWebSocket?.close(1000, "User disconnect")
-    activeWebSocket = null
+    val old = synchronized(socketLock) {
+      heartbeatJob?.cancel()
+      heartbeatJob = null
+      val ws = activeWebSocket
+      activeWebSocket = null
+      ws
+    }
+    old?.close(1000, "User disconnect")
     _state.update { it.copy(isConnecting = false, isConnected = false, statusMessage = "") }
   }
 
@@ -324,12 +348,16 @@ class LxSyncClient(
   }
 
   private fun openSocket(baseUrl: String, keyInfo: SyncKeyInfo) {
-    activeWebSocket?.close(1000, "Reconnect")
     val token = aesEncryptUtf8(MSG_CONNECT, keyInfo.key)
     val wsUrl = toWebSocketUrl(baseUrl, keyInfo.clientId, token)
     val req = Request.Builder().url(wsUrl).build()
-    activeWebSocket = XmusicHttpClients.baseClient.newWebSocket(req, object : WebSocketListener() {
+    val listener = object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
+        val isCurrent = synchronized(socketLock) { webSocket === activeWebSocket }
+        if (!isCurrent) {
+          webSocket.close(1000, "Stale socket")
+          return
+        }
         _state.update {
           it.copy(
             isConnecting = false,
@@ -343,13 +371,22 @@ class LxSyncClient(
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
+        val isCurrent = synchronized(socketLock) { webSocket === activeWebSocket }
+        if (!isCurrent) return
         if (text == "pong" || text == "ping") return
         val decrypted = runCatching { aesDecryptUtf8(text, keyInfo.key) }.getOrNull() ?: return
         handleIncomingRpc(webSocket, keyInfo.key, decrypted)
       }
 
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        heartbeatJob?.cancel()
+        val isCurrent = synchronized(socketLock) {
+          if (webSocket !== activeWebSocket) return@synchronized false
+          activeWebSocket = null
+          heartbeatJob?.cancel()
+          heartbeatJob = null
+          true
+        }
+        if (!isCurrent) return
         _state.update {
           it.copy(
             isConnecting = false,
@@ -360,18 +397,37 @@ class LxSyncClient(
       }
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-        heartbeatJob?.cancel()
+        val isCurrent = synchronized(socketLock) {
+          if (webSocket !== activeWebSocket) return@synchronized false
+          activeWebSocket = null
+          heartbeatJob?.cancel()
+          heartbeatJob = null
+          true
+        }
+        if (!isCurrent) return
         _state.update { it.copy(isConnecting = false, isConnected = false) }
       }
-    })
+    }
+    val prev = synchronized(socketLock) {
+      heartbeatJob?.cancel()
+      heartbeatJob = null
+      val old = activeWebSocket
+      activeWebSocket = XmusicHttpClients.baseClient.newWebSocket(req, listener)
+      old
+    }
+    prev?.close(1000, "Reconnect")
   }
 
   private fun startHeartbeat(webSocket: WebSocket) {
-    heartbeatJob?.cancel()
-    heartbeatJob = scope.launch(Dispatchers.IO) {
-      while (isActive) {
-        delay(25_000L)
-        if (!webSocket.send("ping")) break
+    synchronized(socketLock) {
+      if (webSocket !== activeWebSocket) return
+      heartbeatJob?.cancel()
+      heartbeatJob = scope.launch(Dispatchers.IO) {
+        while (isActive) {
+          delay(25_000L)
+          if (activeWebSocket !== webSocket) break
+          if (!webSocket.send("ping")) break
+        }
       }
     }
   }
@@ -414,7 +470,7 @@ class LxSyncClient(
       path.endsWith("list_music_add") -> {
         val listId = args.optString(0, "")
         val musicArr = args.optJSONArray(1)
-        if (listId.isNotEmpty() && musicArr != null) {
+        if (isAllowedRemoteListId(listId) && musicArr != null) {
           val tracks = buildList {
             for (i in 0 until musicArr.length()) {
               musicArr.optJSONObject(i)?.let { MusicTrack.fromStorageJson(it) }?.let { add(it) }
@@ -426,7 +482,7 @@ class LxSyncClient(
       path.endsWith("list_music_remove") -> {
         val listId = args.optString(0, "")
         val idsArr = args.optJSONArray(1)
-        if (listId.isNotEmpty() && idsArr != null) {
+        if (isAllowedRemoteListId(listId) && idsArr != null) {
           val ids = List(idsArr.length()) { i -> idsArr.optString(i) }.filter { it.isNotEmpty() }
           if (ids.isNotEmpty()) playlistRepository.removeTracksFromPlaylist(listId, ids)
         }
@@ -468,10 +524,11 @@ class LxSyncClient(
     val hasLove = payload.has("loveList")
     val hasUserList = payload.has("userList")
     if (hasDefault || hasLove || hasUserList) {
+      val safeUserLists = if (hasUserList) userLists.filter { (info, _) -> info.id !in BUILTIN_LIST_IDS } else null
       playlistRepository.applyRestoredPlaylists(
         defaultTracks = if (hasDefault) defList else null,
         loveTracks = if (hasLove) loveList else null,
-        userLists = if (hasUserList) userLists else null,
+        userLists = safeUserLists,
       )
     }
   }

@@ -67,10 +67,12 @@ class PlaylistAutoRefreshManager(
     internal fun evaluateRefreshDiff(
       existing: List<MusicTrack>,
       fresh: List<MusicTrack>,
+      allowSilentRemoval: Boolean = false,
     ): AutoRefreshOutcome {
       val existingIds = existing.map { it.id }
       val freshIds = fresh.map { it.id }
       if (existingIds == freshIds) return AutoRefreshOutcome.NO_CHANGE
+      if (allowSilentRemoval) return AutoRefreshOutcome.APPLY_SILENTLY
       val freshIdSet = freshIds.toHashSet()
       return if (existingIds.any { it !in freshIdSet }) {
         AutoRefreshOutcome.NEEDS_CONFIRM
@@ -131,6 +133,7 @@ class PlaylistAutoRefreshManager(
 
   private val appContext = context.applicationContext
   private val refreshMutex = Mutex()
+  private val sweepMutex = Mutex()
   private val lastFailedAtMs = ConcurrentHashMap<String, Long>()
 
   @Volatile
@@ -165,13 +168,16 @@ class PlaylistAutoRefreshManager(
     startupJob?.cancel()
     startupJob = scope.launch {
       delay(STARTUP_DELAY_MS)
+      playlistRepository.awaitInitialHydration()
       refreshStatsPlaylistsInternal()
       runOnlineSweepInternal(ignoreCooldown = true)
     }
   }
 
   fun onAppForeground() {
+    if (startupJob?.isActive == true) return
     scope.launch {
+      playlistRepository.awaitInitialHydration()
       runOnlineSweepInternal(ignoreCooldown = false)
     }
   }
@@ -185,21 +191,20 @@ class PlaylistAutoRefreshManager(
   }
 
   fun onOpenUserPlaylist(playlistId: String) {
-    val pl = playlistRepository.userPlaylists.value.firstOrNull { it.id == playlistId } ?: return
-    val src = pl.source?.trim().orEmpty()
-    val sid = pl.sourceListId?.trim().orEmpty()
-    if (src.isEmpty() || sid.isEmpty()) return
+    scope.launch {
+      playlistRepository.awaitInitialHydration()
+      val pl = playlistRepository.userPlaylists.value.firstOrNull { it.id == playlistId } ?: return@launch
+      val src = pl.source?.trim().orEmpty()
+      val sid = pl.sourceListId?.trim().orEmpty()
+      if (src.isEmpty() || sid.isEmpty()) return@launch
 
-    if (src == ListeningStatsRepository.SOURCE_STATS && ListeningStatsRepository.isValidStatsSourceListId(sid)) {
-      scope.launch {
+      if (src == ListeningStatsRepository.SOURCE_STATS && ListeningStatsRepository.isValidStatsSourceListId(sid)) {
         refreshPlaylistInternal(pl, enforceTtl = false)
+        return@launch
       }
-      return
-    }
 
-    val supportedSources = musicSdkRegistry.orderedSources.toSet()
-    if (isOnlinePlaylistDue(pl, supportedSources, System.currentTimeMillis(), lastFailedAtMs)) {
-      scope.launch {
+      val supportedSources = musicSdkRegistry.orderedSources.toSet()
+      if (isOnlinePlaylistDue(pl, supportedSources, System.currentTimeMillis(), lastFailedAtMs)) {
         refreshPlaylistInternal(pl, enforceTtl = true)
       }
     }
@@ -230,6 +235,7 @@ class PlaylistAutoRefreshManager(
   }
 
   private suspend fun refreshStatsPlaylistsInternal() {
+    playlistRepository.awaitInitialHydration()
     val statsLists = playlistRepository.userPlaylists.value.filter {
       it.source == ListeningStatsRepository.SOURCE_STATS &&
         ListeningStatsRepository.isValidStatsSourceListId(it.sourceListId)
@@ -240,22 +246,28 @@ class PlaylistAutoRefreshManager(
   }
 
   private suspend fun runOnlineSweepInternal(ignoreCooldown: Boolean) {
-    if (PowerSaveMonitor.isPowerSaveMode(appContext)) return
-    val now = System.currentTimeMillis()
-    if (!ignoreCooldown && (now - lastSweepAtMs) < SWEEP_COOLDOWN_MS) return
-    lastSweepAtMs = now
+    if (!sweepMutex.tryLock()) return
+    try {
+      playlistRepository.awaitInitialHydration()
+      if (PowerSaveMonitor.isPowerSaveMode(appContext)) return
+      val now = System.currentTimeMillis()
+      if (!ignoreCooldown && (now - lastSweepAtMs) < SWEEP_COOLDOWN_MS) return
+      lastSweepAtMs = now
 
-    val due = selectDueOnlinePlaylists(
-      playlists = playlistRepository.userPlaylists.value,
-      supportedOnlineSources = musicSdkRegistry.orderedSources.toSet(),
-      nowMs = now,
-      lastFailedAtMs = lastFailedAtMs,
-    )
-    for ((idx, pl) in due.withIndex()) {
-      refreshPlaylistInternal(pl, enforceTtl = true)
-      if (idx < due.lastIndex) {
-        delay(INTER_PLAYLIST_DELAY_MS)
+      val due = selectDueOnlinePlaylists(
+        playlists = playlistRepository.userPlaylists.value,
+        supportedOnlineSources = musicSdkRegistry.orderedSources.toSet(),
+        nowMs = now,
+        lastFailedAtMs = lastFailedAtMs,
+      )
+      for ((idx, pl) in due.withIndex()) {
+        refreshPlaylistInternal(pl, enforceTtl = true)
+        if (idx < due.lastIndex) {
+          delay(INTER_PLAYLIST_DELAY_MS)
+        }
       }
+    } finally {
+      sweepMutex.unlock()
     }
   }
 
@@ -295,7 +307,7 @@ class PlaylistAutoRefreshManager(
         if (playlistRepository.userPlaylists.value.none { it.id == currentPl.id }) return
 
         val existing = playlistRepository.getTracksSnapshot(currentPl.id)
-        when (evaluateRefreshDiff(existing, freshTracks)) {
+        when (evaluateRefreshDiff(existing, freshTracks, allowSilentRemoval = isStats)) {
           AutoRefreshOutcome.NO_CHANGE -> {
             playlistRepository.touchPlaylistUpdateTime(currentPl.id, finishedAt)
             clearPendingUpdate(currentPl.id)

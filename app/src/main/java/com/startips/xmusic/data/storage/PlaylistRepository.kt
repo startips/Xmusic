@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SongListDetailInfo
 import com.startips.xmusic.data.musicsdk.common.SongListDetailResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -191,6 +192,7 @@ class PlaylistRepository(
   private val dbWriteLock = Any()
   private val tracksCache = LinkedHashMap<String, List<MusicTrack>>()
   private var initialHydrationDone = false
+  private val initialHydrationDeferred = CompletableDeferred<Unit>()
   private val locallyMutatedLists = HashSet<String>()
   private val preHydrationReplacedLists = HashSet<String>()
   private val preHydrationDeletedUserIds = HashSet<String>()
@@ -237,8 +239,13 @@ class PlaylistRepository(
     refreshAll(preserveLocalMutations = true)
   }
 
+  suspend fun awaitInitialHydration() {
+    initialHydrationDeferred.await()
+  }
+
   fun refreshAll(preserveLocalMutations: Boolean = false) {
     scope.launch(storageEngine.ioWriteDispatcher) {
+      try {
       val userLists = parseUserListJson(storageEngine.getItem(KEY_USER_LIST))
       val allIds = BUILTIN_IDS + userLists.map { it.id }
       val loaded = LinkedHashMap<String, List<MusicTrack>>(allIds.size)
@@ -316,6 +323,9 @@ class PlaylistRepository(
         }
         publishFlowsLocked()
       }
+      } finally {
+        initialHydrationDeferred.complete(Unit)
+      }
     }
   }
 
@@ -331,7 +341,8 @@ class PlaylistRepository(
   ) {
     val dedupedDefault = defaultTracks?.distinctBy { it.id }
     val dedupedLove = loveTracks?.distinctBy { it.id }
-    val dedupedUsers = userLists?.map { (info, tracks) -> info to tracks.distinctBy { it.id } }
+    val dedupedUsers = userLists?.filter { (info, _) -> info.id !in BUILTIN_IDS }
+      ?.map { (info, tracks) -> info to tracks.distinctBy { it.id } }
 
     val obsoleteUserIds = if (dedupedUsers != null) {
       val newIds = dedupedUsers.mapTo(HashSet()) { it.first.id }
@@ -1011,11 +1022,15 @@ internal suspend fun fetchOnlinePlaylistFull(
   val seen = LinkedHashSet<String>()
   val all = ArrayList<MusicTrack>()
   var firstInfo: SongListDetailInfo? = null
+  var knownTotal = 0
   var page = 1
   while (page <= maxPages && all.size < maxTracks) {
     val res = fetchPage(page)
     if (page == 1) {
       firstInfo = res.info
+    }
+    if (res.total > knownTotal) {
+      knownTotal = res.total
     }
     val before = all.size
     for (track in res.list) {
@@ -1026,10 +1041,15 @@ internal suspend fun fetchOnlinePlaylistFull(
     }
     val addedThisPage = all.size - before
     val pageLimit = res.limit.coerceAtLeast(1)
+    val reachedByCount = if (knownTotal > 0) {
+      val totalPages = kotlin.math.ceil(knownTotal.toDouble() / pageLimit.toDouble()).toInt().coerceAtLeast(1)
+      all.size >= knownTotal || page >= totalPages
+    } else {
+      res.list.size < pageLimit
+    }
     val reachedEnd = res.list.isEmpty() ||
       addedThisPage == 0 ||
-      (res.total > 0 && all.size >= res.total) ||
-      res.list.size < pageLimit ||
+      reachedByCount ||
       (page > 1 && res.page == 1)
     if (reachedEnd) break
     page += 1
