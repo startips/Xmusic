@@ -2,6 +2,7 @@ package com.startips.xmusic.ui.theme
 
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -119,7 +120,7 @@ val LocalXmusicHaptics = staticCompositionLocalOf {
   XmusicHapticsDispatcher {}
 }
 
-val LocalXmusicExtraColors = staticCompositionLocalOf {
+val LocalXmusicExtraColors = compositionLocalOf {
   XmusicExtraColors(
     isDark = false,
     seedColor = XmusicThemeSeeds.DEFAULT_SEED_COLOR,

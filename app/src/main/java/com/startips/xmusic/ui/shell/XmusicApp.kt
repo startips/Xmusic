@@ -206,6 +206,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.startips.xmusic.ui.components.m3e.computeElasticDragOffset
 import com.startips.xmusic.ui.components.m3e.rememberJellySpan
+import com.startips.xmusic.ui.components.m3e.rememberNavDockMomentum
 import com.startips.xmusic.ui.components.m3e.resolveScrubIndex
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
 import com.startips.xmusic.ui.dialog.AddToPlaylistSheet
@@ -1727,6 +1728,11 @@ private fun BottomNavBar(
     reducedMotion = reducedMotion,
     scrubCenterPx = scrubCenterPx,
   )
+  val dockMomentum = rememberNavDockMomentum(
+    activeIndex = activeIndex,
+    isScrubbing = isScrubbing,
+    reducedMotion = reducedMotion,
+  )
 
   XmusicFrostedSurface(
     shape = CircleShape,
@@ -1736,6 +1742,11 @@ private fun BottomNavBar(
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = dockHorizontalPadding)
+      .graphicsLayer {
+        translationX = dockMomentum.offsetPx
+        scaleX = dockMomentum.mainAxisScale
+        scaleY = dockMomentum.crossAxisScale
+      }
       .height(62.dp),
   ) {
     Box(
@@ -1898,6 +1909,11 @@ private fun FloatingNavRail(
     reducedMotion = reducedMotion,
     scrubCenterPx = scrubCenterPx,
   )
+  val railMomentum = rememberNavDockMomentum(
+    activeIndex = activeIndex,
+    isScrubbing = isScrubbing,
+    reducedMotion = reducedMotion,
+  )
 
   val railShape = RoundedCornerShape(if (carMode) 30.dp else 28.dp)
   val pillShape = RoundedCornerShape(22.dp)
@@ -1920,7 +1936,12 @@ private fun FloatingNavRail(
       shadowElevation = 6.dp,
       modifier = Modifier
         .width(if (carMode) 96.dp else 78.dp)
-        .fillMaxHeight(),
+        .fillMaxHeight()
+        .graphicsLayer {
+          translationY = railMomentum.offsetPx
+          scaleY = railMomentum.mainAxisScale
+          scaleX = railMomentum.crossAxisScale
+        },
     ) {
       Column(
         modifier = Modifier

@@ -2,6 +2,7 @@ package com.startips.xmusic.ui.components.m3e
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -11,6 +12,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.startips.xmusic.ui.theme.XmusicMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -185,5 +188,109 @@ fun rememberJellySpan(
     startPx = clampedStart.coerceAtMost((totalSpanPx - length).coerceAtLeast(0f)),
     lengthPx = length.coerceAtMost(totalSpanPx),
     crossAxisScale = crossScale,
+  )
+}
+
+@Immutable
+data class NavDockMomentumImpulse(
+  val offsetDp: Float,
+  val mainAxisScale: Float,
+  val crossAxisScale: Float,
+)
+
+@Immutable
+data class NavDockMomentumState(
+  val offsetPx: Float,
+  val mainAxisScale: Float,
+  val crossAxisScale: Float,
+)
+
+/**
+ * Computes directional liquid-momentum nudge and subtle squash/stretch for a floating nav dock
+ * when switching between [fromIndex] and [toIndex].
+ */
+internal fun computeNavDockMomentumImpulse(
+  fromIndex: Int,
+  toIndex: Int,
+): NavDockMomentumImpulse {
+  val delta = toIndex - fromIndex
+  if (delta == 0) return NavDockMomentumImpulse(0f, 1f, 1f)
+  val direction = if (delta > 0) 1f else -1f
+  val stepFactor = (abs(delta).coerceAtMost(3) - 1) / 2f
+  val offsetDp = direction * (3.2f + 1.8f * stepFactor)
+  val stretch = 0.013f + 0.005f * stepFactor
+  val squash = 0.010f + 0.004f * stepFactor
+  return NavDockMomentumImpulse(
+    offsetDp = offsetDp,
+    mainAxisScale = 1f + stretch,
+    crossAxisScale = 1f - squash,
+  )
+}
+
+/**
+ * GPU-only directional nudge + bouncy spring settle for the floating bottom dock / side rail.
+ * Stays steady while actively finger-scrubbing and degrades cleanly under [reducedMotion].
+ */
+@Composable
+fun rememberNavDockMomentum(
+  activeIndex: Int,
+  isScrubbing: Boolean,
+  reducedMotion: Boolean,
+): NavDockMomentumState {
+  val density = LocalDensity.current
+  val offsetAnim = remember { Animatable(0f) }
+  val mainScaleAnim = remember { Animatable(1f) }
+  val crossScaleAnim = remember { Animatable(1f) }
+  var settledIndex by remember { mutableIntStateOf(activeIndex) }
+  var wasScrubbing by remember { mutableStateOf(isScrubbing) }
+
+  LaunchedEffect(activeIndex, isScrubbing, reducedMotion) {
+    if (reducedMotion) {
+      settledIndex = activeIndex
+      wasScrubbing = isScrubbing
+      offsetAnim.snapTo(0f)
+      mainScaleAnim.snapTo(1f)
+      crossScaleAnim.snapTo(1f)
+      return@LaunchedEffect
+    }
+    if (isScrubbing) {
+      wasScrubbing = true
+      return@LaunchedEffect
+    }
+    val fromIndex = settledIndex
+    val finishedScrub = wasScrubbing
+    wasScrubbing = false
+    settledIndex = activeIndex
+    if (fromIndex == activeIndex) {
+      if (finishedScrub && (offsetAnim.value != 0f || mainScaleAnim.value != 1f || crossScaleAnim.value != 1f)) {
+        val settleSpec = spring<Float>(dampingRatio = 0.42f, stiffness = 460f)
+        launch { offsetAnim.animateTo(0f, settleSpec) }
+        launch { mainScaleAnim.animateTo(1f, settleSpec) }
+        launch { crossScaleAnim.animateTo(1f, settleSpec) }
+      }
+      return@LaunchedEffect
+    }
+    val impulse = computeNavDockMomentumImpulse(fromIndex = fromIndex, toIndex = activeIndex)
+    val kickPx = with(density) { impulse.offsetDp.dp.toPx() }
+    val kickSpec = tween<Float>(durationMillis = 72, easing = FastOutSlowInEasing)
+    val reboundSpec = spring<Float>(dampingRatio = 0.42f, stiffness = 460f)
+    launch {
+      offsetAnim.animateTo(kickPx, kickSpec)
+      offsetAnim.animateTo(0f, reboundSpec)
+    }
+    launch {
+      mainScaleAnim.animateTo(impulse.mainAxisScale, kickSpec)
+      mainScaleAnim.animateTo(1f, reboundSpec)
+    }
+    launch {
+      crossScaleAnim.animateTo(impulse.crossAxisScale, kickSpec)
+      crossScaleAnim.animateTo(1f, reboundSpec)
+    }
+  }
+
+  return NavDockMomentumState(
+    offsetPx = offsetAnim.value,
+    mainAxisScale = mainScaleAnim.value,
+    crossAxisScale = crossScaleAnim.value,
   )
 }

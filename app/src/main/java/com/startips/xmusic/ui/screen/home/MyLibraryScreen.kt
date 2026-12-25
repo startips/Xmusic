@@ -987,25 +987,16 @@ fun MyLibraryScreen(
                 label = "plDragAlphaLand",
               )
               val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "plDragElevLand")
-              val activeRowColor = when {
+              val rowStateBg = when {
                 isDragged -> scheme.surfaceContainerHighest
                 selected -> scheme.secondaryContainer
-                rowPressed -> scheme.onSurface
-                else -> null
+                else -> Color.Transparent
               }
-              val targetRowAlpha = when {
-                isDragged || selected -> 1f
-                rowPressed -> 0.05f
-                else -> 0f
-              }
-              val lastRowBgHolder = remember { arrayOf(scheme.secondaryContainer) }
-              val resolvedRowBase = activeRowColor?.also { lastRowBgHolder[0] = it } ?: lastRowBgHolder[0]
-              val rowBgAlpha by animateFloatAsState(
-                targetValue = targetRowAlpha,
-                animationSpec = tween(durationMillis = 140),
-                label = "plRowBgAlphaLand",
+              val rowPressAlpha by animateFloatAsState(
+                targetValue = if (rowPressed && !isDragged && !selected) 0.05f else 0f,
+                animationSpec = tween(durationMillis = 90),
+                label = "plRowPressLand",
               )
-              val rowBg = if (rowBgAlpha <= 0.001f) Color.Transparent else resolvedRowBase.copy(alpha = rowBgAlpha)
               val itemShape = RoundedCornerShape(XmusicRadius.sm)
               Row(
                 modifier = Modifier
@@ -1025,7 +1016,8 @@ fun MyLibraryScreen(
                   }
                   .testTag("library_tab_${pl.id}")
                   .clip(itemShape)
-                  .background(rowBg)
+                  .background(rowStateBg)
+                  .then(if (rowPressAlpha > 0.001f) Modifier.background(scheme.onSurface.copy(alpha = rowPressAlpha)) else Modifier)
                   .clickable(
                     enabled = !dragState.isDragging,
                     interactionSource = rowInteraction,
@@ -2477,7 +2469,13 @@ private fun LibraryDetailPane(
               showSourceBadge = true,
               onMoreClick = { onOpenTrackActions(track) },
               modifier = Modifier
-                .then(if (!isDragged) Modifier.animateItem() else Modifier)
+                .then(
+                  if (shouldAnimateLibraryTrackItem(selectedListId, isDragged, trackDragState.isDragging)) {
+                    Modifier.animateItem()
+                  } else {
+                    Modifier
+                  },
+                )
                 .zIndex(if (isDragged) 1f else 0f),
             )
           }
@@ -2546,6 +2544,18 @@ private fun LibraryDetailPane(
       }
     }
   }
+}
+
+internal fun shouldAnimateLibraryTrackItem(
+  selectedListId: String,
+  isDragged: Boolean,
+  isAnyDragged: Boolean,
+): Boolean {
+  if (isDragged) return false
+  // The Recent/Default list promotes the tapped track to index 0 on every play; only animate
+  // item placement during explicit drag-reordering so tapping a new track never shifts/flashes
+  // the previous track downward.
+  return selectedListId != PlaylistRepository.LIST_ID_DEFAULT || isAnyDragged
 }
 
 @Composable
@@ -2856,29 +2866,18 @@ private fun LandscapeBuiltinRow(
     label = "bDragAlphaLand",
   )
   val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "bDragElevLand")
-  val activeRowColor = when {
+  val rowStateColor = when {
     isDragged -> scheme.surfaceContainerHighest
-    spec.isHighlighted -> scheme.primaryContainer
+    spec.isHighlighted && spec.isPlaying -> scheme.primaryContainer
+    spec.isHighlighted -> scheme.primaryContainer.copy(alpha = 0.72f)
     selected -> scheme.secondaryContainer
-    pressed && enabled -> scheme.onSurface
-    else -> null
+    else -> Color.Transparent
   }
-  val targetRowAlpha = when {
-    isDragged -> 1f
-    spec.isHighlighted && spec.isPlaying -> 1f
-    spec.isHighlighted -> 0.72f
-    selected -> 1f
-    pressed && enabled -> 0.05f
-    else -> 0f
-  }
-  val lastRowBgHolder = remember { arrayOf(scheme.secondaryContainer) }
-  val resolvedRowBase = activeRowColor?.also { lastRowBgHolder[0] = it } ?: lastRowBgHolder[0]
-  val rowBgAlpha by animateFloatAsState(
-    targetValue = targetRowAlpha,
-    animationSpec = tween(durationMillis = 140),
-    label = "bLandRowAlpha",
+  val rowPressAlpha by animateFloatAsState(
+    targetValue = if (pressed && enabled && !isDragged && !spec.isHighlighted && !selected) 0.05f else 0f,
+    animationSpec = tween(durationMillis = 90),
+    label = "bLandRowPress",
   )
-  val rowColor = if (rowBgAlpha <= 0.001f) Color.Transparent else resolvedRowBase.copy(alpha = rowBgAlpha)
   val iconBg by animateColorAsState(
     targetValue = if (spec.isHighlighted) scheme.primary else spec.iconBg,
     label = "bLandIconBg",
@@ -2905,7 +2904,8 @@ private fun LandscapeBuiltinRow(
       }
       .testTag(spec.testTag)
       .clip(itemShape)
-      .background(rowColor)
+      .background(rowStateColor)
+      .then(if (rowPressAlpha > 0.001f) Modifier.background(scheme.onSurface.copy(alpha = rowPressAlpha)) else Modifier)
       .clickable(
         enabled = enabled,
         interactionSource = interactionSource,

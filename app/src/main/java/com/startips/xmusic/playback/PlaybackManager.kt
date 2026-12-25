@@ -202,6 +202,14 @@ class PlaybackManager(
       return pos.coerceAtLeast(0.0) to dur.coerceAtLeast(0.0)
     }
 
+    internal fun shouldReuseCoverPalette(
+      previousUrl: String?,
+      nextUrl: String?,
+      hasActivePalette: Boolean,
+    ): Boolean {
+      return hasActivePalette && !previousUrl.isNullOrBlank() && previousUrl == nextUrl
+    }
+
     internal fun computePollIntervalMs(
       isScreenInteractive: Boolean,
       showBluetoothLyric: Boolean,
@@ -726,6 +734,8 @@ class PlaybackManager(
   private var prefetchJob: Job? = null
   private var lyricJob: Job? = null
   private var paletteJob: Job? = null
+  @Volatile
+  private var lastPaletteCoverUrl: String? = null
   private var pollJob: Job? = null
   private var sleepTimerJob: Job? = null
   private var privateRadioJob: Job? = null
@@ -1901,8 +1911,6 @@ class PlaybackManager(
         lyrics = emptyList(),
         lyricOffsetMs = 0,
         romaLyrics = emptyMap(),
-        coverSeedColor = null,
-        coverPaletteColors = null,
       )
     }
     _progress.value = PlaybackProgressState(
@@ -2287,7 +2295,14 @@ class PlaybackManager(
     }
     if (_state.value.currentTrack?.id != track.id) return
     if (img.isNullOrBlank()) {
-      _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+      lastPaletteCoverUrl = null
+      if (_state.value.coverSeedColor != null || _state.value.coverPaletteColors != null) {
+        _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+      }
+      syncWidgetState(partialOnly = false)
+      return
+    }
+    if (shouldReuseCoverPalette(lastPaletteCoverUrl, img, _state.value.coverSeedColor != null)) {
       syncWidgetState(partialOnly = false)
       return
     }
@@ -2295,16 +2310,29 @@ class PlaybackManager(
       val result = CoverArtworkRepository.extractCoverPalette(appContext, img)
       if (_state.value.currentTrack?.id != track.id) return
       if (result.isNeutral || result.seedRgb == null || result.colors.isEmpty()) {
-        _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+        lastPaletteCoverUrl = null
+        if (_state.value.coverSeedColor != null || _state.value.coverPaletteColors != null) {
+          _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+        }
       } else {
         val seed = XmusicColorEngine.parseColor(result.seedRgb)
         val colors = result.colors.map { XmusicColorEngine.parseColor(it, seed) }
-        _state.update { it.copy(coverSeedColor = seed, coverPaletteColors = colors) }
+        lastPaletteCoverUrl = img
+        if (_state.value.coverSeedColor != seed || _state.value.coverPaletteColors != colors) {
+          _state.update { it.copy(coverSeedColor = seed, coverPaletteColors = colors) }
+        }
       }
       syncWidgetState(partialOnly = false)
     } catch (ce: CancellationException) {
       throw ce
     } catch (_: Exception) {
+      if (_state.value.currentTrack?.id == track.id) {
+        lastPaletteCoverUrl = null
+        if (_state.value.coverSeedColor != null || _state.value.coverPaletteColors != null) {
+          _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
+        }
+        syncWidgetState(partialOnly = false)
+      }
     }
   }
 
@@ -2666,8 +2694,6 @@ class PlaybackManager(
         lyrics = emptyList(),
         lyricOffsetMs = 0,
         romaLyrics = emptyMap(),
-        coverSeedColor = null,
-        coverPaletteColors = null,
       )
     }
     _progress.value = PlaybackProgressState(

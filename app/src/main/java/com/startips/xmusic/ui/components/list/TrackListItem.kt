@@ -143,29 +143,19 @@ fun TrackListItem(
     label = "trackRowAlpha",
   )
   val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "trackRowDragElev")
-  // Animate alpha while keeping the active tint's RGB so un-highlighting never interpolates through black (#00000000).
-  val activeBgColor = when {
+  // Switch playing/selected highlight cleanly in lockstep with text color/weight without
+  // interpolating through Color.Transparent (#00000000), and keep press feedback decoupled.
+  val stateBgColor = when {
     isDragged -> scheme.surfaceContainerHighest
-    selectionMode && isSelected -> scheme.secondaryContainer
-    isPlayingTrack -> scheme.primaryContainer
-    pressed -> scheme.onSurface
-    else -> null
+    selectionMode && isSelected -> scheme.secondaryContainer.copy(alpha = 0.65f)
+    isPlayingTrack -> scheme.primaryContainer.copy(alpha = 0.72f)
+    else -> Color.Transparent
   }
-  val targetBgAlpha = when {
-    isDragged -> 1f
-    selectionMode && isSelected -> 0.65f
-    isPlayingTrack -> 0.72f
-    pressed -> 0.05f
-    else -> 0f
-  }
-  val lastBgHolder = remember { arrayOf(scheme.primaryContainer) }
-  val resolvedBgBase = activeBgColor?.also { lastBgHolder[0] = it } ?: lastBgHolder[0]
-  val bgAlpha by animateFloatAsState(
-    targetValue = targetBgAlpha,
-    animationSpec = tween(durationMillis = 140),
-    label = "trackRowBgAlpha",
+  val pressOverlayAlpha by animateFloatAsState(
+    targetValue = if (pressed && !isDragged && !isPlayingTrack && !(selectionMode && isSelected)) 0.05f else 0f,
+    animationSpec = tween(durationMillis = 90),
+    label = "trackRowPressAlpha",
   )
-  val bgColor = if (bgAlpha <= 0.001f) Color.Transparent else resolvedBgBase.copy(alpha = bgAlpha)
   val titleColor = if (isPlayingTrack) scheme.onPrimaryContainer else scheme.onSurface
   val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
   val isTop3 = index < 3
@@ -188,7 +178,8 @@ fun TrackListItem(
         spotShadowColor = scheme.scrim.copy(alpha = 0.32f)
       }
       .clip(rowShape)
-      .background(bgColor)
+      .background(stateBgColor)
+      .then(if (pressOverlayAlpha > 0.001f) Modifier.background(scheme.onSurface.copy(alpha = pressOverlayAlpha)) else Modifier)
       .then(
         if (onLongClick != null) {
           Modifier.combinedClickable(

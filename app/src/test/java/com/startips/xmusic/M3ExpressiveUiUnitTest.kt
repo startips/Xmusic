@@ -2,7 +2,11 @@ package com.startips.xmusic
 
 import androidx.compose.ui.graphics.Color
 import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
+import com.startips.xmusic.data.storage.PlaylistRepository
+import com.startips.xmusic.playback.PlaybackManager
+import com.startips.xmusic.ui.components.m3e.computeNavDockMomentumImpulse
 import com.startips.xmusic.ui.screen.detail.computeFadeArtworkScale
+import com.startips.xmusic.ui.screen.home.shouldAnimateLibraryTrackItem
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
 import com.startips.xmusic.ui.theme.XmusicColorEngine
 import com.startips.xmusic.ui.theme.XmusicThemeSeeds
@@ -176,5 +180,99 @@ class M3ExpressiveUiUnitTest {
     assertEquals(1f, reducedPaused, 0.0001f)
     assertTrue("Expected active full-bleed cover scale > 1f, got $playing", playing > 1f)
     assertTrue("Expected active cover scale bounded <= 1.06f, got $playing", playing <= 1.06f)
+  }
+
+  @Test
+  fun navDockMomentumImpulseIsDirectionalSymmetricAndBounded() {
+    val stationary = computeNavDockMomentumImpulse(fromIndex = 2, toIndex = 2)
+    assertEquals(0f, stationary.offsetDp, 0.0001f)
+    assertEquals(1f, stationary.mainAxisScale, 0.0001f)
+    assertEquals(1f, stationary.crossAxisScale, 0.0001f)
+
+    val right1 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 1)
+    val left1 = computeNavDockMomentumImpulse(fromIndex = 1, toIndex = 0)
+    assertEquals(-right1.offsetDp, left1.offsetDp, 0.0001f)
+    assertEquals(right1.mainAxisScale, left1.mainAxisScale, 0.0001f)
+    assertEquals(right1.crossAxisScale, left1.crossAxisScale, 0.0001f)
+    assertTrue("Expected subtle 1-tab nudge in [2.5, 4.0]dp, got ${right1.offsetDp}", right1.offsetDp in 2.5f..4.0f)
+    assertTrue(right1.mainAxisScale > 1.005f && right1.mainAxisScale < 1.03f)
+    assertTrue(right1.crossAxisScale < 0.995f && right1.crossAxisScale > 0.97f)
+
+    val right3 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 3)
+    val right5 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 5)
+    assertTrue("Longer jump should nudge further than 1-tab jump", right3.offsetDp > right1.offsetDp)
+    assertTrue("Max nudge should stay subtle <= 5.5dp, got ${right3.offsetDp}", right3.offsetDp <= 5.5f)
+    assertEquals("Nudge should cap at 3-tab distance", right3.offsetDp, right5.offsetDp, 0.0001f)
+  }
+
+  @Test
+  fun recentListDisablesPlacementAnimationOutsideDrag() {
+    assertFalse(
+      shouldAnimateLibraryTrackItem(
+        selectedListId = PlaylistRepository.LIST_ID_DEFAULT,
+        isDragged = false,
+        isAnyDragged = false,
+      ),
+    )
+    assertTrue(
+      shouldAnimateLibraryTrackItem(
+        selectedListId = PlaylistRepository.LIST_ID_DEFAULT,
+        isDragged = false,
+        isAnyDragged = true,
+      ),
+    )
+    assertFalse(
+      shouldAnimateLibraryTrackItem(
+        selectedListId = PlaylistRepository.LIST_ID_DEFAULT,
+        isDragged = true,
+        isAnyDragged = true,
+      ),
+    )
+    assertTrue(
+      shouldAnimateLibraryTrackItem(
+        selectedListId = PlaylistRepository.LIST_ID_LOVE,
+        isDragged = false,
+        isAnyDragged = false,
+      ),
+    )
+    assertFalse(
+      shouldAnimateLibraryTrackItem(
+        selectedListId = PlaylistRepository.LIST_ID_LOVE,
+        isDragged = true,
+        isAnyDragged = true,
+      ),
+    )
+  }
+
+  @Test
+  fun coverPaletteReuseMatchesIdenticalNonBlankArtworkOnly() {
+    assertTrue(
+      PlaybackManager.shouldReuseCoverPalette(
+        previousUrl = "https://example.com/a.jpg",
+        nextUrl = "https://example.com/a.jpg",
+        hasActivePalette = true,
+      ),
+    )
+    assertFalse(
+      PlaybackManager.shouldReuseCoverPalette(
+        previousUrl = "https://example.com/a.jpg",
+        nextUrl = "https://example.com/b.jpg",
+        hasActivePalette = true,
+      ),
+    )
+    assertFalse(
+      PlaybackManager.shouldReuseCoverPalette(
+        previousUrl = "https://example.com/a.jpg",
+        nextUrl = "https://example.com/a.jpg",
+        hasActivePalette = false,
+      ),
+    )
+    assertFalse(
+      PlaybackManager.shouldReuseCoverPalette(
+        previousUrl = "",
+        nextUrl = "",
+        hasActivePalette = true,
+      ),
+    )
   }
 }
