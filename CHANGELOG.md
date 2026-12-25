@@ -6,6 +6,13 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [4.2.3](https://github.com/startips/Xmusic/compare/v4.2.2...v4.2.3) - 2026-12-25
+
+### 优化与修复
+
+- **拖拽排序形态与质感修复**：修复曲目列表、我的曲库（内置宫格、自建歌单、横屏侧栏）、歌单分类标签及音源选择条在长按拖拽排序时圆角丢失或边缘生硬的问题，统一保留卡片圆角形状，并补充拖拽抬升阴影、柔和高亮描边与周边条目轻微淡化层次
+- **歌单交互反馈打磨**：优化「添加到歌单」弹窗与歌单/曲目条目的按压缩放回弹、背景过渡及分段卡片视觉反馈
+
 ## [4.2.2](https://github.com/startips/Xmusic/compare/v4.2.1...v4.2.2) - 2026-12-25
 
 ### 节日呈现
