@@ -1277,7 +1277,7 @@ private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {
 extension XmusicCoreTests {
     func testBatch3CAuditFixes() async throws {
         // 1. SettingsCodec preserves local/unknown keys and writes NSNull for cleared customSeed
-        let localRaw = #"{"version":"2.1","common.themeMode":"dark","custom.futureFlag":"keep","macos.useSystemAccent":true,"theme.customSeed":"\#ff0000"}"#
+        let localRaw = #"{"version":"2.1","common.themeMode":"dark","custom.futureFlag":"keep","macos.useSystemAccent":true,"theme.customSeed":"#ff0000"}"#
         let mergedRaw = try SettingsCodec.mergeRemoteSettingsPreservingLocal(
             currentRawJSON: localRaw,
             remoteObj: ["common.themeMode": "light", "macos.useSystemAccent": false],
