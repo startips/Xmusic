@@ -703,6 +703,84 @@ class XmusicStorageEngine private constructor(
     }
   }
 
+  fun upsertPlaylistTrackAtTopWithCap(
+    listId: String,
+    trackId: String,
+    trackJson: String,
+    maxCount: Int,
+  ) {
+    if (trackId.isBlank() || trackJson.isBlank()) return
+    synchronized(writeLock) {
+      val db = ensureReady()
+      val obsoleteBlobs = ArrayList<String>(1)
+      db.beginTransactionNonExclusive()
+      try {
+        migrateLegacyPlaylistInTransaction(db, listId, obsoleteBlobs)
+        var minPos = 0L
+        db.rawQuery(
+          "SELECT MIN(pos) FROM $TABLE_PLAYLIST_TRACKS WHERE list_id = ?",
+          arrayOf(listId),
+        ).use { c ->
+          if (c.moveToFirst() && !c.isNull(0)) {
+            minPos = c.getLong(0)
+          }
+        }
+        val fields = try {
+          extractSearchFields(JSONObject(trackJson))
+        } catch (_: Exception) {
+          Triple("", "", "")
+        }
+        // Use INSERT OR REPLACE (compatible with SQLite 3.19.4 on minSdk 26;
+        // ON CONFLICT DO UPDATE requires SQLite 3.24+ / API 29).
+        val upsertStmt = db.compileStatement(
+          """
+          INSERT OR REPLACE INTO $TABLE_PLAYLIST_TRACKS
+            (list_id, track_id, pos, payload, search_name, search_singer, search_album)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          """.trimIndent(),
+        )
+        try {
+          upsertStmt.bindString(1, listId)
+          upsertStmt.bindString(2, trackId)
+          upsertStmt.bindLong(3, minPos - 1L)
+          upsertStmt.bindString(4, trackJson)
+          upsertStmt.bindString(5, fields.first)
+          upsertStmt.bindString(6, fields.second)
+          upsertStmt.bindString(7, fields.third)
+          upsertStmt.executeInsert()
+        } finally {
+          upsertStmt.close()
+        }
+        if (maxCount > 0) {
+          val trimStmt = db.compileStatement(
+            """
+            DELETE FROM $TABLE_PLAYLIST_TRACKS
+            WHERE list_id = ?
+              AND track_id NOT IN (
+                SELECT track_id FROM $TABLE_PLAYLIST_TRACKS
+                WHERE list_id = ?
+                ORDER BY pos ASC, track_id ASC
+                LIMIT ?
+              )
+            """.trimIndent(),
+          )
+          try {
+            trimStmt.bindString(1, listId)
+            trimStmt.bindString(2, listId)
+            trimStmt.bindLong(3, maxCount.toLong())
+            trimStmt.executeUpdateDelete()
+          } finally {
+            trimStmt.close()
+          }
+        }
+        db.setTransactionSuccessful()
+      } finally {
+        db.endTransaction()
+      }
+      deleteBlobFilesQuietly(obsoleteBlobs)
+    }
+  }
+
   fun removePlaylistTracks(listId: String, trackIds: List<String>) {
     if (trackIds.isEmpty()) return
     synchronized(writeLock) {

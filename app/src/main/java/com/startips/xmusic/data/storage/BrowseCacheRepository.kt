@@ -55,9 +55,74 @@ class BrowseCacheRepository(
 ) {
   companion object {
     const val KEY_PREFIX = "@browse_cache__"
+    const val KEY_INDEX = "${KEY_PREFIX}index_v1"
     const val TTL_META_MS = 6L * 60L * 60L * 1000L
     const val TTL_LIST_MS = 30L * 60L * 1000L
     private const val MAX_MEM_ENTRIES = 60
+    internal const val MAX_DISK_ENTRIES = 120
+    internal const val MAX_DISK_BYTES = 16L * 1024L * 1024L
+    internal const val DISK_EXPIRE_MS = 7L * 24L * 60L * 60L * 1000L
+
+    internal data class DiskCacheEntryMeta(
+      val key: String,
+      val touchedAtMs: Long,
+      val sizeBytes: Int,
+    )
+
+    internal fun parseDiskIndexJson(raw: String?): MutableMap<String, DiskCacheEntryMeta> {
+      val out = LinkedHashMap<String, DiskCacheEntryMeta>()
+      if (raw.isNullOrBlank()) return out
+      runCatching {
+        val obj = JSONObject(raw)
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val item = obj.optJSONObject(k) ?: continue
+          val ts = item.optLong("t", 0L)
+          val sz = item.optInt("s", 0).coerceAtLeast(0)
+          out[k] = DiskCacheEntryMeta(key = k, touchedAtMs = ts, sizeBytes = sz)
+        }
+      }
+      return out
+    }
+
+    internal fun serializeDiskIndexJson(entries: Map<String, DiskCacheEntryMeta>): String {
+      val obj = JSONObject()
+      for ((k, meta) in entries) {
+        obj.put(k, JSONObject().put("t", meta.touchedAtMs).put("s", meta.sizeBytes))
+      }
+      return obj.toString()
+    }
+
+    internal fun computeDiskEvictions(
+      entries: Map<String, DiskCacheEntryMeta>,
+      nowMs: Long,
+      maxEntries: Int = MAX_DISK_ENTRIES,
+      maxBytes: Long = MAX_DISK_BYTES,
+      expireMs: Long = DISK_EXPIRE_MS,
+    ): List<String> {
+      val evict = ArrayList<String>()
+      val remaining = ArrayList<DiskCacheEntryMeta>(entries.size)
+      for (meta in entries.values) {
+        val age = nowMs - meta.touchedAtMs
+        if (age > expireMs || meta.touchedAtMs > nowMs + 86_400_000L) {
+          evict.add(meta.key)
+        } else {
+          remaining.add(meta)
+        }
+      }
+      remaining.sortWith(compareBy<DiskCacheEntryMeta>({ it.touchedAtMs }, { it.key }))
+      var totalBytes = remaining.sumOf { it.sizeBytes.toLong() }
+      var count = remaining.size
+      var idx = 0
+      while (idx < remaining.size && (count > maxEntries || (count > 1 && totalBytes > maxBytes))) {
+        val victim = remaining[idx++]
+        evict.add(victim.key)
+        totalBytes -= victim.sizeBytes.toLong()
+        count--
+      }
+      return evict
+    }
 
     internal fun computeDetailHasMore(
       loadedPage: Int,
@@ -683,6 +748,9 @@ class BrowseCacheRepository(
     return words
   }
 
+  private val diskIndexLock = Any()
+  private var diskIndex: MutableMap<String, DiskCacheEntryMeta>? = null
+
   fun clearMemory() {
     tagsCache.clear()
     songListCache.clear()
@@ -690,6 +758,9 @@ class BrowseCacheRepository(
     boardsCache.clear()
     boardDetailCache.clear()
     hotSearchCache.clear()
+    synchronized(diskIndexLock) {
+      diskIndex = null
+    }
   }
 
   private fun songListMemKey(source: String, sortId: String, tagId: String): String = "$source|$sortId|$tagId"
@@ -715,9 +786,37 @@ class BrowseCacheRepository(
   }
 
   private fun saveDiskAsync(key: String, serializer: () -> String) {
-    scope.launch(Dispatchers.IO) {
+    scope.launch(storageEngine.ioWriteDispatcher) {
       runCatching {
-        storageEngine.setItem(key, serializer())
+        val payload = serializer()
+        val nowMs = System.currentTimeMillis()
+        storageEngine.setItem(key, payload)
+        val (toEvict, indexJson) = synchronized(diskIndexLock) {
+          val index = diskIndex ?: run {
+            val loaded = parseDiskIndexJson(runCatching { storageEngine.getItem(KEY_INDEX) }.getOrNull())
+            if (loaded.isEmpty()) {
+              runCatching { storageEngine.getAllKeys() }.getOrDefault(emptyList()).forEach { existingKey ->
+                if (existingKey.startsWith(KEY_PREFIX) && existingKey != KEY_INDEX && existingKey !in loaded) {
+                  loaded[existingKey] = DiskCacheEntryMeta(existingKey, nowMs - (DISK_EXPIRE_MS / 2L), 0)
+                }
+              }
+            }
+            diskIndex = loaded
+            loaded
+          }
+          index[key] = DiskCacheEntryMeta(
+            key = key,
+            touchedAtMs = nowMs,
+            sizeBytes = payload.toByteArray(Charsets.UTF_8).size,
+          )
+          val evictions = computeDiskEvictions(index, nowMs)
+          evictions.forEach { index.remove(it) }
+          evictions to serializeDiskIndexJson(index)
+        }
+        if (toEvict.isNotEmpty()) {
+          storageEngine.multiRemove(toEvict)
+        }
+        storageEngine.setItem(KEY_INDEX, indexJson)
       }
     }
   }

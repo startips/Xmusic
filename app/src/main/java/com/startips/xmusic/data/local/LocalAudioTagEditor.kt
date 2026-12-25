@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
@@ -37,6 +38,7 @@ object LocalAudioTagEditor {
   private val MANAGED_ID3_FRAMES = setOf("TIT2", "TPE1", "TALB", "USLT")
   private val MANAGED_VORBIS_KEYS = setOf("TITLE", "ARTIST", "ALBUM", "LYRICS", "UNSYNCEDLYRICS")
   private const val MAX_METADATA_BYTES = 32 * 1024 * 1024
+  internal const val MAX_SINGLE_TEXT_FRAME_BYTES = 2 * 1024 * 1024
 
   private data class PreservedId3Frame(
     val id: String,
@@ -187,16 +189,292 @@ object LocalAudioTagEditor {
     }
   }
 
+  private fun readExact(ins: InputStream, buf: ByteArray, offset: Int = 0, len: Int = buf.size): Int {
+    var total = 0
+    while (total < len) {
+      val n = ins.read(buf, offset + total, len - total)
+      if (n <= 0) break
+      total += n
+    }
+    return total
+  }
+
+  private fun skipFully(ins: InputStream, count: Long, scratch: ByteArray): Boolean {
+    var remaining = count
+    while (remaining > 0L) {
+      val skipped = ins.skip(remaining)
+      if (skipped > 0L) {
+        remaining -= skipped
+      } else {
+        val toRead = minOf(scratch.size.toLong(), remaining).toInt()
+        val n = ins.read(scratch, 0, toRead)
+        if (n <= 0) return false
+        remaining -= n
+      }
+    }
+    return true
+  }
+
+  private fun readId3v2FromFile(file: File): AudioTagData? {
+    RandomAccessFile(file, "r").use { raf ->
+      if (raf.length() < 10L) return null
+      val hdr = ByteArray(10)
+      raf.readFully(hdr)
+      if (hdr[0] != 'I'.code.toByte() || hdr[1] != 'D'.code.toByte() || hdr[2] != '3'.code.toByte()) {
+        return null
+      }
+      val major = hdr[3].toInt() and 0xFF
+      if (major != 3 && major != 4) return null
+      val flags = hdr[5].toInt() and 0xFF
+      val tagSize = decodeSyncSafeInt(hdr, 6)
+      if (tagSize <= 0 || tagSize > MAX_METADATA_BYTES) return null
+      val tagEnd = minOf(raf.length(), 10L + tagSize.toLong())
+      if ((flags and 0x80) != 0) {
+        // Global unsynchronization requires decoding the full tag before seeking frame lengths.
+        val bytes = ByteArray(tagEnd.toInt())
+        System.arraycopy(hdr, 0, bytes, 0, 10)
+        raf.readFully(bytes, 10, bytes.size - 10)
+        return readId3v2Tags(bytes)
+      }
+      var offset = 10L
+      if ((flags and 0x40) != 0) {
+        if (offset + 4L > tagEnd) return null
+        val extHdr = ByteArray(4)
+        raf.readFully(extHdr)
+        val extSize = if (major == 4) decodeSyncSafeInt(extHdr, 0) else decodeBigEndianInt(extHdr, 0) + 4
+        if (extSize < 4 || offset + extSize.toLong() > tagEnd) return null
+        offset += extSize.toLong()
+        raf.seek(offset)
+      }
+      var title = ""
+      var artist = ""
+      var album = ""
+      var lyric = ""
+      val frameHdr = ByteArray(10)
+      while (offset + 10L <= tagEnd) {
+        raf.seek(offset)
+        raf.readFully(frameHdr)
+        if (frameHdr[0] == 0.toByte()) break
+        val frameId = String(frameHdr, 0, 4, StandardCharsets.ISO_8859_1)
+        if (!isValidFrameId(frameId)) break
+        val frameSize = if (major == 4) {
+          decodeSyncSafeInt(frameHdr, 4)
+        } else {
+          decodeBigEndianInt(frameHdr, 4)
+        }
+        val nextOffset = offset + 10L + frameSize.toLong()
+        if (frameSize <= 0 || nextOffset > tagEnd) break
+        val frameFlags1 = frameHdr[9].toInt() and 0xFF
+        if (frameId in MANAGED_ID3_FRAMES && frameSize <= MAX_SINGLE_TEXT_FRAME_BYTES) {
+          val rawPayload = ByteArray(frameSize)
+          raf.readFully(rawPayload)
+          val payload = if (major == 4 && (frameFlags1 and 0x02) != 0) {
+            deUnsync(rawPayload, 0, rawPayload.size)
+          } else {
+            rawPayload
+          }
+          var payloadStart = 0
+          var payloadLen = payload.size
+          if (major == 4 && (frameFlags1 and 0x01) != 0 && payloadLen > 4) {
+            payloadStart += 4
+            payloadLen -= 4
+          }
+          when (frameId) {
+            "TIT2" -> title = decodeId3TextPayload(payload, payloadStart, payloadLen)
+            "TPE1" -> artist = decodeId3TextPayload(payload, payloadStart, payloadLen)
+            "TALB" -> album = decodeId3TextPayload(payload, payloadStart, payloadLen)
+            "USLT" -> lyric = decodeId3UsltPayload(payload, payloadStart, payloadLen)
+          }
+        }
+        offset = nextOffset
+      }
+      return AudioTagData(title = title, artist = artist, album = album, lyric = lyric, ext = "mp3")
+    }
+  }
+
+  private fun readFlacVorbisFromFile(file: File): AudioTagData? {
+    RandomAccessFile(file, "r").use { raf ->
+      val fileLen = raf.length()
+      if (fileLen < 8L) return null
+      val magic = ByteArray(4)
+      raf.readFully(magic)
+      if (magic[0] != 'f'.code.toByte() || magic[1] != 'L'.code.toByte() ||
+        magic[2] != 'a'.code.toByte() || magic[3] != 'C'.code.toByte()
+      ) {
+        return null
+      }
+      var title = ""
+      var artist = ""
+      var album = ""
+      var lyric = ""
+      var offset = 4L
+      val blkHdr = ByteArray(4)
+      while (offset + 4L <= fileLen && offset <= MAX_METADATA_BYTES.toLong()) {
+        raf.seek(offset)
+        raf.readFully(blkHdr)
+        val header = blkHdr[0].toInt() and 0xFF
+        val isLast = (header and 0x80) != 0
+        val blockType = header and 0x7F
+        val blockLen = ((blkHdr[1].toInt() and 0xFF) shl 16) or
+          ((blkHdr[2].toInt() and 0xFF) shl 8) or
+          (blkHdr[3].toInt() and 0xFF)
+        val blockStart = offset + 4L
+        val nextOffset = blockStart + blockLen.toLong()
+        if (blockLen < 0 || nextOffset > fileLen) break
+        if (blockType == 4 && blockLen <= MAX_SINGLE_TEXT_FRAME_BYTES * 2) {
+          val data = ByteArray(blockLen)
+          raf.readFully(data)
+          val comments = parseVorbisComments(data, 0, blockLen)
+          for ((k, v) in comments) {
+            when (k.uppercase(Locale.ROOT)) {
+              "TITLE" -> title = v
+              "ARTIST" -> artist = v
+              "ALBUM" -> album = v
+              "LYRICS", "UNSYNCEDLYRICS" -> if (lyric.isBlank()) lyric = v
+            }
+          }
+          break
+        }
+        offset = nextOffset
+        if (isLast) break
+      }
+      return AudioTagData(title = title, artist = artist, album = album, lyric = lyric, ext = "flac")
+    }
+  }
+
+  internal fun readEmbeddedTagsFromStream(ins: InputStream, extHint: String = ""): AudioTagData? {
+    val magic = ByteArray(4)
+    if (readExact(ins, magic, 0, 4) < 4) return null
+    val ext = extHint.lowercase(Locale.ROOT)
+    val scratch = ByteArray(16 * 1024)
+
+    if (magic[0] == 'I'.code.toByte() && magic[1] == 'D'.code.toByte() && magic[2] == '3'.code.toByte()) {
+      val restHdr = ByteArray(6)
+      if (readExact(ins, restHdr, 0, 6) < 6) return null
+      val hdr = ByteArray(10)
+      System.arraycopy(magic, 0, hdr, 0, 4)
+      System.arraycopy(restHdr, 0, hdr, 4, 6)
+      val major = hdr[3].toInt() and 0xFF
+      if (major != 3 && major != 4) return null
+      val flags = hdr[5].toInt() and 0xFF
+      val tagSize = decodeSyncSafeInt(hdr, 6)
+      if (tagSize <= 0 || tagSize > MAX_METADATA_BYTES) return null
+      val tagEnd = 10L + tagSize.toLong()
+      if ((flags and 0x80) != 0) {
+        val bytes = ByteArray(10 + tagSize)
+        System.arraycopy(hdr, 0, bytes, 0, 10)
+        val n = readExact(ins, bytes, 10, tagSize)
+        val actual = if (n == tagSize) bytes else bytes.copyOf(10 + n)
+        return readId3v2Tags(actual)?.copy(ext = ext.ifBlank { "mp3" })
+      }
+      var offset = 10L
+      if ((flags and 0x40) != 0) {
+        if (offset + 4L > tagEnd) return null
+        val extHdr = ByteArray(4)
+        if (readExact(ins, extHdr, 0, 4) < 4) return null
+        val extSize = if (major == 4) decodeSyncSafeInt(extHdr, 0) else decodeBigEndianInt(extHdr, 0) + 4
+        if (extSize < 4 || offset + extSize.toLong() > tagEnd) return null
+        if (!skipFully(ins, (extSize - 4).toLong(), scratch)) return null
+        offset += extSize.toLong()
+      }
+      var title = ""
+      var artist = ""
+      var album = ""
+      var lyric = ""
+      val frameHdr = ByteArray(10)
+      while (offset + 10L <= tagEnd) {
+        if (readExact(ins, frameHdr, 0, 10) < 10) break
+        if (frameHdr[0] == 0.toByte()) break
+        val frameId = String(frameHdr, 0, 4, StandardCharsets.ISO_8859_1)
+        if (!isValidFrameId(frameId)) break
+        val frameSize = if (major == 4) {
+          decodeSyncSafeInt(frameHdr, 4)
+        } else {
+          decodeBigEndianInt(frameHdr, 4)
+        }
+        val nextOffset = offset + 10L + frameSize.toLong()
+        if (frameSize <= 0 || nextOffset > tagEnd) break
+        val frameFlags1 = frameHdr[9].toInt() and 0xFF
+        if (frameId in MANAGED_ID3_FRAMES && frameSize <= MAX_SINGLE_TEXT_FRAME_BYTES) {
+          val rawPayload = ByteArray(frameSize)
+          if (readExact(ins, rawPayload, 0, frameSize) < frameSize) break
+          val payload = if (major == 4 && (frameFlags1 and 0x02) != 0) {
+            deUnsync(rawPayload, 0, rawPayload.size)
+          } else {
+            rawPayload
+          }
+          var payloadStart = 0
+          var payloadLen = payload.size
+          if (major == 4 && (frameFlags1 and 0x01) != 0 && payloadLen > 4) {
+            payloadStart += 4
+            payloadLen -= 4
+          }
+          when (frameId) {
+            "TIT2" -> title = decodeId3TextPayload(payload, payloadStart, payloadLen)
+            "TPE1" -> artist = decodeId3TextPayload(payload, payloadStart, payloadLen)
+            "TALB" -> album = decodeId3TextPayload(payload, payloadStart, payloadLen)
+            "USLT" -> lyric = decodeId3UsltPayload(payload, payloadStart, payloadLen)
+          }
+        } else {
+          if (!skipFully(ins, frameSize.toLong(), scratch)) break
+        }
+        offset = nextOffset
+      }
+      return AudioTagData(title = title, artist = artist, album = album, lyric = lyric, ext = ext.ifBlank { "mp3" })
+    }
+
+    if (magic[0] == 'f'.code.toByte() && magic[1] == 'L'.code.toByte() &&
+      magic[2] == 'a'.code.toByte() && magic[3] == 'C'.code.toByte()
+    ) {
+      var title = ""
+      var artist = ""
+      var album = ""
+      var lyric = ""
+      var offset = 4L
+      val blkHdr = ByteArray(4)
+      while (offset <= MAX_METADATA_BYTES.toLong()) {
+        if (readExact(ins, blkHdr, 0, 4) < 4) break
+        val header = blkHdr[0].toInt() and 0xFF
+        val isLast = (header and 0x80) != 0
+        val blockType = header and 0x7F
+        val blockLen = ((blkHdr[1].toInt() and 0xFF) shl 16) or
+          ((blkHdr[2].toInt() and 0xFF) shl 8) or
+          (blkHdr[3].toInt() and 0xFF)
+        if (blockLen < 0) break
+        val nextOffset = offset + 4L + blockLen.toLong()
+        if (blockType == 4 && blockLen <= MAX_SINGLE_TEXT_FRAME_BYTES * 2) {
+          val data = ByteArray(blockLen)
+          if (readExact(ins, data, 0, blockLen) < blockLen) break
+          val comments = parseVorbisComments(data, 0, blockLen)
+          for ((k, v) in comments) {
+            when (k.uppercase(Locale.ROOT)) {
+              "TITLE" -> title = v
+              "ARTIST" -> artist = v
+              "ALBUM" -> album = v
+              "LYRICS", "UNSYNCEDLYRICS" -> if (lyric.isBlank()) lyric = v
+            }
+          }
+          break
+        } else {
+          if (!skipFully(ins, blockLen.toLong(), scratch)) break
+        }
+        offset = nextOffset
+        if (isLast) break
+      }
+      return AudioTagData(title = title, artist = artist, album = album, lyric = lyric, ext = ext.ifBlank { "flac" })
+    }
+    return null
+  }
+
   fun readEmbeddedTagsFromFile(file: File): AudioTagData? {
     if (!file.isFile || !file.canRead()) return null
     val ext = file.extension.lowercase(Locale.ROOT)
     return try {
-      val bytes = readHeaderBytes(file, maxBytes = 2 * 1024 * 1024)
       when (ext) {
-        "mp3" -> readId3v2Tags(bytes)?.copy(ext = ext)
-        "flac" -> readFlacVorbisTags(bytes)?.copy(ext = ext)
+        "mp3" -> readId3v2FromFile(file)?.copy(ext = ext)
+        "flac" -> readFlacVorbisFromFile(file)?.copy(ext = ext)
         else -> {
-          readId3v2Tags(bytes)?.copy(ext = ext) ?: readFlacVorbisTags(bytes)?.copy(ext = ext)
+          readId3v2FromFile(file)?.copy(ext = ext) ?: readFlacVorbisFromFile(file)?.copy(ext = ext)
         }
       }
     } catch (_: Exception) {
@@ -207,24 +485,8 @@ object LocalAudioTagEditor {
   fun readEmbeddedTagsFromContentUri(context: Context, uri: Uri, extHint: String = ""): AudioTagData? {
     val ext = extHint.lowercase(Locale.ROOT)
     return try {
-      val bytes = context.contentResolver.openInputStream(uri)?.use { ins ->
-        val maxBytes = 2 * 1024 * 1024
-        val buf = ByteArrayOutputStream()
-        val chunk = ByteArray(16 * 1024)
-        var total = 0
-        while (total < maxBytes) {
-          val toRead = minOf(chunk.size, maxBytes - total)
-          val n = ins.read(chunk, 0, toRead)
-          if (n <= 0) break
-          buf.write(chunk, 0, n)
-          total += n
-        }
-        buf.toByteArray()
-      } ?: return null
-      when (ext) {
-        "mp3" -> readId3v2Tags(bytes)?.copy(ext = ext)
-        "flac" -> readFlacVorbisTags(bytes)?.copy(ext = ext)
-        else -> readId3v2Tags(bytes)?.copy(ext = ext) ?: readFlacVorbisTags(bytes)?.copy(ext = ext)
+      context.contentResolver.openInputStream(uri)?.use { ins ->
+        readEmbeddedTagsFromStream(ins, ext)
       }
     } catch (_: Exception) {
       null

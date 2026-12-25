@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Collator
@@ -334,11 +335,11 @@ class PlaylistRepository(
    * without async `refreshAll()` races, while cleaning up orphaned tracks of deleted user playlists.
    * Callers should invoke this on a background/IO thread.
    */
-  fun applyRestoredPlaylists(
+  suspend fun applyRestoredPlaylists(
     defaultTracks: List<MusicTrack>? = null,
     loveTracks: List<MusicTrack>? = null,
     userLists: List<Pair<UserPlaylistInfo, List<MusicTrack>>>? = null,
-  ) {
+  ) = withContext(storageEngine.ioWriteDispatcher) {
     val dedupedDefault = defaultTracks?.distinctBy { it.id }
     val dedupedLove = loveTracks?.distinctBy { it.id }
     val dedupedUsers = userLists?.filter { (info, _) -> info.id !in BUILTIN_IDS }
@@ -463,19 +464,12 @@ class PlaylistRepository(
     }
     scope.launch(storageEngine.ioWriteDispatcher) {
       synchronized(dbWriteLock) {
-        storageEngine.removePlaylistTracks(LIST_ID_DEFAULT, listOf(track.id))
-        val arr = JSONArray().put(track.toStorageJson()).toString()
-        storageEngine.addPlaylistTracks(LIST_ID_DEFAULT, arr, atTop = true)
-        val latestOrdered = synchronized(stateLock) { tracksCache[LIST_ID_DEFAULT].orEmpty() }
-        if (latestOrdered.size >= MAX_DEFAULT_HISTORY) {
-          val keptIds = latestOrdered.mapTo(HashSet()) { it.id }
-          val stale = parseTracksArray(storageEngine.getPlaylistTracksJson(LIST_ID_DEFAULT))
-            .filter { it.id !in keptIds }
-            .map { it.id }
-          if (stale.isNotEmpty()) {
-            storageEngine.removePlaylistTracks(LIST_ID_DEFAULT, stale)
-          }
-        }
+        storageEngine.upsertPlaylistTrackAtTopWithCap(
+          listId = LIST_ID_DEFAULT,
+          trackId = track.id,
+          trackJson = track.toStorageJson().toString(),
+          maxCount = MAX_DEFAULT_HISTORY,
+        )
       }
     }
     onLocalPlaylistMutated?.invoke()
@@ -767,6 +761,7 @@ class PlaylistRepository(
             val merged = track.copy(
               localFilePath = track.localFilePath?.takeIf { it.isNotBlank() } ?: item.localFilePath,
               localExt = track.localExt?.takeIf { it.isNotBlank() } ?: item.localExt,
+              localQuality = track.localQuality?.takeIf { it.isNotBlank() } ?: item.localQuality,
               localLyric = if (track.localFilePath.isNullOrBlank() && track.localLyric == null) {
                 item.localLyric
               } else {
@@ -816,7 +811,7 @@ class PlaylistRepository(
         val updated = list.map { item ->
           if (item.id in idSet && item.source != "local" && (!item.localFilePath.isNullOrBlank() || !item.localExt.isNullOrBlank())) {
             changed = true
-            val cleared = item.copy(localFilePath = null, localExt = null)
+            val cleared = item.copy(localFilePath = null, localExt = null, localQuality = null)
             matched.add(lid to cleared)
             cleared
           } else {

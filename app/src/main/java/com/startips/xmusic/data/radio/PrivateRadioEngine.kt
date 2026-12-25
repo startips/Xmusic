@@ -317,50 +317,56 @@ class PrivateRadioEngine(
     val txSeeds = selectedSeeds.filter { it.source == "tx" }.toMutableList()
     val wySeeds = selectedSeeds.filter { it.source == "wy" }
 
-    // If user has no direct tx seed, map 1 non-tx seed to tx so QQ GetSimilarSongs can work for all 5 sources
-    val mappedTxSeedPair: Pair<MusicTrack, String>? = if (txSeeds.isEmpty() && selectedSeeds.isNotEmpty()) {
-      val anchor = selectedSeeds.first()
-      val searchHits = runCatching {
-        catalogClient.searchMusic("tx", "${anchor.name} ${anchor.singer}", page = 1, limit = 8)
-      }.getOrDefault(emptyList())
-      val matched = if (searchHits.isNotEmpty()) {
-        CrossSourceMatcher.findMatchingTracks(
-          anchor,
-          listOf(
-            com.startips.xmusic.data.musicsdk.common.SearchMusicResult(
-              source = "tx",
-              list = searchHits,
-              total = searchHits.size,
-              page = 1,
-              limit = 8,
-              allPage = 1,
-            ),
-          ),
-        ).firstOrNull() ?: searchHits.firstOrNull()
-      } else {
-        null
-      }
-      matched?.let { it to anchor.name }
-    } else {
-      null
-    }
-
-    // Channel 1 + Related Playlist discovery (concurrent)
-    val txRelationSeeds: List<Pair<MusicTrack, String>> = buildList {
-      txSeeds.take(2).forEach { add(it to it.name) }
-      if (size < 2 && mappedTxSeedPair != null) add(mappedTxSeedPair)
-    }
-
-    val txRelationsDeferred = txRelationSeeds.map { (seed, label) ->
+    // Channel 1 + Related Playlist discovery (concurrent; if user has no direct tx seed,
+    // map 1 non-tx seed to tx and fetch relations in parallel with all other channels).
+    val txRelationsDeferred = txSeeds.take(2).map { seed ->
       async {
         try {
-          label to catalogClient.getTxTrackRelations(seed)
+          seed.name to catalogClient.getTxTrackRelations(seed)
         } catch (ce: CancellationException) {
           throw ce
         } catch (_: Exception) {
-          label to TxTrackRelationResult(emptyList(), emptyList())
+          seed.name to TxTrackRelationResult(emptyList(), emptyList())
         }
       }
+    }
+    val mappedTxRelationDeferred = if (txSeeds.isEmpty() && selectedSeeds.isNotEmpty()) {
+      val anchor = selectedSeeds.first()
+      async {
+        val searchHits = try {
+          catalogClient.searchMusic("tx", "${anchor.name} ${anchor.singer}", page = 1, limit = 8)
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (_: Exception) {
+          emptyList()
+        }
+        val matched = if (searchHits.isNotEmpty()) {
+          CrossSourceMatcher.findMatchingTracks(
+            anchor,
+            listOf(
+              com.startips.xmusic.data.musicsdk.common.SearchMusicResult(
+                source = "tx",
+                list = searchHits,
+                total = searchHits.size,
+                page = 1,
+                limit = 8,
+                allPage = 1,
+              ),
+            ),
+          ).firstOrNull() ?: searchHits.firstOrNull()
+        } else {
+          null
+        } ?: return@async null
+        try {
+          anchor.name to catalogClient.getTxTrackRelations(matched)
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (_: Exception) {
+          anchor.name to TxTrackRelationResult(emptyList(), emptyList())
+        }
+      }
+    } else {
+      null
     }
 
     val wyRelatedDeferred = wySeeds.take(2).map { seed ->
@@ -436,7 +442,10 @@ class PrivateRadioEngine(
     }
 
     // Await first wave
-    val txRelations = txRelationsDeferred.awaitAll()
+    val txRelations = buildList {
+      addAll(txRelationsDeferred.awaitAll())
+      mappedTxRelationDeferred?.await()?.let(::add)
+    }
     val wyRelatedPlaylists = wyRelatedDeferred.awaitAll().flatten()
     val artistDiveResults = artistDiveDeferred.awaitAll()
     val exploreTracks = exploreDeferred.await()

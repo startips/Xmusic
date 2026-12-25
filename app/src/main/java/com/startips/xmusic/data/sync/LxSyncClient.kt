@@ -525,11 +525,13 @@ class LxSyncClient(
     val hasUserList = payload.has("userList")
     if (hasDefault || hasLove || hasUserList) {
       val safeUserLists = if (hasUserList) userLists.filter { (info, _) -> info.id !in BUILTIN_LIST_IDS } else null
-      playlistRepository.applyRestoredPlaylists(
-        defaultTracks = if (hasDefault) defList else null,
-        loveTracks = if (hasLove) loveList else null,
-        userLists = safeUserLists,
-      )
+      kotlinx.coroutines.runBlocking<Unit> {
+        playlistRepository.applyRestoredPlaylists(
+          defaultTracks = if (hasDefault) defList else null,
+          loveTracks = if (hasLove) loveList else null,
+          userLists = safeUserLists,
+        )
+      }
     }
   }
 

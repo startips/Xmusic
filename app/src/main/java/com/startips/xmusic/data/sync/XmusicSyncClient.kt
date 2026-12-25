@@ -305,10 +305,10 @@ class XmusicSyncClient(
   @Volatile
   private var applyingRemoteModule: String? = null
 
-  @Volatile
   private var inForeground: Boolean = false
-
-  @Volatile
+  private val wsLock = Any()
+  private var wsGeneration = 0L
+  private var wsConnecting = false
   private var activeWebSocket: WebSocket? = null
 
   private var reconnectJob: Job? = null
@@ -459,7 +459,6 @@ class XmusicSyncClient(
 
   fun unpair() {
     val cfg = currentConfig()
-    closeWebSocket("Unpaired")
     debounceJobs.values.forEach { it.cancel() }
     debounceJobs.clear()
     updateConfig { prev ->
@@ -471,6 +470,7 @@ class XmusicSyncClient(
         statsEpoch = 0L,
       )
     }
+    closeWebSocket("Unpaired")
     _state.update { it.copy(isConnected = false, isConnecting = false, isSyncing = false, lastError = null, statusMessage = "") }
     if (cfg.isPaired) {
       scope.launch(Dispatchers.IO) {
@@ -510,7 +510,7 @@ class XmusicSyncClient(
   }
 
   fun onAppForeground() {
-    inForeground = true
+    synchronized(wsLock) { inForeground = true }
     val cfg = currentConfig()
     if (!cfg.isPaired) return
     openWebSocketIfNeeded()
@@ -520,10 +520,8 @@ class XmusicSyncClient(
   }
 
   fun onAppBackground() {
-    inForeground = false
+    synchronized(wsLock) { inForeground = false }
     val cfg = currentConfig()
-    reconnectJob?.cancel()
-    reconnectJob = null
     closeWebSocket("Background")
     if (cfg.isPaired && (cfg.dirtyModules.isNotEmpty() || debounceJobs.isNotEmpty())) {
       debounceJobs.values.forEach { it.cancel() }
@@ -738,7 +736,7 @@ class XmusicSyncClient(
     }
   }
 
-  private fun pushModuleLocked(cfg: StoredSyncConfig, module: String, baseRevision: Long) {
+  private suspend fun pushModuleLocked(cfg: StoredSyncConfig, module: String, baseRevision: Long) {
     val genBeforePush = currentDirtyGen(module)
     val payloadObj = exportLocalModulePayload(module, cfg)
     val reqJson = JSONObject().apply {
@@ -775,7 +773,7 @@ class XmusicSyncClient(
     }
   }
 
-  private fun pullModuleLocked(cfg: StoredSyncConfig, module: String) {
+  private suspend fun pullModuleLocked(cfg: StoredSyncConfig, module: String) {
     val localRev = cfg.revisions[module] ?: 0L
     val genBeforePull = currentDirtyGen(module)
     val req = Request.Builder()
@@ -838,7 +836,7 @@ class XmusicSyncClient(
     }
   }
 
-  private fun applyRemoteModulePayload(module: String, payload: JSONObject) {
+  private suspend fun applyRemoteModulePayload(module: String, payload: JSONObject) {
     applyingRemoteModule = module
     try {
       when (module) {
@@ -879,8 +877,14 @@ class XmusicSyncClient(
 
   private fun openWebSocketIfNeeded() {
     val cfg = currentConfig()
-    if (!inForeground || !cfg.isPaired) return
-    if (activeWebSocket != null) return
+    if (!cfg.isPaired) return
+    val gen: Long = synchronized(wsLock) {
+      if (!inForeground || activeWebSocket != null || wsConnecting) return
+      wsConnecting = true
+      reconnectJob?.cancel()
+      reconnectJob = null
+      ++wsGeneration
+    }
 
     val wsUrl = toWebSocketUrl(cfg.serverUrl)
     val req = Request.Builder()
@@ -889,75 +893,138 @@ class XmusicSyncClient(
       .build()
 
     _state.update { it.copy(isConnecting = true) }
-    activeWebSocket = wsClient.newWebSocket(req, object : WebSocketListener() {
-      override fun onOpen(webSocket: WebSocket, response: Response) {
-        reconnectAttempt = 0
-        _state.update { it.copy(isConnecting = false, isConnected = true, lastError = null) }
-      }
+    val created = try {
+      wsClient.newWebSocket(req, object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+          val accepted = synchronized(wsLock) {
+            if (wsGeneration != gen || !inForeground) {
+              false
+            } else {
+              activeWebSocket = webSocket
+              wsConnecting = false
+              reconnectAttempt = 0
+              true
+            }
+          }
+          if (!accepted) {
+            webSocket.close(1000, "Superseded")
+            return
+          }
+          _state.update { it.copy(isConnecting = false, isConnected = true, lastError = null) }
+        }
 
-      override fun onMessage(webSocket: WebSocket, text: String) {
-        val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
-        if (obj.optString("type") == "module_updated") {
-          val mod = obj.optString("module", "")
-          val rev = obj.optLong("revision", 0L)
-          val latestCfg = currentConfig()
-          val localRev = latestCfg.revisions[mod] ?: 0L
-          if (mod in latestCfg.enabledModules && rev > localRev) {
-            scope.launch(Dispatchers.IO) { syncSingleModuleInternal(mod) }
+        override fun onMessage(webSocket: WebSocket, text: String) {
+          val obj = runCatching { JSONObject(text) }.getOrNull() ?: return
+          if (obj.optString("type") == "module_updated") {
+            val mod = obj.optString("module", "")
+            val rev = obj.optLong("revision", 0L)
+            val latestCfg = currentConfig()
+            val localRev = latestCfg.revisions[mod] ?: 0L
+            if (mod in latestCfg.enabledModules && rev > localRev) {
+              scope.launch(Dispatchers.IO) { syncSingleModuleInternal(mod) }
+            }
           }
         }
-      }
 
-      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        if (activeWebSocket === webSocket) activeWebSocket = null
-        _state.update { it.copy(isConnecting = false, isConnected = false) }
-        if (response?.code == 401) {
-          handleUnauthorized()
-          return
-        }
-        scheduleReconnect()
-      }
-
-      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-        if (activeWebSocket === webSocket) activeWebSocket = null
-        _state.update { it.copy(isConnecting = false, isConnected = false) }
-        if (code == 1008) {
-          handleUnauthorized()
-          return
-        }
-        if (inForeground && currentConfig().isPaired) {
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+          val isCurrent = synchronized(wsLock) {
+            if (wsGeneration != gen) return@synchronized false
+            if (activeWebSocket === webSocket) activeWebSocket = null
+            wsConnecting = false
+            true
+          }
+          if (!isCurrent) return
+          _state.update { it.copy(isConnecting = false, isConnected = false) }
+          if (response?.code == 401) {
+            handleUnauthorized()
+            return
+          }
           scheduleReconnect()
         }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+          val shouldReconnect = synchronized(wsLock) {
+            if (wsGeneration != gen) return@synchronized null
+            if (activeWebSocket === webSocket) activeWebSocket = null
+            wsConnecting = false
+            inForeground
+          } ?: return
+          _state.update { it.copy(isConnecting = false, isConnected = false) }
+          if (code == 1008) {
+            handleUnauthorized()
+            return
+          }
+          if (shouldReconnect && currentConfig().isPaired) {
+            scheduleReconnect()
+          }
+        }
+      })
+    } catch (_: Exception) {
+      synchronized(wsLock) {
+        if (wsGeneration == gen) wsConnecting = false
       }
-    })
+      _state.update { it.copy(isConnecting = false, isConnected = false) }
+      return
+    }
+
+    val supersedeCreated = synchronized(wsLock) {
+      if (wsGeneration == gen && inForeground) {
+        if (activeWebSocket == null) activeWebSocket = created
+        false
+      } else {
+        true
+      }
+    }
+    if (supersedeCreated) {
+      created.close(1000, "Superseded")
+    }
   }
 
   private fun scheduleReconnect() {
-    if (!inForeground || !currentConfig().isPaired) return
-    reconnectJob?.cancel()
-    val idx = reconnectAttempt.coerceAtMost(RECONNECT_DELAYS_MS.lastIndex)
-    val delayMs = RECONNECT_DELAYS_MS[idx]
-    reconnectAttempt++
-    reconnectJob = scope.launch(Dispatchers.IO) {
+    val cfg = currentConfig()
+    if (!cfg.isPaired) return
+    val delayMs = synchronized(wsLock) {
+      if (!inForeground) return
+      reconnectJob?.cancel()
+      val idx = reconnectAttempt.coerceAtMost(RECONNECT_DELAYS_MS.lastIndex)
+      val d = RECONNECT_DELAYS_MS[idx]
+      reconnectAttempt++
+      d
+    }
+    val job = scope.launch(Dispatchers.IO) {
       delay(delayMs)
-      if (inForeground && currentConfig().isPaired) {
+      val stillFg = synchronized(wsLock) { inForeground }
+      if (stillFg && currentConfig().isPaired) {
         openWebSocketIfNeeded()
         syncAllInternal(forceInitialPush = false)
+      }
+    }
+    synchronized(wsLock) {
+      if (inForeground) {
+        reconnectJob = job
+      } else {
+        job.cancel()
       }
     }
   }
 
   private fun closeWebSocket(reason: String) {
-    reconnectJob?.cancel()
-    reconnectJob = null
-    activeWebSocket?.close(1000, reason)
-    activeWebSocket = null
+    val toClose = synchronized(wsLock) {
+      wsGeneration++
+      wsConnecting = false
+      reconnectJob?.cancel()
+      reconnectJob = null
+      val ws = activeWebSocket
+      activeWebSocket = null
+      ws
+    }
+    toClose?.close(1000, reason)
     _state.update { it.copy(isConnecting = false, isConnected = false) }
   }
 
   private fun handleUnauthorized() {
-    closeWebSocket("Unauthorized")
     updateConfig { prev -> prev.copy(token = "", deviceId = "") }
+    closeWebSocket("Unauthorized")
     _state.update {
       it.copy(
         isConnecting = false,

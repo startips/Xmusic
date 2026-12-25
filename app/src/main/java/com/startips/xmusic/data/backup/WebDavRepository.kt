@@ -6,6 +6,7 @@ import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.storage.XmusicStorageEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -60,7 +61,32 @@ class WebDavRepository(
   companion object {
     const val KEY_WEBDAV = "@xmusic_webdav_config_v1"
     private const val AUTO_BACKUP_INTERVAL_MS = 12L * 3600_000L
+    internal val AUTO_BACKUP_RETRY_BACKOFFS_MS = longArrayOf(
+      5L * 60_000L,
+      15L * 60_000L,
+      30L * 60_000L,
+      60L * 60_000L,
+    )
     private val MANAGED_BACKUP_FILE_RXP = Regex("""^xmusic-backup-\d{8}-\d{6}\.json$""", RegexOption.IGNORE_CASE)
+
+    internal fun shouldTriggerAutoBackup(
+      cfg: WebDavConfig,
+      nowMs: Long,
+      inFlight: Boolean,
+      lastFailedAtMs: Long,
+      failureCount: Int,
+      intervalMs: Long = AUTO_BACKUP_INTERVAL_MS,
+      retryBackoffsMs: LongArray = AUTO_BACKUP_RETRY_BACKOFFS_MS,
+    ): Boolean {
+      if (!cfg.autoBackup || cfg.url.isBlank() || inFlight) return false
+      if (cfg.lastBackupAt > 0L && (nowMs - cfg.lastBackupAt) < intervalMs) return false
+      if (lastFailedAtMs > 0L && failureCount > 0) {
+        val backoff = retryBackoffsMs[(failureCount - 1).coerceIn(0, retryBackoffsMs.lastIndex)]
+        val elapsed = nowMs - lastFailedAtMs
+        if (elapsed in 0L until backoff) return false
+      }
+      return true
+    }
 
     internal fun normalizeRemoteDir(dir: String?): String {
       val trimmed = dir?.trim().orEmpty().ifEmpty { "/Xmusic/" }
@@ -197,7 +223,11 @@ class WebDavRepository(
   private val _snapshots = MutableStateFlow<List<WebDavSnapshot>>(emptyList())
   val snapshots: StateFlow<List<WebDavSnapshot>> = _snapshots.asStateFlow()
 
-  private var autoBackupAttempted = false
+  private var autoBackupInFlight = false
+  private var lastAutoBackupFailedAtMs = 0L
+  private var autoBackupFailureCount = 0
+  @Volatile
+  private var startupDelayCompleted = false
 
   init {
     scope.launch(storageEngine.ioWriteDispatcher) {
@@ -207,32 +237,70 @@ class WebDavRepository(
           _config.value = loaded
         }
       }
-      if (_config.value.autoBackup && _config.value.url.isNotBlank()) {
-        scope.launch(Dispatchers.IO) {
-          delay(10_000L)
-          maybeTriggerAutoBackup()
+      scope.launch(Dispatchers.IO) {
+        delay(10_000L)
+        startupDelayCompleted = true
+        maybeTriggerAutoBackup()
+      }
+    }
+  }
+
+  fun onAppForeground() {
+    if (startupDelayCompleted) {
+      maybeTriggerAutoBackup()
+    }
+  }
+
+  fun maybeTriggerAutoBackup() {
+    val now = System.currentTimeMillis()
+    val cfg: WebDavConfig = synchronized(configLock) {
+      val current = _config.value
+      if (!shouldTriggerAutoBackup(current, now, autoBackupInFlight, lastAutoBackupFailedAtMs, autoBackupFailureCount)) {
+        return
+      }
+      autoBackupInFlight = true
+      current
+    }
+    scope.launch(Dispatchers.IO) {
+      try {
+        val res = uploadBackup(cfg)
+        synchronized(configLock) {
+          if (res.isSuccess) {
+            lastAutoBackupFailedAtMs = 0L
+            autoBackupFailureCount = 0
+          } else {
+            lastAutoBackupFailedAtMs = System.currentTimeMillis()
+            autoBackupFailureCount++
+          }
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        synchronized(configLock) {
+          lastAutoBackupFailedAtMs = System.currentTimeMillis()
+          autoBackupFailureCount++
+        }
+      } finally {
+        synchronized(configLock) {
+          autoBackupInFlight = false
         }
       }
     }
   }
 
-  fun maybeTriggerAutoBackup() {
-    val cfg = _config.value
-    if (!cfg.autoBackup || cfg.url.isBlank()) return
-    val now = System.currentTimeMillis()
-    if (now - cfg.lastBackupAt < AUTO_BACKUP_INTERVAL_MS) return
-    synchronized(configLock) {
-      if (autoBackupAttempted) return
-      autoBackupAttempted = true
-    }
-    scope.launch(Dispatchers.IO) {
-      uploadBackup(cfg)
-    }
-  }
-
   fun updateConfig(transform: (WebDavConfig) -> WebDavConfig) {
     val next = synchronized(configLock) {
-      val updated = transform(_config.value)
+      val prev = _config.value
+      val updated = transform(prev)
+      if (updated.url != prev.url ||
+        updated.username != prev.username ||
+        updated.password != prev.password ||
+        updated.remoteDir != prev.remoteDir ||
+        (updated.autoBackup && !prev.autoBackup)
+      ) {
+        lastAutoBackupFailedAtMs = 0L
+        autoBackupFailureCount = 0
+      }
       _config.value = updated
       localMutated = true
       updated
@@ -290,6 +358,10 @@ class WebDavRepository(
         if (!resp.isSuccessful) error("PUT failed HTTP ${resp.code}")
       }
       updateConfig { it.copy(lastBackupAt = System.currentTimeMillis()) }
+      synchronized(configLock) {
+        lastAutoBackupFailedAtMs = 0L
+        autoBackupFailureCount = 0
+      }
       pruneOldSnapshots(cfg)
       listSnapshots(cfg)
       appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "WebDAV", "Uploaded backup $fileName")

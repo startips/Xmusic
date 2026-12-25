@@ -47,12 +47,46 @@ class PlaylistAutoRefreshManager(
   private val localMusicRepository: LocalMusicRepository,
   private val scope: CoroutineScope,
   private val appLogRepository: AppLogRepository? = null,
+  private val storageEngine: XmusicStorageEngine? = null,
 ) {
   companion object {
+    const val KEY_PENDING_UPDATES = "@playlist_pending_updates_v1"
     const val ONLINE_REFRESH_TTL_MS = 12L * 60L * 60L * 1000L
     const val SWEEP_COOLDOWN_MS = 15L * 60L * 1000L
     const val STARTUP_DELAY_MS = 5_000L
     const val FAILURE_BACKOFF_MS = 30L * 60L * 1000L
+
+    internal fun parsePendingUpdatesJson(raw: String?): Set<String> {
+      if (raw.isNullOrBlank()) return emptySet()
+      return runCatching {
+        val arr = org.json.JSONArray(raw)
+        val out = LinkedHashSet<String>(arr.length())
+        for (i in 0 until arr.length()) {
+          val id = arr.optString(i, "").trim()
+          if (id.isNotEmpty()) out.add(id)
+        }
+        out
+      }.getOrDefault(emptySet())
+    }
+
+    internal fun serializePendingUpdatesJson(ids: Set<String>): String {
+      return org.json.JSONArray().apply {
+        ids.sorted().forEach { put(it) }
+      }.toString()
+    }
+
+    internal fun reconcilePendingUpdates(
+      persisted: Set<String>,
+      validIds: Set<String>,
+      addedInSession: Set<String>,
+      clearedInSession: Set<String>,
+    ): Set<String> {
+      val merged = LinkedHashSet<String>()
+      merged.addAll(persisted)
+      merged.addAll(addedInSession)
+      merged.removeAll(clearedInSession)
+      return merged.filterTo(LinkedHashSet()) { it in validIds }
+    }
     const val LOCAL_SCAN_COOLDOWN_MS = 30L * 60L * 1000L
     const val STATS_DEBOUNCE_MS = 5_000L
     const val INTER_PLAYLIST_DELAY_MS = 1_500L
@@ -145,6 +179,10 @@ class PlaylistAutoRefreshManager(
   private var startupJob: Job? = null
   private var statsDebounceJob: Job? = null
 
+  private val pendingLock = Any()
+  private val sessionAddedPending = HashSet<String>()
+  private val sessionClearedPending = HashSet<String>()
+  private var pendingHydrated = false
   private val _pendingUpdatePlaylistIds = MutableStateFlow<Set<String>>(emptySet())
   val pendingUpdatePlaylistIds: StateFlow<Set<String>> = _pendingUpdatePlaylistIds.asStateFlow()
 
@@ -153,14 +191,53 @@ class PlaylistAutoRefreshManager(
 
   init {
     scope.launch {
+      playlistRepository.awaitInitialHydration()
+      val engine = storageEngine
+      if (engine != null) {
+        val persistedRaw = kotlinx.coroutines.withContext(engine.ioWriteDispatcher) {
+          runCatching { engine.getItem(KEY_PENDING_UPDATES) }.getOrNull()
+        }
+        val persisted = parsePendingUpdatesJson(persistedRaw)
+        val validIds = playlistRepository.userPlaylists.value.mapTo(HashSet()) { it.id }
+        val reconciled = synchronized(pendingLock) {
+          pendingHydrated = true
+          reconcilePendingUpdates(
+            persisted = persisted,
+            validIds = validIds,
+            addedInSession = sessionAddedPending,
+            clearedInSession = sessionClearedPending,
+          )
+        }
+        _pendingUpdatePlaylistIds.value = reconciled
+        if (reconciled != persisted) {
+          persistPendingUpdatesAsync(reconciled)
+        }
+      } else {
+        synchronized(pendingLock) { pendingHydrated = true }
+      }
       playlistRepository.userPlaylists.collect { lists ->
         val validIds = lists.mapTo(HashSet()) { it.id }
+        var changedToPersist: Set<String>? = null
         _pendingUpdatePlaylistIds.update { cur ->
-          val pruned = cur.filterTo(HashSet()) { it in validIds }
-          if (pruned.size == cur.size) cur else pruned
+          val pruned = cur.filterTo(LinkedHashSet()) { it in validIds }
+          if (pruned.size == cur.size) {
+            cur
+          } else {
+            changedToPersist = pruned
+            pruned
+          }
         }
+        changedToPersist?.let { persistPendingUpdatesAsync(it) }
         lastFailedAtMs.keys.retainAll(validIds)
       }
+    }
+  }
+
+  private fun persistPendingUpdatesAsync(ids: Set<String>) {
+    val engine = storageEngine ?: return
+    val json = serializePendingUpdatesJson(ids)
+    scope.launch(engine.ioWriteDispatcher) {
+      runCatching { engine.setItem(KEY_PENDING_UPDATES, json) }
     }
   }
 
@@ -230,7 +307,23 @@ class PlaylistAutoRefreshManager(
   }
 
   fun clearPendingUpdate(playlistId: String) {
-    _pendingUpdatePlaylistIds.update { cur -> if (playlistId in cur) cur - playlistId else cur }
+    var shouldPersist: Set<String>? = null
+    synchronized(pendingLock) {
+      if (!pendingHydrated) {
+        sessionClearedPending.add(playlistId)
+        sessionAddedPending.remove(playlistId)
+      }
+      _pendingUpdatePlaylistIds.update { cur ->
+        if (playlistId in cur) {
+          val next = cur - playlistId
+          shouldPersist = next
+          next
+        } else {
+          cur
+        }
+      }
+    }
+    shouldPersist?.let { persistPendingUpdatesAsync(it) }
     lastFailedAtMs.remove(playlistId)
   }
 
@@ -323,9 +416,23 @@ class PlaylistAutoRefreshManager(
             )
           }
           AutoRefreshOutcome.NEEDS_CONFIRM -> {
-            playlistRepository.touchPlaylistUpdateTime(currentPl.id, finishedAt)
+            if (storageEngine != null) {
+              playlistRepository.touchPlaylistUpdateTime(currentPl.id, finishedAt)
+            }
             lastFailedAtMs.remove(currentPl.id)
-            _pendingUpdatePlaylistIds.update { it + currentPl.id }
+            var nextPending: Set<String>? = null
+            synchronized(pendingLock) {
+              if (!pendingHydrated) {
+                sessionAddedPending.add(currentPl.id)
+                sessionClearedPending.remove(currentPl.id)
+              }
+              _pendingUpdatePlaylistIds.update { cur ->
+                val next = cur + currentPl.id
+                nextPending = next
+                next
+              }
+            }
+            nextPending?.let { persistPendingUpdatesAsync(it) }
             appLogRepository?.log(
               LogLevel.INFO,
               LogCategory.DATA,

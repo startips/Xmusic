@@ -43,6 +43,7 @@ data class MusicTrack(
   val trcUrl: String? = null,
   val localFilePath: String? = null,
   val localExt: String? = null,
+  val localQuality: String? = null,
   val localLyric: String? = null,
 ) {
   val isLocal: Boolean
@@ -149,6 +150,7 @@ data class MusicTrack(
       }
       if (!localFilePath.isNullOrBlank()) put("filePath", localFilePath)
       if (!localExt.isNullOrBlank()) put("ext", localExt)
+      if (!localQuality.isNullOrBlank()) put("localQuality", localQuality)
       if (!localLyric.isNullOrBlank()) put("localLyric", localLyric)
     }
     return JSONObject().apply {
@@ -228,6 +230,7 @@ data class MusicTrack(
         trcUrl = optMetaStr("trcUrl"),
         localFilePath = optMetaStr("filePath"),
         localExt = optMetaStr("ext"),
+        localQuality = optMetaStr("localQuality"),
         localLyric = optMetaStr("localLyric"),
       )
     }

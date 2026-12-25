@@ -224,7 +224,7 @@ object AppGraph {
       systemUiHelper = SystemUiHelper(ctx)
       audioEffectsRepository = AudioEffectsRepository(storageEngine, settingsRepository, appScope)
       listeningStatsRepository = ListeningStatsRepository(storageEngine, playlistRepository, appScope)
-      playlistAutoRefreshManager = PlaylistAutoRefreshManager(
+        playlistAutoRefreshManager = PlaylistAutoRefreshManager(
         context = ctx,
         playlistRepository = playlistRepository,
         musicSdkRegistry = musicSdkRegistry,
@@ -232,6 +232,7 @@ object AppGraph {
         localMusicRepository = localMusicRepository,
         scope = appScope,
         appLogRepository = appLogRepository,
+        storageEngine = storageEngine,
       )
       listeningStatsRepository.onStatsUpdated = {
         playlistAutoRefreshManager.onStatsUpdated()
@@ -288,6 +289,9 @@ object AppGraph {
       }
       userApiRepository.onLocalApisMutated = {
         xmusicSyncClient.markDirty(XmusicSyncClient.MODULE_USER_APIS)
+      }
+      backupRepository.onModulesRestored = { modules ->
+        modules.forEach { xmusicSyncClient.markDirty(it) }
       }
       desktopLyricOverlay = DesktopLyricOverlay(ctx)
       appUpdateRepository = AppUpdateRepository(ctx, downloadHelper, permissionHelper, appScope, appLogRepository)

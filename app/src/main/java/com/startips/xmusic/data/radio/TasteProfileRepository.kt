@@ -210,23 +210,31 @@ class TasteProfileRepository(
 
   private val lock = Any()
   private var persisted: PersistedRadioProfile = PersistedRadioProfile()
+  private var locallyMutated = false
   private var refreshSummaryJob: Job? = null
 
   private val _summary = MutableStateFlow(TasteProfileSummary())
   val summary: StateFlow<TasteProfileSummary> = _summary.asStateFlow()
 
   init {
-    scope.launch(Dispatchers.IO) {
-      reloadFromStorage()
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      reloadFromStorage(onlyIfUnmutated = true)
     }
   }
 
-  fun reloadFromStorage() {
+  fun reloadFromStorage(onlyIfUnmutated: Boolean = false) {
     val parsed = parseProfileJson(storageEngine.getItem(KEY_RADIO_PROFILE))
-    synchronized(lock) {
-      persisted = parsed
+    val applied = synchronized(lock) {
+      if (onlyIfUnmutated && locallyMutated) {
+        false
+      } else {
+        persisted = parsed
+        true
+      }
     }
-    refreshSummary()
+    if (applied) {
+      refreshSummary()
+    }
   }
 
   fun refreshSummary() {
@@ -626,9 +634,10 @@ class TasteProfileRepository(
   }
 
   private fun persistAsync() {
-    val json = synchronized(lock) { serializeProfileJson(persisted) }
-    scope.launch(Dispatchers.IO) {
-      storageEngine.setItem(KEY_RADIO_PROFILE, json)
+    synchronized(lock) { locallyMutated = true }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val json = synchronized(lock) { serializeProfileJson(persisted) }
+      runCatching { storageEngine.setItem(KEY_RADIO_PROFILE, json) }
     }
   }
 }

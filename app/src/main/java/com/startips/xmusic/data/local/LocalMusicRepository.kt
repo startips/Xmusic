@@ -21,6 +21,7 @@ import com.startips.xmusic.data.musicsdk.common.QualityInfo
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.XmusicStorageEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,8 +29,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.charset.StandardCharsets
@@ -62,6 +66,82 @@ class LocalMusicRepository(
 ) {
   companion object {
     const val KEY_MANAGED_FOLDERS = "@selected_managed_folder"
+    const val KEY_SCAN_CACHE = "@local_scan_meta_cache_v1"
+
+    internal data class LocalFileFingerprint(
+      val lastModifiedMs: Long,
+      val sizeBytes: Long,
+      val lrcModifiedMs: Long = 0L,
+      val lrcSizeBytes: Long = 0L,
+    ) {
+      val isValid: Boolean get() = lastModifiedMs > 0L && sizeBytes > 0L
+    }
+
+    internal data class ScannedCandidate(
+      val playablePathOrUri: String,
+      val fingerprint: LocalFileFingerprint?,
+    )
+
+    internal fun parseScanCacheJson(raw: String?): MutableMap<String, LocalFileFingerprint> {
+      val out = HashMap<String, LocalFileFingerprint>()
+      if (raw.isNullOrBlank()) return out
+      runCatching {
+        val obj = JSONObject(raw)
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val item = obj.optJSONObject(k) ?: continue
+          out[k] = LocalFileFingerprint(
+            lastModifiedMs = item.optLong("m", 0L),
+            sizeBytes = item.optLong("s", 0L),
+            lrcModifiedMs = item.optLong("lm", 0L),
+            lrcSizeBytes = item.optLong("ls", 0L),
+          )
+        }
+      }
+      return out
+    }
+
+    internal fun serializeScanCacheJson(cache: Map<String, LocalFileFingerprint>): String {
+      val obj = JSONObject()
+      for ((k, fp) in cache) {
+        if (!fp.isValid) continue
+        obj.put(
+          k,
+          JSONObject()
+            .put("m", fp.lastModifiedMs)
+            .put("s", fp.sizeBytes)
+            .put("lm", fp.lrcModifiedMs)
+            .put("ls", fp.lrcSizeBytes),
+        )
+      }
+      return obj.toString()
+    }
+
+    internal fun canReuseCachedTrack(
+      existing: MusicTrack?,
+      playablePathOrUri: String,
+      cachedFp: LocalFileFingerprint?,
+      currentFp: LocalFileFingerprint?,
+    ): Boolean {
+      return existing != null &&
+        existing.localFilePath == playablePathOrUri &&
+        cachedFp != null &&
+        currentFp != null &&
+        currentFp.isValid &&
+        cachedFp == currentFp
+    }
+
+    private fun computeFileFingerprint(file: File): LocalFileFingerprint {
+      val lrcFile = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
+      val hasLrc = lrcFile.isFile
+      return LocalFileFingerprint(
+        lastModifiedMs = file.lastModified(),
+        sizeBytes = file.length(),
+        lrcModifiedMs = if (hasLrc) lrcFile.lastModified() else 0L,
+        lrcSizeBytes = if (hasLrc) lrcFile.length() else 0L,
+      )
+    }
     private val SUPPORTED_EXTS = setOf("mp3", "flac", "m4a", "ogg", "wav", "opus", "aac", "ape")
     private val SUPPORTED_AUDIO_MIMES = setOf(
       "audio/mpeg", "audio/mp3", "audio/flac", "audio/x-flac",
@@ -166,14 +246,49 @@ class LocalMusicRepository(
   }
 
   private val appContext = context.applicationContext
+  private val scanMutex = Mutex()
+  private val metaLock = Any()
+  private var foldersMutated = false
+  private var scanCacheLoaded = false
+  private val fingerprintCache = HashMap<String, LocalFileFingerprint>()
 
   private val _scanState = MutableStateFlow(LocalScanState())
   val scanState: StateFlow<LocalScanState> = _scanState.asStateFlow()
 
   init {
-    scope.launch(Dispatchers.IO) {
-      val folders = parseFoldersJson(storageEngine.getItem(KEY_MANAGED_FOLDERS))
-      _scanState.update { it.copy(managedFolders = folders) }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val folders = parseFoldersJson(runCatching { storageEngine.getItem(KEY_MANAGED_FOLDERS) }.getOrNull())
+      val cache = parseScanCacheJson(runCatching { storageEngine.getItem(KEY_SCAN_CACHE) }.getOrNull())
+      synchronized(metaLock) {
+        if (!foldersMutated) {
+          _scanState.update { it.copy(managedFolders = folders) }
+        }
+        if (!scanCacheLoaded) {
+          fingerprintCache.putAll(cache)
+          scanCacheLoaded = true
+        }
+      }
+    }
+  }
+
+  private suspend fun ensureScanCacheLoaded() {
+    if (synchronized(metaLock) { scanCacheLoaded }) return
+    val loaded = withContext(storageEngine.ioWriteDispatcher) {
+      parseScanCacheJson(runCatching { storageEngine.getItem(KEY_SCAN_CACHE) }.getOrNull())
+    }
+    synchronized(metaLock) {
+      if (!scanCacheLoaded) {
+        loaded.forEach { (k, v) -> fingerprintCache.putIfAbsent(k, v) }
+        scanCacheLoaded = true
+      }
+    }
+  }
+
+  private suspend fun persistFingerprintCacheIfDirty(dirty: Boolean) {
+    if (!dirty) return
+    val json = synchronized(metaLock) { serializeScanCacheJson(fingerprintCache) }
+    withContext(storageEngine.ioWriteDispatcher) {
+      runCatching { storageEngine.setItem(KEY_SCAN_CACHE, json) }
     }
   }
 
@@ -181,11 +296,13 @@ class LocalMusicRepository(
     extraDirectories: List<File> = emptyList(),
     silent: Boolean = false,
   ): Int = withContext(Dispatchers.IO) {
-    if (_scanState.value.isScanning) return@withContext 0
+    if (!scanMutex.tryLock()) return@withContext 0
     val startNs = System.nanoTime()
     _scanState.update { it.copy(isScanning = true, errorMessage = null) }
     try {
-      val candidates = LinkedHashMap<String, String>() // canonicalKey -> playablePathOrUri
+      playlistRepository.awaitInitialHydration()
+      ensureScanCacheLoaded()
+      val candidates = LinkedHashMap<String, ScannedCandidate>()
       val excludedDownloadsDir = runCatching { downloadsDirProvider().canonicalPath }
         .getOrElse { downloadsDirProvider().absolutePath }
 
@@ -218,13 +335,38 @@ class LocalMusicRepository(
         }
       }
 
+      val existingTracks = playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_LOCAL)
+      val existingById = existingTracks.associateBy { it.id }
       val discovered = ArrayList<MusicTrack>(candidates.size)
-      for ((canonicalKey, playable) in candidates) {
-        buildTrackFromAudio(canonicalKey, playable)?.let { discovered.add(it) }
+      var cacheDirty = false
+
+      for ((canonicalKey, candidate) in candidates) {
+        val trackId = buildLocalTrackId(canonicalKey)
+        val existing = existingById[trackId]
+        val cachedFp = synchronized(metaLock) { fingerprintCache[trackId] }
+        if (canReuseCachedTrack(existing, candidate.playablePathOrUri, cachedFp, candidate.fingerprint)) {
+          discovered.add(existing!!)
+          continue
+        }
+        val rebuilt = buildTrackFromAudio(canonicalKey, candidate.playablePathOrUri) ?: continue
+        discovered.add(rebuilt)
+        if (existing != null && existing != rebuilt) {
+          playlistRepository.updateTrackMetadata(rebuilt, listIds = listOf(PlaylistRepository.LIST_ID_LOCAL))
+        }
+        synchronized(metaLock) {
+          val fp = candidate.fingerprint
+          if (fp != null && fp.isValid) {
+            if (fingerprintCache[trackId] != fp) {
+              fingerprintCache[trackId] = fp
+              cacheDirty = true
+            }
+          } else if (fingerprintCache.remove(trackId) != null) {
+            cacheDirty = true
+          }
+        }
       }
 
       val discoveredIds = discovered.mapTo(HashSet()) { it.id }
-      val existingTracks = playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_LOCAL)
       val missingIds = findMissingLocalTrackIds(
         existingTracks = existingTracks,
         discoveredIds = discoveredIds,
@@ -233,7 +375,13 @@ class LocalMusicRepository(
       )
       if (missingIds.isNotEmpty()) {
         playlistRepository.removeTracksFromPlaylist(PlaylistRepository.LIST_ID_LOCAL, missingIds)
+        synchronized(metaLock) {
+          for (mid in missingIds) {
+            if (fingerprintCache.remove(mid) != null) cacheDirty = true
+          }
+        }
       }
+      persistFingerprintCacheIfDirty(cacheDirty)
 
       val added = playlistRepository.addTracksToPlaylist(
         listId = PlaylistRepository.LIST_ID_LOCAL,
@@ -259,6 +407,8 @@ class LocalMusicRepository(
         "Scan finished: scanned=${discovered.size}, added=$added, removed=${missingIds.size}, total=$totalCount (${elapsedMs}ms)",
       )
       discovered.size
+    } catch (ce: CancellationException) {
+      throw ce
     } catch (e: Exception) {
       appLogRepository?.log(
         LogLevel.ERROR,
@@ -274,64 +424,115 @@ class LocalMusicRepository(
         )
       }
       0
+    } finally {
+      _scanState.update { it.copy(isScanning = false) }
+      scanMutex.unlock()
     }
   }
 
   suspend fun scanTreeUri(treeUri: Uri): Int = withContext(Dispatchers.IO) {
-    val startNs = System.nanoTime()
-    try {
-      val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-      appContext.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
-    } catch (_: Exception) {
-    }
-    val uriStr = treeUri.toString()
-    val updatedFolders = (_scanState.value.managedFolders + uriStr).distinct()
-    _scanState.update { it.copy(managedFolders = updatedFolders) }
-    val arr = JSONArray()
-    updatedFolders.forEach { arr.put(it) }
-    storageEngine.setItem(KEY_MANAGED_FOLDERS, arr.toString())
+    scanMutex.withLock {
+      val startNs = System.nanoTime()
+      _scanState.update { it.copy(isScanning = true, errorMessage = null) }
+      try {
+        playlistRepository.awaitInitialHydration()
+        ensureScanCacheLoaded()
+        try {
+          val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+          appContext.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+        } catch (_: Exception) {
+        }
+        val uriStr = treeUri.toString()
+        val updatedFolders = synchronized(metaLock) {
+          foldersMutated = true
+          val next = (_scanState.value.managedFolders + uriStr).distinct()
+          _scanState.update { it.copy(managedFolders = next) }
+          next
+        }
+        val arr = JSONArray()
+        updatedFolders.forEach { arr.put(it) }
+        withContext(storageEngine.ioWriteDispatcher) {
+          storageEngine.setItem(KEY_MANAGED_FOLDERS, arr.toString())
+        }
 
-    val excludedDownloadsDir = runCatching { downloadsDirProvider().canonicalPath }
-      .getOrElse { downloadsDirProvider().absolutePath }
-    val candidates = LinkedHashMap<String, String>()
-    collectSafTreeAudio(treeUri, candidates, maxDepth = 4, excludedDownloadsDir = excludedDownloadsDir)
-    val discovered = ArrayList<MusicTrack>(candidates.size)
-    for ((canonicalKey, playable) in candidates) {
-      buildTrackFromAudio(canonicalKey, playable)?.let { discovered.add(it) }
+        val excludedDownloadsDir = runCatching { downloadsDirProvider().canonicalPath }
+          .getOrElse { downloadsDirProvider().absolutePath }
+        val candidates = LinkedHashMap<String, ScannedCandidate>()
+        collectSafTreeAudio(treeUri, candidates, maxDepth = 4, excludedDownloadsDir = excludedDownloadsDir)
+
+        val existingTracks = playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_LOCAL)
+        val existingById = existingTracks.associateBy { it.id }
+        val discovered = ArrayList<MusicTrack>(candidates.size)
+        var cacheDirty = false
+
+        for ((canonicalKey, candidate) in candidates) {
+          val trackId = buildLocalTrackId(canonicalKey)
+          val existing = existingById[trackId]
+          val cachedFp = synchronized(metaLock) { fingerprintCache[trackId] }
+          if (canReuseCachedTrack(existing, candidate.playablePathOrUri, cachedFp, candidate.fingerprint)) {
+            discovered.add(existing!!)
+            continue
+          }
+          val rebuilt = buildTrackFromAudio(canonicalKey, candidate.playablePathOrUri) ?: continue
+          discovered.add(rebuilt)
+          if (existing != null && existing != rebuilt) {
+            playlistRepository.updateTrackMetadata(rebuilt, listIds = listOf(PlaylistRepository.LIST_ID_LOCAL))
+          }
+          synchronized(metaLock) {
+            val fp = candidate.fingerprint
+            if (fp != null && fp.isValid) {
+              if (fingerprintCache[trackId] != fp) {
+                fingerprintCache[trackId] = fp
+                cacheDirty = true
+              }
+            } else if (fingerprintCache.remove(trackId) != null) {
+              cacheDirty = true
+            }
+          }
+        }
+        val discoveredIds = discovered.mapTo(HashSet()) { it.id }
+        val missingIds = findMissingLocalTrackIds(
+          existingTracks = existingTracks,
+          discoveredIds = discoveredIds,
+          excludedDownloadsDir = excludedDownloadsDir,
+          presenceChecker = ::checkLocalTrackPresence,
+        )
+        if (missingIds.isNotEmpty()) {
+          playlistRepository.removeTracksFromPlaylist(PlaylistRepository.LIST_ID_LOCAL, missingIds)
+          synchronized(metaLock) {
+            for (mid in missingIds) {
+              if (fingerprintCache.remove(mid) != null) cacheDirty = true
+            }
+          }
+        }
+        persistFingerprintCacheIfDirty(cacheDirty)
+        val added = playlistRepository.addTracksToPlaylist(
+          listId = PlaylistRepository.LIST_ID_LOCAL,
+          tracks = discovered,
+          atTop = true,
+        )
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        _scanState.update {
+          it.copy(
+            isScanning = false,
+            scannedCount = discovered.size,
+            removedCount = missingIds.size,
+            scanSeq = it.scanSeq + 1L,
+            lastScanSilent = false,
+            lastSummary = "folder scanned=${discovered.size}, removed=${missingIds.size}",
+          )
+        }
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.DATA,
+          "Local",
+          "SAF folder scan finished: scanned=${discovered.size}, added=$added, removed=${missingIds.size} (${elapsedMs}ms)",
+        )
+        discovered.size
+      } finally {
+        _scanState.update { it.copy(isScanning = false) }
+      }
     }
-    val discoveredIds = discovered.mapTo(HashSet()) { it.id }
-    val existingTracks = playlistRepository.getTracksSnapshot(PlaylistRepository.LIST_ID_LOCAL)
-    val missingIds = findMissingLocalTrackIds(
-      existingTracks = existingTracks,
-      discoveredIds = discoveredIds,
-      excludedDownloadsDir = excludedDownloadsDir,
-      presenceChecker = ::checkLocalTrackPresence,
-    )
-    if (missingIds.isNotEmpty()) {
-      playlistRepository.removeTracksFromPlaylist(PlaylistRepository.LIST_ID_LOCAL, missingIds)
-    }
-    val added = playlistRepository.addTracksToPlaylist(
-      listId = PlaylistRepository.LIST_ID_LOCAL,
-      tracks = discovered,
-      atTop = true,
-    )
-    val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
-    _scanState.update {
-      it.copy(
-        scannedCount = discovered.size,
-        removedCount = missingIds.size,
-        scanSeq = it.scanSeq + 1L,
-        lastScanSilent = false,
-        lastSummary = "folder scanned=${discovered.size}, removed=${missingIds.size}",
-      )
-    }
-    appLogRepository?.log(
-      LogLevel.INFO,
-      LogCategory.DATA,
-      "Local",
-      "SAF folder scan finished: scanned=${discovered.size}, added=$added, removed=${missingIds.size} (${elapsedMs}ms)",
-    )
-    discovered.size
   }
 
   suspend fun saveTrackTags(
@@ -368,6 +569,16 @@ class LocalMusicRepository(
       localLyric = cleanLyric.ifBlank { null },
     )
     playlistRepository.updateTrackMetadata(updatedTrack)
+    if (writeRes.fileUpdated && !path.isNullOrBlank() && !path.startsWith("content://")) {
+      val file = File(path.removePrefix("file://"))
+      if (file.isFile) {
+        val fp = computeFileFingerprint(file)
+        if (fp.isValid) {
+          synchronized(metaLock) { fingerprintCache[track.id] = fp }
+          persistFingerprintCacheIfDirty(true)
+        }
+      }
+    }
     appLogRepository?.log(
       if (writeRes.fileUpdated) LogLevel.INFO else LogLevel.WARN,
       LogCategory.DATA,
@@ -444,7 +655,7 @@ class LocalMusicRepository(
   }
 
   private fun queryMediaStoreAudio(
-    out: LinkedHashMap<String, String>,
+    out: LinkedHashMap<String, ScannedCandidate>,
     excludedDownloadsDir: String,
   ) {
     try {
@@ -457,6 +668,7 @@ class LocalMusicRepository(
           MediaStore.Audio.Media.MIME_TYPE,
           MediaStore.Audio.Media.DURATION,
           MediaStore.Audio.Media.SIZE,
+          MediaStore.Audio.Media.DATE_MODIFIED,
         )
       } else {
         arrayOf(
@@ -466,6 +678,7 @@ class LocalMusicRepository(
           MediaStore.Audio.Media.MIME_TYPE,
           MediaStore.Audio.Media.DURATION,
           MediaStore.Audio.Media.SIZE,
+          MediaStore.Audio.Media.DATE_MODIFIED,
         )
       }
       val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.SIZE} > 65536"
@@ -486,6 +699,8 @@ class LocalMusicRepository(
           -1
         }
         val durCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+        val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+        val modCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
         while (cursor.moveToNext()) {
           val dur = if (durCol >= 0) cursor.getLong(durCol) else 0L
           if (dur in 1L..5_000L) continue
@@ -504,14 +719,17 @@ class LocalMusicRepository(
             if (file.isFile) {
               val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
               if (isExcludedDownloadPath(canonical, excludedDownloadsDir)) continue
-              out.putIfAbsent(canonical, file.absolutePath)
+              out.putIfAbsent(canonical, ScannedCandidate(file.absolutePath, computeFileFingerprint(file)))
               continue
             }
           }
           if (idCol >= 0) {
             val id = cursor.getLong(idCol)
             val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
-            out.putIfAbsent(contentUri, contentUri)
+            val rowSize = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+            val rowModMs = if (modCol >= 0 && !cursor.isNull(modCol)) cursor.getLong(modCol) * 1000L else 0L
+            val fp = if (rowSize > 0L && rowModMs > 0L) LocalFileFingerprint(rowModMs, rowSize) else null
+            out.putIfAbsent(contentUri, ScannedCandidate(contentUri, fp))
           }
         }
       }
@@ -522,7 +740,7 @@ class LocalMusicRepository(
 
   private fun collectDirectoryAudioFiles(
     dir: File?,
-    out: LinkedHashMap<String, String>,
+    out: LinkedHashMap<String, ScannedCandidate>,
     maxDepth: Int,
     excludedDownloadsDir: String,
   ) {
@@ -539,7 +757,7 @@ class LocalMusicRepository(
       } else if (file.isFile && file.length() >= 1024L) {
         val ext = file.extension.lowercase(Locale.ROOT)
         if (ext in SUPPORTED_EXTS) {
-          out.putIfAbsent(canonical, file.absolutePath)
+          out.putIfAbsent(canonical, ScannedCandidate(file.absolutePath, computeFileFingerprint(file)))
         }
       }
     }
@@ -547,7 +765,7 @@ class LocalMusicRepository(
 
   private fun collectSafTreeAudio(
     treeUri: Uri,
-    out: LinkedHashMap<String, String>,
+    out: LinkedHashMap<String, ScannedCandidate>,
     maxDepth: Int,
     excludedDownloadsDir: String,
   ) {
@@ -564,7 +782,7 @@ class LocalMusicRepository(
   private fun walkSafChildren(
     treeUri: Uri,
     parentDocId: String,
-    out: LinkedHashMap<String, String>,
+    out: LinkedHashMap<String, ScannedCandidate>,
     depthLeft: Int,
     excludedDownloadsDir: String,
   ) {
@@ -577,18 +795,21 @@ class LocalMusicRepository(
         DocumentsContract.Document.COLUMN_DISPLAY_NAME,
         DocumentsContract.Document.COLUMN_MIME_TYPE,
         DocumentsContract.Document.COLUMN_SIZE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
       )
       appContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
         val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
         val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
         val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
         val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
         while (cursor.moveToNext()) {
           val docId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else continue
           if (isExcludedDownloadPath(docId, excludedDownloadsDir)) continue
           val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
           val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
           val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+          val modMs = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
           if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
             walkSafChildren(treeUri, docId, out, depthLeft - 1, excludedDownloadsDir)
           } else {
@@ -596,7 +817,8 @@ class LocalMusicRepository(
             val isAudio = mime.startsWith("audio/") || ext in SUPPORTED_EXTS
             if (isAudio && (size <= 0L || size >= 1024L)) {
               val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
-              out.putIfAbsent(docUri, docUri)
+              val fp = if (size > 0L && modMs > 0L) LocalFileFingerprint(modMs, size) else null
+              out.putIfAbsent(docUri, ScannedCandidate(docUri, fp))
             }
           }
         }

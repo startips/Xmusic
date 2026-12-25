@@ -100,6 +100,38 @@ class TrackDownloadManager(
 
     fun resolveDisplayDownloadPath(): String = PUBLIC_DOWNLOAD_RELATIVE_PATH
 
+    internal fun qualityRank(quality: String?): Int = when (quality?.trim()?.lowercase(Locale.ROOT)) {
+      "flac24bit", "flac32bit", "master", "atmos", "hires" -> 4
+      "flac", "ape", "wav", "alac" -> 3
+      "320k" -> 2
+      "128k" -> 1
+      else -> 0
+    }
+
+    internal fun resolveExistingDownloadQuality(
+      recordedQuality: String?,
+      ext: String?,
+      sizeBytes: Long = 0L,
+      durationSec: Double = 0.0,
+    ): String {
+      if (qualityRank(recordedQuality) > 0) {
+        return recordedQuality!!.trim().lowercase(Locale.ROOT)
+      }
+      val normalizedExt = ext?.trim()?.lowercase(Locale.ROOT).orEmpty()
+      if (normalizedExt in setOf("flac", "ape", "wav", "alac")) return "flac"
+      if (durationSec >= 10.0 && sizeBytes > 0L) {
+        val approxKbps = (sizeBytes * 8.0) / (durationSec * 1000.0)
+        if (approxKbps < 220.0) return "128k"
+      }
+      return "320k"
+    }
+
+    internal fun shouldUpgradeExistingDownload(existingQuality: String, targetQuality: String): Boolean =
+      qualityRank(targetQuality) > qualityRank(existingQuality)
+
+    internal fun shouldCommitUpgradedDownload(existingQuality: String?, actualQuality: String): Boolean =
+      existingQuality == null || qualityRank(actualQuality) > qualityRank(existingQuality)
+
     internal fun resolveAudioMimeType(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
       "flac" -> "audio/flac"
       "m4a", "mp4" -> "audio/mp4"
@@ -325,6 +357,7 @@ class TrackDownloadManager(
     val ext: String,
     val sizeBytes: Long,
     val displayName: String? = null,
+    val quality: String? = null,
   )
 
   fun findLocalFileForTrack(track: MusicTrack): File? {
@@ -340,6 +373,8 @@ class TrackDownloadManager(
 
   fun findLocalDownloadRefForTrack(track: MusicTrack): LocalDownloadRef? {
     val downloaded = playlistRepository.downloadedTracks.value.firstOrNull { it.id == track.id }
+    val recordedQuality = track.localQuality?.takeIf { it.isNotBlank() }
+      ?: downloaded?.localQuality?.takeIf { it.isNotBlank() }
     val candidates = listOfNotNull(
       track.localFilePath?.takeIf { it.isNotBlank() },
       downloaded?.localFilePath?.takeIf { it.isNotBlank() },
@@ -347,7 +382,7 @@ class TrackDownloadManager(
     for (candidate in candidates) {
       if (candidate.startsWith("content://")) {
         val ref = resolveContentDownloadRef(candidate, track.localExt ?: downloaded?.localExt)
-        if (ref != null) return ref
+        if (ref != null) return ref.copy(quality = recordedQuality)
       } else {
         val f = File(candidate.removePrefix("file://"))
         if (f.isFile && f.length() >= 1024L) {
@@ -356,6 +391,7 @@ class TrackDownloadManager(
             ext = f.extension.lowercase(Locale.ROOT).ifBlank { track.localExt ?: "mp3" },
             sizeBytes = f.length(),
             displayName = f.name,
+            quality = recordedQuality,
           )
         }
       }
@@ -418,11 +454,21 @@ class TrackDownloadManager(
       }
       if (existingActive != null) return
 
+      val targetQuality = qualityOverride ?: settingsRepository.settings.value.playQuality
       val existingRef = findLocalDownloadRefForTrack(track)
-      if (existingRef != null) {
+      val existingQuality = existingRef?.let {
+        resolveExistingDownloadQuality(
+          recordedQuality = it.quality,
+          ext = it.ext,
+          sizeBytes = it.sizeBytes,
+          durationSec = track.durationSec,
+        )
+      }
+      if (existingRef != null && existingQuality != null && !shouldUpgradeExistingDownload(existingQuality, targetQuality)) {
         val downloadedTrack = track.copy(
           localFilePath = existingRef.playablePathOrUri,
           localExt = existingRef.ext,
+          localQuality = existingQuality,
         )
         playlistRepository.addTracksToPlaylist(
           listId = PlaylistRepository.LIST_ID_DOWNLOAD,
@@ -433,7 +479,7 @@ class TrackDownloadManager(
           DownloadTaskItem(
             taskId = track.id,
             track = downloadedTrack,
-            quality = qualityOverride ?: settingsRepository.settings.value.playQuality,
+            quality = existingQuality,
             status = DownloadStatus.COMPLETED,
             progress = 1f,
             bytesWritten = existingRef.sizeBytes,
@@ -444,7 +490,6 @@ class TrackDownloadManager(
         return
       }
 
-      val targetQuality = qualityOverride ?: settingsRepository.settings.value.playQuality
       val initial = DownloadTaskItem(
         taskId = track.id,
         track = track,
@@ -459,7 +504,13 @@ class TrackDownloadManager(
       val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         try {
           semaphore.withPermit {
-            executeDownload(track, targetQuality, nativeJobId)
+            executeDownload(
+              track = track,
+              preferredQuality = targetQuality,
+              nativeJobId = nativeJobId,
+              existingRef = existingRef,
+              existingQuality = existingQuality,
+            )
           }
         } finally {
           val e = entry
@@ -618,6 +669,8 @@ class TrackDownloadManager(
     track: MusicTrack,
     preferredQuality: String,
     nativeJobId: Int,
+    existingRef: LocalDownloadRef? = null,
+    existingQuality: String? = null,
   ) {
     var stagedTempFile: File? = null
     var stagedFinalFile: File? = null
@@ -625,6 +678,31 @@ class TrackDownloadManager(
       updateTask(track.id) { it.copy(status = DownloadStatus.DOWNLOADING, errorMessage = null) }
 
       val (resolved, effectiveTrack) = resolveDownloadUrl(track, preferredQuality)
+      // Downgrade / no-op guard: if source could not supply a strictly higher quality than
+      // what is already downloaded, keep the existing file and skip network transfer.
+      if (existingRef != null && !shouldCommitUpgradedDownload(existingQuality, resolved.actualQuality)) {
+        val keptQuality = existingQuality ?: resolveExistingDownloadQuality(
+          existingRef.quality, existingRef.ext, existingRef.sizeBytes, track.durationSec,
+        )
+        val keptTrack = track.copy(
+          localFilePath = existingRef.playablePathOrUri,
+          localExt = existingRef.ext,
+          localQuality = keptQuality,
+        )
+        updateTask(track.id) {
+          it.copy(
+            track = keptTrack,
+            quality = keptQuality,
+            status = DownloadStatus.COMPLETED,
+            progress = 1f,
+            bytesWritten = existingRef.sizeBytes,
+            totalBytes = existingRef.sizeBytes,
+            filePath = existingRef.playablePathOrUri,
+            errorMessage = null,
+          )
+        }
+        return
+      }
       val fileBaseName = buildDownloadFileBaseName(track.name, track.singer, track.songId)
 
       var chosenExt = resolveAudioExtension(resolved.actualQuality, resolved.url, contentType = null)
@@ -725,13 +803,33 @@ class TrackDownloadManager(
       val downloadedTrack = track.copy(
         localFilePath = storedPathOrUri,
         localExt = effectiveExt,
+        localQuality = resolved.actualQuality,
         localLyric = lyricText.ifBlank { null },
       )
-      playlistRepository.addTracksToPlaylist(
+      val addedCount = playlistRepository.addTracksToPlaylist(
         listId = PlaylistRepository.LIST_ID_DOWNLOAD,
         tracks = listOf(downloadedTrack),
         atTop = true,
       )
+      if (addedCount == 0 || existingRef != null) {
+        playlistRepository.updateTrackMetadata(downloadedTrack)
+      }
+      // Clean up superseded lower-quality audio file only (preserve shared sibling .lrc).
+      if (existingRef != null && existingRef.playablePathOrUri != storedPathOrUri) {
+        val oldRef = existingRef.playablePathOrUri
+        runCatching {
+          if (oldRef.startsWith("content://")) {
+            appContext.contentResolver.delete(Uri.parse(oldRef), null, null)
+          } else {
+            val oldFile = File(oldRef.removePrefix("file://"))
+            val dlCanonical = downloadsDir.canonicalPath
+            val oldCanonical = oldFile.canonicalPath
+            if (oldFile.isFile && (oldCanonical == dlCanonical || oldCanonical.startsWith("$dlCanonical${File.separator}"))) {
+              oldFile.delete()
+            }
+          }
+        }
+      }
 
       updateTask(track.id) {
         it.copy(

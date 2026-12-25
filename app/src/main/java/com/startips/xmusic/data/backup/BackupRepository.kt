@@ -45,9 +45,39 @@ class BackupRepository(
   private val appLogRepository: AppLogRepository? = null,
 ) {
   private val appContext = context.applicationContext
+
+  @Volatile
+  var onModulesRestored: ((Set<String>) -> Unit)? = null
+
   companion object {
     const val TYPE_ALL = "xmusic_all_v1"
     const val KEY_DISLIKE = "@dislike_list"
+
+    internal fun detectRestoredSyncModules(root: JSONObject): Set<String> {
+      val modules = LinkedHashSet<String>()
+      val (defaultList, loveList, userLists) = parsePlaylistPayload(root)
+      val playObj = root.optJSONObject("playList")
+        ?: if (root.has("defaultList") || root.has("loveList") || root.has("userList")) root else null
+      val hasDefault = defaultList.isNotEmpty() || playObj?.has("defaultList") == true
+      val hasLove = loveList.isNotEmpty() || playObj?.has("loveList") == true
+      val hasUserList = userLists.isNotEmpty() || playObj?.has("userList") == true
+      if (hasDefault || hasLove || hasUserList) {
+        modules.add(com.startips.xmusic.data.sync.XmusicSyncClient.MODULE_PLAYLISTS)
+      }
+      if (root.optJSONObject("setting") != null) {
+        modules.add(com.startips.xmusic.data.sync.XmusicSyncClient.MODULE_SETTINGS)
+      }
+      if (root.has("dislikeRules")) {
+        modules.add(com.startips.xmusic.data.sync.XmusicSyncClient.MODULE_DISLIKE_RULES)
+      }
+      if (root.optJSONObject("listeningStats") != null) {
+        modules.add(com.startips.xmusic.data.sync.XmusicSyncClient.MODULE_LISTENING_STATS)
+      }
+      if (root.optJSONObject("eqProfiles") != null) {
+        modules.add(com.startips.xmusic.data.sync.XmusicSyncClient.MODULE_EQ_PROFILES)
+      }
+      return modules
+    }
 
     internal fun buildAllBackupObject(
       defaultTracks: List<MusicTrack>,
@@ -358,7 +388,7 @@ class BackupRepository(
     } ?: error("Cannot open output stream for playlist export")
   }
 
-  fun restoreAllBackupJson(rawJson: String): BackupRestoreSummary {
+  suspend fun restoreAllBackupJson(rawJson: String): BackupRestoreSummary = withContext(storageEngine.ioWriteDispatcher) {
     val root = JSONObject(rawJson)
     val type = root.optString("type", "")
     val hasPlayList = root.has("playList") || root.has("defaultList") || root.has("loveList")
@@ -406,6 +436,11 @@ class BackupRepository(
       tasteProfileRepository?.reloadFromStorage()
     }
 
+    val restoredSyncModules = detectRestoredSyncModules(root)
+    if (restoredSyncModules.isNotEmpty()) {
+      onModulesRestored?.invoke(restoredSyncModules)
+    }
+
     val restoredPlaylistCount = (if (hasDefault) 1 else 0) +
       (if (hasLove) 1 else 0) +
       (if (hasUserList) userLists.size else 0)
@@ -416,7 +451,7 @@ class BackupRepository(
       "Backup",
       "Restored backup: playlists=$restoredPlaylistCount, tracks=$trackCount, settings=$restoredSettings",
     )
-    return BackupRestoreSummary(
+    BackupRestoreSummary(
       restoredPlaylistCount = restoredPlaylistCount,
       restoredTrackCount = trackCount,
       restoredSettings = restoredSettings,

@@ -374,6 +374,7 @@ class MainActivity : AppCompatActivity() {
     super.onStart()
     runCatching { AppGraph.xmusicSyncClient.onAppForeground() }
     runCatching { AppGraph.playlistAutoRefreshManager.onAppForeground() }
+    runCatching { AppGraph.webDavRepository.onAppForeground() }
   }
 
   override fun onStop() {

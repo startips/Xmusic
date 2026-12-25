@@ -179,6 +179,9 @@ class AppUpdateRepository(
   private val checkLock = Any()
   private var checkJob: Job? = null
   private var downloadJob: Job? = null
+  private var checkSeq: Long = 0L
+  private var activeCheckSeq: Long = 0L
+  private var activeCheckShowsSpinner: Boolean = false
   private var activeCheckChannel: String? = null
   private var lastCheckedChannel: String? = null
   private var lastCheckedAtMs: Long = 0L
@@ -187,11 +190,15 @@ class AppUpdateRepository(
   fun startCheckForUpdates(channel: String) {
     val normalizedChannel = if (channel == "dev") "dev" else "stable"
     synchronized(checkLock) {
-      checkJob?.cancel()
+      val prev = checkJob
+      val seq = ++checkSeq
+      activeCheckSeq = seq
       activeCheckChannel = normalizedChannel
+      activeCheckShowsSpinner = true
       checkJob = scope.launch {
-        checkForUpdates(normalizedChannel, silent = false)
+        checkForUpdates(normalizedChannel, silent = false, requestSeq = seq)
       }
+      prev?.cancel()
     }
   }
 
@@ -223,11 +230,15 @@ class AppUpdateRepository(
       ) {
         return false
       }
-      checkJob?.cancel()
+      val prev = checkJob
+      val seq = ++checkSeq
+      activeCheckSeq = seq
       activeCheckChannel = normalizedChannel
+      activeCheckShowsSpinner = !silent
       checkJob = scope.launch {
-        checkForUpdates(normalizedChannel, silent = silent)
+        checkForUpdates(normalizedChannel, silent = silent, requestSeq = seq)
       }
+      prev?.cancel()
       return true
     }
   }
@@ -239,8 +250,15 @@ class AppUpdateRepository(
     }
   }
 
-  suspend fun checkForUpdates(channel: String, silent: Boolean = false) {
+  suspend fun checkForUpdates(channel: String, silent: Boolean = false, requestSeq: Long? = null) {
     val normalizedChannel = if (channel == "dev") "dev" else "stable"
+    val seq = requestSeq ?: synchronized(checkLock) {
+      val next = ++checkSeq
+      activeCheckSeq = next
+      activeCheckChannel = normalizedChannel
+      activeCheckShowsSpinner = !silent
+      next
+    }
     if (!silent) {
       _state.update {
         it.copy(
@@ -254,14 +272,22 @@ class AppUpdateRepository(
       val result = withContext(Dispatchers.IO) {
         if (normalizedChannel == "dev") fetchDevRelease() else fetchStableRelease()
       }
-      synchronized(checkLock) {
-        lastCheckedChannel = normalizedChannel
-        lastCheckedAtMs = System.currentTimeMillis()
-        lastCheckSucceeded = true
-        if (activeCheckChannel == normalizedChannel) activeCheckChannel = null
+      val isCurrent = synchronized(checkLock) {
+        if (activeCheckSeq != seq) {
+          false
+        } else {
+          lastCheckedChannel = normalizedChannel
+          lastCheckedAtMs = System.currentTimeMillis()
+          lastCheckSucceeded = true
+          activeCheckChannel = null
+          activeCheckShowsSpinner = false
+          true
+        }
       }
+      if (!isCurrent) return
       _state.update { prev ->
         result.copy(
+          isChecking = false,
           isDownloading = prev.isDownloading,
           downloadProgress = prev.downloadProgress,
           downloadedApkPath = prev.downloadedApkPath,
@@ -274,17 +300,33 @@ class AppUpdateRepository(
         "Checked updates (channel=$normalizedChannel, silent=$silent): current=${result.currentVersion}, latest=${result.latestVersion}, hasUpdate=${result.hasUpdate}",
       )
     } catch (ce: CancellationException) {
-      synchronized(checkLock) {
-        if (activeCheckChannel == normalizedChannel) activeCheckChannel = null
+      val shouldClearChecking = synchronized(checkLock) {
+        if (activeCheckSeq == seq) {
+          activeCheckChannel = null
+          activeCheckShowsSpinner = false
+          true
+        } else {
+          !activeCheckShowsSpinner
+        }
+      }
+      if (shouldClearChecking) {
+        _state.update { it.copy(isChecking = false) }
       }
       throw ce
     } catch (e: Exception) {
-      synchronized(checkLock) {
-        lastCheckedChannel = normalizedChannel
-        lastCheckedAtMs = System.currentTimeMillis()
-        lastCheckSucceeded = false
-        if (activeCheckChannel == normalizedChannel) activeCheckChannel = null
+      val isCurrent = synchronized(checkLock) {
+        if (activeCheckSeq != seq) {
+          false
+        } else {
+          lastCheckedChannel = normalizedChannel
+          lastCheckedAtMs = System.currentTimeMillis()
+          lastCheckSucceeded = false
+          activeCheckChannel = null
+          activeCheckShowsSpinner = false
+          true
+        }
       }
+      if (!isCurrent) return
       appLogRepository?.log(
         LogLevel.WARN,
         LogCategory.DATA,
@@ -292,12 +334,13 @@ class AppUpdateRepository(
         "Update check failed (channel=$normalizedChannel, silent=$silent): ${e.message ?: e.javaClass.simpleName}",
         e,
       )
-      if (!silent) {
-        _state.update {
-          it.copy(
-            isChecking = false,
-            errorMessage = e.message ?: "Network error",
-          )
+      _state.update {
+        if (!silent) {
+          it.copy(isChecking = false, errorMessage = e.message ?: "Network error")
+        } else if (it.isChecking) {
+          it.copy(isChecking = false)
+        } else {
+          it
         }
       }
     }

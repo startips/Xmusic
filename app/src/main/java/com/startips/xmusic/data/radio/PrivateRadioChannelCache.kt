@@ -88,17 +88,19 @@ class PrivateRadioChannelCache(
 
   private val lock = Any()
   private var cached: CachedRadioChannel? = null
+  private var locallyMutated = false
 
   init {
-    scope.launch(Dispatchers.IO) {
-      reloadFromStorage()
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      reloadFromStorage(onlyIfUnmutated = true)
     }
   }
 
-  fun reloadFromStorage() {
+  fun reloadFromStorage(onlyIfUnmutated: Boolean = false) {
     val parsed = parseJson(storageEngine.getItem(KEY_RADIO_CACHE))
     val now = clockMs()
     synchronized(lock) {
+      if (onlyIfUnmutated && locallyMutated) return@synchronized
       cached = parsed?.takeIf { it.isFresh(now) }
     }
   }
@@ -174,10 +176,11 @@ class PrivateRadioChannelCache(
     persistAsync(null)
   }
 
-  private fun persistAsync(channel: CachedRadioChannel?) {
-    val json = serializeJson(channel)
-    scope.launch(Dispatchers.IO) {
-      storageEngine.setItem(KEY_RADIO_CACHE, json)
+  private fun persistAsync(@Suppress("UNUSED_PARAMETER") channel: CachedRadioChannel?) {
+    synchronized(lock) { locallyMutated = true }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val json = synchronized(lock) { serializeJson(cached) }
+      runCatching { storageEngine.setItem(KEY_RADIO_CACHE, json) }
     }
   }
 }

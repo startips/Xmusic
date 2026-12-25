@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
@@ -90,6 +91,7 @@ class AppLogRepository(
       """^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) \[([IWE])] \[([A-Z_]+)/([^\]]+)] (.*)$""",
     )
     private val AUTH_HEADER_REGEX = Regex("""(?i)\b(Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,;]+""")
+    private val BARE_BEARER_REGEX = Regex("""(?i)\b(Bearer\s+)[^\s,;]+""")
     private val URL_USERINFO_REGEX = Regex("""(https?://[^/\s:@]+:)[^@\s/]+(@)""")
     private val QUERY_SECRET_REGEX = Regex("""(?i)([?&](?:password|passwd|pass|token|access_token|authKey|syncKey|pairCode|secret|cookie|vkey|key)=)[^&\s]+""")
     private val JSON_SECRET_REGEX = Regex("""(?i)("(?:password|passwd|pass|token|access_token|authKey|syncKey|pairCode|secret|cookie)"\s*:\s*")[^"]+(")""")
@@ -97,6 +99,7 @@ class AppLogRepository(
     internal fun redactSensitive(text: String): String {
       if (text.isBlank()) return text
       var out = AUTH_HEADER_REGEX.replace(text, "$1***")
+      out = BARE_BEARER_REGEX.replace(out, "$1***")
       out = URL_USERINFO_REGEX.replace(out, "$1***$2")
       out = QUERY_SECRET_REGEX.replace(out, "$1***")
       out = JSON_SECRET_REGEX.replace(out, "$1***$2")
@@ -170,6 +173,38 @@ class AppLogRepository(
         else -> String.format(Locale.US, "%.2f MB", safe / (1024.0 * 1024.0))
       }
     }
+
+    internal fun appendLogEntryAtomic(
+      flow: MutableStateFlow<List<LogEntry>>,
+      entry: LogEntry,
+      maxEntries: Int = MAX_MEMORY_ENTRIES,
+    ) {
+      flow.update { cur ->
+        if (cur.size >= maxEntries) {
+          cur.drop(cur.size - maxEntries + 1) + entry
+        } else {
+          cur + entry
+        }
+      }
+    }
+
+    internal fun mergeDiskAndMemoryEntries(
+      diskEntries: List<LogEntry>,
+      memoryEntries: List<LogEntry>,
+      flushedMemoryIds: Set<Long>,
+      maxEntries: Int = MAX_MEMORY_ENTRIES,
+    ): List<LogEntry> {
+      if (diskEntries.isEmpty()) return memoryEntries
+      val unflushed = memoryEntries.filter { it.id > 0L && it.id !in flushedMemoryIds }
+      val combined = diskEntries + unflushed
+      return if (combined.size > maxEntries) combined.takeLast(maxEntries) else combined
+    }
+
+    internal fun formatCrashMessage(threadName: String, throwable: Throwable): String {
+      val rawStack = throwable.stackTraceToString().trim().take(8192)
+      val redacted = redactSensitive("Uncaught exception on thread [$threadName]:\n$rawStack")
+      return redacted.take(4000)
+    }
   }
 
   private val appContext = context.applicationContext
@@ -179,6 +214,9 @@ class AppLogRepository(
   }
   private val fileLock = Any()
   private val idSeq = AtomicLong(1L)
+  private val diskIdSeq = AtomicLong(-1L)
+  private val clearGeneration = AtomicLong(0L)
+  private val flushedLiveIds = HashSet<Long>()
   private val crashHandlerInstalled = AtomicBoolean(false)
 
   private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())
@@ -231,13 +269,14 @@ class AppLogRepository(
     )
     appendToMemory(entry)
     val line = formatEntryLine(entry) + "\n"
+    val entryId = entry.id
     ioExecutor.execute {
-      appendLineToDisk(line)
+      appendLineToDisk(entryId, line)
     }
   }
 
   fun recordCrashSync(threadName: String, throwable: Throwable) {
-    val msg = "Uncaught exception on thread [$threadName]:\n${throwable.stackTraceToString().trim().take(4000)}"
+    val msg = formatCrashMessage(threadName, throwable)
     val entry = LogEntry(
       id = idSeq.getAndIncrement(),
       timestampMs = System.currentTimeMillis(),
@@ -247,35 +286,42 @@ class AppLogRepository(
       message = msg,
     )
     appendToMemory(entry)
-    appendLineToDisk(formatEntryLine(entry) + "\n")
+    appendLineToDisk(entry.id, formatEntryLine(entry) + "\n")
   }
 
   fun refreshFromDisk() {
+    val gen = clearGeneration.get()
     ioExecutor.execute {
-      synchronized(fileLock) {
+      val (loaded, flushedSnapshot) = synchronized(fileLock) {
         if (!logFile.exists()) {
           _logFileSizeBytes.value = 0L
           return@execute
         }
         val size = logFile.length()
         _logFileSizeBytes.value = size
-        val loaded = runCatching {
+        val parsed = runCatching {
           val lines = logFile.readLines(Charsets.UTF_8)
           val tail = if (lines.size > MAX_MEMORY_ENTRIES) lines.takeLast(MAX_MEMORY_ENTRIES) else lines
-          tail.mapNotNull { parseLogLine(it, idSeq.getAndIncrement()) }
+          tail.mapNotNull { parseLogLine(it, diskIdSeq.getAndDecrement()) }
         }.getOrDefault(emptyList())
-        if (loaded.isNotEmpty()) {
-          _entries.value = loaded
+        parsed to HashSet(flushedLiveIds)
+      }
+      if (loaded.isNotEmpty()) {
+        _entries.update { cur ->
+          if (clearGeneration.get() != gen) cur
+          else mergeDiskAndMemoryEntries(loaded, cur, flushedSnapshot, MAX_MEMORY_ENTRIES)
         }
       }
     }
   }
 
   fun clearLogs() {
+    clearGeneration.incrementAndGet()
     _entries.value = emptyList()
     _logFileSizeBytes.value = 0L
     ioExecutor.execute {
       synchronized(fileLock) {
+        flushedLiveIds.clear()
         runCatching {
           logFile.parentFile?.mkdirs()
           FileOutputStream(logFile, false).use { it.write(ByteArray(0)) }
@@ -376,22 +422,20 @@ class AppLogRepository(
   }
 
   private fun appendToMemory(entry: LogEntry) {
-    val cur = _entries.value
-    val next = if (cur.size >= MAX_MEMORY_ENTRIES) {
-      cur.drop(cur.size - MAX_MEMORY_ENTRIES + 1) + entry
-    } else {
-      cur + entry
-    }
-    _entries.value = next
+    appendLogEntryAtomic(_entries, entry, MAX_MEMORY_ENTRIES)
   }
 
-  private fun appendLineToDisk(line: String) {
+  private fun appendLineToDisk(entryId: Long, line: String) {
     synchronized(fileLock) {
       runCatching {
         logFile.parentFile?.mkdirs()
         val lineBytes = line.toByteArray(Charsets.UTF_8)
         FileOutputStream(logFile, true).use { fos ->
           fos.write(lineBytes)
+        }
+        flushedLiveIds.add(entryId)
+        if (flushedLiveIds.size > MAX_MEMORY_ENTRIES * 2) {
+          flushedLiveIds.removeIf { it < entryId - MAX_MEMORY_ENTRIES }
         }
         val currentSize = logFile.length()
         if (currentSize > MAX_LOG_FILE_BYTES) {
