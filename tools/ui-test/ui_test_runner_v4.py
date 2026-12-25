@@ -76,6 +76,7 @@ class Node:
     bounds: Tuple[int, int, int, int]
     parent_idx: Optional[int]
     in_scrollable: bool
+    selected: bool = False
 
     @property
     def cx(self) -> int:
@@ -264,6 +265,7 @@ def parse_nodes(xml_text: str) -> List[Node]:
                 bounds=parse_bounds(el.attrib.get("bounds", "")),
                 parent_idx=parent_idx,
                 in_scrollable=in_scrollable,
+                selected=el.attrib.get("selected") == "true",
             )
             nodes.append(node)
             next_parent = idx
@@ -618,17 +620,21 @@ class UiTestRunnerV4:
         safe_bottom = profile.height - max(80, int(profile.density * 68 / 160))
         for i in range(max_swipes + 1):
             _, ns = self.dump_nodes(profile, f"_scroll_set_{target_tag}_{i}")
-            hit = find_by_res_id(ns, target_tag)
-            if hit is not None and 40 <= hit.cy <= safe_bottom:
-                return hit, ns
             sheet = find_by_res_id(ns, "settings_sheet")
+            hit = find_by_res_id(ns, target_tag)
+            if hit is not None:
+                if sheet is not None:
+                    if (sheet.bounds[1] + 24) < hit.cy < (sheet.bounds[3] - 24):
+                        return hit, ns
+                elif 40 <= hit.cy <= safe_bottom:
+                    return hit, ns
             if sheet is None:
                 return None, ns
             sx = sheet.cx
-            top_y = max(sheet.bounds[1] + int(sheet.h * 0.25), int(profile.height * 0.38))
-            bot_y = min(sheet.bounds[3] - int(sheet.h * 0.15), int(profile.height * 0.72))
+            top_y = max(sheet.bounds[1] + int(sheet.h * 0.18), int(profile.height * 0.28))
+            bot_y = min(sheet.bounds[3] - int(sheet.h * 0.12), int(profile.height * 0.80))
             if bot_y <= top_y + 40:
-                top_y, bot_y = int(profile.height * 0.40), int(profile.height * 0.72)
+                top_y, bot_y = int(profile.height * 0.35), int(profile.height * 0.78)
             if direction == "down":
                 self.adb.swipe(sx, bot_y, sx, top_y, 650)
             else:
@@ -883,10 +889,11 @@ class UiTestRunnerV4:
                 if not self.favorited_once:
                     fav0 = find_by_res_id(res_nodes, "track_fav_0")
                     if fav0:
-                        tf = find_clickable_ancestor(res_nodes, fav0)
-                        self.adb.tap(tf.cx, tf.cy)
+                        if not fav0.selected:
+                            tf = find_clickable_ancestor(res_nodes, fav0)
+                            self.adb.tap(tf.cx, tf.cy)
+                            time.sleep(0.4)
                         self.favorited_once = True
-                        time.sleep(0.4)
                 tt = find_clickable_ancestor(res_nodes, first_track)
                 self.adb.tap(tt.cx, tt.cy)
                 time.sleep(2.5)

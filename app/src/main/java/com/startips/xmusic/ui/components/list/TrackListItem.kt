@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -110,9 +112,10 @@ fun TrackListItem(
   selectionMode: Boolean = false,
   isSelected: Boolean = false,
   isDownloaded: Boolean = false,
-  enableMarquee: Boolean = true,
+  enableMarquee: Boolean? = null,
   onLongClick: (() -> Unit)? = null,
 ) {
+  val effectiveMarquee = enableMarquee ?: isPlayingTrack
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
   val carMode = LocalCarMode.current
@@ -214,7 +217,9 @@ fun TrackListItem(
     }
 
     Column(
-      modifier = Modifier.weight(1f),
+      modifier = Modifier
+        .weight(1f)
+        .padding(end = 4.dp),
       verticalArrangement = Arrangement.Center,
     ) {
       Text(
@@ -224,9 +229,9 @@ fun TrackListItem(
         fontWeight = if (isPlayingTrack) FontWeight.SemiBold else FontWeight.Medium,
         letterSpacing = 0.sp,
         maxLines = 1,
-        softWrap = !enableMarquee,
-        overflow = if (enableMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
-        modifier = Modifier.xmusicMarquee(enabled = enableMarquee),
+        softWrap = !effectiveMarquee,
+        overflow = if (effectiveMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+        modifier = Modifier.xmusicMarquee(enabled = effectiveMarquee),
       )
       Spacer(Modifier.height(2.dp))
       Row(
@@ -298,7 +303,9 @@ fun TrackListItem(
         size = rowBtnSize,
         backgroundColor = if (isFavorite) scheme.primaryContainer.copy(alpha = 0.45f) else androidx.compose.ui.graphics.Color.Transparent,
         contentColor = favColor,
-        modifier = Modifier.testTag("track_fav_$index"),
+        modifier = Modifier
+          .testTag("track_fav_$index")
+          .semantics { selected = isFavorite },
       ) {
         AnimatedFavoriteIcon(
           isFavorite = isFavorite,
