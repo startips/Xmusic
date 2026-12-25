@@ -156,6 +156,9 @@ import com.startips.xmusic.playback.PlayMode
 import com.startips.xmusic.playback.PlaybackProgressState
 import com.startips.xmusic.playback.PlaybackUiState
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.startips.xmusic.playback.lyric.LyricLine
 import com.startips.xmusic.ui.dialog.QualitySwitchSheet
 import com.startips.xmusic.ui.dialog.resolveDetailedFormatSummary
@@ -358,7 +361,9 @@ fun PlayDetailOverlay(
       )
     }
 
-    val timerActive = state.sleepTimerRemainingSec != null
+    val timerActive by remember {
+      AppGraph.playbackManager.sleepTimerRemainingSec.map { it != null }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = AppGraph.playbackManager.sleepTimerRemainingSec.value != null)
     val artworkActive = state.isPlaying || state.isLoadingUrl || state.isSwitchingQuality
     val fallbackSource = state.resolvedSource?.takeIf {
       track != null && it.isNotBlank() && it != track.source
@@ -925,7 +930,7 @@ fun PlayDetailOverlay(
             SyncedLyricList(
               lyrics = state.lyrics,
               romaLyrics = state.romaLyrics,
-              activeIndex = state.activeLyricIndex,
+              activeIndexFlow = AppGraph.playbackManager.activeLyricIndex,
               showTranslation = showTranslation,
               showRoma = showRoma,
               onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
@@ -1088,7 +1093,7 @@ fun PlayDetailOverlay(
             SyncedLyricList(
               lyrics = state.lyrics,
               romaLyrics = state.romaLyrics,
-              activeIndex = state.activeLyricIndex,
+              activeIndexFlow = AppGraph.playbackManager.activeLyricIndex,
               showTranslation = showTranslation,
               showRoma = showRoma,
               onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
@@ -1225,100 +1230,15 @@ fun PlayDetailOverlay(
                 }
 
                 // 2-line MiniLyric (tap to jump to Lyrics page)
-                val activeLine = state.lyrics.getOrNull(state.activeLyricIndex)
-                val primaryText = activeLine?.text?.takeIf { it.isNotBlank() }
-                  ?: stringResource(R.string.lyric__empty_title)
-                val secondaryText = remember(state.lyrics, state.activeLyricIndex, showTranslation, showRoma, state.romaLyrics) {
-                  val trans = if (showTranslation) activeLine?.extendedLyrics?.firstOrNull()?.takeIf { it.isNotBlank() } else null
-                  val roma = if (showRoma && activeLine != null) state.romaLyrics[activeLine.time]?.takeIf { it.isNotBlank() } else null
-                  val nextPreview = if (activeLine != null) {
-                    (1..3).firstNotNullOfOrNull { offset ->
-                      state.lyrics.getOrNull(state.activeLyricIndex + offset)?.text?.takeIf { it.isNotBlank() }
-                    }
-                  } else null
-                  trans ?: roma ?: nextPreview
-                }
-
-                val miniLyricState = MiniLyricState(
+                PortraitMiniLyricSection(
                   trackId = track?.id,
-                  lyricIndex = state.activeLyricIndex,
-                  primary = primaryText,
-                  secondary = secondaryText,
+                  lyrics = state.lyrics,
+                  romaLyrics = state.romaLyrics,
+                  activeIndexFlow = AppGraph.playbackManager.activeLyricIndex,
+                  showTranslation = showTranslation,
+                  showRoma = showRoma,
+                  onTap = { scope.launch { pagerState.animateScrollToPage(1) } },
                 )
-                val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
-
-                Box(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .clipToBounds()
-                    .clickable(
-                      interactionSource = remember { MutableInteractionSource() },
-                      indication = null,
-                    ) {
-                      scope.launch { pagerState.animateScrollToPage(1) }
-                    }
-                    .padding(horizontal = XmusicSpacing.lg)
-                    .testTag("play_detail_mini_lyric"),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  AnimatedContent(
-                    targetState = miniLyricState,
-                    contentKey = { Triple(it.trackId, it.primary, it.secondary) },
-                    transitionSpec = {
-                      if (reducedMotion) {
-                        (fadeIn(tween(150)) togetherWith fadeOut(tween(110)))
-                          .using(SizeTransform(clip = true))
-                      } else {
-                        val backward = targetState.trackId == initialState.trackId &&
-                          targetState.lyricIndex >= 0 &&
-                          initialState.lyricIndex >= 0 &&
-                          targetState.lyricIndex < initialState.lyricIndex
-                        val dir = if (backward) -1 else 1
-                        (
-                          slideInVertically(
-                            animationSpec = tween(280, easing = FastOutSlowInEasing),
-                          ) { (it * 0.35f * dir).roundToInt() } +
-                            fadeIn(tween(240, delayMillis = 40))
-                          ) togetherWith (
-                          slideOutVertically(
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                          ) { -(it * 0.35f * dir).roundToInt() } +
-                            fadeOut(tween(180))
-                          ) using SizeTransform(clip = true)
-                      }
-                    },
-                    label = "miniLyricTransition",
-                  ) { lyr ->
-                    Column(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalAlignment = Alignment.CenterHorizontally,
-                      verticalArrangement = Arrangement.Center,
-                    ) {
-                      Text(
-                        text = lyr.primary,
-                        color = scheme.onSurface.copy(alpha = 0.76f),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                      if (!lyr.secondary.isNullOrBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                          text = lyr.secondary,
-                          color = scheme.onSurfaceVariant.copy(alpha = 0.52f),
-                          fontSize = 13.5.sp,
-                          fontWeight = XmusicSecondaryWeight,
-                          textAlign = TextAlign.Center,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                    }
-                  }
-                }
               }
             } else {
               // Page 1: Full Synced Lyrics + Contextual Poster Button
@@ -1331,7 +1251,7 @@ fun PlayDetailOverlay(
                 SyncedLyricList(
                   lyrics = state.lyrics,
                   romaLyrics = state.romaLyrics,
-                  activeIndex = state.activeLyricIndex,
+                  activeIndexFlow = AppGraph.playbackManager.activeLyricIndex,
                   showTranslation = showTranslation,
                   showRoma = showRoma,
                   onSeekLine = { line -> onSeekTo(line.time / 1000.0) },
@@ -1541,7 +1461,7 @@ fun PlayDetailOverlay(
               )
             }
             SegmentedCardItem(index = 1, count = 3, modifier = Modifier.fillMaxWidth()) {
-              val remSec = state.sleepTimerRemainingSec
+              val remSec by AppGraph.playbackManager.sleepTimerRemainingSec.collectAsStateWithLifecycle()
               PlaySettingActionRow(
                 icon = Icons.Rounded.Timer,
                 title = stringResource(R.string.play_detail_setting_timeout_exit),
@@ -2309,12 +2229,119 @@ private fun AlbumArtCard(
   }
 }
 
+@Composable
+private fun PortraitMiniLyricSection(
+  trackId: String?,
+  lyrics: List<LyricLine>,
+  romaLyrics: Map<Int, String>,
+  activeIndexFlow: StateFlow<Int>,
+  showTranslation: Boolean,
+  showRoma: Boolean,
+  onTap: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val context = LocalContext.current
+  val activeIndex by activeIndexFlow.collectAsStateWithLifecycle()
+  val activeLine = lyrics.getOrNull(activeIndex)
+  val primaryText = activeLine?.text?.takeIf { it.isNotBlank() }
+    ?: stringResource(R.string.lyric__empty_title)
+  val secondaryText = remember(lyrics, activeIndex, showTranslation, showRoma, romaLyrics) {
+    val trans = if (showTranslation) activeLine?.extendedLyrics?.firstOrNull()?.takeIf { it.isNotBlank() } else null
+    val roma = if (showRoma && activeLine != null) romaLyrics[activeLine.time]?.takeIf { it.isNotBlank() } else null
+    val nextPreview = if (activeLine != null) {
+      (1..3).firstNotNullOfOrNull { offset ->
+        lyrics.getOrNull(activeIndex + offset)?.text?.takeIf { it.isNotBlank() }
+      }
+    } else null
+    trans ?: roma ?: nextPreview
+  }
+
+  val miniLyricState = MiniLyricState(
+    trackId = trackId,
+    lyricIndex = activeIndex,
+    primary = primaryText,
+    secondary = secondaryText,
+  )
+  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(54.dp)
+      .clipToBounds()
+      .clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+      ) { onTap() }
+      .padding(horizontal = XmusicSpacing.lg)
+      .testTag("play_detail_mini_lyric"),
+    contentAlignment = Alignment.Center,
+  ) {
+    AnimatedContent(
+      targetState = miniLyricState,
+      contentKey = { Triple(it.trackId, it.primary, it.secondary) },
+      transitionSpec = {
+        if (reducedMotion) {
+          (fadeIn(tween(150)) togetherWith fadeOut(tween(110)))
+            .using(SizeTransform(clip = true))
+        } else {
+          val backward = targetState.trackId == initialState.trackId &&
+            targetState.lyricIndex >= 0 &&
+            initialState.lyricIndex >= 0 &&
+            targetState.lyricIndex < initialState.lyricIndex
+          val dir = if (backward) -1 else 1
+          (
+            slideInVertically(
+              animationSpec = tween(280, easing = FastOutSlowInEasing),
+            ) { (it * 0.35f * dir).roundToInt() } +
+              fadeIn(tween(240, delayMillis = 40))
+            ) togetherWith (
+            slideOutVertically(
+              animationSpec = tween(220, easing = FastOutSlowInEasing),
+            ) { -(it * 0.35f * dir).roundToInt() } +
+              fadeOut(tween(180))
+            ) using SizeTransform(clip = true)
+        }
+      },
+      label = "miniLyricTransition",
+    ) { lyr ->
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+      ) {
+        Text(
+          text = lyr.primary,
+          color = scheme.onSurface.copy(alpha = 0.76f),
+          fontSize = 16.sp,
+          fontWeight = FontWeight.Medium,
+          textAlign = TextAlign.Center,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (!lyr.secondary.isNullOrBlank()) {
+          Spacer(Modifier.height(3.dp))
+          Text(
+            text = lyr.secondary,
+            color = scheme.onSurfaceVariant.copy(alpha = 0.52f),
+            fontSize = 13.5.sp,
+            fontWeight = XmusicSecondaryWeight,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SyncedLyricList(
   lyrics: List<LyricLine>,
   romaLyrics: Map<Int, String>,
-  activeIndex: Int,
+  activeIndexFlow: StateFlow<Int>,
   showTranslation: Boolean,
   showRoma: Boolean,
   onSeekLine: (LyricLine) -> Unit,
@@ -2323,6 +2350,7 @@ private fun SyncedLyricList(
   carMode: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
+  val activeIndex by activeIndexFlow.collectAsStateWithLifecycle()
   val scheme = MaterialTheme.colorScheme
   val listState = rememberLazyListState()
   var isUserDragging by remember { mutableStateOf(false) }

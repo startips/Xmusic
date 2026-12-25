@@ -221,8 +221,8 @@ class SongListViewModel internal constructor(
 
     _uiState.update {
       it.copy(
-        isRefreshing = if (forceRefresh) true else it.isRefreshing,
-        isLoadingMore = if (!forceRefresh && targetPage > 1) true else false,
+        isRefreshing = forceRefresh,
+        isLoadingMore = !forceRefresh && targetPage > 1,
         loadMoreError = null,
       )
     }
@@ -239,6 +239,8 @@ class SongListViewModel internal constructor(
                   page = diskHit.data.loadedPage,
                   hasMore = diskHit.data.hasMore,
                   isLoading = false,
+                  isRefreshing = false,
+                  isLoadingMore = false,
                 )
               } else cur
             }
@@ -406,10 +408,14 @@ class SongListViewModel internal constructor(
         throw ce
       } catch (e: Exception) {
         _uiState.update { cur ->
-          if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source && cur.detailResult == null) {
-            cur.copy(detailError = e.message ?: "Failed to load playlist detail", detailLoading = false)
+          if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
+            if (cur.detailResult == null) {
+              cur.copy(detailError = e.message ?: "Failed to load playlist detail", detailLoading = false)
+            } else {
+              cur.copy(detailLoading = false)
+            }
           } else {
-            cur.copy(detailLoading = false)
+            cur
           }
         }
       }

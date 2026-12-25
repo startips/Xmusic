@@ -797,8 +797,9 @@ fun XmusicApp() {
       }
 
       if (showSleepTimerSheet) {
+        val timerRemainingSec by AppGraph.playbackManager.sleepTimerRemainingSec.collectAsStateWithLifecycle()
         SleepTimerSheet(
-          remainingSec = playbackState.sleepTimerRemainingSec,
+          remainingSec = timerRemainingSec,
           selectedPresetMinutes = playbackState.sleepTimerTotalMinutes,
           waitTrackEnd = playbackState.sleepTimerWaitTrackEnd,
           onStartTimer = { mins, waitEnd -> AppGraph.playbackManager.startSleepTimer(mins, waitEnd) },
@@ -864,10 +865,11 @@ fun XmusicApp() {
       }
 
       if (showLyricPosterSheet) {
+        val activeLyricIdx by AppGraph.playbackManager.activeLyricIndex.collectAsStateWithLifecycle()
         LyricPosterSheet(
           track = playbackState.currentTrack,
           lyrics = playbackState.lyrics,
-          activeIndex = playbackState.activeLyricIndex,
+          activeIndex = activeLyricIdx,
           onDismiss = { showLyricPosterSheet = false },
         )
       }
@@ -1511,38 +1513,31 @@ private fun FloatingPlayerBar(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        val subText = when {
-          state.isLoadingUrl -> stringResource(R.string.player__getting_url)
-          state.isAutoSkipping -> stringResource(R.string.playback_auto_skipping_short)
-          state.errorMessage != null -> state.errorMessage
-          track != null -> {
-            val line = state.lyrics.getOrNull(state.activeLyricIndex)?.text
-            if (state.isPlaying && !line.isNullOrBlank()) line else track.singer
-          }
-          else -> stringResource(R.string.widget_card_idle_artist)
-        }
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Text(
-            text = subText,
-            color = if (state.errorMessage != null || state.isAutoSkipping) scheme.error else scheme.onSurfaceVariant,
-            fontSize = if (isCarDriverBar) 13.5.sp else 12.5.sp,
-            fontWeight = XmusicSecondaryWeight,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+          MiniPlayerSubtitle(
+            state = state,
+            track = track,
+            occluded = occluded,
+            isCarDriverBar = isCarDriverBar,
+            activeLyricIndexFlow = AppGraph.playbackManager.activeLyricIndex,
             modifier = Modifier.weight(1f),
           )
           if (track != null) {
-            MiniPlayerTimeLabel(progressFlow = AppGraph.playbackManager.progress)
+            MiniPlayerTimeLabel(
+              progressFlow = AppGraph.playbackManager.progress,
+              occluded = occluded,
+            )
           }
         }
         if (track != null) {
           Spacer(Modifier.height(if (isCarDriverBar) 4.dp else 3.dp))
           MiniPlayerWavyProgress(
             progressFlow = AppGraph.playbackManager.progress,
+            occluded = occluded,
             playing = state.isPlaying && !occluded,
             visualizerMode = visualizerMode,
             coverPaletteColors = paletteInts,
@@ -1610,11 +1605,52 @@ private fun FloatingPlayerBar(
 }
 
 @Composable
-private fun MiniPlayerTimeLabel(
-  progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+private fun MiniPlayerSubtitle(
+  state: PlaybackUiState,
+  track: MusicTrack?,
+  occluded: Boolean,
+  isCarDriverBar: Boolean,
+  activeLyricIndexFlow: kotlinx.coroutines.flow.StateFlow<Int>,
+  modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val progress by progressFlow.collectAsStateWithLifecycle()
+  val activeLyricIndex = if (track != null && state.isPlaying && !occluded && state.lyrics.isNotEmpty()) {
+    activeLyricIndexFlow.collectAsStateWithLifecycle().value
+  } else {
+    remember(occluded, state.isPlaying, track?.id) { activeLyricIndexFlow.value }
+  }
+  val subText = when {
+    state.isLoadingUrl -> stringResource(R.string.player__getting_url)
+    state.isAutoSkipping -> stringResource(R.string.playback_auto_skipping_short)
+    state.errorMessage != null -> state.errorMessage
+    track != null -> {
+      val line = state.lyrics.getOrNull(activeLyricIndex)?.text
+      if (state.isPlaying && !line.isNullOrBlank()) line else track.singer
+    }
+    else -> stringResource(R.string.widget_card_idle_artist)
+  }
+  Text(
+    text = subText,
+    color = if (state.errorMessage != null || state.isAutoSkipping) scheme.error else scheme.onSurfaceVariant,
+    fontSize = if (isCarDriverBar) 13.5.sp else 12.5.sp,
+    fontWeight = XmusicSecondaryWeight,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier,
+  )
+}
+
+@Composable
+private fun MiniPlayerTimeLabel(
+  progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+  occluded: Boolean,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val progress = if (!occluded) {
+    progressFlow.collectAsStateWithLifecycle().value
+  } else {
+    remember(occluded) { progressFlow.value }
+  }
   val duration = progress.durationSec.coerceAtLeast(0.0)
   if (duration > 0.0) {
     Text(
@@ -1632,11 +1668,16 @@ private fun MiniPlayerTimeLabel(
 @Composable
 private fun MiniPlayerWavyProgress(
   progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+  occluded: Boolean,
   playing: Boolean,
   visualizerMode: String,
   coverPaletteColors: List<Int>?,
 ) {
-  val progress by progressFlow.collectAsStateWithLifecycle()
+  val progress = if (!occluded) {
+    progressFlow.collectAsStateWithLifecycle().value
+  } else {
+    remember(occluded) { progressFlow.value }
+  }
   val duration = progress.durationSec.coerceAtLeast(0.0)
   val progressFrac = if (duration > 0.0) (progress.positionSec / duration).toFloat().coerceIn(0f, 1f) else 0f
   val bufferedFrac = if (duration > 0.0) (progress.bufferedSec / duration).toFloat().coerceIn(0f, 1f) else 0f

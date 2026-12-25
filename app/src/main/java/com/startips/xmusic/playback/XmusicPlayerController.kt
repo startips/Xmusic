@@ -126,6 +126,14 @@ class XmusicPlayerController(
   private var trackEndedEmitted: Boolean = false
   private var isSwitchingTrack: Boolean = false
   private var isLoadingTrack: Boolean = false
+  private var errorGracePending: Boolean = false
+  private val errorGraceMs: Long = 5_000L
+  private val errorGraceTimeoutTask = Runnable {
+    errorGracePending = false
+    if (!hasActiveTrack && !isSwitchingTrack && !isLoadingTrack) {
+      onStoppedSideEffects()
+    }
+  }
   private var currentTrackIsLocal: Boolean = false
   private var currentTrackId: String = ""
   private var currentTrackUrl: String = ""
@@ -363,6 +371,7 @@ class XmusicPlayerController(
     trackId: String = "",
   ) {
     val p = player ?: return
+    cancelErrorGrace()
     cancelActiveRamp()
     clearQueuedNextStateOnly()
     PlayerMediaCache.cancelAllPrefetch()
@@ -465,6 +474,7 @@ class XmusicPlayerController(
 
   fun play() {
     val p = player ?: return
+    cancelErrorGrace()
     cancelActiveRamp()
     isSwitchingTrack = false
     pauseRamping = false
@@ -512,6 +522,7 @@ class XmusicPlayerController(
   fun replayFromStart(): Boolean {
     val p = player ?: return false
     if (!hasActiveTrack || p.mediaItemCount <= 0) return false
+    cancelErrorGrace()
     cancelActiveRamp()
     isSwitchingTrack = false
     pauseRamping = false
@@ -534,6 +545,7 @@ class XmusicPlayerController(
 
   fun pause() {
     val p = player ?: return
+    cancelErrorGrace()
     val wasSwitching = isSwitchingTrack || isLoadingTrack
     isSwitchingTrack = false
     isLoadingTrack = false
@@ -597,6 +609,7 @@ class XmusicPlayerController(
   }
 
   fun stop(keepSession: Boolean = false) {
+    cancelErrorGrace()
     cancelActiveRamp()
     PlayerMediaCache.cancelAllPrefetch()
     mainHandler.removeCallbacks(eofMonitorTask)
@@ -633,6 +646,7 @@ class XmusicPlayerController(
             bufferedMs = 0L,
             rate = 0f,
             isPlaying = true,
+            keepForeground = true,
           )
         )
       }
@@ -741,6 +755,7 @@ class XmusicPlayerController(
         state = resolvedState,
         rate = if (resolvedState == PlaybackStateCompat.STATE_PLAYING) baseSnap.rate else 0f,
         isPlaying = isPlayingOverride,
+        keepForeground = isPlayingOverride || baseSnap.keepForeground,
       )
     } else {
       baseSnap
@@ -823,14 +838,13 @@ class XmusicPlayerController(
   fun destroy() {
     AudioSpectrumEngine.onConsumerPresenceChanged = null
     XmusicDspConfig.onEnabledChanged = null
-    AudioSpectrumEngine.reset()
     destroyPlayerOnly()
     notificationManager.destroy()
     PlayerMediaCache.release()
   }
 
   private fun destroyPlayerOnly() {
-    AudioSpectrumEngine.reset()
+    cancelErrorGrace()
     cancelActiveRamp()
     PlayerMediaCache.cancelAllPrefetch()
     mainHandler.removeCallbacks(eofMonitorTask)
@@ -852,6 +866,7 @@ class XmusicPlayerController(
       p.release()
     }
     player = null
+    AudioSpectrumEngine.reset()
   }
 
   // ---- Player.Listener callbacks ----
@@ -876,6 +891,17 @@ class XmusicPlayerController(
     if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || mediaItem == null) return
     val nextId = queuedNextTrackId ?: return
     if (mediaItem.mediaId != nextId) return
+
+    val wasPauseRamping = pauseRamping
+    pendingPlayRampMs = 0
+    if (wasPauseRamping) {
+      cancelActiveRamp()
+      mainHandler.removeCallbacks(eofMonitorTask)
+      rampFactor = 1.0f
+      eofFactor = 1.0f
+      player?.playWhenReady = false
+      applyEffectiveVolume()
+    }
 
     XmusicDspConfig.clearTrackReplayGain()
     currentTrackId = nextId
@@ -908,7 +934,12 @@ class XmusicPlayerController(
       p.removeMediaItems(0, p.currentMediaItemIndex)
     }
 
-    if (crossfadeMs > 0 && p != null && p.isPlaying) {
+    if (wasPauseRamping) {
+      handlePlaybackStateChange()
+      if (notificationManager.session.isActive) {
+        notificationManager.updatePlayback(buildSessionSnapshot())
+      }
+    } else if (crossfadeMs > 0 && p != null && p.isPlaying) {
       startFadeInRamp(0.05f, min(crossfadeMs, 1400))
       mainHandler.postDelayed(eofMonitorTask, 120L)
     } else {
@@ -1003,9 +1034,20 @@ class XmusicPlayerController(
       syncDurationToNotificationIfNeeded()
     }
     if (playbackState == Player.STATE_ENDED && hasActiveTrack && !trackEndedEmitted) {
-      trackEndedEmitted = true
+      val wasPauseRamping = pauseRamping
       cancelActiveRamp()
       mainHandler.removeCallbacks(eofMonitorTask)
+      if (wasPauseRamping) {
+        rampFactor = 1.0f
+        eofFactor = 1.0f
+        applyEffectiveVolume()
+        player?.playWhenReady = false
+        if (notificationManager.session.isActive) {
+          notificationManager.updatePlayback(buildSessionSnapshot())
+        }
+        return
+      }
+      trackEndedEmitted = true
       XmusicPlayerEventBus.emit("playback-track-ended")
     }
   }
@@ -1134,7 +1176,11 @@ class XmusicPlayerController(
   }
 
   override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+    val stateBefore = previousState
     handlePlaybackStateChange()
+    if (previousState == stateBefore && notificationManager.session.isActive) {
+      notificationManager.updatePlayback(buildSessionSnapshot())
+    }
     val ducking = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
     val b = android.os.Bundle().apply {
       putBoolean("permanent", false)
@@ -1178,6 +1224,11 @@ class XmusicPlayerController(
 
     val failedTrackId = currentTrackId
     val failedCacheKey = currentCacheKey
+    if (notificationManager.session.isActive && (notificationManager.isInForegroundNow() || isPlayingLikeState(previousState))) {
+      errorGracePending = true
+      mainHandler.removeCallbacks(errorGraceTimeoutTask)
+      mainHandler.postDelayed(errorGraceTimeoutTask, errorGraceMs)
+    }
     hasActiveTrack = false
     clearQueuedNextStateOnly()
     cancelActiveRamp()
@@ -1213,7 +1264,9 @@ class XmusicPlayerController(
       } else if (isPausedLikeState(state) && !isPausedLikeState(previousState)) {
         onPausedSideEffects()
       } else if (isStoppedLikeState(state) && !isStoppedLikeState(previousState)) {
-        onStoppedSideEffects()
+        if (!errorGracePending) {
+          onStoppedSideEffects()
+        }
       }
 
       previousState = state
@@ -1292,9 +1345,20 @@ class XmusicPlayerController(
     }
   }
 
+  private fun cancelErrorGrace() {
+    errorGracePending = false
+    mainHandler.removeCallbacks(errorGraceTimeoutTask)
+  }
+
+  private fun isTransientAudioFocusSuppressed(): Boolean {
+    val p = player ?: return false
+    return p.playWhenReady && p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+  }
+
   private fun cancelActiveRamp() {
     activeRampTask?.let { mainHandler.removeCallbacks(it) }
     activeRampTask = null
+    pauseRamping = false
   }
 
   private fun applyEffectiveVolume() {
@@ -1358,6 +1422,7 @@ class XmusicPlayerController(
       bufferedMs = if (isSwitchingTrack) 0L else (p?.bufferedPosition ?: 0L),
       rate = rate,
       isPlaying = isPlayingLikeState(state),
+      keepForeground = isPlayingLikeState(state) || isTransientAudioFocusSuppressed() || errorGracePending,
     )
   }
 

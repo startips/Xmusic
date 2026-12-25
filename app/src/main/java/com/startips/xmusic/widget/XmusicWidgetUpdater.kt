@@ -15,6 +15,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
+import android.os.Looper
 import android.widget.RemoteViews
 import androidx.media3.common.util.UnstableApi
 import com.startips.xmusic.MainActivity
@@ -22,6 +23,7 @@ import com.startips.xmusic.R
 import com.startips.xmusic.playback.XmusicPlaybackService
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -33,6 +35,9 @@ object XmusicWidgetUpdater {
   const val ACTION_FAVORITE = "com.startips.xmusic.WIDGET_ACTION_FAVORITE"
 
   private const val DEFAULT_ACCENT = 0xFF4DAF7C.toInt()
+  private val widgetIoExecutor = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "xmusic-widget-io").apply { isDaemon = true }
+  }
   private val coverLock = Any()
   private var cachedCoverMtime: Long = -1L
   private var cachedCoverSize: Long = -1L
@@ -133,15 +138,20 @@ object XmusicWidgetUpdater {
       if (accentColor != null && accentColor != 0) putInt("accentColor", accentColor)
       apply()
     }
+    val appCtx = context.applicationContext
     if (partialOnly) {
-      updateWidgetsLight(context)
+      widgetIoExecutor.execute { updateWidgetsLight(appCtx) }
     } else {
-      updateAllWidgets(context)
+      widgetIoExecutor.execute { updateAllWidgets(appCtx) }
     }
   }
 
   fun updateWidgetsLight(context: Context) {
     val appCtx = context.applicationContext
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      widgetIoExecutor.execute { updateWidgetsLight(appCtx) }
+      return
+    }
     val mgr = AppWidgetManager.getInstance(appCtx) ?: return
 
     val capsuleIds = mgr.getAppWidgetIds(ComponentName(appCtx, XmusicCapsuleWidgetProvider::class.java))
@@ -209,6 +219,10 @@ object XmusicWidgetUpdater {
 
   fun updateAllWidgets(context: Context) {
     val appCtx = context.applicationContext
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      widgetIoExecutor.execute { updateAllWidgets(appCtx) }
+      return
+    }
     val mgr = AppWidgetManager.getInstance(appCtx) ?: return
 
     val capsuleIds = mgr.getAppWidgetIds(ComponentName(appCtx, XmusicCapsuleWidgetProvider::class.java))
@@ -223,6 +237,12 @@ object XmusicWidgetUpdater {
   }
 
   fun updateCapsuleWidgets(context: Context, mgr: AppWidgetManager, appWidgetIds: IntArray) {
+    val appCtx = context.applicationContext
+    val idsCopy = appWidgetIds.copyOf()
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      widgetIoExecutor.execute { updateCapsuleWidgets(appCtx, mgr, idsCopy) }
+      return
+    }
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val title = prefs.getString("title", "").orEmpty()
     val artist = prefs.getString("artist", "").orEmpty()
@@ -266,6 +286,12 @@ object XmusicWidgetUpdater {
   }
 
   fun updateCardWidgets(context: Context, mgr: AppWidgetManager, appWidgetIds: IntArray) {
+    val appCtx = context.applicationContext
+    val idsCopy = appWidgetIds.copyOf()
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      widgetIoExecutor.execute { updateCardWidgets(appCtx, mgr, idsCopy) }
+      return
+    }
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val title = prefs.getString("title", "").orEmpty()
     val artist = prefs.getString("artist", "").orEmpty()

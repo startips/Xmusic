@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +76,7 @@ import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -113,6 +115,10 @@ fun BackupSyncSheet(
   var showHistoryDialog by remember { mutableStateOf(false) }
   var historyModule by remember { mutableStateOf(XmusicSyncClient.MODULE_PLAYLISTS) }
   var historyList by remember { mutableStateOf<List<XmusicSyncRevisionInfo>>(emptyList()) }
+  var historyLoadedModule by remember { mutableStateOf<String?>(null) }
+  var historyLoading by remember { mutableStateOf(false) }
+  var historyError by remember { mutableStateOf<String?>(null) }
+  var historyJob by remember { mutableStateOf<Job?>(null) }
   var contentReady by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
@@ -640,18 +646,32 @@ fun BackupSyncSheet(
                   size = ExpressiveButtonSize.Sm,
                   enabled = !busy,
                   onClick = {
-                    AppGraph.appScope.launch(Dispatchers.Main) {
-                      busy = true
+                    val targetMod = XmusicSyncClient.MODULE_PLAYLISTS
+                    historyJob?.cancel()
+                    historyModule = targetMod
+                    historyList = emptyList()
+                    historyLoadedModule = null
+                    historyError = null
+                    historyLoading = true
+                    showHistoryDialog = true
+                    historyJob = scope.launch {
                       try {
-                        historyModule = XmusicSyncClient.MODULE_PLAYLISTS
-                        AppGraph.xmusicSyncClient.fetchModuleHistory(historyModule)
+                        AppGraph.xmusicSyncClient.fetchModuleHistory(targetMod)
                           .onSuccess {
-                            historyList = it
-                            showHistoryDialog = true
+                            if (historyModule == targetMod) {
+                              historyList = it
+                              historyLoadedModule = targetMod
+                            }
                           }
-                          .onFailure { statusMsg = resources.getString(R.string.settings_sync_failed, it.message ?: "Error") }
+                          .onFailure {
+                            if (historyModule == targetMod) {
+                              historyError = it.message ?: "Error"
+                            }
+                          }
+                      } catch (ce: CancellationException) {
+                        throw ce
                       } finally {
-                        busy = false
+                        if (historyModule == targetMod) historyLoading = false
                       }
                     }
                   },
@@ -803,10 +823,16 @@ fun BackupSyncSheet(
 
   if (showHistoryDialog) {
     XmusicDialog(
-      onDismissRequest = { showHistoryDialog = false },
+      onDismissRequest = {
+        historyJob?.cancel()
+        showHistoryDialog = false
+      },
       title = stringResource(R.string.settings_cloud_sync_history_title),
       confirmText = stringResource(R.string.common_cancel),
-      onConfirm = { showHistoryDialog = false },
+      onConfirm = {
+        historyJob?.cancel()
+        showHistoryDialog = false
+      },
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ExpressiveButtonGroup(
@@ -822,18 +848,54 @@ fun BackupSyncSheet(
           ),
           selectedId = historyModule,
           onSelect = { modKey ->
+            historyJob?.cancel()
             historyModule = modKey
-            AppGraph.appScope.launch(Dispatchers.Main) {
-              AppGraph.xmusicSyncClient.fetchModuleHistory(modKey).onSuccess { historyList = it }
+            historyList = emptyList()
+            historyLoadedModule = null
+            historyError = null
+            historyLoading = true
+            historyJob = scope.launch {
+              try {
+                AppGraph.xmusicSyncClient.fetchModuleHistory(modKey)
+                  .onSuccess {
+                    if (historyModule == modKey) {
+                      historyList = it
+                      historyLoadedModule = modKey
+                    }
+                  }
+                  .onFailure {
+                    if (historyModule == modKey) {
+                      historyError = it.message ?: "Error"
+                    }
+                  }
+              } catch (ce: CancellationException) {
+                throw ce
+              } finally {
+                if (historyModule == modKey) historyLoading = false
+              }
             }
           },
           containerColor = scheme.surfaceContainerHighest,
           modifier = Modifier.fillMaxWidth(),
         )
-        if (historyList.isEmpty()) {
+        if (historyLoading) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            XmusicLoadingIndicator(size = 24.dp, contained = false)
+          }
+        } else if (historyError != null) {
+          Text(
+            text = resources.getString(R.string.settings_sync_failed, historyError ?: "Error"),
+            color = scheme.error,
+            fontSize = 12.5.sp,
+          )
+        } else if (historyList.isEmpty()) {
           Text(stringResource(R.string.settings_cloud_sync_history_empty))
         } else {
           val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+          val canRollback = !historyLoading && historyLoadedModule == historyModule && !busy
           historyList.take(8).forEach { item ->
             Surface(
               shape = RoundedCornerShape(XmusicRadius.sm),
@@ -861,12 +923,15 @@ fun BackupSyncSheet(
                   text = stringResource(R.string.settings_cloud_sync_rollback_btn),
                   variant = ExpressiveButtonVariant.Tonal,
                   size = ExpressiveButtonSize.Sm,
+                  enabled = canRollback,
                   onClick = {
+                    val targetMod = historyModule
+                    historyJob?.cancel()
                     showHistoryDialog = false
                     AppGraph.appScope.launch(Dispatchers.Main) {
                       busy = true
                       try {
-                        AppGraph.xmusicSyncClient.rollbackModule(historyModule, item.revision)
+                        AppGraph.xmusicSyncClient.rollbackModule(targetMod, item.revision)
                           .onSuccess { newRev ->
                             statusMsg = resources.getString(R.string.settings_cloud_sync_rollback_ok, newRev)
                           }

@@ -189,7 +189,7 @@ fun SongListScreen(
 
   fun checkTagHorizontalSwap(state: LazyListState) {
     val currentId = draggingTagId ?: return
-    val list = workingTags
+    val list = latestWorkingTags
     val fromIdx = list.indexOfFirst { it.id == currentId }
     if (fromIdx < 0) return
     val visible = state.layoutInfo.visibleItemsInfo
@@ -310,7 +310,7 @@ fun SongListScreen(
       modifier = Modifier
         .fillMaxWidth()
         .height(HomeHeaderMetrics.SecondaryRowHeight)
-        .pointerInput(tagRowState) {
+        .pointerInput(tagRowState, selectedSource) {
           detectDragGesturesAfterLongPress(
             onDragStart = { offset ->
               val list = latestWorkingTags

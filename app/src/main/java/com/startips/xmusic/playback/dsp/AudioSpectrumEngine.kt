@@ -1,6 +1,7 @@
 package com.startips.xmusic.playback.dsp
 
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -25,7 +26,8 @@ object AudioSpectrumEngine {
   const val FFT_SIZE = 1024
   const val BAND_COUNT = 32
   private const val HOP_SIZE = 1024
-  private const val HISTORY_SLOTS = 24
+  private const val HISTORY_SLOTS = 64
+  private const val HISTORY_MASK = HISTORY_SLOTS - 1
   private const val DEFAULT_LATENCY_NS = 180_000_000L
   private const val STALE_TIMEOUT_NS = 650_000_000L
 
@@ -76,11 +78,14 @@ object AudioSpectrumEngine {
   private var mappedSampleRate = 0
   private var agcCeilingDb = -10.0f
 
+  private val tempDb = FloatArray(BAND_COUNT)
   private val slotBands = Array(HISTORY_SLOTS) { FloatArray(BAND_COUNT) }
   private val slotBass = FloatArray(HISTORY_SLOTS)
   private val slotMid = FloatArray(HISTORY_SLOTS)
   private val slotTreble = FloatArray(HISTORY_SLOTS)
   private val slotTimestampsNs = LongArray(HISTORY_SLOTS)
+  private val slotEpoch = IntArray(HISTORY_SLOTS)
+  private val slotSeq = AtomicLongArray(HISTORY_SLOTS)
 
   @Volatile
   private var writeSeq: Long = 0L
@@ -116,7 +121,6 @@ object AudioSpectrumEngine {
    */
   fun reset() {
     resetEpoch.incrementAndGet()
-    writeSeq = 0L
   }
 
   /**
@@ -210,10 +214,6 @@ object AudioSpectrumEngine {
       magBins[i] = sqrt(re * re + im * im) * invNorm
     }
 
-    val nextSeq = writeSeq + 1L
-    val slot = (nextSeq % HISTORY_SLOTS).toInt()
-    val out = slotBands[slot]
-
     var framePeakDb = -72.0f
     for (b in 0 until BAND_COUNT) {
       val sBin = bandStartBin[b]
@@ -228,7 +228,7 @@ object AudioSpectrumEngine {
       }
       val blended = (0.65f * maxM + 0.35f * (sumM / count)) * bandTilt[b]
       val db = (20.0 * log10(blended.toDouble() + 1e-6)).toFloat()
-      out[b] = db
+      tempDb[b] = db
       if (db > framePeakDb) framePeakDb = db
     }
 
@@ -241,6 +241,13 @@ object AudioSpectrumEngine {
     val floorDb = agcCeilingDb - 46.0f
     val invRange = 1.0f / 46.0f
 
+    val epoch = audioThreadEpoch
+    val nextSeq = writeSeq + 1L
+    val slot = (nextSeq and HISTORY_MASK.toLong()).toInt()
+    val out = slotBands[slot]
+
+    slotSeq.set(slot, nextSeq * 2L - 1L)
+
     var bassSum = 0f
     var bassMax = 0f
     var midSum = 0f
@@ -249,7 +256,7 @@ object AudioSpectrumEngine {
     var trebleMax = 0f
 
     for (b in 0 until BAND_COUNT) {
-      val shaped = ((out[b] - floorDb) * invRange).coerceIn(0f, 1f).pow(0.88f)
+      val shaped = ((tempDb[b] - floorDb) * invRange).coerceIn(0f, 1f).pow(0.88f)
       out[b] = shaped
       when {
         b < 6 -> {
@@ -271,8 +278,9 @@ object AudioSpectrumEngine {
     slotMid[slot] = (0.55f * midMax + 0.45f * (midSum / 13f)).coerceIn(0f, 1f)
     slotTreble[slot] = (0.55f * trebleMax + 0.45f * (trebleSum / (BAND_COUNT - 19).toFloat())).coerceIn(0f, 1f)
     slotTimestampsNs[slot] = nowNs
+    slotEpoch[slot] = epoch
+    slotSeq.set(slot, nextSeq * 2L)
 
-    if (audioThreadEpoch != resetEpoch.get()) return
     writeSeq = nextSeq
   }
 
@@ -286,50 +294,66 @@ object AudioSpectrumEngine {
     nowNs: Long = System.nanoTime(),
     latencyNs: Long = DEFAULT_LATENCY_NS,
   ): Boolean {
-    val latestSeq = writeSeq
-    if (latestSeq <= 0L) {
-      outBands?.fill(0f)
-      outEnergies?.fill(0f)
-      return false
-    }
+    for (attempt in 0 until 3) {
+      val curEpoch = resetEpoch.get()
+      val latestSeq = writeSeq
+      if (latestSeq <= 0L) break
 
-    val latestSlot = (latestSeq % HISTORY_SLOTS).toInt()
-    val latestTs = slotTimestampsNs[latestSlot]
-    if (latestTs <= 0L || nowNs - latestTs > STALE_TIMEOUT_NS) {
-      outBands?.fill(0f)
-      outEnergies?.fill(0f)
-      return false
-    }
-
-    val targetTs = nowNs - latencyNs
-    val minSeq = max(1L, latestSeq - (HISTORY_SLOTS - 3))
-    var chosenSlot = latestSlot
-    var bestDiff = Long.MAX_VALUE
-
-    var seq = latestSeq
-    while (seq >= minSeq) {
-      val s = (seq % HISTORY_SLOTS).toInt()
-      val ts = slotTimestampsNs[s]
-      if (ts > 0L) {
-        val diff = abs(ts - targetTs)
-        if (diff < bestDiff) {
-          bestDiff = diff
-          chosenSlot = s
-        }
-        if (ts <= targetTs) break
+      val latestSlot = (latestSeq and HISTORY_MASK.toLong()).toInt()
+      val latestVer = slotSeq.get(latestSlot)
+      if ((latestVer and 1L) != 0L) continue
+      val latestTs = slotTimestampsNs[latestSlot]
+      val latestEp = slotEpoch[latestSlot]
+      if (latestEp != curEpoch || latestTs <= 0L || nowNs - latestTs > STALE_TIMEOUT_NS) {
+        if (slotSeq.get(latestSlot) != latestVer) continue
+        break
       }
-      seq--
-    }
 
-    if (outBands != null) {
-      val src = slotBands[chosenSlot]
-      System.arraycopy(src, 0, outBands, 0, min(outBands.size, BAND_COUNT))
+      val targetTs = nowNs - latencyNs
+      val minSeq = max(1L, latestSeq - (HISTORY_SLOTS - 3))
+      var chosenSlot = latestSlot
+      var bestDiff = Long.MAX_VALUE
+
+      var seq = latestSeq
+      while (seq >= minSeq) {
+        val s = (seq and HISTORY_MASK.toLong()).toInt()
+        val ver = slotSeq.get(s)
+        if ((ver and 1L) == 0L) {
+          val ts = slotTimestampsNs[s]
+          val ep = slotEpoch[s]
+          if (ep == curEpoch && ts > 0L) {
+            val diff = abs(ts - targetTs)
+            if (diff < bestDiff) {
+              bestDiff = diff
+              chosenSlot = s
+            }
+            if (ts <= targetTs) break
+          }
+        }
+        seq--
+      }
+
+      val chosenVer = slotSeq.get(chosenSlot)
+      if ((chosenVer and 1L) != 0L) continue
+      val chosenEp = slotEpoch[chosenSlot]
+      val chosenTs = slotTimestampsNs[chosenSlot]
+      if (chosenEp != curEpoch || chosenTs <= 0L || nowNs - chosenTs > STALE_TIMEOUT_NS) continue
+
+      if (outBands != null) {
+        val src = slotBands[chosenSlot]
+        System.arraycopy(src, 0, outBands, 0, min(outBands.size, BAND_COUNT))
+      }
+      if (outEnergies != null && outEnergies.size >= 3) {
+        outEnergies[0] = slotBass[chosenSlot]
+        outEnergies[1] = slotMid[chosenSlot]
+        outEnergies[2] = slotTreble[chosenSlot]
+      }
+      if (slotSeq.get(chosenSlot) == chosenVer && resetEpoch.get() == curEpoch) {
+        return true
+      }
     }
-    if (outEnergies != null && outEnergies.size >= 3) {
-      outEnergies[0] = slotBass[chosenSlot]
-      outEnergies[1] = slotMid[chosenSlot]
-      outEnergies[2] = slotTreble[chosenSlot]
-    }
-    return true
+    outBands?.fill(0f)
+    outEnergies?.fill(0f)
+    return false
   }
 }

@@ -344,7 +344,7 @@ class MainActivity : AppCompatActivity() {
 
   override fun onStop() {
     runCatching { AppGraph.playbackManager.persistPlaybackSnapshot(sync = true) }
-    runCatching { AppGraph.listeningStatsRepository.flushSync() }
+    runCatching { AppGraph.listeningStatsRepository.flushAsync() }
     runCatching { AppGraph.xmusicSyncClient.onAppBackground() }
     super.onStop()
   }

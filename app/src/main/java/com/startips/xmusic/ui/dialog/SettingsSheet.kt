@@ -122,7 +122,9 @@ import com.startips.xmusic.core.util.BatteryOptimizationUtil
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.data.download.TrackDownloadManager
+import com.startips.xmusic.data.backup.BackupRepository
 import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.script.UserApiRepository
 import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.data.storage.AppSettings
 import com.startips.xmusic.data.storage.CacheManagerRepository
@@ -153,6 +155,7 @@ import com.startips.xmusic.ui.theme.XmusicSpacing
 import com.startips.xmusic.ui.theme.XmusicThemeSeeds
 import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
 import com.startips.xmusic.widget.XmusicCardWidgetProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -220,8 +223,6 @@ internal fun SettingsSheetContent(
   val listState = rememberLazyListState()
   var lastKnownCarCardIndex by remember { mutableStateOf<Int?>(null) }
   var prevCarMode by remember { mutableStateOf(settings.carMode) }
-  val logFileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsState()
-  val logEntries by AppGraph.appLogRepository.entries.collectAsState()
   val updateState by AppGraph.appUpdateRepository.state.collectAsState()
   val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -340,10 +341,15 @@ internal fun SettingsSheetContent(
     importError = null
     scope.launch {
       try {
-        val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-          ?: throw IllegalArgumentException(resources.getString(R.string.user_api_add_failed_tip))
+        val text = withContext(Dispatchers.IO) {
+          context.contentResolver.openInputStream(uri)?.use { stream ->
+            String(BackupRepository.readCappedBytes(stream, UserApiRepository.MAX_SCRIPT_BYTES), Charsets.UTF_8)
+          }
+        } ?: throw IllegalArgumentException(resources.getString(R.string.user_api_add_failed_tip))
         AppGraph.userApiRepository.importFromScript(text)
         importExpandedOverride = false
+      } catch (ce: CancellationException) {
+        throw ce
       } catch (e: Exception) {
         importError = e.message ?: resources.getString(R.string.user_api_add_failed_tip)
       } finally {
@@ -1636,15 +1642,11 @@ internal fun SettingsSheetContent(
 
       item(key = "general_log") {
         SegmentedCardItem(index = 5, count = 6, modifier = Modifier.fillMaxWidth()) {
-          SettingsNavRow(
-            icon = Icons.Rounded.Description,
-            title = stringResource(R.string.runtime_log_title),
-            subtitle = "${AppLogRepository.formatByteSize(logFileSizeBytes)} / 5 MB · ${logEntries.size}",
-            onClick = {
+          RuntimeLogSettingsRow(
+            onOpenRuntimeLog = {
               haptics.perform(HapticType.TICK)
               onOpenRuntimeLog()
             },
-            testTag = "settings_runtime_log_row",
           )
         }
       }
@@ -2072,4 +2074,19 @@ private fun TriToneSwatchItem(
       overflow = TextOverflow.Ellipsis,
     )
   }
+}
+
+@Composable
+private fun RuntimeLogSettingsRow(
+  onOpenRuntimeLog: () -> Unit,
+) {
+  val logFileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsStateWithLifecycle()
+  val logEntries by AppGraph.appLogRepository.entries.collectAsStateWithLifecycle()
+  SettingsNavRow(
+    icon = Icons.Rounded.Description,
+    title = stringResource(R.string.runtime_log_title),
+    subtitle = "${AppLogRepository.formatByteSize(logFileSizeBytes)} / 5 MB · ${logEntries.size}",
+    onClick = onOpenRuntimeLog,
+    testTag = "settings_runtime_log_row",
+  )
 }

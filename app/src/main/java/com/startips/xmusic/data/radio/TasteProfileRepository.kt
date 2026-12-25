@@ -9,6 +9,7 @@ import com.startips.xmusic.data.storage.XmusicStorageEngine
 import com.startips.xmusic.playback.SmartShuffleEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -209,6 +210,7 @@ class TasteProfileRepository(
 
   private val lock = Any()
   private var persisted: PersistedRadioProfile = PersistedRadioProfile()
+  private var refreshSummaryJob: Job? = null
 
   private val _summary = MutableStateFlow(TasteProfileSummary())
   val summary: StateFlow<TasteProfileSummary> = _summary.asStateFlow()
@@ -228,7 +230,11 @@ class TasteProfileRepository(
   }
 
   fun refreshSummary() {
-    _summary.value = buildTasteProfile().toSummary()
+    refreshSummaryJob?.cancel()
+    refreshSummaryJob = scope.launch(Dispatchers.IO) {
+      val next = buildTasteProfile().toSummary()
+      _summary.value = next
+    }
   }
 
   fun setSeedGenres(genreIds: List<String>) {

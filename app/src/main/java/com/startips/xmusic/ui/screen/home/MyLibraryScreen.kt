@@ -1956,6 +1956,12 @@ private fun LibraryDetailPane(
   val trackListState = rememberLazyListState()
   val trackDragState = remember { PlaylistDragReorderState() }
   var workingTracks by remember(selectedListId) { mutableStateOf(displayTracks) }
+  LaunchedEffect(selectedListId) {
+    trackDragState.draggingId = null
+    trackDragState.dragDeltaY = 0f
+    trackDragState.autoScrollSpeed = 0f
+    workingTracks = displayTracks
+  }
   LaunchedEffect(displayTracks, trackDragState.draggingId) {
     if (trackDragState.draggingId == null) {
       workingTracks = displayTracks
@@ -1971,7 +1977,7 @@ private fun LibraryDetailPane(
 
   fun checkTrackNeighborSwap(state: LazyListState) {
     val currentId = trackDragState.draggingId ?: return
-    val list = workingTracks
+    val list = latestWorkingTracks
     val fromIdx = list.indexOfFirst { it.id == currentId }
     if (fromIdx < 0) return
     val visible = state.layoutInfo.visibleItemsInfo
@@ -2324,7 +2330,7 @@ private fun LibraryDetailPane(
           modifier = Modifier
             .fillMaxSize()
             .then(if (libraryBlurEnabled) Modifier.hazeSource(state = toolbarHazeState) else Modifier)
-            .pointerInput(trackListState) {
+            .pointerInput(trackListState, selectedListId) {
               detectDragGesturesAfterLongPress(
                 onDragStart = { offset ->
                   if (!latestCanDragTracks) return@detectDragGesturesAfterLongPress

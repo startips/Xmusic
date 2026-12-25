@@ -326,6 +326,8 @@ class WavyProgressView(context: Context) : View(context) {
   fun setShowThumb(showThumb: Boolean) {
     if (this.showThumb != showThumb) {
       this.showThumb = showThumb
+      syncSpectrumRegistration()
+      scheduleNextFrameIfNeeded()
       invalidate()
     }
   }
@@ -356,7 +358,7 @@ class WavyProgressView(context: Context) : View(context) {
 
   private fun shouldAnimate(): Boolean {
     val targetDrag = if (dragging) 1f else 0f
-    if (isSpectrumMode() && showThumb) {
+    if (isSpectrumMode()) {
       val targetSpec = if (playing && !dragging && !powerSaveMode) 1f else 0f
       return isAttached && windowVisible && isShown && (
         (playing && !dragging && !powerSaveMode) ||
@@ -505,7 +507,7 @@ class WavyProgressView(context: Context) : View(context) {
     }
     lastFrameNs = nowNs
 
-    val spectrumActive = isSpectrumMode() && showThumb
+    val spectrumActive = isSpectrumMode()
     val targetAmp = if (!spectrumActive && playing && !dragging) 1f else 0f
     val targetDrag = if (dragging) 1f else 0f
     val targetSpec = if (spectrumActive && playing && !dragging && !powerSaveMode) 1f else 0f

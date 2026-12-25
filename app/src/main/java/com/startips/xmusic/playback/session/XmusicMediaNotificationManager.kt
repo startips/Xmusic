@@ -53,6 +53,7 @@ data class PlaybackSnapshotForSession(
   val bufferedMs: Long,
   val rate: Float,
   val isPlaying: Boolean,
+  val keepForeground: Boolean = false,
 )
 
 /**
@@ -124,6 +125,7 @@ class XmusicMediaNotificationManager(
 
   private var isFavorite: Boolean = false
   private var lastPlaying: Boolean = false
+  private var lastKeepForeground: Boolean = false
   private var isInForeground: Boolean = false
   private var lastBroadcastWidgetKey: String? = null
   private var lastReportedDurationMs: Long = 0L
@@ -263,6 +265,7 @@ class XmusicMediaNotificationManager(
     isFavorite = favorite
     if (!session.isActive) return
     val snap = snapshotProvider()
+    lastKeepForeground = snap.keepForeground
     updatePlaybackActions(snap.isPlaying)
     updatePlaybackState(snap)
     updateNotification()
@@ -379,6 +382,7 @@ class XmusicMediaNotificationManager(
 
     session.setMetadata(mdBuilder.build())
     val snap = snapshotOverride ?: snapshotProvider()
+    lastKeepForeground = snap.keepForeground
     updatePlaybackActions(snap.isPlaying)
     updatePlaybackState(snap)
     updateNotification()
@@ -421,6 +425,7 @@ class XmusicMediaNotificationManager(
       }
       session.setMetadata(md.build())
     }
+    lastKeepForeground = snap.keepForeground
     updatePlaybackActions(snap.isPlaying)
     updatePlaybackState(snap)
     updateNotification()
@@ -446,7 +451,7 @@ class XmusicMediaNotificationManager(
   }
 
   fun detachForegroundIfNotPlaying() {
-    if (isInForeground && !lastPlaying) {
+    if (isInForeground && !lastPlaying && !lastKeepForeground) {
       detachServiceForeground()
     }
   }
@@ -577,7 +582,7 @@ class XmusicMediaNotificationManager(
     if (session.isActive) {
       val notification = builder.build()
       val nm = service.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-      if (lastPlaying) {
+      if (lastPlaying || lastKeepForeground) {
         if (!isInForeground) {
           try {
             service.startService(Intent(service, XmusicPlaybackService::class.java))

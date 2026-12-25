@@ -53,6 +53,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import kotlinx.coroutines.CancellationException
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicRadius
@@ -230,33 +231,55 @@ fun LocalTagEditorSheet(
           size = ExpressiveButtonSize.Sm,
           enabled = !matchingLyric && name.isNotBlank(),
           onClick = {
+            val queryName = name.trim()
+            val querySinger = singer.trim()
+            val queryAlbum = album.trim()
+            val targetTrackId = track.id
             matchingLyric = true
             feedbackText = null
             scope.launch {
-              val matched = withContext(Dispatchers.IO) {
-                val probe = track.copy(name = name.trim(), singer = singer.trim(), albumName = album.trim())
-                val alts = if (probe.source != "local") {
-                  listOf(probe) + AppGraph.musicSdkRegistry.findOtherSources(probe, limit = 10)
-                } else {
-                  AppGraph.musicSdkRegistry.findOtherSources(probe, limit = 10)
+              try {
+                val matched = withContext(Dispatchers.IO) {
+                  val probe = track.copy(name = queryName, singer = querySinger, albumName = queryAlbum)
+                  val alts = if (probe.source != "local") {
+                    listOf(probe) + AppGraph.musicSdkRegistry.findOtherSources(probe, limit = 10)
+                  } else {
+                    AppGraph.musicSdkRegistry.findOtherSources(probe, limit = 10)
+                  }
+                  var foundLrc: String? = null
+                  for (alt in alts) {
+                    val sdk = AppGraph.musicSdkRegistry.get(alt.source) ?: continue
+                    val info = try {
+                      sdk.getLyric(alt)
+                    } catch (ce: CancellationException) {
+                      throw ce
+                    } catch (_: Exception) {
+                      null
+                    }
+                    if (info != null && info.lyric.isNotBlank()) {
+                      foundLrc = info.lyric
+                      break
+                    }
+                  }
+                  foundLrc
                 }
-                var foundLrc: String? = null
-                for (alt in alts) {
-                  val sdk = AppGraph.musicSdkRegistry.get(alt.source) ?: continue
-                  val info = runCatching { sdk.getLyric(alt) }.getOrNull()
-                  if (info != null && info.lyric.isNotBlank()) {
-                    foundLrc = info.lyric
-                    break
+                if (track.id == targetTrackId) {
+                  if (!matched.isNullOrBlank()) {
+                    lyric = matched
+                    feedbackText = resources.getString(R.string.metadata_edit_modal_form_match_lyric_success)
+                  } else {
+                    feedbackText = resources.getString(R.string.metadata_edit_modal_form_match_lyric_failed)
                   }
                 }
-                foundLrc
-              }
-              matchingLyric = false
-              if (!matched.isNullOrBlank()) {
-                lyric = matched
-                feedbackText = resources.getString(R.string.metadata_edit_modal_form_match_lyric_success)
-              } else {
-                feedbackText = resources.getString(R.string.metadata_edit_modal_form_match_lyric_failed)
+              } catch (ce: CancellationException) {
+                throw ce
+              } catch (e: Exception) {
+                if (track.id == targetTrackId) {
+                  feedbackText = e.message?.takeIf { it.isNotBlank() }
+                    ?: resources.getString(R.string.metadata_edit_modal_form_match_lyric_failed)
+                }
+              } finally {
+                matchingLyric = false
               }
             }
           },
@@ -308,20 +331,33 @@ fun LocalTagEditorSheet(
           size = ExpressiveButtonSize.Md,
           enabled = !saving && name.isNotBlank(),
           onClick = {
+            val saveTrack = effectiveTrack
+            val saveTitle = name
+            val saveArtist = singer
+            val saveAlbum = album
+            val saveLyric = lyric
             saving = true
             scope.launch {
-              val res = AppGraph.localMusicRepository.saveTrackTags(
-                track = effectiveTrack,
-                title = name,
-                artist = singer,
-                album = album,
-                lyric = lyric,
-              )
-              saving = false
-              feedbackText = resources.getString(
-                if (res.fileUpdated) R.string.library_tag_file_updated else R.string.library_tag_meta_only,
-              )
-              onSaved()
+              try {
+                val res = AppGraph.localMusicRepository.saveTrackTags(
+                  track = saveTrack,
+                  title = saveTitle,
+                  artist = saveArtist,
+                  album = saveAlbum,
+                  lyric = saveLyric,
+                )
+                feedbackText = resources.getString(
+                  if (res.fileUpdated) R.string.library_tag_file_updated else R.string.library_tag_meta_only,
+                )
+                onSaved()
+              } catch (ce: CancellationException) {
+                throw ce
+              } catch (e: Exception) {
+                feedbackText = e.message?.takeIf { it.isNotBlank() }
+                  ?: resources.getString(R.string.library_tag_meta_only)
+              } finally {
+                saving = false
+              }
             }
           },
           modifier = Modifier

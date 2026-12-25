@@ -182,6 +182,7 @@ class LeaderboardViewModel internal constructor(
         errorMsg = null,
         loadMoreError = null,
         isLoadingMore = false,
+        isRefreshing = forceRefresh,
       )
     }
 
@@ -218,10 +219,6 @@ class LeaderboardViewModel internal constructor(
       }
     }
 
-    if (forceRefresh) {
-      _uiState.update { it.copy(isRefreshing = true) }
-    }
-
     boardTracksJob = viewModelScope.launch {
       try {
         if (!forceRefresh) {
@@ -234,6 +231,7 @@ class LeaderboardViewModel internal constructor(
                   page = diskHit.data.page,
                   hasMore = detailHasMoreFor(diskHit.data),
                   isLoading = false,
+                  isRefreshing = false,
                 )
               } else cur
             }
@@ -294,19 +292,28 @@ class LeaderboardViewModel internal constructor(
     boardTracksJob?.cancel()
     boardsJob = viewModelScope.launch {
       cache.lastLeaderboardSource = src
-      _uiState.update { it.copy(errorMsg = null) }
+      _uiState.update {
+        it.copy(
+          errorMsg = null,
+          loadMoreError = null,
+          isLoadingMore = false,
+          isRefreshing = forceRefresh,
+        )
+      }
+
+      val resolvedSavedId = runCatching { settingsRepositoryProvider()?.settings?.value?.leaderboardIdBySource?.get(src) }.getOrNull()
+        ?: cache.getLastLeaderboardId(src)
 
       if (!forceRefresh) {
         val memBoards = cache.peekLeaderboards(src)
         if (memBoards != null) {
           val list = memBoards.value
-          val savedId = cache.getLastLeaderboardId(src)
-          val target = list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
+          val target = list.firstOrNull { it.id == resolvedSavedId } ?: list.firstOrNull()
           _uiState.update { it.copy(boards = list) }
           if (target != null) {
             loadBoard(target, src, forceRefresh = false)
           } else {
-            _uiState.update { it.copy(selectedBoard = null, tracks = emptyList(), isLoading = false) }
+            _uiState.update { it.copy(selectedBoard = null, tracks = emptyList(), isLoading = false, isRefreshing = false) }
           }
           if (!memBoards.isFresh(BrowseCacheRepository.TTL_META_MS)) {
             launch {
@@ -327,13 +334,12 @@ class LeaderboardViewModel internal constructor(
         val diskBoards = cache.readCachedLeaderboards(src)
         if (diskBoards != null) {
           if (_uiState.value.selectedSource == src) {
-            val savedId = cache.getLastLeaderboardId(src)
-            val target = diskBoards.data.firstOrNull { it.id == savedId } ?: diskBoards.data.firstOrNull()
+            val target = diskBoards.data.firstOrNull { it.id == resolvedSavedId } ?: diskBoards.data.firstOrNull()
             _uiState.update { it.copy(boards = diskBoards.data) }
             if (target != null) {
               loadBoard(target, src, forceRefresh = false)
             } else {
-              _uiState.update { it.copy(selectedBoard = null, tracks = emptyList(), isLoading = false) }
+              _uiState.update { it.copy(selectedBoard = null, tracks = emptyList(), isLoading = false, isRefreshing = false) }
             }
             if (diskBoards.isStale) {
               launch {
@@ -356,13 +362,12 @@ class LeaderboardViewModel internal constructor(
       if (forceRefresh) {
         _uiState.update { it.copy(isRefreshing = true) }
       } else {
-        _uiState.update { it.copy(boards = emptyList(), selectedBoard = null, tracks = emptyList(), isLoading = true) }
+        _uiState.update { it.copy(boards = emptyList(), selectedBoard = null, tracks = emptyList(), isLoading = true, isRefreshing = false) }
       }
       try {
         val list = cache.fetchLeaderboards(src, forceRefresh = forceRefresh)
         if (_uiState.value.selectedSource == src) {
-          val savedId = cache.getLastLeaderboardId(src)
-          val target = list.firstOrNull { it.id == savedId } ?: list.firstOrNull()
+          val target = list.firstOrNull { it.id == resolvedSavedId } ?: list.firstOrNull()
           _uiState.update { it.copy(boards = list) }
           if (target != null) {
             loadBoard(target, src, forceRefresh = forceRefresh)

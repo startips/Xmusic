@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.net.Uri
 import android.os.IBinder
+import android.os.SystemClock
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
@@ -103,10 +104,8 @@ data class PlaybackUiState(
   val lyrics: List<LyricLine> = emptyList(),
   val lyricOffsetMs: Int = 0,
   val romaLyrics: Map<Int, String> = emptyMap(),
-  val activeLyricIndex: Int = -1,
   val coverSeedColor: Color? = null,
   val coverPaletteColors: List<Color>? = null,
-  val sleepTimerRemainingSec: Int? = null,
   val sleepTimerTotalMinutes: Int? = null,
   val sleepTimerWaitTrackEnd: Boolean = false,
   val isPrivateRadioActive: Boolean = false,
@@ -603,6 +602,12 @@ class PlaybackManager(
   private val _progress = MutableStateFlow(PlaybackProgressState())
   val progress: StateFlow<PlaybackProgressState> = _progress.asStateFlow()
 
+  private val _activeLyricIndex = MutableStateFlow(-1)
+  val activeLyricIndex: StateFlow<Int> = _activeLyricIndex.asStateFlow()
+
+  private val _sleepTimerRemainingSec = MutableStateFlow<Int?>(null)
+  val sleepTimerRemainingSec: StateFlow<Int?> = _sleepTimerRemainingSec.asStateFlow()
+
   private val _notices = MutableSharedFlow<PlaybackNotice>(extraBufferCapacity = 4)
   val notices: SharedFlow<PlaybackNotice> = _notices.asSharedFlow()
 
@@ -618,6 +623,7 @@ class PlaybackManager(
   private var lastAppliedHandleAudioFocus: Boolean? = null
   private var lastSyncedFavState: Pair<String, Boolean>? = null
   private val sessionWriteLock = Any()
+  private val playRequestSeq = AtomicLong(0L)
   private val snapshotSeq = AtomicLong(0L)
   private var lastWrittenSnapshotSeq: Long = 0L
   @Volatile
@@ -775,7 +781,6 @@ class PlaybackManager(
     scope.launch(storageEngine.ioWriteDispatcher) {
       try {
         val session = parsePlaySession(runCatching { storageEngine.getItem(KEY_PLAY_SESSION) }.getOrNull()) ?: return@launch
-        if (_state.value.currentTrack != null) return@launch
         val track = session.playingPlayLaterTrack ?: session.queue.getOrNull(session.currentIndex) ?: return@launch
         val restoredFromPlayLater = session.playingPlayLaterTrack != null
         val effectiveDur = session.durationSec.takeIf { it > 0.0 } ?: track.durationSec
@@ -785,42 +790,48 @@ class PlaybackManager(
         } else {
           0.0
         }
-        pendingRestoreTrackId = track.id
-        pendingRestorePositionSec = restoredPos
-        lastPersistedPositionSec = restoredPos
-        var applied = false
-        _state.update { cur ->
-          if (cur.currentTrack != null) {
-            cur
-          } else {
-            applied = true
-            cur.copy(
-              queue = session.queue,
-              currentIndex = session.currentIndex,
-              playLaterQueue = session.playLaterQueue,
-              isPlayingPlayLater = restoredFromPlayLater,
-              currentTrack = track,
-              playMode = session.playMode,
-              isPlaying = false,
-              isBuffering = false,
-              isLoadingUrl = false,
-              activeQuality = session.activeQuality,
-              resolvedSource = session.resolvedSource ?: track.source,
-            )
+        withContext(Dispatchers.Main.immediate) {
+          if (_state.value.currentTrack != null) return@withContext
+          pendingRestoreTrackId = track.id
+          pendingRestorePositionSec = restoredPos
+          lastPersistedPositionSec = restoredPos
+          var applied = false
+          _state.update { cur ->
+            if (cur.currentTrack != null) {
+              applied = false
+              cur
+            } else {
+              applied = true
+              cur.copy(
+                queue = session.queue,
+                currentIndex = session.currentIndex,
+                playLaterQueue = session.playLaterQueue,
+                isPlayingPlayLater = restoredFromPlayLater,
+                currentTrack = track,
+                playMode = session.playMode,
+                isPlaying = false,
+                isBuffering = false,
+                isLoadingUrl = false,
+                activeQuality = session.activeQuality,
+                resolvedSource = session.resolvedSource ?: track.source,
+              )
+            }
           }
+          if (!applied || _state.value.currentTrack?.id != track.id) return@withContext
+          if (session.shuffleOrder.isNotEmpty() && session.shuffleCursor in session.shuffleOrder.indices) {
+            shuffleEngine.restore(session.queue, session.shuffleOrder, session.shuffleCursor)
+          }
+          _progress.value = PlaybackProgressState(
+            positionSec = restoredPos,
+            durationSec = effectiveDur,
+            bufferedSec = 0.0,
+          )
+          syncWidgetState(partialOnly = false)
+          lyricJob?.cancel()
+          lyricJob = scope.launch(Dispatchers.IO) { loadLyricsForTrack(track) }
+          paletteJob?.cancel()
+          paletteJob = scope.launch(Dispatchers.IO) { loadCoverPaletteForTrack(track) }
         }
-        if (!applied || _state.value.currentTrack?.id != track.id) return@launch
-        if (session.shuffleOrder.isNotEmpty() && session.shuffleCursor in session.shuffleOrder.indices) {
-          shuffleEngine.restore(session.queue, session.shuffleOrder, session.shuffleCursor)
-        }
-        _progress.value = PlaybackProgressState(
-          positionSec = restoredPos,
-          durationSec = effectiveDur,
-          bufferedSec = 0.0,
-        )
-        syncWidgetState(partialOnly = false)
-        lyricJob = scope.launch(Dispatchers.IO) { loadLyricsForTrack(track) }
-        paletteJob = scope.launch(Dispatchers.IO) { loadCoverPaletteForTrack(track) }
       } finally {
         initialSessionRestoreDone.complete(Unit)
       }
@@ -1310,9 +1321,11 @@ class PlaybackManager(
     val track = st.currentTrack ?: return
     if (track.isLocal || resolveLocalPlayableUri(track) != null) return
 
+    val shouldAutoPlay = st.isPlaying || st.isBuffering || st.isLoadingUrl
+    val mySeq = playRequestSeq.incrementAndGet()
     playJob?.cancel()
     cancelAutoSkip(clearUiFlag = true)
-    _state.update { it.copy(isSwitchingQuality = true) }
+    _state.update { it.copy(isSwitchingQuality = true, isLoadingUrl = false) }
     playJob = scope.launch {
       val loadStartNs = System.nanoTime()
       try {
@@ -1322,17 +1335,17 @@ class PlaybackManager(
           preferredQuality = targetQuality,
           forceRefresh = true,
         )
-        if (_state.value.currentTrack?.id != track.id) return@launch
+        if (playRequestSeq.get() != mySeq || _state.value.currentTrack?.id != track.id) return@launch
         if (resolved.actualQuality == _state.value.activeQuality && effectiveTrack.source == _state.value.resolvedSource) {
-          _state.update { it.copy(isSwitchingQuality = false) }
           return@launch
         }
         val cacheKey = buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
         PlayerMediaCache.removeResource(cacheKey)
         withContext(Dispatchers.Main) {
-          if (_state.value.currentTrack?.id != track.id) return@withContext
+          if (playRequestSeq.get() != mySeq || _state.value.currentTrack?.id != track.id) return@withContext
+          pendingRestoreTrackId = null
+          pendingRestorePositionSec = 0.0
           val resumePosSec = ctrl.getPositionSec().takeIf { it > 0.0 } ?: _progress.value.positionSec
-          val wasPlaying = _state.value.isPlaying
           ctrl.loadTrack(
             url = resolved.url,
             userAgent = null,
@@ -1340,12 +1353,11 @@ class PlaybackManager(
             cacheKey = cacheKey,
             durationSec = track.durationSec,
             startTimeSec = resumePosSec.coerceAtLeast(0.0),
-            autoPlay = wasPlaying,
+            autoPlay = shouldAutoPlay,
             trackId = track.id,
           )
           _state.update {
             it.copy(
-              isSwitchingQuality = false,
               activeQuality = resolved.actualQuality,
               resolvedSource = effectiveTrack.source,
               audioFormat = null,
@@ -1368,14 +1380,10 @@ class PlaybackManager(
           "Quality",
           "Quality switch ($targetQuality) timeout for ${track.name}: ${e.message}",
         )
-        _state.update {
-          it.copy(
-            isSwitchingQuality = false,
-            errorMessage = e.message ?: "Quality switch timeout",
-          )
+        if (playRequestSeq.get() == mySeq) {
+          _state.update { it.copy(errorMessage = e.message ?: "Quality switch timeout") }
         }
       } catch (ce: CancellationException) {
-        _state.update { it.copy(isSwitchingQuality = false) }
         throw ce
       } catch (e: Exception) {
         appLogRepository?.log(
@@ -1384,7 +1392,10 @@ class PlaybackManager(
           "Quality",
           "Quality switch ($targetQuality) failed for ${track.name}: ${e.message ?: e.javaClass.simpleName}",
         )
-        _state.update { it.copy(isSwitchingQuality = false) }
+      } finally {
+        if (playRequestSeq.get() == mySeq) {
+          _state.update { it.copy(isSwitchingQuality = false) }
+        }
       }
     }
   }
@@ -1393,29 +1404,40 @@ class PlaybackManager(
     val clampedMin = minutes.coerceIn(1, 240)
     val totalSec = clampedMin * 60
     sleepTimerJob?.cancel()
+    _sleepTimerRemainingSec.value = totalSec
     _state.update {
       it.copy(
-        sleepTimerRemainingSec = totalSec,
         sleepTimerTotalMinutes = clampedMin,
         sleepTimerWaitTrackEnd = waitTrackEnd,
       )
     }
+    if (waitTrackEnd && totalSec <= 3) {
+      cancelNextTrackPrefetchAndClearQueue()
+    }
+    val deadlineMs = SystemClock.elapsedRealtime() + totalSec * 1_000L
     sleepTimerJob = scope.launch {
-      var left = totalSec
-      while (left > 0 && isActive) {
-        delay(1_000L)
-        left--
-        _state.update { it.copy(sleepTimerRemainingSec = left) }
+      var clearedQueueForTimer = false
+      while (isActive) {
+        val leftMs = deadlineMs - SystemClock.elapsedRealtime()
+        val left = ((leftMs + 999L) / 1_000L).toInt().coerceAtLeast(0)
+        _sleepTimerRemainingSec.value = left
+        if (_state.value.sleepTimerWaitTrackEnd && left <= 3 && !clearedQueueForTimer) {
+          clearedQueueForTimer = true
+          cancelNextTrackPrefetchAndClearQueue()
+        }
+        if (left <= 0) break
+        delay(minOf(1_000L, leftMs.coerceAtLeast(50L)))
       }
       if (!isActive) return@launch
       val st = _state.value
-      if (st.sleepTimerWaitTrackEnd && st.isPlaying) {
+      if (st.sleepTimerWaitTrackEnd && (st.isPlaying || st.isBuffering || st.isLoadingUrl)) {
         // Hold at 0s until playback-track-ended arrives; clear gapless next track so ExoPlayer stops at EOF
-        cancelNextTrackPrefetchAndClearQueue()
+        if (!clearedQueueForTimer) cancelNextTrackPrefetchAndClearQueue()
         return@launch
       }
+      _sleepTimerRemainingSec.value = null
       _state.update {
-        it.copy(sleepTimerRemainingSec = null, sleepTimerTotalMinutes = null, sleepTimerWaitTrackEnd = false)
+        it.copy(sleepTimerTotalMinutes = null, sleepTimerWaitTrackEnd = false)
       }
       withContext(Dispatchers.Main) {
         binder?.controller?.pause()
@@ -1425,16 +1447,27 @@ class PlaybackManager(
 
   fun setSleepTimerWaitTrackEnd(wait: Boolean) {
     _state.update { it.copy(sleepTimerWaitTrackEnd = wait) }
-    if (wait && _state.value.sleepTimerRemainingSec == 0) {
+    val remaining = _sleepTimerRemainingSec.value
+    if (wait && remaining != null && remaining <= 3) {
       cancelNextTrackPrefetchAndClearQueue()
+    } else if (!wait && remaining == 0) {
+      cancelSleepTimer()
+      scope.launch(Dispatchers.Main) {
+        binder?.controller?.pause()
+      }
     }
   }
 
   fun cancelSleepTimer() {
     sleepTimerJob?.cancel()
     sleepTimerJob = null
+    _sleepTimerRemainingSec.value = null
     _state.update {
-      it.copy(sleepTimerRemainingSec = null, sleepTimerTotalMinutes = null, sleepTimerWaitTrackEnd = false)
+      it.copy(sleepTimerTotalMinutes = null, sleepTimerWaitTrackEnd = false)
+    }
+    val st = _state.value
+    if (st.currentTrack != null && st.isPlaying) {
+      scheduleNextTrackPrefetch()
     }
   }
 
@@ -1627,13 +1660,13 @@ class PlaybackManager(
   ) {
     val st = _state.value
     val track = st.currentTrack ?: return
-    if (st.isPlayingPlayLater) {
+    if (st.isPlayingPlayLater || st.currentIndex !in st.queue.indices) {
       playTrackInternal(
         queue = st.queue,
         index = st.currentIndex,
         track = track,
         playLaterQueue = st.playLaterQueue,
-        isPlayingPlayLater = true,
+        isPlayingPlayLater = st.isPlayingPlayLater,
         forceRefreshUrl = forceRefreshUrl,
         startTimeSec = startTimeSec,
         resetAutoSkipStreak = resetAutoSkipStreak,
@@ -1702,6 +1735,7 @@ class PlaybackManager(
     if (resetAutoSkipStreak) {
       resetAutoSkipStreak()
     }
+    val mySeq = playRequestSeq.incrementAndGet()
     cancelNextTrackPrefetchAndClearQueue()
     playJob?.cancel()
     lyricJob?.cancel()
@@ -1711,6 +1745,7 @@ class PlaybackManager(
     }
     playlistRepository.recordPlayedTrack(track)
     lastWidgetLyric = ""
+    _activeLyricIndex.value = -1
 
     _state.update {
       it.copy(
@@ -1730,7 +1765,6 @@ class PlaybackManager(
         lyrics = emptyList(),
         lyricOffsetMs = 0,
         romaLyrics = emptyMap(),
-        activeLyricIndex = -1,
         coverSeedColor = null,
         coverPaletteColors = null,
       )
@@ -1797,7 +1831,7 @@ class PlaybackManager(
         }
 
         withContext(Dispatchers.Main) {
-          if (_state.value.currentTrack?.id != track.id) return@withContext
+          if (playRequestSeq.get() != mySeq || _state.value.currentTrack?.id != track.id) return@withContext
           ctrl.loadTrack(
             url = resolved.url,
             userAgent = null,
@@ -1854,7 +1888,8 @@ class PlaybackManager(
         }
         scheduleNextTrackPrefetch()
         if (track.img.isNullOrBlank() && !artUrl.isNullOrBlank()) {
-          scope.launch(Dispatchers.IO) {
+          paletteJob?.cancel()
+          paletteJob = scope.launch(Dispatchers.IO) {
             loadCoverPaletteForTrack(track.copy(img = artUrl))
           }
         }
@@ -1872,6 +1907,9 @@ class PlaybackManager(
           isLocalTrack = track.isLocal || resolveLocalPlayableUri(track) != null,
         )
       } catch (ce: CancellationException) {
+        if (playRequestSeq.get() == mySeq) {
+          _state.update { it.copy(isLoadingUrl = false) }
+        }
         throw ce
       } catch (e: Exception) {
         appLogRepository?.log(
@@ -1961,8 +1999,9 @@ class PlaybackManager(
           val (parsed, offsetMs) = parseLyricLines(localLrc, "")
           if (parsed.isNotEmpty() && _state.value.currentTrack?.id == track.id) {
             val activeIdx = findActiveLyricIndex(parsed, (_progress.value.positionSec * 1000.0).toInt() + offsetMs)
+            _activeLyricIndex.value = activeIdx
             _state.update {
-              it.copy(lyrics = parsed, lyricOffsetMs = offsetMs, romaLyrics = emptyMap(), activeLyricIndex = activeIdx)
+              it.copy(lyrics = parsed, lyricOffsetMs = offsetMs, romaLyrics = emptyMap())
             }
             return
           }
@@ -1981,8 +2020,9 @@ class PlaybackManager(
               }
               if (_state.value.currentTrack?.id == track.id) {
                 val activeIdx = findActiveLyricIndex(parsed, (_progress.value.positionSec * 1000.0).toInt() + offsetMs)
+                _activeLyricIndex.value = activeIdx
                 _state.update {
-                  it.copy(lyrics = parsed, lyricOffsetMs = offsetMs, romaLyrics = romaMap, activeLyricIndex = activeIdx)
+                  it.copy(lyrics = parsed, lyricOffsetMs = offsetMs, romaLyrics = romaMap)
                 }
               }
               return
@@ -2002,8 +2042,9 @@ class PlaybackManager(
       }
       if (_state.value.currentTrack?.id == track.id) {
         val activeIdx = findActiveLyricIndex(parsed, (_progress.value.positionSec * 1000.0).toInt() + offsetMs)
+        _activeLyricIndex.value = activeIdx
         _state.update {
-          it.copy(lyrics = parsed, lyricOffsetMs = offsetMs, romaLyrics = romaMap, activeLyricIndex = activeIdx)
+          it.copy(lyrics = parsed, lyricOffsetMs = offsetMs, romaLyrics = romaMap)
         }
       }
     } catch (ce: CancellationException) {
@@ -2065,6 +2106,8 @@ class PlaybackManager(
       } else {
         img = try {
           musicSdkRegistry.get(track.source)?.getPicUrl(track)
+        } catch (ce: CancellationException) {
+          throw ce
         } catch (_: Exception) {
           null
         }
@@ -2100,12 +2143,13 @@ class PlaybackManager(
                 durationMs = (cur.durationSec * 1000.0).toLong(),
                 lyric = null,
               ),
-              isPlayingOverride = _state.value.isPlaying,
+              isPlayingOverride = _state.value.isPlaying || _state.value.isBuffering || _state.value.isLoadingUrl,
             )
           }
         }
       }
     }
+    if (_state.value.currentTrack?.id != track.id) return
     if (img.isNullOrBlank()) {
       _state.update { it.copy(coverSeedColor = null, coverPaletteColors = null) }
       syncWidgetState(partialOnly = false)
@@ -2122,6 +2166,8 @@ class PlaybackManager(
         _state.update { it.copy(coverSeedColor = seed, coverPaletteColors = colors) }
       }
       syncWidgetState(partialOnly = false)
+    } catch (ce: CancellationException) {
+      throw ce
     } catch (_: Exception) {
     }
   }
@@ -2251,9 +2297,9 @@ class PlaybackManager(
     playlistRepository.recordPlayedTrack(track)
     statsSessionTracker.onTrackSessionStarted(track.id, preserveIfSameTrack = false)
     lastWidgetLyric = ""
+    _activeLyricIndex.value = -1
     _state.update {
       it.copy(
-        activeLyricIndex = -1,
         errorMessage = null,
       )
     }
@@ -2297,7 +2343,7 @@ class PlaybackManager(
 
     val st = _state.value
     val anchorTrack = st.currentTrack
-    if (anchorTrack == null || (st.queue.isEmpty() && st.playLaterQueue.isEmpty()) || (st.sleepTimerWaitTrackEnd && st.sleepTimerRemainingSec == 0)) {
+    if (anchorTrack == null || (st.queue.isEmpty() && st.playLaterQueue.isEmpty()) || (st.sleepTimerWaitTrackEnd && _sleepTimerRemainingSec.value == 0)) {
       return
     }
     val nextFromPlayLater = st.playLaterQueue.firstOrNull()
@@ -2384,7 +2430,7 @@ class PlaybackManager(
           if (live.currentTrack?.id != anchorTrackId) return@withContext
           if (isFromPlayLater && live.playLaterQueue.firstOrNull()?.id != nextTrack.id) return@withContext
           if (!isFromPlayLater && live.playLaterQueue.isNotEmpty()) return@withContext
-          if (live.sleepTimerWaitTrackEnd && live.sleepTimerRemainingSec == 0) {
+          if (live.sleepTimerWaitTrackEnd && _sleepTimerRemainingSec.value == 0) {
             binder?.controller?.clearNextTrack()
             return@withContext
           }
@@ -2409,6 +2455,11 @@ class PlaybackManager(
 
   private fun handleAutoAdvanced(nextTrackId: String) {
     val st = _state.value
+    if (st.sleepTimerWaitTrackEnd && _sleepTimerRemainingSec.value == 0) {
+      cancelSleepTimer()
+      scope.launch(Dispatchers.Main) { binder?.controller?.pause() }
+      return
+    }
     reportRadioImplicitFeedback(st.currentTrack, fromTrackEnd = true)
     val prepared = preparedNextTrack?.takeIf { it.track.id == nextTrackId }
     val matchingLaterIdx = st.playLaterQueue.indexOfFirst { it.id == nextTrackId }
@@ -2465,6 +2516,7 @@ class PlaybackManager(
     val artUrl = track.img?.takeIf { it.isNotBlank() }
       ?: prepared?.effectiveTrack?.img?.takeIf { it.isNotBlank() }
 
+    _activeLyricIndex.value = -1
     _state.update {
       it.copy(
         currentIndex = nextIdx,
@@ -2484,7 +2536,6 @@ class PlaybackManager(
         lyrics = emptyList(),
         lyricOffsetMs = 0,
         romaLyrics = emptyMap(),
-        activeLyricIndex = -1,
         coverSeedColor = null,
         coverPaletteColors = null,
       )
@@ -2512,7 +2563,7 @@ class PlaybackManager(
           durationMs = (track.durationSec * 1000.0).toLong(),
           lyric = null,
         ),
-        isPlayingOverride = true,
+        isPlayingOverride = ctrl.isPlayingOrBuffering(),
       )
       ctrl.setFavoriteState(playlistRepository.isFavorite(track.id))
       syncWidgetState(partialOnly = false)
@@ -2568,8 +2619,8 @@ class PlaybackManager(
       pendingRestorePositionSec = clamped
     }
     _progress.update { it.copy(positionSec = clamped) }
-    if (st.activeLyricIndex != activeIdx) {
-      _state.update { it.copy(activeLyricIndex = activeIdx) }
+    if (_activeLyricIndex.value != activeIdx) {
+      _activeLyricIndex.value = activeIdx
     }
     persistPlaybackSnapshot(sync = false, forcePositionSec = clamped)
     scope.launch(Dispatchers.Main) {
@@ -2623,7 +2674,7 @@ class PlaybackManager(
     val st = _state.value
     val s = settingsRepository.settings.value
     val track = st.currentTrack
-    val lyricText = forceLyric ?: st.lyrics.getOrNull(st.activeLyricIndex)?.text.orEmpty()
+    val lyricText = forceLyric ?: st.lyrics.getOrNull(_activeLyricIndex.value)?.text.orEmpty()
     val seedArgb = (
       if (s.dynamicCoverColor && st.coverSeedColor != null) {
         st.coverSeedColor
@@ -2776,7 +2827,7 @@ class PlaybackManager(
           }
           "playback-track-ended" -> {
             val st = _state.value
-            if (st.sleepTimerWaitTrackEnd && st.sleepTimerRemainingSec == 0) {
+            if (st.sleepTimerWaitTrackEnd && _sleepTimerRemainingSec.value == 0) {
               cancelSleepTimer()
               scope.launch(Dispatchers.Main) { binder?.controller?.pause() }
             } else {
@@ -2832,7 +2883,7 @@ class PlaybackManager(
   private fun syncDesktopLyricOverlay() {
     val s = settingsRepository.settings.value
     val st = _state.value
-    val line = st.lyrics.getOrNull(st.activeLyricIndex)
+    val line = st.lyrics.getOrNull(_activeLyricIndex.value)
     val accentArgb = (
       if (s.dynamicCoverColor && st.coverSeedColor != null) {
         st.coverSeedColor
@@ -2889,8 +2940,8 @@ class PlaybackManager(
           val stSnapshot = _state.value
           val lyricsSnapshot = stSnapshot.lyrics
           val idx = findActiveLyricIndex(lyricsSnapshot, (pos * 1000.0).toInt() + stSnapshot.lyricOffsetMs)
-          if (stSnapshot.activeLyricIndex != idx) {
-            _state.update { it.copy(activeLyricIndex = idx) }
+          if (_activeLyricIndex.value != idx) {
+            _activeLyricIndex.value = idx
           }
           if (settingsRepository.settings.value.savePlayTime &&
             abs(pos - lastPersistedPositionSec) >= 2.0 &&

@@ -16,6 +16,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -512,6 +513,8 @@ class ListeningStatsRepository(
 
   private var pendingWrites = 0
   private var needsPostHydrationFlush = false
+  private val flushSeq = AtomicLong(0L)
+  private var lastWrittenFlushSeq = 0L
 
   init {
     scope.launch(storageEngine.ioWriteDispatcher) {
@@ -791,13 +794,42 @@ class ListeningStatsRepository(
     runCatching { storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardJson) }
   }
 
-  fun flushSync() {
-    val (payload, shardPayload) = synchronized(lock) {
+  fun flushAsync() {
+    val snapshotPair = synchronized(lock) {
       if (!hydrated || pendingWrites <= 0) return
       pendingWrites = 0
-      serializeStatsJson(rawData) to serializeStatsJson(localShard)
+      val seq = flushSeq.incrementAndGet()
+      Triple(seq, deepCopyRawStats(rawData), deepCopyRawStats(localShard))
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val (seq, rawCopy, shardCopy) = snapshotPair
+      val payload = serializeStatsJson(rawCopy)
+      val shardPayload = serializeStatsJson(shardCopy)
+      val shouldWrite = synchronized(lock) {
+        if (seq < lastWrittenFlushSeq) false
+        else {
+          lastWrittenFlushSeq = seq
+          true
+        }
+      }
+      if (!shouldWrite) return@launch
+      storageEngine.setItem(KEY_STATS, payload)
+      storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardPayload)
+    }
+  }
+
+  fun flushSync() {
+    val (seq, payload, shardPayload) = synchronized(lock) {
+      if (!hydrated || pendingWrites <= 0) return
+      pendingWrites = 0
+      val nextSeq = flushSeq.incrementAndGet()
+      Triple(nextSeq, serializeStatsJson(rawData), serializeStatsJson(localShard))
     }
     runCatching {
+      synchronized(lock) {
+        if (seq < lastWrittenFlushSeq) return
+        lastWrittenFlushSeq = seq
+      }
       storageEngine.setItem(KEY_STATS, payload)
       storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardPayload)
     }
@@ -822,9 +854,20 @@ class ListeningStatsRepository(
         needsPostHydrationFlush = true
         return
       }
-      val payload = serializeStatsJson(rawData)
-      val shardPayload = serializeStatsJson(localShard)
+      val seq = flushSeq.incrementAndGet()
+      val rawCopy = deepCopyRawStats(rawData)
+      val shardCopy = deepCopyRawStats(localShard)
       scope.launch(storageEngine.ioWriteDispatcher) {
+        val payload = serializeStatsJson(rawCopy)
+        val shardPayload = serializeStatsJson(shardCopy)
+        val shouldWrite = synchronized(lock) {
+          if (seq < lastWrittenFlushSeq) false
+          else {
+            lastWrittenFlushSeq = seq
+            true
+          }
+        }
+        if (!shouldWrite) return@launch
         storageEngine.setItem(KEY_STATS, payload)
         storageEngine.setItem(KEY_LOCAL_STATS_SHARD, shardPayload)
       }
