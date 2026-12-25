@@ -38,6 +38,7 @@ class DesktopLyricOverlay(
   private var fontSizeSp: Int = 18
   private var isLocked: Boolean = false
   private var accentColor: Int = Color.parseColor("#4DAF7C")
+  @Volatile
   private var isShowing: Boolean = false
 
   fun hasOverlayPermission(): Boolean {
@@ -52,23 +53,36 @@ class DesktopLyricOverlay(
     translation: String,
     accentArgb: Int,
   ) {
-    this.isLocked = locked
-    this.fontSizeSp = fontSizeSp.coerceIn(12, 32)
-    this.currentPrimary = primaryLyric
-    this.currentTranslation = translation
-    this.accentColor = accentArgb
+    val safeFont = fontSizeSp.coerceIn(12, 32)
+    mainHandler.removeCallbacksAndMessages(null)
+    if (!enabled && !isShowing) return
 
-    mainHandler.post {
+    val applyBlock = {
+      this.isLocked = locked
+      this.fontSizeSp = safeFont
+      this.currentPrimary = primaryLyric
+      this.currentTranslation = translation
+      this.accentColor = accentArgb
       if (!enabled || !hasOverlayPermission()) {
         hideInternal()
       } else {
         showOrUpdateInternal()
       }
     }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      applyBlock()
+    } else {
+      mainHandler.post(applyBlock)
+    }
   }
 
   fun hide() {
-    mainHandler.post { hideInternal() }
+    mainHandler.removeCallbacksAndMessages(null)
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      hideInternal()
+    } else {
+      mainHandler.post { hideInternal() }
+    }
   }
 
   @SuppressLint("ClickableViewAccessibility")
@@ -194,6 +208,7 @@ class DesktopLyricOverlay(
 
   private fun hideInternal() {
     val view = rootView ?: return
+    view.setOnTouchListener(null)
     if (isShowing) {
       runCatching { windowManager?.removeViewImmediate(view) }
     }

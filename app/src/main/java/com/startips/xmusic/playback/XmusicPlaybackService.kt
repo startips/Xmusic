@@ -189,6 +189,9 @@ class XmusicPlaybackService : Service() {
 
   override fun onDestroy() {
     mainHandler.removeCallbacksAndMessages(null)
+    if (AppGraph.isInitialized()) {
+      runCatching { AppGraph.desktopLyricOverlay.hide() }
+    }
     controller?.destroy()
     controller = null
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

@@ -440,6 +440,7 @@ class XmusicPlayerController(
     if (queuedNextTrackId == trackId && queuedNextUrl == url && p.mediaItemCount > 1) return
 
     val uri = Uri.parse(url)
+    PlayerMediaCache.cancelNextTrackPrefetch()
     val nextSource = PlayerMediaCache.buildMediaSource(service, uri, userAgent, headers, cacheKey, mediaId = trackId)
     if (p.mediaItemCount > 1) {
       p.removeMediaItems(1, p.mediaItemCount)
@@ -496,7 +497,10 @@ class XmusicPlayerController(
       rampFactor = 1.0f
       applyEffectiveVolume()
       p.playWhenReady = true
-      if (crossfadeMs > 0) mainHandler.postDelayed(eofMonitorTask, 120L)
+      if (crossfadeMs > 0) {
+        mainHandler.removeCallbacks(eofMonitorTask)
+        mainHandler.postDelayed(eofMonitorTask, 120L)
+      }
       return
     }
 
@@ -504,7 +508,10 @@ class XmusicPlayerController(
       val startFactor = max(0.0f, rampFactor)
       p.playWhenReady = true
       startFadeInRamp(startFactor, durationMs)
-      if (crossfadeMs > 0) mainHandler.postDelayed(eofMonitorTask, 120L)
+      if (crossfadeMs > 0) {
+        mainHandler.removeCallbacks(eofMonitorTask)
+        mainHandler.postDelayed(eofMonitorTask, 120L)
+      }
       return
     }
 
@@ -722,10 +729,21 @@ class XmusicPlayerController(
 
   fun getBufferedPositionSec(): Double = (player?.bufferedPosition ?: 0L) / 1000.0
 
+  private fun getDecodedPlayerDurationMs(): Long {
+    if (isSwitchingTrack || isLoadingTrack || !hasActiveTrack) return 0L
+    val p = player ?: return 0L
+    if (p.playbackState == Player.STATE_IDLE || p.isCurrentMediaItemLive) return 0L
+    val dur = p.duration
+    return if (dur == C.TIME_UNSET || dur <= 0L) 0L else dur
+  }
+
   private fun getDurationMsInternal(): Long {
-    if (explicitDurationMs > 0L) return explicitDurationMs
-    val dur = player?.duration ?: C.TIME_UNSET
-    return if (dur == C.TIME_UNSET || dur < 0L) 0L else dur
+    return XmusicMediaNotificationManager.resolveEffectiveDurationMs(
+      explicitDurationMs = explicitDurationMs,
+      playerDurationMs = getDecodedPlayerDurationMs(),
+      isSwitchingTrack = isSwitchingTrack,
+      hasActiveTrack = hasActiveTrack,
+    )
   }
 
   fun updateMetadata(meta: NowPlayingTrackMetadata, isPlayingOverride: Boolean? = null) {
@@ -734,7 +752,7 @@ class XmusicPlayerController(
     }
     val resolvedDurationMs = XmusicMediaNotificationManager.resolveEffectiveDurationMs(
       explicitDurationMs = meta.durationMs,
-      playerDurationMs = getDurationMsInternal(),
+      playerDurationMs = getDecodedPlayerDurationMs(),
       isSwitchingTrack = isSwitchingTrack,
       hasActiveTrack = hasActiveTrack,
     )
@@ -776,6 +794,7 @@ class XmusicPlayerController(
     val durationMs = getDurationMsInternal()
     if (durationMs > 0L) {
       notificationManager.updateDuration(durationMs)
+      PlaybackRecoveryStore.saveDuration(service, durationMs)
     }
   }
 
@@ -848,6 +867,14 @@ class XmusicPlayerController(
     cancelActiveRamp()
     PlayerMediaCache.cancelAllPrefetch()
     mainHandler.removeCallbacks(eofMonitorTask)
+    mainHandler.removeCallbacks(recoveryCheckpointTask)
+    val shouldEmitNone = previousState != PlaybackStateCompat.STATE_NONE
+    previousState = PlaybackStateCompat.STATE_NONE
+    explicitDurationMs = 0L
+    lastMetadataPlayState = null
+    freshTrack = true
+    rampFactor = 1.0f
+    eofFactor = 1.0f
     pendingPlayRampMs = 0
     pauseRamping = false
     isSwitchingTrack = false
@@ -867,6 +894,9 @@ class XmusicPlayerController(
     }
     player = null
     AudioSpectrumEngine.reset()
+    if (shouldEmitNone) {
+      XmusicPlayerEventBus.emitState(PlaybackStateCompat.STATE_NONE)
+    }
   }
 
   // ---- Player.Listener callbacks ----
@@ -882,6 +912,14 @@ class XmusicPlayerController(
       } else if (!pauseRamping && activeRampTask == null && rampFactor < 1.0f) {
         rampFactor = 1.0f
         applyEffectiveVolume()
+      }
+      if (!pauseRamping) {
+        if (crossfadeMs > 0) {
+          mainHandler.removeCallbacks(eofMonitorTask)
+          mainHandler.postDelayed(eofMonitorTask, 120L)
+        }
+        mainHandler.removeCallbacks(recoveryCheckpointTask)
+        mainHandler.postDelayed(recoveryCheckpointTask, 15_000L)
       }
     }
     handlePlaybackStateChange()
@@ -1212,7 +1250,7 @@ class XmusicPlayerController(
       val wasPlaying = p.playWhenReady
       clearNextTrack()
       if (!badKey.isNullOrBlank()) {
-        PlayerMediaCache.removeResource(badKey)
+        PlayerMediaCache.removeResourceAsync(badKey)
       }
       if (p.playbackState == Player.STATE_IDLE) {
         p.seekTo(0, resumePos)
@@ -1395,7 +1433,10 @@ class XmusicPlayerController(
     val dur = pendingPlayRampMs
     pendingPlayRampMs = 0
     startFadeInRamp(0.0f, dur)
-    if (crossfadeMs > 0) mainHandler.postDelayed(eofMonitorTask, 120L)
+    if (crossfadeMs > 0) {
+      mainHandler.removeCallbacks(eofMonitorTask)
+      mainHandler.postDelayed(eofMonitorTask, 120L)
+    }
   }
 
   private fun broadcastAudioSession(sessionId: Int) {

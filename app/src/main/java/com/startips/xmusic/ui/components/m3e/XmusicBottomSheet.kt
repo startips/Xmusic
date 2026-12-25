@@ -165,7 +165,7 @@ fun XmusicBottomSheet(
   val activeDensity = LocalDensity.current
   val stableDialogDensity = LocalBaseDensity.current ?: activeDensity
   val carMode = LocalCarMode.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   var dismissing by remember { mutableStateOf(false) }
 
   val enterProgress = remember(reducedMotion) { Animatable(if (reducedMotion) 1f else 0f) }

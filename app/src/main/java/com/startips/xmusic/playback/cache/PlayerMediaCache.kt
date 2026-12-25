@@ -31,6 +31,8 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.startips.xmusic.core.network.XmusicHttpClients
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
 import java.io.File
@@ -163,8 +165,19 @@ object PlayerMediaCache {
 
   fun getCacheDir(context: Context): File = File(context.applicationContext.filesDir, CACHE_DIR_NAME)
 
-  private val prefetchExecutor = Executors.newSingleThreadExecutor { runnable ->
-    Thread(runnable, "XmusicCachePrefetch").apply {
+  private val prefetchExecutorInitialized = AtomicBoolean(false)
+  private val prefetchExecutor by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    prefetchExecutorInitialized.set(true)
+    Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "XmusicCachePrefetch").apply {
+        priority = Thread.MIN_PRIORITY
+        isDaemon = true
+      }
+    }
+  }
+  private val cacheMaintenanceDispatcher = Dispatchers.IO.limitedParallelism(1)
+  private val cacheMaintenanceExecutor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "XmusicCacheMaintenance").apply {
       priority = Thread.MIN_PRIORITY
       isDaemon = true
     }
@@ -203,7 +216,15 @@ object PlayerMediaCache {
     maxCacheBytes = safeBytes
     if (safeBytes <= 0L) {
       cancelAllPrefetch()
-      clearCacheEntriesLocked()
+      val existing = cache
+      evictor?.let { ev ->
+        if (existing != null) ev.updateMaxBytes(existing, 0L) else ev.maxBytes = 0L
+      }
+      if (existing != null) {
+        clearCacheEntriesLocked()
+      } else {
+        clearCacheDirFiles(context)
+      }
       return
     }
     val existing = cache
@@ -293,20 +314,51 @@ object PlayerMediaCache {
     }
   }
 
+  /**
+   * Enqueues cache eviction onto a single-thread FIFO lane so callers on the main thread
+   * never block on SimpleCache locks/SQLite/file deletion while preserving ordering with
+   * [removeResourceSuspending].
+   */
+  fun removeResourceAsync(key: String?) {
+    if (key.isNullOrBlank()) return
+    cacheMaintenanceExecutor.execute {
+      removeResource(key)
+    }
+  }
+
+  suspend fun removeResourceSuspending(key: String?) {
+    if (key.isNullOrBlank()) return
+    withContext(cacheMaintenanceDispatcher) {
+      val latch = java.util.concurrent.CountDownLatch(1)
+      cacheMaintenanceExecutor.execute {
+        try {
+          removeResource(key)
+        } finally {
+          latch.countDown()
+        }
+      }
+      runCatching { latch.await(5L, TimeUnit.SECONDS) }
+    }
+  }
+
+  private fun clearCacheDirFiles(context: Context) {
+    val dir = getCacheDir(context)
+    if (dir.isDirectory) {
+      dir.listFiles()?.forEach { child ->
+        runCatching {
+          if (child.isDirectory) child.deleteRecursively() else child.delete()
+        }
+      }
+    }
+  }
+
   fun clearCache(context: Context? = null) {
     cancelAllPrefetch()
     synchronized(lock) {
       if (cache != null) {
         clearCacheEntriesLocked()
       } else if (context != null) {
-        val dir = getCacheDir(context)
-        if (dir.isDirectory) {
-          dir.listFiles()?.forEach { child ->
-            runCatching {
-              if (child.isDirectory) child.deleteRecursively() else child.delete()
-            }
-          }
-        }
+        clearCacheDirFiles(context)
       }
     }
   }
@@ -329,8 +381,10 @@ object PlayerMediaCache {
 
   fun release() {
     cancelAllPrefetch()
-    runCatching {
-      prefetchExecutor.submit {}.get(1_500L, TimeUnit.MILLISECONDS)
+    if (prefetchExecutorInitialized.get()) {
+      runCatching {
+        prefetchExecutor.submit {}.get(1_500L, TimeUnit.MILLISECONDS)
+      }
     }
     synchronized(lock) {
       releaseLocked()

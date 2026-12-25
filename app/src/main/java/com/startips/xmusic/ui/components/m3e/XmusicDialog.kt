@@ -50,7 +50,7 @@ fun XmusicDialog(
   content: @Composable () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val popScale = remember(reducedMotion) { Animatable(if (reducedMotion) 1f else 0.92f) }
   LaunchedEffect(reducedMotion) {
     if (!reducedMotion && popScale.value < 1f) {

@@ -57,6 +57,18 @@ object PlaybackRecoveryStore {
     }
   }
 
+    internal fun resolveStoredTrackDurationMs(
+      incomingDurationMs: Long,
+      existingDurationMs: Long,
+      isSameTrack: Boolean,
+    ): Long {
+      return if (isSameTrack) {
+        if (incomingDurationMs > 0L) incomingDurationMs else existingDurationMs.coerceAtLeast(0L)
+      } else {
+        incomingDurationMs.coerceAtLeast(0L)
+      }
+    }
+
   fun saveTrackSource(
     context: Context,
     trackId: String,
@@ -68,17 +80,32 @@ object PlaybackRecoveryStore {
     isLocal: Boolean,
   ) {
     if (url.isBlank()) return
-    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val prevTrackId = prefs.getString("trackId", "").orEmpty()
+    val prevDur = prefs.getLong("durationMs", 0L)
+    val resolvedDur = resolveStoredTrackDurationMs(
+      incomingDurationMs = durationMs,
+      existingDurationMs = prevDur,
+      isSameTrack = trackId.isNotBlank() && prevTrackId == trackId,
+    )
+    prefs.edit().apply {
       putString("trackId", trackId)
       putString("url", url)
       putString("cacheKey", cacheKey ?: "")
       putString("userAgent", userAgent ?: "")
       putString("headers", serializeHeaders(headers))
-      if (durationMs > 0L) putLong("durationMs", durationMs)
+      putLong("durationMs", resolvedDur)
       putLong("positionMs", 0L)
       putBoolean("isLocal", isLocal)
       apply()
     }
+  }
+
+  fun saveDuration(context: Context, durationMs: Long) {
+    if (durationMs <= 0L) return
+    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+      .putLong("durationMs", durationMs)
+      .apply()
   }
 
   fun saveMetadata(

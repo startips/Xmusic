@@ -547,9 +547,13 @@ class SearchViewModel internal constructor(
             } else cur
           }
           if (!diskHit.isStale) return@launch
-          val fresh = runCatching {
+          val fresh = try {
             cache.fetchSongListDetailPage(item.source, item.id, page = 1, forceRefresh = true)
-          }.getOrNull()
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (_: Exception) {
+            null
+          }
           if (fresh != null && fresh.data.list.isNotEmpty()) {
             _uiState.update { cur ->
               if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
@@ -573,10 +577,14 @@ class SearchViewModel internal constructor(
         throw ce
       } catch (e: Exception) {
         _uiState.update { cur ->
-          if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source && cur.detailResult == null) {
-            cur.copy(detailError = e.message ?: "Failed to load playlist detail", detailLoading = false)
+          if (cur.openedPlaylist?.id == item.id && cur.openedPlaylist.source == item.source) {
+            if (cur.detailResult == null) {
+              cur.copy(detailError = e.message ?: "Failed to load playlist detail", detailLoading = false)
+            } else {
+              cur.copy(detailLoading = false)
+            }
           } else {
-            cur.copy(detailLoading = false)
+            cur
           }
         }
       }

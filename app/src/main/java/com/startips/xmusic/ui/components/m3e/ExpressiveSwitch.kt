@@ -47,7 +47,7 @@ fun ExpressiveSwitch(
 ) {
   val haptics = LocalXmusicHaptics.current
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   val scheme = MaterialTheme.colorScheme

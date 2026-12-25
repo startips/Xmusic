@@ -70,7 +70,7 @@ fun <T> ExpressiveButtonGroup(
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
   val density = LocalDensity.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
 
   val activeIndex = options.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
   var trackWidthPx by remember { mutableIntStateOf(0) }

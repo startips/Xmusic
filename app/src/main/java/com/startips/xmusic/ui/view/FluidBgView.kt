@@ -149,6 +149,8 @@ class FluidBgView(context: Context) : View(context) {
     }
   }
 
+  private var powerSaveUnsubscribe: (() -> Unit)? = null
+
   private fun refreshPowerSaveState() {
     powerSaveMode = PowerSaveMonitor.isPowerSaveMode(context)
   }
@@ -263,6 +265,17 @@ class FluidBgView(context: Context) : View(context) {
     super.onAttachedToWindow()
     isAttached = true
     refreshPowerSaveState()
+    powerSaveUnsubscribe?.invoke()
+    powerSaveUnsubscribe = PowerSaveMonitor.addListener(context) { enabled ->
+      post {
+        if (powerSaveMode != enabled) {
+          powerSaveMode = enabled
+          syncSpectrumRegistration()
+          if (enabled) cancelScheduledFrames() else scheduleNextFrameIfNeeded()
+          invalidate()
+        }
+      }
+    }
     lastFrameNs = 0L
     syncSpectrumRegistration()
     scheduleNextFrameIfNeeded()
@@ -270,6 +283,8 @@ class FluidBgView(context: Context) : View(context) {
 
   override fun onDetachedFromWindow() {
     isAttached = false
+    powerSaveUnsubscribe?.invoke()
+    powerSaveUnsubscribe = null
     syncSpectrumRegistration()
     cancelScheduledFrames()
     lastFrameNs = 0L

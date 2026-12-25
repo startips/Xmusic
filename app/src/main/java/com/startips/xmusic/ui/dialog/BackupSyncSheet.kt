@@ -35,7 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +77,7 @@ import com.startips.xmusic.ui.theme.XmusicSpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -92,9 +93,9 @@ fun BackupSyncSheet(
   val resources = LocalResources.current
   val scope = rememberCoroutineScope()
 
-  val davConfig by AppGraph.webDavRepository.config.collectAsState()
-  val davSnapshots by AppGraph.webDavRepository.snapshots.collectAsState()
-  val syncState by AppGraph.xmusicSyncClient.state.collectAsState()
+  val davConfig by AppGraph.webDavRepository.config.collectAsStateWithLifecycle()
+  val davSnapshots by AppGraph.webDavRepository.snapshots.collectAsStateWithLifecycle()
+  val syncState by AppGraph.xmusicSyncClient.state.collectAsStateWithLifecycle()
 
   var davUrl by remember(davConfig.url) { mutableStateOf(davConfig.url) }
   var davUser by remember(davConfig.username) { mutableStateOf(davConfig.username) }
@@ -130,15 +131,17 @@ fun BackupSyncSheet(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri ->
     if (uri != null) {
-      AppGraph.appScope.launch(Dispatchers.Main) {
+      scope.launch {
         busy = true
         try {
-          AppGraph.backupRepository.importBackupFromUri(uri)
-          statusMsg = resources.getString(R.string.settings_backup_full_restored)
-        } catch (ce: CancellationException) {
-          throw ce
-        } catch (err: Exception) {
-          statusMsg = resources.getString(R.string.settings_backup_failed, err.message ?: "Error")
+          val res = AppGraph.appScope.async {
+            runCatching { AppGraph.backupRepository.importBackupFromUri(uri) }
+          }.await()
+          res.onSuccess { statusMsg = resources.getString(R.string.settings_backup_full_restored) }
+            .onFailure { err ->
+              if (err is CancellationException) throw err
+              statusMsg = resources.getString(R.string.settings_backup_failed, err.message ?: "Error")
+            }
         } finally {
           busy = false
         }
@@ -150,16 +153,19 @@ fun BackupSyncSheet(
     contract = ActivityResultContracts.CreateDocument("application/json"),
   ) { uri ->
     if (uri != null) {
-      AppGraph.appScope.launch(Dispatchers.Main) {
+      scope.launch {
         busy = true
         try {
-          AppGraph.backupRepository.exportAllToUri(uri)
-          val displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "xmusic-backup.json"
-          statusMsg = resources.getString(R.string.settings_backup_full_saved, displayName)
-        } catch (ce: CancellationException) {
-          throw ce
-        } catch (err: Exception) {
-          statusMsg = resources.getString(R.string.settings_backup_failed, err.message ?: "Error")
+          val res = AppGraph.appScope.async {
+            runCatching { AppGraph.backupRepository.exportAllToUri(uri) }
+          }.await()
+          res.onSuccess {
+            val displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "xmusic-backup.json"
+            statusMsg = resources.getString(R.string.settings_backup_full_saved, displayName)
+          }.onFailure { err ->
+            if (err is CancellationException) throw err
+            statusMsg = resources.getString(R.string.settings_backup_failed, err.message ?: "Error")
+          }
         } finally {
           busy = false
         }
@@ -367,7 +373,7 @@ fun BackupSyncSheet(
                     statusMsg = resources.getString(R.string.settings_webdav_need_url)
                     return@ExpressiveButton
                   }
-                  AppGraph.appScope.launch(Dispatchers.Main) {
+                  scope.launch {
                     busy = true
                     try {
                       AppGraph.webDavRepository.testConnection()
@@ -397,10 +403,10 @@ fun BackupSyncSheet(
                     statusMsg = resources.getString(R.string.settings_webdav_need_url)
                     return@ExpressiveButton
                   }
-                  AppGraph.appScope.launch(Dispatchers.Main) {
+                  scope.launch {
                     busy = true
                     try {
-                      AppGraph.webDavRepository.uploadBackup()
+                      AppGraph.appScope.async { AppGraph.webDavRepository.uploadBackup() }.await()
                         .onSuccess { statusMsg = resources.getString(R.string.setting_webdav_backup_ok) }
                         .onFailure {
                           statusMsg = resources.getString(R.string.setting_webdav_action_fail)
@@ -427,7 +433,7 @@ fun BackupSyncSheet(
                   statusMsg = resources.getString(R.string.settings_webdav_need_url)
                   return@ExpressiveButton
                 }
-                AppGraph.appScope.launch(Dispatchers.Main) {
+                scope.launch {
                   busy = true
                   try {
                     AppGraph.webDavRepository.listSnapshots()
@@ -624,7 +630,7 @@ fun BackupSyncSheet(
                   size = ExpressiveButtonSize.Sm,
                   enabled = !busy,
                   onClick = {
-                    AppGraph.appScope.launch(Dispatchers.Main) {
+                    scope.launch {
                       busy = true
                       try {
                         AppGraph.xmusicSyncClient.listDevices()
@@ -729,10 +735,10 @@ fun BackupSyncSheet(
       confirmText = stringResource(R.string.common_confirm),
       onConfirm = {
         pendingRestoreSnapshot = null
-        AppGraph.appScope.launch(Dispatchers.Main) {
+        scope.launch {
           busy = true
           try {
-            AppGraph.webDavRepository.restoreSnapshot(restoreTarget)
+            AppGraph.appScope.async { AppGraph.webDavRepository.restoreSnapshot(restoreTarget) }.await()
               .onSuccess { statusMsg = resources.getString(R.string.setting_webdav_restore_ok) }
               .onFailure {
                 statusMsg = resources.getString(R.string.setting_webdav_action_fail)
@@ -808,8 +814,11 @@ fun BackupSyncSheet(
                 variant = ExpressiveButtonVariant.Destructive,
                 size = ExpressiveButtonSize.Sm,
                 onClick = {
-                  AppGraph.appScope.launch(Dispatchers.Main) {
-                    AppGraph.xmusicSyncClient.revokeDevice(dev.id)
+                  val devId = dev.id
+                  scope.launch {
+                    AppGraph.appScope.async {
+                      AppGraph.xmusicSyncClient.revokeDevice(devId)
+                    }.await()
                     AppGraph.xmusicSyncClient.listDevices().onSuccess { syncDevices = it }
                   }
                 },
@@ -928,10 +937,13 @@ fun BackupSyncSheet(
                     val targetMod = historyModule
                     historyJob?.cancel()
                     showHistoryDialog = false
-                    AppGraph.appScope.launch(Dispatchers.Main) {
+                    val rev = item.revision
+                    scope.launch {
                       busy = true
                       try {
-                        AppGraph.xmusicSyncClient.rollbackModule(targetMod, item.revision)
+                        AppGraph.appScope.async {
+                          AppGraph.xmusicSyncClient.rollbackModule(targetMod, rev)
+                        }.await()
                           .onSuccess { newRev ->
                             statusMsg = resources.getString(R.string.settings_cloud_sync_rollback_ok, newRev)
                           }

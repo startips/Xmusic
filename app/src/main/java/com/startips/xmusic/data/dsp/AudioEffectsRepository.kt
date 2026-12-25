@@ -1,6 +1,7 @@
 package com.startips.xmusic.data.dsp
 
 import androidx.compose.runtime.Immutable
+import com.startips.xmusic.data.storage.AppSettings
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.playback.dsp.XmusicDspConfig
 import com.startips.xmusic.data.storage.XmusicStorageEngine
@@ -121,6 +122,32 @@ class AudioEffectsRepository(
       if (!root.has("deviceProfiles")) root.put("deviceProfiles", JSONObject())
       return root.toString()
     }
+
+    internal fun mergePendingSliderSettings(
+      base: AppSettings,
+      state: AudioEffectsState,
+      hasPendingSlider: Boolean,
+      enabledOverride: Boolean? = null,
+      volumeNormOverride: Boolean? = null,
+      presetOverride: String? = null,
+    ): AppSettings {
+      val withSlider = if (hasPendingSlider) {
+        base.copy(
+          eqEnabled = state.enabled,
+          eqPreset = state.presetId,
+          eqBands = clampBands(state.bands),
+          bassBoost = state.bassBoost.coerceIn(0, 1000),
+          loudnessGain = state.loudnessGain.coerceIn(0, 1200),
+        )
+      } else {
+        base
+      }
+      return withSlider.copy(
+        eqEnabled = enabledOverride ?: withSlider.eqEnabled,
+        volumeNorm = volumeNormOverride ?: withSlider.volumeNorm,
+        eqPreset = presetOverride ?: withSlider.eqPreset,
+      )
+    }
   }
 
   private val writeLock = Any()
@@ -204,31 +231,45 @@ class AudioEffectsRepository(
   }
 
   fun setEnabled(enabled: Boolean) {
+    val hasPending = sliderPersistJob?.isActive == true
     sliderPersistJob?.cancel()
-    settingsRepository.update { it.copy(eqEnabled = enabled) }
+    sliderPersistJob = null
+    val snap = _state.value
+    settingsRepository.update {
+      mergePendingSliderSettings(it, snap, hasPendingSlider = hasPending, enabledOverride = enabled)
+    }
   }
 
   fun setVolumeNorm(enabled: Boolean) {
+    val hasPending = sliderPersistJob?.isActive == true
     sliderPersistJob?.cancel()
-    settingsRepository.update { it.copy(volumeNorm = enabled) }
+    sliderPersistJob = null
+    val snap = _state.value
+    settingsRepository.update {
+      mergePendingSliderSettings(it, snap, hasPendingSlider = hasPending, volumeNormOverride = enabled)
+    }
   }
 
   fun selectPreset(presetId: String) {
+    val hasPending = sliderPersistJob?.isActive == true
     sliderPersistJob?.cancel()
+    sliderPersistJob = null
+    val snap = _state.value
     val builtin = BUILTIN_PRESETS[presetId]
     if (builtin != null) {
       settingsRepository.update {
-        it.copy(
+        val base = mergePendingSliderSettings(it, snap, hasPendingSlider = hasPending)
+        base.copy(
           eqEnabled = true,
           eqPreset = presetId,
           eqBands = builtin,
-          bassBoost = if (presetId == "flat") 0 else it.bassBoost,
-          loudnessGain = if (presetId == "flat") 0 else it.loudnessGain.coerceIn(0, 1200),
+          bassBoost = if (presetId == "flat") 0 else base.bassBoost,
+          loudnessGain = if (presetId == "flat") 0 else base.loudnessGain.coerceIn(0, 1200),
         )
       }
       return
     }
-    val custom = _state.value.customProfiles.firstOrNull { it.id == presetId } ?: return
+    val custom = snap.customProfiles.firstOrNull { it.id == presetId } ?: return
     settingsRepository.update {
       it.copy(
         eqEnabled = true,
@@ -308,7 +349,13 @@ class AudioEffectsRepository(
       }
       updatedProfiles
     }
-    settingsRepository.update { it.copy(eqPreset = profile.id) }
+    val hasPending = sliderPersistJob?.isActive == true
+    sliderPersistJob?.cancel()
+    sliderPersistJob = null
+    val snap = _state.value
+    settingsRepository.update {
+      mergePendingSliderSettings(it, snap, hasPendingSlider = hasPending, presetOverride = profile.id)
+    }
     persistProfiles(nextList)
     onLocalProfilesMutated?.invoke()
     return profile

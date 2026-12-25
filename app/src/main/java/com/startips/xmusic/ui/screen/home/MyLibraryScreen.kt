@@ -577,6 +577,8 @@ fun MyLibraryScreen(
         } else {
           applyRefreshedOnlinePlaylist(pl, freshTracks)
         }
+      } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
       } catch (_: Exception) {
         snackbar?.show(resources.getString(R.string.list_update_error).replace("{name}", pl.name))
       } finally {
@@ -1078,7 +1080,7 @@ fun MyLibraryScreen(
     }
   } else {
     // Portrait Two-Level Navigation: L1 Library Hub <-> L2 Playlist Detail
-    val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+    val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
     AnimatedContent(
       targetState = isInDetail,
       modifier = modifier
@@ -2611,7 +2613,7 @@ private fun BuiltinPlaylistTile(
   val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
   val scope = rememberCoroutineScope()
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   var motionTrigger by remember { mutableIntStateOf(0) }
@@ -2815,7 +2817,7 @@ private fun LandscapeBuiltinRow(
   val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
   val scope = rememberCoroutineScope()
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   var motionTrigger by remember { mutableIntStateOf(0) }
   var isClickPending by remember { mutableStateOf(false) }
   val clickScale = remember { Animatable(1f) }

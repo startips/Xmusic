@@ -217,6 +217,7 @@ private data class MiniLyricState(
 fun PlayDetailOverlay(
   state: PlaybackUiState,
   dynamicBg: Boolean,
+  isVisible: Boolean = true,
   dynamicCoverColor: Boolean = true,
   showTranslation: Boolean,
   showRoma: Boolean,
@@ -262,7 +263,7 @@ fun PlayDetailOverlay(
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val density = LocalDensity.current
-  val detailReducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val detailReducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
 
   val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
   var showQueueSheet by rememberSaveable { mutableStateOf(false) }
@@ -274,8 +275,11 @@ fun PlayDetailOverlay(
   val dismissThresholdPx = with(density) { 110.dp.toPx() }
   val maxDismissDragPx = with(density) { 260.dp.toPx() }
   val latestOnDismiss by rememberUpdatedState(onDismiss)
-  val dragFraction = (dismissOffsetPx.value / dismissThresholdPx).coerceIn(0f, 1f)
-  val rootCornerDp = (28f * dragFraction).dp
+  LaunchedEffect(isVisible) {
+    if (isVisible && dismissOffsetPx.value != 0f) {
+      dismissOffsetPx.snapTo(0f)
+    }
+  }
 
   BoxWithConstraints(
     modifier = Modifier
@@ -283,11 +287,15 @@ fun PlayDetailOverlay(
       .graphicsLayer {
         val dy = dismissOffsetPx.value
         if (dy > 0.5f) {
+          val dragFraction = (dy / dismissThresholdPx).coerceIn(0f, 1f)
           translationY = dy
           val s = (1f - 0.055f * dragFraction).coerceIn(0.92f, 1f)
           scaleX = s
           scaleY = s
-          shape = RoundedCornerShape(topStart = rootCornerDp, topEnd = rootCornerDp)
+          shape = RoundedCornerShape(
+            topStart = (28f * dragFraction).dp,
+            topEnd = (28f * dragFraction).dp,
+          )
           clip = true
         }
       }
@@ -1200,7 +1208,6 @@ fun PlayDetailOverlay(
                           if (completed && totalDy >= dismissThresholdPx) {
                             haptics.perform(HapticType.LIGHT)
                             latestOnDismiss()
-                            scope.launch { dismissOffsetPx.snapTo(0f) }
                           } else {
                             scope.launch {
                               if (detailReducedMotion) {
@@ -2082,7 +2089,7 @@ private fun FadeArtworkStage(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   var coverLoaded by remember(imgUrl) { mutableStateOf(false) }
   var prevImgUrl by remember { mutableStateOf(imgUrl) }
   val trackChangeBoost = remember { Animatable(1f) }
@@ -2184,7 +2191,7 @@ private fun AlbumArtCard(
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   var prevImgUrl by remember { mutableStateOf(imgUrl) }
   val trackPop = remember { Animatable(1f) }
   LaunchedEffect(imgUrl, reducedMotion) {
@@ -2262,7 +2269,7 @@ private fun PortraitMiniLyricSection(
     primary = primaryText,
     secondary = secondaryText,
   )
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
 
   Box(
     modifier = Modifier
@@ -2657,6 +2664,7 @@ private fun PlayDetailProgressBlock(
     },
     visualizerMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off",
     coverPaletteColors = paletteInts,
+    trackKey = trackId,
     modifier = Modifier.fillMaxWidth(),
   )
 

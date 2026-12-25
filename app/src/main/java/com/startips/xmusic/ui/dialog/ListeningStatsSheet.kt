@@ -62,7 +62,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -135,10 +136,11 @@ fun ListeningStatsSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
-  val snapshot by AppGraph.listeningStatsRepository.snapshot.collectAsState()
+  val snapshot by AppGraph.listeningStatsRepository.snapshot.collectAsStateWithLifecycle()
 
   var selectedTab by remember { mutableStateOf("overview") }
   var showPosterPreview by remember { mutableStateOf(false) }
+  var posterSnapshot by remember { mutableStateOf<ListeningStatsSnapshot?>(null) }
   var trendDays by remember { mutableIntStateOf(7) }
   var selectedArtist by remember { mutableStateOf<String?>(null) }
   var toastMsg by remember { mutableStateOf<String?>(null) }
@@ -234,7 +236,10 @@ fun ListeningStatsSheet(
           } else null,
           actions = {
             ExpressiveIconButton(
-              onClick = { showPosterPreview = true },
+              onClick = {
+                posterSnapshot = snapshot
+                showPosterPreview = true
+              },
               size = 36.dp,
               backgroundColor = scheme.primaryContainer,
               contentColor = scheme.onPrimaryContainer,
@@ -666,89 +671,91 @@ fun ListeningStatsSheet(
               }
             }
           } else {
-            item(key = "top_tracks_group") {
-              SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-                filteredTopTracks.forEachIndexed { idx, item ->
-                  SegmentedCardItem(
-                    index = idx,
-                    count = filteredTopTracks.size,
-                    modifier = Modifier.fillMaxWidth(),
-                  ) {
-                    Row(
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
-                        .clickable {
-                          val tracks = filteredTopTracks.mapNotNull { it.toMusicTrack() }
-                          val clicked = item.toMusicTrack() ?: return@clickable
-                          onPlayTracks(clicked, tracks.ifEmpty { listOf(clicked) })
-                          sheetScope.dismiss()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                      StatsRankBadge(rank = idx + 1)
-                      Box(
-                        modifier = Modifier
-                          .size(40.dp)
-                          .clip(RoundedCornerShape(10.dp))
-                          .background(scheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center,
-                      ) {
-                        Icon(
-                          imageVector = Icons.Rounded.MusicNote,
-                          contentDescription = null,
-                          tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-                          modifier = Modifier.size(18.dp),
-                        )
-                        if (!item.img.isNullOrBlank()) {
-                          AsyncImage(
-                            model = item.img,
-                            contentDescription = item.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.matchParentSize(),
-                          )
-                        }
-                      }
-                      Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                          text = item.name,
-                          color = scheme.onSurface,
-                          fontSize = 15.sp,
-                          fontWeight = FontWeight.Medium,
-                          maxLines = 1,
-                          softWrap = false,
-                          modifier = Modifier.xmusicMarquee(),
-                        )
-                        Spacer(Modifier.height(1.dp))
-                        Text(
-                          text = item.singer,
-                          color = scheme.onSurfaceVariant,
-                          fontSize = 12.5.sp,
-                          fontWeight = XmusicSecondaryWeight,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                      Box(
-                        modifier = Modifier
-                          .clip(RoundedCornerShape(XmusicRadius.full))
-                          .background(
-                            if (idx < 3) scheme.primaryContainer else scheme.surfaceContainerHighest,
-                          )
-                          .padding(horizontal = 8.dp, vertical = 3.dp),
-                      ) {
-                        Text(
-                          text = "${item.playCount}×",
-                          color = if (idx < 3) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                          fontSize = 11.5.sp,
-                          fontWeight = FontWeight.SemiBold,
-                          style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                          maxLines = 1,
-                        )
-                      }
+            itemsIndexed(
+              items = filteredTopTracks,
+              key = { _, item -> "top_track_${item.id}" },
+              contentType = { _, _ -> "top_track_item" },
+            ) { idx, item ->
+              SegmentedCardItem(
+                index = idx,
+                count = filteredTopTracks.size,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(bottom = if (idx < filteredTopTracks.lastIndex) 2.dp else 0.dp),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clickable {
+                      val tracks = filteredTopTracks.mapNotNull { it.toMusicTrack() }
+                      val clicked = item.toMusicTrack() ?: return@clickable
+                      onPlayTracks(clicked, tracks.ifEmpty { listOf(clicked) })
+                      sheetScope.dismiss()
                     }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  StatsRankBadge(rank = idx + 1)
+                  Box(
+                    modifier = Modifier
+                      .size(40.dp)
+                      .clip(RoundedCornerShape(10.dp))
+                      .background(scheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.MusicNote,
+                      contentDescription = null,
+                      tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                      modifier = Modifier.size(18.dp),
+                    )
+                    if (!item.img.isNullOrBlank()) {
+                      AsyncImage(
+                        model = item.img,
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                      )
+                    }
+                  }
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = item.name,
+                      color = scheme.onSurface,
+                      fontSize = 15.sp,
+                      fontWeight = FontWeight.Medium,
+                      maxLines = 1,
+                      softWrap = false,
+                      modifier = Modifier.xmusicMarquee(),
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                      text = item.singer,
+                      color = scheme.onSurfaceVariant,
+                      fontSize = 12.5.sp,
+                      fontWeight = XmusicSecondaryWeight,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  Box(
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(XmusicRadius.full))
+                      .background(
+                        if (idx < 3) scheme.primaryContainer else scheme.surfaceContainerHighest,
+                      )
+                      .padding(horizontal = 8.dp, vertical = 3.dp),
+                  ) {
+                    Text(
+                      text = "${item.playCount}×",
+                      color = if (idx < 3) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                      fontSize = 11.5.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                      maxLines = 1,
+                    )
                   }
                 }
               }
@@ -868,11 +875,15 @@ fun ListeningStatsSheet(
   }
 
   if (showPosterPreview) {
+    val frozen = posterSnapshot ?: snapshot
     StatsPosterPreviewSheet(
-      snapshot = snapshot,
-      durText = formatDur(snapshot.totalSeconds),
-      playsText = stringResource(R.string.stats_total_plays).replace("{count}", snapshot.totalPlays.toString()),
-      onDismiss = { showPosterPreview = false },
+      snapshot = frozen,
+      durText = formatDur(frozen.totalSeconds),
+      playsText = stringResource(R.string.stats_total_plays).replace("{count}", frozen.totalPlays.toString()),
+      onDismiss = {
+        showPosterPreview = false
+        posterSnapshot = null
+      },
     )
   }
 }
@@ -1190,6 +1201,7 @@ private fun StatsPosterPreviewSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val resources = LocalResources.current
+  val posterScope = rememberCoroutineScope()
   val screenHeightDp = LocalConfiguration.current.screenHeightDp
 
   val posterTitle = resources.getString(R.string.stats_poster_title)
@@ -1207,14 +1219,19 @@ private fun StatsPosterPreviewSheet(
   var cachedFile by remember { mutableStateOf<File?>(null) }
   var busy by remember { mutableStateOf(false) }
   var feedbackText by remember { mutableStateOf<String?>(null) }
+  val posterRenderKey = remember(snapshot, durText, playsText) {
+    Triple(
+      durText,
+      playsText,
+      snapshot.topTracks.take(5).map { Triple(it.name, it.singer, it.playCount) },
+    )
+  }
 
   LaunchedEffect(
-    snapshot,
+    posterRenderKey,
     posterTitle,
     topHeader,
     footerText,
-    durText,
-    playsText,
     emptyTip,
     accentArgb,
     surfaceArgb,
@@ -1370,7 +1387,7 @@ private fun StatsPosterPreviewSheet(
             val bmp = previewBitmap ?: return@ExpressiveButton
             if (busy) return@ExpressiveButton
             busy = true
-            AppGraph.appScope.launch {
+            posterScope.launch {
               try {
                 val file = ensureCachedFile(bmp)
                 AppGraph.posterShareHelper.saveImageToGallery(file.absolutePath, "xmusic_stats")
@@ -1398,7 +1415,7 @@ private fun StatsPosterPreviewSheet(
             val bmp = previewBitmap ?: return@ExpressiveButton
             if (busy) return@ExpressiveButton
             busy = true
-            AppGraph.appScope.launch {
+            posterScope.launch {
               try {
                 val file = ensureCachedFile(bmp)
                 AppGraph.posterShareHelper.shareImage(file.absolutePath, posterTitle)

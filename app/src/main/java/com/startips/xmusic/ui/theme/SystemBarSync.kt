@@ -35,7 +35,7 @@ fun SyncDialogSystemBars() {
   val view = LocalView.current
   val context = LocalContext.current
   val isDark = LocalXmusicExtraColors.current.isDark
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   LaunchedEffect(view, isDark, reducedMotion) {
     val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
     applyWindowSystemBarAppearance(window, isDark)

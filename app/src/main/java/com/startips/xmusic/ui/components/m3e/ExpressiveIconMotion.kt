@@ -66,7 +66,7 @@ fun rememberIconMotionModifier(
 ): Modifier {
   if (motion == ExpressiveIconMotion.None) return Modifier
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   if (reducedMotion) return Modifier
 
   val density = LocalDensity.current
@@ -197,7 +197,7 @@ fun AnimatedFavoriteIcon(
   contentDescription: String? = null,
 ) {
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   var prevFavorite by remember { mutableStateOf(isFavorite) }
   val heartScale = remember { Animatable(1f) }
   val burstProgress = remember { Animatable(0f) }
@@ -282,7 +282,7 @@ fun AnimatedPlayPauseIcon(
   iconSize: Dp = 24.dp,
 ) {
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val progress by animateFloatAsState(
     targetValue = if (isPlaying) 1f else 0f,
     animationSpec = if (reducedMotion) tween(0) else XmusicMotion.spatialFast(),

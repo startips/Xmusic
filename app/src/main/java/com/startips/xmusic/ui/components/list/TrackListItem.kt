@@ -116,7 +116,7 @@ fun TrackListItem(
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
   val carMode = LocalCarMode.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember(track.id) { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   val pressScale by animateFloatAsState(

@@ -1784,7 +1784,7 @@ private fun SettingsNavRow(
   val extra = LocalXmusicExtraColors.current
   val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   val isExpandable = expandableExpanded != null

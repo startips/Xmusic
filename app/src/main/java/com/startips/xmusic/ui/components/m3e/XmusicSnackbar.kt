@@ -75,7 +75,7 @@ fun XmusicSnackbarHost(
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
   val density = LocalDensity.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val enterOffsetPx = with(density) { 22.dp.toPx() }
   SnackbarHost(
     hostState = hostState,

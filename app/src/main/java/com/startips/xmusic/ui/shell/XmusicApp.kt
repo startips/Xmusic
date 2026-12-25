@@ -543,7 +543,7 @@ fun XmusicApp() {
         }
       }
 
-      val overlayReducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+      val overlayReducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
       AnimatedVisibility(
         visible = showPlayDetail,
         enter = if (overlayReducedMotion) {
@@ -572,6 +572,7 @@ fun XmusicApp() {
       ) {
         PlayDetailOverlay(
           state = playbackState,
+          isVisible = showPlayDetail,
           dynamicBg = settings.dynamicBg,
           dynamicCoverColor = settings.dynamicCoverColor,
           showTranslation = settings.showLyricTranslation,
@@ -980,7 +981,7 @@ private fun HomeTabContent(
   }
 
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
 
   AnimatedContent(
     targetState = activeTab,
@@ -1131,7 +1132,7 @@ private fun HomeTopBar(
   val haptics = LocalXmusicHaptics.current
   val context = LocalContext.current
   val density = LocalDensity.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
   Row(
@@ -1275,7 +1276,7 @@ private fun FloatingPlayerBar(
   val context = LocalContext.current
   val density = LocalDensity.current
   val screenWidthDp = LocalConfiguration.current.screenWidthDp
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val dockHorizontalPadding = if (!isHorizontal && screenWidthDp < 380) 12.dp else 16.dp
   val track = state.currentTrack
   val paletteInts = remember(dynamicCoverColor, state.coverPaletteColors) {
@@ -1382,7 +1383,7 @@ private fun FloatingPlayerBar(
         ),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      val barReducedMotion = PowerSaveMonitor.isPowerSaveMode(LocalContext.current)
+      val barReducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
       if (isCarDriverBar) {
         // Left-hand-drive cockpit layout: primary media controls placed on the driver's left side
         Row(
@@ -1702,7 +1703,7 @@ private fun BottomNavBar(
   val context = LocalContext.current
   val density = LocalDensity.current
   val screenWidthDp = LocalConfiguration.current.screenWidthDp
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val dockHorizontalPadding = if (screenWidthDp < 380) 12.dp else 16.dp
 
   val tabs = HomeTab.entries
@@ -1874,7 +1875,7 @@ private fun FloatingNavRail(
   val haptics = LocalXmusicHaptics.current
   val context = LocalContext.current
   val density = LocalDensity.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
 
   val tabs = HomeTab.entries
   val activeIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
@@ -2136,7 +2137,7 @@ private fun NavTabAnimatedIcon(
   baseScale: Float = 1f,
 ) {
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val density = LocalDensity.current
   var prevSelected by remember(tab) { mutableStateOf(selected) }
   val rot = remember(tab) { Animatable(0f) }

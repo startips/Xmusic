@@ -56,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -714,9 +715,12 @@ private fun SearchTipsOverlay(
   val scheme = MaterialTheme.colorScheme
   val density = LocalDensity.current
   val dismissInteraction = remember { MutableInteractionSource() }
-  var renderedTips by remember { mutableStateOf(tips) }
-  if (tips.isNotEmpty()) {
-    renderedTips = tips
+  var lastNonEmptyTips by remember { mutableStateOf(tips) }
+  val renderedTips = tips.ifEmpty { lastNonEmptyTips }
+  SideEffect {
+    if (tips.isNotEmpty() && lastNonEmptyTips != tips) {
+      lastNonEmptyTips = tips
+    }
   }
 
   AnimatedVisibility(
@@ -833,6 +837,8 @@ private fun SearchTipsOverlay(
   }
 }
 
+private val SEARCH_TOKEN_SPLIT_REGEX = Regex("\\s+")
+
 internal fun buildHighlightedSuggestionText(
   suggestion: String,
   query: String,
@@ -855,7 +861,7 @@ internal fun buildHighlightedSuggestionText(
   }
 
   if (ranges.isEmpty()) {
-    val tokens = cleanQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.ROOT) }
+    val tokens = cleanQuery.split(SEARCH_TOKEN_SPLIT_REGEX).filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.ROOT) }
     for (token in tokens) {
       val tokenLower = token.lowercase(Locale.ROOT)
       var from = 0

@@ -69,6 +69,8 @@ object AppGraph {
   @Volatile
   private var initialized = false
 
+  fun isInitialized(): Boolean = initialized
+
   lateinit var appContext: Context
     private set
   lateinit var appScope: CoroutineScope

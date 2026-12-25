@@ -125,7 +125,7 @@ fun rememberBouncyClickState(
   stiffness: Float = 420f,
 ): BouncyClickState {
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val scope = rememberCoroutineScope()
   val scaleAnim = remember { Animatable(1f) }
   val pendingState = remember { mutableStateOf(false) }

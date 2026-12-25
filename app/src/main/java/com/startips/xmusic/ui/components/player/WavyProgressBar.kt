@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +40,7 @@ fun WavyProgressBar(
   onScrubbingFraction: ((Float?) -> Unit)? = null,
   visualizerMode: String = "off",
   coverPaletteColors: List<Int>? = null,
+  trackKey: Any? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   val carMode = LocalCarMode.current
@@ -54,11 +56,16 @@ fun WavyProgressBar(
   val isFusedSpectrum = visualizerMode == "bars" || visualizerMode == "ribbon"
 
   var widthPx by remember { mutableIntStateOf(1) }
-  var isDragging by remember { mutableStateOf(false) }
-  var dragFraction by remember { mutableFloatStateOf(0f) }
+  var isDragging by remember(trackKey) { mutableStateOf(false) }
+  var dragFraction by remember(trackKey) { mutableFloatStateOf(0f) }
   val latestOnSeek by rememberUpdatedState(onSeekFraction)
   val latestOnScrubbing by rememberUpdatedState(onScrubbingFraction)
   val latestHaptics by rememberUpdatedState(LocalXmusicHaptics.current)
+
+  LaunchedEffect(trackKey) {
+    isDragging = false
+    latestOnScrubbing?.invoke(null)
+  }
 
   val displayProgress = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
   val safeBuffered = buffered.coerceIn(0f, 1f)
@@ -75,55 +82,62 @@ fun WavyProgressBar(
       )
       .testTag("play_detail_progress_bar")
       .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
-      .pointerInput(Unit) {
+      .pointerInput(trackKey) {
         detectTapGestures { offset ->
           val f = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
           latestHaptics.perform(HapticType.LIGHT)
           latestOnSeek(f)
         }
       }
-      .pointerInput(Unit) {
+      .pointerInput(trackKey) {
         var lastHapticStep = -1
         var lastHapticTimeMs = 0L
-        detectHorizontalDragGestures(
-          onDragStart = { offset ->
-            isDragging = true
-            dragFraction = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
-            lastHapticStep = (dragFraction * 50f).toInt().coerceIn(0, 50)
-            lastHapticTimeMs = SystemClock.uptimeMillis()
-            latestHaptics.perform(HapticType.LIGHT)
-            latestOnScrubbing?.invoke(dragFraction)
-          },
-          onHorizontalDrag = { change, _ ->
-            change.consume()
-            dragFraction = (change.position.x / widthPx.toFloat()).coerceIn(0f, 1f)
-            val newStep = (dragFraction * 50f).toInt().coerceIn(0, 50)
-            val now = SystemClock.uptimeMillis()
-            if ((newStep == 0 || newStep == 50) && newStep != lastHapticStep) {
+        try {
+          detectHorizontalDragGestures(
+            onDragStart = { offset ->
+              isDragging = true
+              dragFraction = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+              lastHapticStep = (dragFraction * 50f).toInt().coerceIn(0, 50)
+              lastHapticTimeMs = SystemClock.uptimeMillis()
               latestHaptics.perform(HapticType.LIGHT)
-              lastHapticStep = newStep
-              lastHapticTimeMs = now
-            } else if (newStep != lastHapticStep && (now - lastHapticTimeMs) >= 28L) {
-              latestHaptics.perform(HapticType.SCRUB_TICK)
-              lastHapticStep = newStep
-              lastHapticTimeMs = now
-            }
-            latestOnScrubbing?.invoke(dragFraction)
-          },
-          onDragEnd = {
-            val finalFraction = dragFraction
+              latestOnScrubbing?.invoke(dragFraction)
+            },
+            onHorizontalDrag = { change, _ ->
+              change.consume()
+              dragFraction = (change.position.x / widthPx.toFloat()).coerceIn(0f, 1f)
+              val newStep = (dragFraction * 50f).toInt().coerceIn(0, 50)
+              val now = SystemClock.uptimeMillis()
+              if ((newStep == 0 || newStep == 50) && newStep != lastHapticStep) {
+                latestHaptics.perform(HapticType.LIGHT)
+                lastHapticStep = newStep
+                lastHapticTimeMs = now
+              } else if (newStep != lastHapticStep && (now - lastHapticTimeMs) >= 28L) {
+                latestHaptics.perform(HapticType.SCRUB_TICK)
+                lastHapticStep = newStep
+                lastHapticTimeMs = now
+              }
+              latestOnScrubbing?.invoke(dragFraction)
+            },
+            onDragEnd = {
+              val finalFraction = dragFraction
+              isDragging = false
+              lastHapticStep = -1
+              latestHaptics.perform(HapticType.LIGHT)
+              latestOnScrubbing?.invoke(null)
+              latestOnSeek(finalFraction)
+            },
+            onDragCancel = {
+              isDragging = false
+              lastHapticStep = -1
+              latestOnScrubbing?.invoke(null)
+            },
+          )
+        } finally {
+          if (isDragging) {
             isDragging = false
-            lastHapticStep = -1
-            latestHaptics.perform(HapticType.LIGHT)
             latestOnScrubbing?.invoke(null)
-            latestOnSeek(finalFraction)
-          },
-          onDragCancel = {
-            isDragging = false
-            lastHapticStep = -1
-            latestOnScrubbing?.invoke(null)
-          },
-        )
+          }
+        }
       },
   ) {
     AndroidView(

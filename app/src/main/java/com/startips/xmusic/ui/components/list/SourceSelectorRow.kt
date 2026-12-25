@@ -81,7 +81,7 @@ fun SourceSelectorRow(
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val density = LocalDensity.current
   val rowState = rememberLazyListState()
 

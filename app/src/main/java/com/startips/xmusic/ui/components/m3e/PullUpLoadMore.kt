@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -264,9 +265,12 @@ fun rememberPullUpLoadMoreState(
   val scope = rememberCoroutineScope()
   val haptic = LocalHapticFeedback.current
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.isPowerSaveMode(context)
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val triggerPx = with(density) { triggerThreshold.toPx() }
   val maxPullPx = with(density) { maxPull.toPx() }
+  val onThresholdCrossed = remember(haptic) {
+    { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+  }
 
   val state = remember(triggerPx, maxPullPx, scope) {
     PullUpLoadMoreState(
@@ -274,25 +278,34 @@ fun rememberPullUpLoadMoreState(
       maxPullPx = maxPullPx,
       scope = scope,
       onLoadMore = onLoadMore,
-      onThresholdCrossed = {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-      },
+      onThresholdCrossed = onThresholdCrossed,
       reducedMotion = reducedMotion,
-    )
+    ).apply {
+      syncParams(
+        hasMore = hasMore,
+        isLoadingMore = isLoadingMore,
+        loadMoreError = loadMoreError,
+        hasItems = hasItems,
+        enabled = enabled,
+        reducedMotion = reducedMotion,
+        onLoadMore = onLoadMore,
+        onThresholdCrossed = onThresholdCrossed,
+      )
+    }
   }
 
-  state.syncParams(
-    hasMore = hasMore,
-    isLoadingMore = isLoadingMore,
-    loadMoreError = loadMoreError,
-    hasItems = hasItems,
-    enabled = enabled,
-    reducedMotion = reducedMotion,
-    onLoadMore = onLoadMore,
-    onThresholdCrossed = {
-      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    },
-  )
+  SideEffect {
+    state.syncParams(
+      hasMore = hasMore,
+      isLoadingMore = isLoadingMore,
+      loadMoreError = loadMoreError,
+      hasItems = hasItems,
+      enabled = enabled,
+      reducedMotion = reducedMotion,
+      onLoadMore = onLoadMore,
+      onThresholdCrossed = onThresholdCrossed,
+    )
+  }
 
   return state
 }

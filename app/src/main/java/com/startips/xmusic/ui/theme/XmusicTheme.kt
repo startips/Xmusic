@@ -277,6 +277,8 @@ fun XmusicTheme(
   val (localizedContext, localizedConfig) = remember(
     context,
     settings.langId,
+    baseConfig.locales.toLanguageTags(),
+    baseConfig.layoutDirection,
     baseConfig.orientation,
     baseConfig.screenWidthDp,
     baseConfig.screenHeightDp,

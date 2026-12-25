@@ -1,14 +1,18 @@
 package com.startips.xmusic.playback
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.net.Uri
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -154,11 +158,61 @@ class PlaybackManager(
 
   companion object {
     const val KEY_PLAY_SESSION = "@play_info_v4"
+    const val KEY_PLAY_PROGRESS = "@play_progress_v1"
     private const val MAX_PERSISTED_QUEUE = 200
     private const val NEXT_TRACK_PREFETCH_DELAY_MS = 2_500L
     private const val AUTO_SKIP_DELAY_MS = 1_500L
     internal const val MAX_CONSECUTIVE_AUTO_SKIPS = 5
     private const val MAX_RADIO_PLAYED_HISTORY = 30
+
+    internal data class SavedPlayProgress(
+      val trackId: String,
+      val positionSec: Double,
+      val durationSec: Double,
+    )
+
+    internal fun serializePlayProgress(progress: SavedPlayProgress): String {
+      return JSONObject().apply {
+        put("trackId", progress.trackId)
+        put("positionSec", progress.positionSec.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0)
+        put("durationSec", progress.durationSec.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0)
+      }.toString()
+    }
+
+    internal fun parsePlayProgress(rawJson: String?): SavedPlayProgress? {
+      if (rawJson.isNullOrBlank()) return null
+      val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+      val trackId = obj.optString("trackId", "").trim()
+      if (trackId.isEmpty()) return null
+      val pos = obj.optDouble("positionSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+      val dur = obj.optDouble("durationSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+      return SavedPlayProgress(trackId = trackId, positionSec = pos, durationSec = dur)
+    }
+
+    internal fun resolveRestoredPositionAndDuration(
+      session: SavedPlaySession,
+      track: MusicTrack,
+      progress: SavedPlayProgress?,
+    ): Pair<Double, Double> {
+      val matchingProgress = progress?.takeIf { it.trackId == track.id }
+      val dur = (matchingProgress?.durationSec?.takeIf { it > 0.0 })
+        ?: session.durationSec.takeIf { it > 0.0 }
+        ?: track.durationSec
+      val pos = (matchingProgress?.positionSec) ?: session.positionSec
+      return pos.coerceAtLeast(0.0) to dur.coerceAtLeast(0.0)
+    }
+
+    internal fun computePollIntervalMs(
+      isScreenInteractive: Boolean,
+      showBluetoothLyric: Boolean,
+      hasLyrics: Boolean,
+    ): Long {
+      return when {
+        isScreenInteractive -> 200L
+        showBluetoothLyric && hasLyrics -> 500L
+        else -> 2_000L
+      }
+    }
 
     internal fun shouldRefillRadioQueue(
       isActive: Boolean,
@@ -626,6 +680,26 @@ class PlaybackManager(
   private val playRequestSeq = AtomicLong(0L)
   private val snapshotSeq = AtomicLong(0L)
   private var lastWrittenSnapshotSeq: Long = 0L
+  private val progressSeq = AtomicLong(0L)
+  private var lastWrittenProgressSeq: Long = 0L
+  private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+  @Volatile
+  private var isScreenInteractive: Boolean = powerManager?.isInteractive != false
+  private val screenWakeSignal = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+  private val screenStateReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      when (intent?.action) {
+        Intent.ACTION_SCREEN_ON -> {
+          isScreenInteractive = true
+          lastWidgetLyric = null
+          screenWakeSignal.trySend(Unit)
+        }
+        Intent.ACTION_SCREEN_OFF -> {
+          isScreenInteractive = false
+        }
+      }
+    }
+  }
   @Volatile
   private var pendingRestoreTrackId: String? = null
   @Volatile
@@ -713,6 +787,13 @@ class PlaybackManager(
 
   init {
     XmusicPlayerEventBus.attachNativeListener()
+    runCatching {
+      val filter = IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_ON)
+        addAction(Intent.ACTION_SCREEN_OFF)
+      }
+      ContextCompat.registerReceiver(appContext, screenStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
     bindPlaybackService()
     scope.launch {
       XmusicPlayerEventBus.events.collect { event ->
@@ -781,12 +862,13 @@ class PlaybackManager(
     scope.launch(storageEngine.ioWriteDispatcher) {
       try {
         val session = parsePlaySession(runCatching { storageEngine.getItem(KEY_PLAY_SESSION) }.getOrNull()) ?: return@launch
+        val savedProgress = parsePlayProgress(runCatching { storageEngine.getItem(KEY_PLAY_PROGRESS) }.getOrNull())
         val track = session.playingPlayLaterTrack ?: session.queue.getOrNull(session.currentIndex) ?: return@launch
         val restoredFromPlayLater = session.playingPlayLaterTrack != null
-        val effectiveDur = session.durationSec.takeIf { it > 0.0 } ?: track.durationSec
+        val (rawRestoredPos, effectiveDur) = resolveRestoredPositionAndDuration(session, track, savedProgress)
         val saveEnabled = settingsRepository.settings.value.savePlayTime
-        val restoredPos = if (saveEnabled && session.positionSec > 0.0 && (effectiveDur <= 5.0 || session.positionSec < effectiveDur - 2.0)) {
-          session.positionSec
+        val restoredPos = if (saveEnabled && rawRestoredPos > 0.0 && (effectiveDur <= 5.0 || rawRestoredPos < effectiveDur - 2.0)) {
+          rawRestoredPos
         } else {
           0.0
         }
@@ -838,6 +920,41 @@ class PlaybackManager(
     }
   }
 
+  fun persistPlaybackProgress(
+    sync: Boolean = false,
+    forcePositionSec: Double? = null,
+  ) {
+    val st = _state.value
+    val prog = _progress.value
+    val track = st.currentTrack ?: return
+    val livePos = forcePositionSec ?: prog.positionSec
+    val posToSave = if (settingsRepository.settings.value.savePlayTime) livePos.coerceAtLeast(0.0) else 0.0
+    val durToSave = prog.durationSec.takeIf { it > 0.0 } ?: track.durationSec
+    val progress = SavedPlayProgress(trackId = track.id, positionSec = posToSave, durationSec = durToSave)
+    lastPersistedPositionSec = posToSave
+    lastPersistAtMs = SystemClock.elapsedRealtime()
+    val pSeq = progressSeq.incrementAndGet()
+    if (sync) {
+      val payload = serializePlayProgress(progress)
+      synchronized(sessionWriteLock) {
+        if (pSeq >= lastWrittenProgressSeq) {
+          runCatching { storageEngine.setItem(KEY_PLAY_PROGRESS, payload) }
+          lastWrittenProgressSeq = pSeq
+        }
+      }
+    } else {
+      scope.launch(storageEngine.ioWriteDispatcher) {
+        val payload = serializePlayProgress(progress)
+        synchronized(sessionWriteLock) {
+          if (pSeq >= lastWrittenProgressSeq) {
+            runCatching { storageEngine.setItem(KEY_PLAY_PROGRESS, payload) }
+            lastWrittenProgressSeq = pSeq
+          }
+        }
+      }
+    }
+  }
+
   fun persistPlaybackSnapshot(
     sync: Boolean = false,
     forcePositionSec: Double? = null,
@@ -848,13 +965,23 @@ class PlaybackManager(
     if (!st.isPlayingPlayLater && st.currentIndex !in st.queue.indices) return
     val livePos = forcePositionSec ?: prog.positionSec
     val posToSave = if (settingsRepository.settings.value.savePlayTime) livePos.coerceAtLeast(0.0) else 0.0
+    val durToSave = prog.durationSec.takeIf { it > 0.0 } ?: track.durationSec
+    val progress = SavedPlayProgress(trackId = track.id, positionSec = posToSave, durationSec = durToSave)
+    lastPersistedPositionSec = posToSave
+    lastPersistAtMs = SystemClock.elapsedRealtime()
+    // On background sync, skip re-serializing the full 200-track queue if the latest structural
+    // snapshot has already been flushed to disk.
+    if (sync && lastWrittenSnapshotSeq > 0L && snapshotSeq.get() == lastWrittenSnapshotSeq && forcePositionSec == null) {
+      persistPlaybackProgress(sync = true, forcePositionSec = posToSave)
+      return
+    }
     val shuffleSnap = shuffleEngine.snapshotForPersistence(st.queue, st.currentIndex)
     val session = SavedPlaySession(
       queue = st.queue,
       currentIndex = st.currentIndex,
       playMode = st.playMode,
       positionSec = posToSave,
-      durationSec = prog.durationSec.takeIf { it > 0.0 } ?: track.durationSec,
+      durationSec = durToSave,
       activeQuality = st.activeQuality,
       resolvedSource = st.resolvedSource,
       playLaterQueue = st.playLaterQueue,
@@ -862,24 +989,33 @@ class PlaybackManager(
       shuffleOrder = shuffleSnap?.order.orEmpty(),
       shuffleCursor = shuffleSnap?.cursor ?: -1,
     )
-    lastPersistedPositionSec = posToSave
-    lastPersistAtMs = System.currentTimeMillis()
     val seq = snapshotSeq.incrementAndGet()
+    val pSeq = progressSeq.incrementAndGet()
     if (sync) {
       val payload = serializePlaySession(session)
+      val progressPayload = serializePlayProgress(progress)
       synchronized(sessionWriteLock) {
         if (seq >= lastWrittenSnapshotSeq) {
           runCatching { storageEngine.setItem(KEY_PLAY_SESSION, payload) }
           lastWrittenSnapshotSeq = seq
         }
+        if (pSeq >= lastWrittenProgressSeq) {
+          runCatching { storageEngine.setItem(KEY_PLAY_PROGRESS, progressPayload) }
+          lastWrittenProgressSeq = pSeq
+        }
       }
     } else {
       scope.launch(storageEngine.ioWriteDispatcher) {
         val payload = serializePlaySession(session)
+        val progressPayload = serializePlayProgress(progress)
         synchronized(sessionWriteLock) {
           if (seq >= lastWrittenSnapshotSeq) {
             runCatching { storageEngine.setItem(KEY_PLAY_SESSION, payload) }
             lastWrittenSnapshotSeq = seq
+          }
+          if (pSeq >= lastWrittenProgressSeq) {
+            runCatching { storageEngine.setItem(KEY_PLAY_PROGRESS, progressPayload) }
+            lastWrittenProgressSeq = pSeq
           }
         }
       }
@@ -1340,7 +1476,7 @@ class PlaybackManager(
           return@launch
         }
         val cacheKey = buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
-        PlayerMediaCache.removeResource(cacheKey)
+        PlayerMediaCache.removeResourceSuspending(cacheKey)
         withContext(Dispatchers.Main) {
           if (playRequestSeq.get() != mySeq || _state.value.currentTrack?.id != track.id) return@withContext
           pendingRestoreTrackId = null
@@ -1827,7 +1963,7 @@ class PlaybackManager(
           else -> buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
         }
         if (forceRefreshUrl && !mediaCacheKey.isNullOrBlank()) {
-          PlayerMediaCache.removeResource(mediaCacheKey)
+          PlayerMediaCache.removeResourceSuspending(mediaCacheKey)
         }
 
         withContext(Dispatchers.Main) {
@@ -2208,7 +2344,7 @@ class PlaybackManager(
       } ?: return@launch
       if (current.isPlaying) {
         ctrl.pause()
-        persistPlaybackSnapshot(sync = false)
+        persistPlaybackProgress(sync = false)
       } else if (!ctrl.hasActiveTrack()) {
         val prog = _progress.value
         val resumePos = prog.positionSec.takeIf {
@@ -2304,7 +2440,7 @@ class PlaybackManager(
       )
     }
     _progress.value = _progress.value.copy(positionSec = 0.0)
-    persistPlaybackSnapshot(sync = false, forcePositionSec = 0.0)
+    persistPlaybackProgress(sync = false, forcePositionSec = 0.0)
     syncActiveRadioChannelCache()
 
     scope.launch(Dispatchers.Main) {
@@ -2416,15 +2552,9 @@ class PlaybackManager(
           isLocal = localPlayable != null,
           fromPlayLater = isFromPlayLater,
         )
-        if (localPlayable == null) {
-          PlayerMediaCache.prefetchNextTrack(
-            context = appContext,
-            url = resolved.url,
-            userAgent = null,
-            headers = null,
-            cacheKey = cacheKey,
-          )
-        }
+        // Let ExoPlayer's setNextTrack (CacheDataSource + DefaultLoadControl) be the sole
+        // downloader into SimpleCache so a concurrent CacheWriter never steals the span lock
+        // and triggers duplicate HTTP downloads.
         withContext(Dispatchers.Main) {
           val live = _state.value
           if (live.currentTrack?.id != anchorTrackId) return@withContext
@@ -2622,7 +2752,7 @@ class PlaybackManager(
     if (_activeLyricIndex.value != activeIdx) {
       _activeLyricIndex.value = activeIdx
     }
-    persistPlaybackSnapshot(sync = false, forcePositionSec = clamped)
+    persistPlaybackProgress(sync = false, forcePositionSec = clamped)
     scope.launch(Dispatchers.Main) {
       val ctrl = binder?.controller
       if (ctrl != null && ctrl.hasActiveTrack()) {
@@ -2715,7 +2845,7 @@ class PlaybackManager(
         }
         syncPolling(playing || buffering)
         if (!playing && !buffering) {
-          persistPlaybackSnapshot(sync = false)
+          persistPlaybackProgress(sync = false)
         }
         syncDesktopLyricOverlay()
         syncWidgetState(partialOnly = false)
@@ -2733,7 +2863,7 @@ class PlaybackManager(
           return
         }
         if (!event.cacheKey.isNullOrBlank()) {
-          PlayerMediaCache.removeResource(event.cacheKey)
+          PlayerMediaCache.removeResourceAsync(event.cacheKey)
         }
         val canAutoRefresh = event.code == "playback-source" &&
           track != null &&
@@ -2910,15 +3040,19 @@ class PlaybackManager(
       return
     }
     if (pollJob?.isActive == true) return
-    lastStatsTickMs = System.currentTimeMillis()
+    lastStatsTickMs = SystemClock.elapsedRealtime()
     pollJob = scope.launch(Dispatchers.Main) {
+      var lastPollDelayMs = 200L
       while (isActive) {
         val ctrl = binder?.controller
+        val sSnap = settingsRepository.settings.value
+        val screenInteractive = isScreenInteractive
         if (ctrl != null) {
-          val nowMs = System.currentTimeMillis()
+          val nowMs = SystemClock.elapsedRealtime()
           val currentTrack = _state.value.currentTrack
           if (_state.value.isPlaying && currentTrack != null && lastStatsTickMs > 0L) {
-            val elapsed = (nowMs - lastStatsTickMs).coerceIn(0L, 5000L)
+            val maxClampMs = maxOf(5_000L, lastPollDelayMs * 2L + 1_000L)
+            val elapsed = (nowMs - lastStatsTickMs).coerceIn(0L, maxClampMs)
             val tickResult = statsSessionTracker.onPlaybackTick(currentTrack.id, elapsed)
             if (tickResult.justQualified) {
               listeningStatsRepository.recordTrackPlayStarted(currentTrack)
@@ -2943,17 +3077,19 @@ class PlaybackManager(
           if (_activeLyricIndex.value != idx) {
             _activeLyricIndex.value = idx
           }
-          if (settingsRepository.settings.value.savePlayTime &&
+          if (sSnap.savePlayTime &&
             abs(pos - lastPersistedPositionSec) >= 2.0 &&
             nowMs - lastPersistAtMs >= 2500L
           ) {
-            persistPlaybackSnapshot(sync = false, forcePositionSec = pos)
+            persistPlaybackProgress(sync = false, forcePositionSec = pos)
           }
           val activeLyricText = lyricsSnapshot.getOrNull(idx)?.text.orEmpty()
           if (activeLyricText != lastWidgetLyric) {
             lastWidgetLyric = activeLyricText
-            syncDesktopLyricOverlay()
-            if (settingsRepository.settings.value.showBluetoothLyric && currentTrack != null) {
+            if (screenInteractive) {
+              syncDesktopLyricOverlay()
+            }
+            if (sSnap.showBluetoothLyric && currentTrack != null) {
               ctrl.updateTitles(
                 title = currentTrack.name,
                 artist = currentTrack.singer,
@@ -2961,12 +3097,20 @@ class PlaybackManager(
                 lyric = activeLyricText.takeIf { it.isNotBlank() },
               )
             }
-            if (XmusicWidgetUpdater.hasActiveWidgets(appContext)) {
+            if (screenInteractive && XmusicWidgetUpdater.hasActiveWidgets(appContext)) {
               syncWidgetState(partialOnly = true, forceLyric = activeLyricText)
             }
           }
         }
-        delay(200L)
+        val nextDelayMs = computePollIntervalMs(
+          isScreenInteractive = screenInteractive,
+          showBluetoothLyric = sSnap.showBluetoothLyric,
+          hasLyrics = _state.value.lyrics.isNotEmpty(),
+        )
+        lastPollDelayMs = nextDelayMs
+        kotlinx.coroutines.withTimeoutOrNull(nextDelayMs) {
+          screenWakeSignal.receive()
+        }
       }
     }
   }

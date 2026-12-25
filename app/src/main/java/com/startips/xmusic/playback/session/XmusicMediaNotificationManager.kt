@@ -101,8 +101,8 @@ class XmusicMediaNotificationManager(
       isSwitchingTrack: Boolean,
       hasActiveTrack: Boolean,
     ): Long {
-      if (explicitDurationMs > 0L) return explicitDurationMs
       if (!isSwitchingTrack && hasActiveTrack && playerDurationMs > 0L) return playerDurationMs
+      if (explicitDurationMs > 0L) return explicitDurationMs
       return 0L
     }
 
@@ -277,9 +277,17 @@ class XmusicMediaNotificationManager(
     md.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
   }
 
-  private fun applyLoadedArtwork(artUrl: String, sourceBitmap: Bitmap) {
+  private fun applyLoadedArtwork(
+    artUrl: String,
+    sourceBitmap: Bitmap,
+    alreadyOwned: Boolean = false,
+  ) {
     if (prevArtworkUrl != artUrl || sourceBitmap.isRecycled) return
-    val owned = sourceBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: sourceBitmap
+    val owned = if (alreadyOwned && sourceBitmap.config == Bitmap.Config.ARGB_8888 && !sourceBitmap.isMutable) {
+      sourceBitmap
+    } else {
+      sourceBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: sourceBitmap
+    }
     prevArtResource = owned
     prevMetadata?.let { md ->
       putArtworkBitmap(md, owned)
@@ -354,12 +362,17 @@ class XmusicMediaNotificationManager(
                   runBlocking { CoverArtworkRepository.loadBitmapForWidget(service.applicationContext, artUrl, 512) }
                 }.getOrDefault(null to false)
                 if (bmp != null && !bmp.isRecycled) {
-                  val ownedCopy = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                  if (shouldRecycle && !bmp.isRecycled) bmp.recycle()
+                  val ownedCopy = if (shouldRecycle && bmp.config == Bitmap.Config.ARGB_8888 && !bmp.isMutable) {
+                    bmp
+                  } else {
+                    val copied = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                    if (shouldRecycle && !bmp.isRecycled) bmp.recycle()
+                    copied
+                  }
                   if (ownedCopy != null && !ownedCopy.isRecycled) {
                     mainHandler.post {
                       if (prevArtworkUrl == artUrl) {
-                        applyLoadedArtwork(artUrl, ownedCopy)
+                        applyLoadedArtwork(artUrl, ownedCopy, alreadyOwned = true)
                       } else if (!ownedCopy.isRecycled) {
                         ownedCopy.recycle()
                       }
@@ -418,17 +431,15 @@ class XmusicMediaNotificationManager(
   }
 
   fun updatePlayback(snap: PlaybackSnapshotForSession) {
-    prevMetadata?.let { md ->
-      val art = prevArtResource
-      if (art != null && !art.isRecycled) {
-        putArtworkBitmap(md, art)
-      }
-      session.setMetadata(md.build())
-    }
+    val stateOrFgChanged = snap.isPlaying != lastPlaying ||
+      snap.keepForeground != lastKeepForeground ||
+      isInForeground != (snap.isPlaying || snap.keepForeground)
     lastKeepForeground = snap.keepForeground
     updatePlaybackActions(snap.isPlaying)
     updatePlaybackState(snap)
-    updateNotification()
+    if (stateOrFgChanged) {
+      updateNotification()
+    }
   }
 
   fun destroy() {
@@ -519,13 +530,18 @@ class XmusicMediaNotificationManager(
   private fun createSpacerAction(): NotificationCompat.Action {
     val spacerIntent = Intent(service, XmusicPlaybackService::class.java).apply {
       action = ACTION_SLOT_SPACER
+      putExtra("started_as_fgs", true)
     }
     val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     } else {
       PendingIntent.FLAG_UPDATE_CURRENT
     }
-    val pi = PendingIntent.getService(service, 1003, spacerIntent, flags)
+    val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      PendingIntent.getForegroundService(service, 1003, spacerIntent, flags)
+    } else {
+      PendingIntent.getService(service, 1003, spacerIntent, flags)
+    }
     return NotificationCompat.Action(R.drawable.ic_notif_spacer, " ", pi)
   }
 
@@ -534,13 +550,18 @@ class XmusicMediaNotificationManager(
     val favIcon = if (isFavorite) R.drawable.ic_media_favorite_on else R.drawable.ic_media_favorite_off
     val favIntent = Intent(service, XmusicPlaybackService::class.java).apply {
       action = ACTION_TOGGLE_FAVORITE
+      putExtra("started_as_fgs", true)
     }
     val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     } else {
       PendingIntent.FLAG_UPDATE_CURRENT
     }
-    val pi = PendingIntent.getService(service, 1001, favIntent, flags)
+    val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      PendingIntent.getForegroundService(service, 1001, favIntent, flags)
+    } else {
+      PendingIntent.getService(service, 1001, favIntent, flags)
+    }
     val favLabel = service.getString(
       if (isFavorite) R.string.notification_favorited else R.string.notification_favorite
     )
@@ -646,7 +667,7 @@ class XmusicMediaNotificationManager(
       widgetCoverExecutor.execute {
         try {
           if (XmusicWidgetUpdater.persistCoverBitmap(service.applicationContext, scaled)) {
-            broadcastWidgetState(force = true)
+            mainHandler.post { broadcastWidgetState(force = true) }
           }
         } catch (_: Exception) {
         } finally {

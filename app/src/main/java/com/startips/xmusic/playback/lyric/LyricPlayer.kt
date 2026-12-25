@@ -2,6 +2,8 @@ package com.startips.xmusic.playback.lyric
 
 import android.os.Handler
 import android.os.Looper
+import java.util.NavigableMap
+import java.util.TreeMap
 import java.util.regex.Pattern
 
 data class LyricLine(
@@ -11,9 +13,14 @@ data class LyricLine(
 )
 
 open class LyricPlayer {
-  private val timeFieldExp = "^(?:\\[[\\d:.]+])+"
-  private val timeExp = "\\d{1,3}(:\\d{1,3}){0,2}(?:\\.\\d{1,3})?"
-  private val tagPattern = Pattern.compile("\\[(ti|ar|al|offset|by):([^\\]]*)]")
+  companion object {
+    private val LINE_SPLIT_REGEX = Regex("\\r\\n|\\n|\\r")
+    private val TAG_PATTERN = Pattern.compile("\\[(ti|ar|al|offset|by):([^\\]]*)]")
+    private val TIME_FIELD_PATTERN = Pattern.compile("^(?:\\[[\\d:.]+])+")
+    // Match an entire bracketed timestamp token so 4+ fractional digits (e.g. [00:12.3456])
+    // never leave trailing digits to be parsed as a phantom lyric line.
+    private val TIME_TOKEN_PATTERN = Pattern.compile("\\[(\\d{1,3}(?::\\d{1,3}){0,2}(?:\\.\\d*)?)]")
+  }
 
   private val timeoutHandler: Handler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
     Handler(Looper.getMainLooper())
@@ -49,17 +56,17 @@ open class LyricPlayer {
     pendingTimeoutTask = null
   }
 
-  private val timeFieldPattern = Pattern.compile(timeFieldExp)
-  private val timePattern = Pattern.compile(timeExp)
+  protected open fun getNow(): Long = System.nanoTime() / 1_000_000L
 
-  private fun getNow(): Long = System.nanoTime() / 1_000_000L
+  private fun getAudioTime(): Int =
+    ((getNow() - performanceTime) * playbackRate).toInt() + startPlayTime
 
   private fun getCurrentTime(): Int =
-    ((getNow() - performanceTime) * playbackRate).toInt() + startPlayTime
+    getAudioTime() + tagOffsetMs + offset
 
   private fun initTag() {
     tags.clear()
-    val matcher = tagPattern.matcher(lyric)
+    val matcher = TAG_PATTERN.matcher(lyric)
     while (matcher.find()) {
       val key = matcher.group(1) ?: continue
       val value = matcher.group(2)?.trim().orEmpty()
@@ -117,30 +124,31 @@ open class LyricPlayer {
     return hours * 3_600_000 + minutes * 60_000 + seconds * 1_000 + ms
   }
 
-  private fun parseExtendedLyric(linesMap: Map<Int, LyricLine>, extendedLyric: String) {
-    val extendedLyricLines = extendedLyric.split(Regex("\r\n|\n|\r"))
+  private fun parseExtendedLyric(linesMap: NavigableMap<Int, LyricLine>, extendedLyric: String) {
+    val extendedLyricLines = extendedLyric.split(LINE_SPLIT_REGEX)
     for (translationLine in extendedLyricLines) {
       val line = translationLine.trim()
-      val timeFieldResult = timeFieldPattern.matcher(line)
+      val timeFieldResult = TIME_FIELD_PATTERN.matcher(line)
       if (timeFieldResult.find()) {
         val timeField = timeFieldResult.group()
-        val text = line.replace(Regex(timeFieldExp), "").trim()
+        val text = line.substring(timeFieldResult.end()).trim()
         if (text.isNotEmpty()) {
-          val timeMatchResult = timePattern.matcher(timeField)
+          val timeMatchResult = TIME_TOKEN_PATTERN.matcher(timeField)
           while (timeMatchResult.find()) {
-            val timeMs = parseTimeLabelMs(timeMatchResult.group()) ?: continue
+            val rawToken = timeMatchResult.group(1) ?: continue
+            val timeMs = parseTimeLabelMs(rawToken) ?: continue
             val direct = linesMap[timeMs]
             if (direct != null) {
               direct.extendedLyrics.add(text)
             } else {
-              var nearest: LyricLine? = null
-              var bestDiff = 81
-              for ((k, v) in linesMap) {
-                val diff = kotlin.math.abs(k - timeMs)
-                if (diff < bestDiff) {
-                  bestDiff = diff
-                  nearest = v
-                }
+              val floor = linesMap.floorEntry(timeMs)
+              val ceiling = linesMap.ceilingEntry(timeMs)
+              val floorDiff = if (floor != null) kotlin.math.abs(timeMs - floor.key) else Int.MAX_VALUE
+              val ceilDiff = if (ceiling != null) kotlin.math.abs(ceiling.key - timeMs) else Int.MAX_VALUE
+              val nearest = when {
+                floorDiff <= ceilDiff && floorDiff < 81 -> floor?.value
+                ceilDiff < 81 -> ceiling?.value
+                else -> null
               }
               nearest?.extendedLyrics?.add(text)
             }
@@ -151,20 +159,20 @@ open class LyricPlayer {
   }
 
   private fun initLines() {
-    val linesStr = lyric.split(Regex("\r\n|\n|\r"))
-    val linesMap = HashMap<Int, LyricLine>()
-    val timeFieldRegex = Regex(timeFieldExp)
+    val linesStr = lyric.split(LINE_SPLIT_REGEX)
+    val linesMap = TreeMap<Int, LyricLine>()
 
     for (lineStr in linesStr) {
       val line = lineStr.trim()
-      val timeFieldResult = timeFieldPattern.matcher(line)
+      val timeFieldResult = TIME_FIELD_PATTERN.matcher(line)
       if (timeFieldResult.find()) {
         val timeField = timeFieldResult.group()
-        val text = line.replace(timeFieldRegex, "").trim()
+        val text = line.substring(timeFieldResult.end()).trim()
         if (text.isNotEmpty()) {
-          val timeMatchResult = timePattern.matcher(timeField)
+          val timeMatchResult = TIME_TOKEN_PATTERN.matcher(timeField)
           while (timeMatchResult.find()) {
-            val time = parseTimeLabelMs(timeMatchResult.group()) ?: continue
+            val rawToken = timeMatchResult.group(1) ?: continue
+            val time = parseTimeLabelMs(rawToken) ?: continue
             val existing = linesMap[time]
             if (existing != null) {
               existing.extendedLyrics.add(text)
@@ -180,12 +188,7 @@ open class LyricPlayer {
       parseExtendedLyric(linesMap, ext)
     }
 
-    val sortedEntries = linesMap.entries.sortedBy { it.key }
-    val resultLines = ArrayList<LyricLine>(sortedEntries.size)
-    for (entry in sortedEntries) {
-      resultLines.add(entry.value)
-    }
-    lines = resultLines
+    lines = ArrayList(linesMap.values)
     maxLine = lines.size - 1
   }
 
@@ -211,8 +214,7 @@ open class LyricPlayer {
     if (lines.isEmpty()) return
     pause()
     isPlay = true
-    val tagOffset = (tags["offset"] as? Int) ?: 0
-    performanceTime = getNow() - tagOffset - offset
+    performanceTime = getNow()
     startPlayTime = curTime
     curLineNum = findCurLineNum(getCurrentTime()) - 1
     refresh()
@@ -283,9 +285,14 @@ open class LyricPlayer {
   }
 
   fun setPlaybackRate(playbackRate: Float) {
-    this.playbackRate = playbackRate.coerceIn(0.25f, 4.0f)
-    if (lines.isEmpty() || !isPlay) return
-    play(getCurrentTime())
+    val clamped = playbackRate.coerceIn(0.25f, 4.0f)
+    if (lines.isEmpty() || !isPlay) {
+      this.playbackRate = clamped
+      return
+    }
+    val currentAudioPos = getAudioTime()
+    this.playbackRate = clamped
+    play(currentAudioPos)
   }
 
   open fun onPlay(lineNum: Int) {}

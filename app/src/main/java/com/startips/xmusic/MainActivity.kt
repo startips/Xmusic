@@ -107,6 +107,141 @@ class MainActivity : AppCompatActivity() {
       }
       return out.toByteArray()
     }
+
+    private suspend fun processIncomingIntent(
+      appContext: android.content.Context,
+      kind: IncomingIntentKind,
+      uri: Uri,
+      displayName: String?,
+      localFallbackSinger: String,
+      failedFallbackMsg: String,
+    ) {
+      try {
+        when (kind) {
+          IncomingIntentKind.AUDIO -> handleExternalAudio(appContext, uri, displayName, localFallbackSinger)
+          IncomingIntentKind.SCRIPT_JS -> handleExternalScript(appContext, uri, displayName)
+          IncomingIntentKind.BACKUP_OR_LIST -> handleExternalBackupOrList(appContext, uri, displayName)
+          IncomingIntentKind.DEEPLINK_LXMUSIC -> handleLxMusicDeepLink(uri)
+          IncomingIntentKind.NONE -> Unit
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        showToast(appContext, e.message ?: failedFallbackMsg)
+      }
+    }
+
+    private suspend fun handleExternalAudio(
+      appContext: android.content.Context,
+      uri: Uri,
+      displayName: String?,
+      localFallbackSinger: String,
+    ) {
+      val uriStr = uri.toString()
+      val meta = LocalAudioTagEditor.readMetadata(appContext, uriStr)
+      val fallbackName = (displayName ?: uri.lastPathSegment ?: "Local Audio").substringBeforeLast('.')
+      val ext = LocalAudioTagEditor.extractExtension(displayName ?: uriStr)
+      val trackName = meta.title.ifBlank { fallbackName }
+      val trackSinger = meta.artist.ifBlank { localFallbackSinger }
+      val durSec = meta.durationSec.coerceAtLeast(0.0)
+      val songKey = "intent_${uriStr.hashCode()}"
+      val track = MusicTrack(
+        id = "local_$songKey",
+        songId = songKey,
+        source = "local",
+        name = trackName,
+        singer = trackSinger,
+        albumName = meta.album,
+        interval = if (durSec > 0.0) formatPlayTime(durSec) else "",
+        durationSec = durSec,
+        localFilePath = uriStr,
+        localExt = ext,
+        localLyric = meta.lyric.ifBlank { null },
+      )
+      withContext(Dispatchers.Main) {
+        AppGraph.playbackManager.playTrack(track, listOf(track))
+      }
+    }
+
+    private suspend fun handleExternalScript(
+      appContext: android.content.Context,
+      uri: Uri,
+      displayName: String?,
+    ) {
+      val bytes = appContext.contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_SCRIPT_BYTES) }
+        ?: error("Cannot open script file")
+      val scriptText = String(bytes, StandardCharsets.UTF_8)
+      val meta = UserApiRepository.parseScriptHeader(scriptText)
+        ?: throw IllegalArgumentException("Invalid custom source script header")
+      AppGraph.pendingExternalImport.value = PendingExternalImport.LocalScript(
+        displayName = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "script.js" },
+        scriptText = scriptText,
+        metaName = meta.name,
+        metaAuthor = meta.author,
+      )
+    }
+
+    private suspend fun handleExternalBackupOrList(
+      appContext: android.content.Context,
+      uri: Uri,
+      displayName: String?,
+    ) {
+      val lowerName = displayName?.lowercase(Locale.ROOT).orEmpty()
+      if (lowerName.endsWith(".lxmc")) {
+        val (pl, count) = AppGraph.backupRepository.importSinglePlaylistFromUri(uri)
+        showToast(appContext, "${pl.name} ($count)")
+        return
+      }
+      val bytes = appContext.contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_BACKUP_BYTES) }
+        ?: error("Cannot open backup file")
+      val raw = String(bytes, StandardCharsets.UTF_8)
+      if (BackupRepository.isFullBackupJson(raw)) {
+        AppGraph.pendingExternalImport.value = PendingExternalImport.FullBackup(
+          displayName = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "backup.json" },
+          rawJson = raw,
+        )
+      } else {
+        val (pl, count) = AppGraph.backupRepository.importSinglePlaylistFromUri(uri)
+        showToast(appContext, "${pl.name} ($count)")
+      }
+    }
+
+    private suspend fun handleLxMusicDeepLink(uri: Uri) {
+      val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+      val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
+      if (host == "script" || path.contains("script")) {
+        val scriptUrl = uri.getQueryParameter("url")?.trim().orEmpty()
+        if (scriptUrl.startsWith("http://", ignoreCase = true) || scriptUrl.startsWith("https://", ignoreCase = true)) {
+          AndroidHostHttpClient.validateSsrfUrl(scriptUrl)
+          AppGraph.pendingExternalImport.value = PendingExternalImport.RemoteScript(url = scriptUrl)
+          return
+        }
+      }
+      if (host == "music" && path.contains("play")) {
+        val source = uri.getQueryParameter("source")?.trim().orEmpty()
+        val name = uri.getQueryParameter("name")?.trim().orEmpty()
+        val singer = uri.getQueryParameter("singer")?.trim().orEmpty()
+        val query = "$name $singer".trim()
+        if (query.isNotEmpty()) {
+          val sdk = AppGraph.musicSdkRegistry.get(source) ?: AppGraph.wySdk
+          val res = sdk.searchMusic(query, page = 1, limit = 10)
+          val first = res.list.firstOrNull()
+          if (first != null) {
+            withContext(Dispatchers.Main) {
+              AppGraph.playbackManager.playTrack(first, res.list)
+            }
+            return
+          }
+        }
+      }
+    }
+
+    private suspend fun showToast(appContext: android.content.Context, message: String) {
+      if (message.isBlank()) return
+      withContext(Dispatchers.Main) {
+        Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+      }
+    }
   }
 
   @Volatile
@@ -184,119 +319,18 @@ class MainActivity : AppCompatActivity() {
     val kind = classifyIncomingUri(uri.toString(), mimeType, displayName)
     if (kind == IncomingIntentKind.NONE) return
 
+    val appCtx = applicationContext
+    val localFallbackSinger = getString(R.string.list_name_local)
+    val failedFallbackMsg = getString(R.string.list_import_tip__failed)
     AppGraph.appScope.launch(Dispatchers.IO) {
-      try {
-        when (kind) {
-          IncomingIntentKind.AUDIO -> handleExternalAudio(uri, displayName)
-          IncomingIntentKind.SCRIPT_JS -> handleExternalScript(uri, displayName)
-          IncomingIntentKind.BACKUP_OR_LIST -> handleExternalBackupOrList(uri, displayName)
-          IncomingIntentKind.DEEPLINK_LXMUSIC -> handleLxMusicDeepLink(uri)
-          IncomingIntentKind.NONE -> Unit
-        }
-      } catch (ce: CancellationException) {
-        throw ce
-      } catch (e: Exception) {
-        showToast(e.message ?: getString(R.string.list_import_tip__failed))
-      }
-    }
-  }
-
-  private suspend fun handleExternalAudio(uri: Uri, displayName: String?) {
-    val uriStr = uri.toString()
-    val meta = LocalAudioTagEditor.readMetadata(applicationContext, uriStr)
-    val fallbackName = (displayName ?: uri.lastPathSegment ?: "Local Audio").substringBeforeLast('.')
-    val ext = LocalAudioTagEditor.extractExtension(displayName ?: uriStr)
-    val trackName = meta.title.ifBlank { fallbackName }
-    val trackSinger = meta.artist.ifBlank { getString(R.string.list_name_local) }
-    val durSec = meta.durationSec.coerceAtLeast(0.0)
-    val songKey = "intent_${uriStr.hashCode()}"
-    val track = MusicTrack(
-      id = "local_$songKey",
-      songId = songKey,
-      source = "local",
-      name = trackName,
-      singer = trackSinger,
-      albumName = meta.album,
-      interval = if (durSec > 0.0) formatPlayTime(durSec) else "",
-      durationSec = durSec,
-      localFilePath = uriStr,
-      localExt = ext,
-      localLyric = meta.lyric.ifBlank { null },
-    )
-    withContext(Dispatchers.Main) {
-      AppGraph.playbackManager.playTrack(track, listOf(track))
-    }
-  }
-
-  private suspend fun handleExternalScript(uri: Uri, displayName: String?) {
-    val bytes = contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_SCRIPT_BYTES) }
-      ?: error("Cannot open script file")
-    val scriptText = String(bytes, StandardCharsets.UTF_8)
-    val meta = UserApiRepository.parseScriptHeader(scriptText)
-      ?: throw IllegalArgumentException("Invalid custom source script header")
-    AppGraph.pendingExternalImport.value = PendingExternalImport.LocalScript(
-      displayName = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "script.js" },
-      scriptText = scriptText,
-      metaName = meta.name,
-      metaAuthor = meta.author,
-    )
-  }
-
-  private suspend fun handleExternalBackupOrList(uri: Uri, displayName: String?) {
-    val lowerName = displayName?.lowercase(Locale.ROOT).orEmpty()
-    if (lowerName.endsWith(".lxmc")) {
-      val (pl, count) = AppGraph.backupRepository.importSinglePlaylistFromUri(uri)
-      showToast("${pl.name} ($count)")
-      return
-    }
-    val bytes = contentResolver.openInputStream(uri)?.use { readCappedStream(it, MAX_BACKUP_BYTES) }
-      ?: error("Cannot open backup file")
-    val raw = String(bytes, StandardCharsets.UTF_8)
-    if (BackupRepository.isFullBackupJson(raw)) {
-      AppGraph.pendingExternalImport.value = PendingExternalImport.FullBackup(
-        displayName = displayName?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment.orEmpty().ifBlank { "backup.json" },
-        rawJson = raw,
+      processIncomingIntent(
+        appContext = appCtx,
+        kind = kind,
+        uri = uri,
+        displayName = displayName,
+        localFallbackSinger = localFallbackSinger,
+        failedFallbackMsg = failedFallbackMsg,
       )
-    } else {
-      val (pl, count) = AppGraph.backupRepository.importSinglePlaylistFromUri(uri)
-      showToast("${pl.name} ($count)")
-    }
-  }
-
-  private suspend fun handleLxMusicDeepLink(uri: Uri) {
-    val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
-    val path = uri.path?.lowercase(Locale.ROOT).orEmpty()
-    if (host == "script" || path.contains("script")) {
-      val scriptUrl = uri.getQueryParameter("url")?.trim().orEmpty()
-      if (scriptUrl.startsWith("http://", ignoreCase = true) || scriptUrl.startsWith("https://", ignoreCase = true)) {
-        AndroidHostHttpClient.validateSsrfUrl(scriptUrl)
-        AppGraph.pendingExternalImport.value = PendingExternalImport.RemoteScript(url = scriptUrl)
-        return
-      }
-    }
-    if (host == "music" && path.contains("play")) {
-      val source = uri.getQueryParameter("source")?.trim().orEmpty()
-      val name = uri.getQueryParameter("name")?.trim().orEmpty()
-      val singer = uri.getQueryParameter("singer")?.trim().orEmpty()
-      val query = "$name $singer".trim()
-      if (query.isNotEmpty()) {
-        val sdk = AppGraph.musicSdkRegistry.get(source) ?: AppGraph.wySdk
-        val res = sdk.searchMusic(query, page = 1, limit = 10)
-        val first = res.list.firstOrNull()
-        if (first != null) {
-          withContext(Dispatchers.Main) {
-            AppGraph.playbackManager.playTrack(first, res.list)
-          }
-          return
-        }
-      }
-    }
-  }
-
-  private suspend fun showToast(message: String) {
-    if (message.isBlank()) return
-    withContext(Dispatchers.Main) {
-      Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
     }
   }
 

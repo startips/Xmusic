@@ -154,6 +154,8 @@ class WavyProgressView(context: Context) : View(context) {
     setWillNotDraw(false)
   }
 
+  private var powerSaveUnsubscribe: (() -> Unit)? = null
+
   private fun refreshPowerSaveState() {
     powerSaveMode = PowerSaveMonitor.isPowerSaveMode(context)
   }
@@ -386,6 +388,22 @@ class WavyProgressView(context: Context) : View(context) {
     super.onAttachedToWindow()
     isAttached = true
     refreshPowerSaveState()
+    powerSaveUnsubscribe?.invoke()
+    powerSaveUnsubscribe = PowerSaveMonitor.addListener(context) { enabled ->
+      post {
+        if (powerSaveMode != enabled) {
+          powerSaveMode = enabled
+          syncSpectrumRegistration()
+          if (enabled) {
+            removeCallbacks(frameRunnable)
+            frameScheduled = false
+          } else {
+            scheduleNextFrameIfNeeded()
+          }
+          invalidate()
+        }
+      }
+    }
     lastFrameNs = 0L
     syncSpectrumRegistration()
     scheduleNextFrameIfNeeded()
@@ -393,6 +411,8 @@ class WavyProgressView(context: Context) : View(context) {
 
   override fun onDetachedFromWindow() {
     isAttached = false
+    powerSaveUnsubscribe?.invoke()
+    powerSaveUnsubscribe = null
     removeCallbacks(frameRunnable)
     frameScheduled = false
     lastFrameNs = 0L
