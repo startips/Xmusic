@@ -1,9 +1,12 @@
 package com.startips.xmusic.ui.components.list
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,7 +37,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +119,9 @@ fun TrackListItem(
   isDownloaded: Boolean = false,
   enableMarquee: Boolean? = null,
   onLongClick: (() -> Unit)? = null,
+  isDragged: Boolean = false,
+  isAnyDragged: Boolean = false,
+  dragTranslationY: Float = 0f,
 ) {
   val effectiveMarquee = enableMarquee ?: isPlayingTrack
   val scheme = MaterialTheme.colorScheme
@@ -122,21 +130,37 @@ fun TrackListItem(
   val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember(track.id) { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
-  val pressScale by animateFloatAsState(
-    targetValue = if (pressed && !reducedMotion) 0.975f else 1f,
-    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+  val rowScale by animateFloatAsState(
+    targetValue = when {
+      isDragged -> 1.02f
+      isAnyDragged -> 0.988f
+      pressed && !reducedMotion -> 0.98f
+      else -> 1f
+    },
+    animationSpec = if (pressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "trackRowScale",
   )
+  val rowAlpha by animateFloatAsState(
+    targetValue = if (isAnyDragged && !isDragged) 0.84f else 1f,
+    label = "trackRowAlpha",
+  )
+  val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "trackRowDragElev")
   val targetBgColor = when {
+    isDragged -> scheme.surfaceContainerHighest
     selectionMode && isSelected -> scheme.secondaryContainer.copy(alpha = 0.65f)
     isPlayingTrack -> scheme.primaryContainer.copy(alpha = 0.72f)
     pressed -> scheme.onSurface.copy(alpha = 0.05f)
     else -> Color.Transparent
   }
   val bgColor by animateColorAsState(targetValue = targetBgColor, label = "trackRowBg")
+  val borderColor by animateColorAsState(
+    targetValue = if (isDragged) scheme.primary.copy(alpha = 0.36f) else Color.Transparent,
+    label = "trackRowBorder",
+  )
   val titleColor = if (isPlayingTrack) scheme.onPrimaryContainer else scheme.onSurface
   val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
   val isTop3 = index < 3
+  val rowShape = RoundedCornerShape(XmusicRadius.sm)
 
   Row(
     modifier = modifier
@@ -144,14 +168,23 @@ fun TrackListItem(
       .defaultMinSize(minHeight = if (carMode) 68.dp else 58.dp)
       .testTag("track_item_$index")
       .graphicsLayer {
-        scaleX = pressScale
-        scaleY = pressScale
+        translationY = if (isDragged) dragTranslationY else 0f
+        scaleX = rowScale
+        scaleY = rowScale
+        alpha = rowAlpha
+        shape = rowShape
+        clip = false
+        shadowElevation = dragElevation.toPx()
+        ambientShadowColor = scheme.primary.copy(alpha = 0.25f)
+        spotShadowColor = scheme.scrim.copy(alpha = 0.32f)
       }
-      .clip(RoundedCornerShape(XmusicRadius.sm))
+      .clip(rowShape)
       .background(bgColor)
+      .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), rowShape) else Modifier)
       .then(
         if (onLongClick != null) {
           Modifier.combinedClickable(
+            enabled = !isAnyDragged,
             interactionSource = interactionSource,
             indication = null,
             onClick = onClick,
@@ -159,6 +192,7 @@ fun TrackListItem(
           )
         } else {
           Modifier.clickable(
+            enabled = !isAnyDragged,
             interactionSource = interactionSource,
             indication = null,
             onClick = onClick,
@@ -179,6 +213,7 @@ fun TrackListItem(
       Spacer(Modifier.width(4.dp))
     }
     if (showCover) {
+      var coverLoaded by remember(track.img) { mutableStateOf(false) }
       Box(
         modifier = Modifier
           .size(if (carMode) 50.dp else 44.dp)
@@ -186,17 +221,21 @@ fun TrackListItem(
           .background(scheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
       ) {
-        Icon(
-          imageVector = Icons.Rounded.MusicNote,
-          contentDescription = null,
-          tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-          modifier = Modifier.size(if (carMode) 22.dp else 20.dp),
-        )
+        if (!coverLoaded) {
+          Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(if (carMode) 22.dp else 20.dp),
+          )
+        }
         if (!track.img.isNullOrBlank()) {
           AsyncImage(
             model = track.img,
             contentDescription = track.name,
             contentScale = ContentScale.Crop,
+            onSuccess = { coverLoaded = true },
+            onError = { coverLoaded = false },
             modifier = Modifier.matchParentSize(),
           )
         }

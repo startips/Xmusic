@@ -2,6 +2,7 @@ package com.startips.xmusic.ui.screen.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -543,10 +544,15 @@ fun SearchScreen(
           ) { index, item ->
             val cardInteraction = remember(item.id, index) { MutableInteractionSource() }
             val cardPressed by cardInteraction.collectIsPressedAsState()
+            var coverLoaded by remember(item.img) { mutableStateOf(false) }
             val cardScale by animateFloatAsState(
-              targetValue = if (cardPressed) 0.96f else 1f,
+              targetValue = if (cardPressed) 0.965f else 1f,
               animationSpec = if (cardPressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
               label = "searchCardScale",
+            )
+            val coverScrim by animateColorAsState(
+              targetValue = if (cardPressed) Color.Black.copy(alpha = 0.08f) else Color.Transparent,
+              label = "searchCardScrim",
             )
             Column(
               modifier = Modifier
@@ -556,7 +562,7 @@ fun SearchScreen(
                   scaleX = cardScale
                   scaleY = cardScale
                 }
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(XmusicRadius.md))
                 .clickable(
                   interactionSource = cardInteraction,
                   indication = null,
@@ -570,22 +576,31 @@ fun SearchScreen(
                   .clip(RoundedCornerShape(XmusicRadius.md))
                   .background(scheme.surfaceContainerHigh),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.Album,
-                  contentDescription = null,
-                  tint = scheme.onSurfaceVariant.copy(alpha = 0.4f),
-                  modifier = Modifier
-                    .size(36.dp)
-                    .align(Alignment.Center),
-                )
+                if (!coverLoaded) {
+                  Icon(
+                    imageVector = Icons.Rounded.Album,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier
+                      .size(36.dp)
+                      .align(Alignment.Center),
+                  )
+                }
                 if (!item.img.isNullOrBlank()) {
                   AsyncImage(
                     model = item.img,
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { coverLoaded = true },
+                    onError = { coverLoaded = false },
                     modifier = Modifier.matchParentSize(),
                   )
                 }
+                Box(
+                  modifier = Modifier
+                    .matchParentSize()
+                    .background(coverScrim),
+                )
               }
               Spacer(Modifier.height(6.dp))
               Text(

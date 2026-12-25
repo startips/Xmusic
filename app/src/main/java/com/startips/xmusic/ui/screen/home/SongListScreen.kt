@@ -2,8 +2,10 @@ package com.startips.xmusic.ui.screen.home
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -373,9 +375,30 @@ fun SongListScreen(
       itemsIndexed(workingTags, key = { _, tag -> tag.id }) { _, tag ->
         val isSelected = selectedTagId == tag.id
         val isDragged = draggingTagId == tag.id
-        val dragScale by animateFloatAsState(if (isDragged) 1.06f else 1f, label = "tagDragScale")
-        val dragElev by animateDpAsState(if (isDragged) 6.dp else 0.dp, label = "tagDragElev")
-        val dragShape = RoundedCornerShape(if (isSelected) 10.dp else HomeHeaderMetrics.ChipHeight / 2f)
+        val isAnyTagDragged = draggingTagId != null
+        val dragScale by animateFloatAsState(
+          targetValue = when {
+            isDragged -> 1.05f
+            isAnyTagDragged -> 0.97f
+            else -> 1f
+          },
+          label = "tagDragScale",
+        )
+        val tagAlpha by animateFloatAsState(
+          targetValue = if (isAnyTagDragged && !isDragged) 0.80f else 1f,
+          label = "tagDragAlpha",
+        )
+        val dragElev by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "tagDragElev")
+        val chipRadius by animateDpAsState(
+          targetValue = if (isSelected) 10.dp else HomeHeaderMetrics.ChipHeight / 2f,
+          animationSpec = XmusicMotion.shapeMorph(),
+          label = "tagChipRadius",
+        )
+        val dragShape = RoundedCornerShape(chipRadius.coerceAtLeast(0.dp))
+        val borderColor by animateColorAsState(
+          targetValue = if (isDragged) scheme.primary.copy(alpha = 0.45f) else Color.Transparent,
+          label = "tagBorderColor",
+        )
         Box(
           modifier = Modifier
             .then(if (!isDragged) Modifier.animateItem() else Modifier)
@@ -384,15 +407,20 @@ fun SongListScreen(
               translationX = if (isDragged) tagDragDeltaX else 0f
               scaleX = dragScale
               scaleY = dragScale
+              alpha = tagAlpha
               shape = dragShape
               clip = false
               shadowElevation = dragElev.toPx()
+              ambientShadowColor = scheme.primary.copy(alpha = 0.25f)
+              spotShadowColor = scheme.scrim.copy(alpha = 0.30f)
             },
         ) {
           TagChip(
             label = tag.name,
             selected = isSelected,
             highlighted = isDragged,
+            lockShapeOnPress = true,
+            border = if (isDragged) BorderStroke(1.dp, borderColor) else null,
             onClick = { if (draggingTagId == null) vm.selectTag(tag.id) },
           )
         }
@@ -455,29 +483,31 @@ fun SongListScreen(
             ) { index, item ->
               val cardInteraction = remember(item.id, index) { MutableInteractionSource() }
               val cardPressed by cardInteraction.collectIsPressedAsState()
-              val cardBouncy = rememberBouncyClickState(dipScale = 0.91f, dipMs = 62, dampingRatio = 0.36f, stiffness = 430f)
+              var coverLoaded by remember(item.img) { mutableStateOf(false) }
               val cardScale by animateFloatAsState(
-                targetValue = if (cardPressed) 0.96f else 1f,
+                targetValue = if (cardPressed) 0.965f else 1f,
                 animationSpec = if (cardPressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
                 label = "songlistCardScale",
+              )
+              val coverScrim by animateColorAsState(
+                targetValue = if (cardPressed) Color.Black.copy(alpha = 0.08f) else Color.Transparent,
+                label = "songlistCardScrim",
               )
               Column(
                 modifier = Modifier
                   .fillMaxWidth()
                   .testTag("songlist_card_$index")
                   .graphicsLayer {
-                    val s = cardScale * cardBouncy.scale
-                    scaleX = s
-                    scaleY = s
+                    scaleX = cardScale
+                    scaleY = cardScale
                   }
-                  .clip(RoundedCornerShape(8.dp))
+                  .clip(RoundedCornerShape(XmusicRadius.md))
                   .clickable(
                     interactionSource = cardInteraction,
                     indication = null,
                   ) {
-                    if (cardBouncy.isPending) return@clickable
                     haptics.perform(HapticType.TICK)
-                    cardBouncy.trigger(140L) { vm.openPlaylistDetail(item) }
+                    vm.openPlaylistDetail(item)
                   }
                   .padding(bottom = 4.dp),
               ) {
@@ -488,22 +518,31 @@ fun SongListScreen(
                     .clip(RoundedCornerShape(XmusicRadius.md))
                     .background(scheme.surfaceContainerHigh),
                 ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Album,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier
-                      .size(36.dp)
-                      .align(Alignment.Center),
-                  )
+                  if (!coverLoaded) {
+                    Icon(
+                      imageVector = Icons.Rounded.Album,
+                      contentDescription = null,
+                      tint = scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                      modifier = Modifier
+                        .size(36.dp)
+                        .align(Alignment.Center),
+                    )
+                  }
                   if (!item.img.isNullOrBlank()) {
                     AsyncImage(
                       model = item.img,
                       contentDescription = item.name,
                       contentScale = ContentScale.Crop,
+                      onSuccess = { coverLoaded = true },
+                      onError = { coverLoaded = false },
                       modifier = Modifier.matchParentSize(),
                     )
                   }
+                  Box(
+                    modifier = Modifier
+                      .matchParentSize()
+                      .background(coverScrim),
+                  )
                   if (!item.playCount.isNullOrBlank()) {
                     Box(
                       modifier = Modifier
@@ -883,6 +922,8 @@ internal fun TagChip(
   selected: Boolean,
   onClick: () -> Unit,
   highlighted: Boolean = false,
+  lockShapeOnPress: Boolean = false,
+  border: BorderStroke? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   ExpressiveChip(
@@ -893,5 +934,7 @@ internal fun TagChip(
     selectedContentColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
     unselectedContainerColor = if (highlighted) scheme.primaryContainer else XmusicGlass.chipContainer(),
     unselectedContentColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+    lockShapeOnPress = lockShapeOnPress,
+    border = border,
   )
 }

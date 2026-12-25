@@ -1,7 +1,11 @@
 package com.startips.xmusic.ui.dialog
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -52,6 +57,7 @@ import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
 
@@ -100,13 +106,27 @@ fun AddToPlaylistSheet(
 
       Spacer(Modifier.height(XmusicSpacing.sm))
 
+      val createInteraction = remember { MutableInteractionSource() }
+      val createPressed by createInteraction.collectIsPressedAsState()
+      val createScale by animateFloatAsState(
+        targetValue = if (createPressed) 0.98f else 1f,
+        animationSpec = if (createPressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+        label = "addPlaylistCreateScale",
+      )
       Row(
         modifier = Modifier
           .fillMaxWidth()
           .testTag("add_to_playlist_create_btn")
+          .graphicsLayer {
+            scaleX = createScale
+            scaleY = createScale
+          }
           .clip(RoundedCornerShape(XmusicRadius.md))
           .background(scheme.primaryContainer)
-          .clickable {
+          .clickable(
+            interactionSource = createInteraction,
+            indication = null,
+          ) {
             newName = ""
             showCreateDialog = true
           }
@@ -205,13 +225,32 @@ private fun TargetPlaylistRow(
   onClick: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val interactionSource = remember(listId) { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val rowScale by animateFloatAsState(
+    targetValue = if (pressed) 0.98f else 1f,
+    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "targetPlaylistRowScale",
+  )
+  val rowBg by animateColorAsState(
+    targetValue = if (pressed) scheme.surfaceContainerHigh else scheme.surfaceContainer,
+    label = "targetPlaylistRowBg",
+  )
   Row(
     modifier = Modifier
       .fillMaxWidth()
       .testTag("playlist_target_$listId")
+      .graphicsLayer {
+        scaleX = rowScale
+        scaleY = rowScale
+      }
       .clip(RoundedCornerShape(XmusicRadius.sm))
-      .background(scheme.surfaceContainer)
-      .clickable(onClick = onClick)
+      .background(rowBg)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onClick,
+      )
       .padding(horizontal = 14.dp, vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {

@@ -31,7 +31,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -928,6 +930,7 @@ fun MyLibraryScreen(
               spec = spec,
               selected = selected,
               isDragged = isDragged,
+              isAnyDragged = dragState.isDragging,
               dragDeltaY = if (isDragged) dragState.dragDeltaY else 0f,
               enabled = !dragState.isDragging,
               onClick = { openBuiltinTileAction(spec.id) },
@@ -966,11 +969,39 @@ fun MyLibraryScreen(
               val selected = selectedListId == pl.id
               val count = playlistCounts[pl.id] ?: 0
               val isDragged = dragState.draggingId == pl.id
+              val isAnyDragged = dragState.isDragging
               val isRefreshing = refreshingPlaylistId == pl.id || autoRefreshingId == pl.id
               val hasPendingUpdate = pl.id in pendingUpdateIds
-              val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 58, dampingRatio = 0.38f, stiffness = 430f)
-              val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "plDragScaleLand")
-              val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElevLand")
+              val rowInteraction = remember(pl.id) { MutableInteractionSource() }
+              val rowPressed by rowInteraction.collectIsPressedAsState()
+              val dragScale by animateFloatAsState(
+                targetValue = when {
+                  isDragged -> 1.02f
+                  isAnyDragged -> 0.988f
+                  rowPressed -> 0.98f
+                  else -> 1f
+                },
+                animationSpec = if (rowPressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+                label = "plDragScaleLand",
+              )
+              val rowAlpha by animateFloatAsState(
+                targetValue = if (isAnyDragged && !isDragged) 0.84f else 1f,
+                label = "plDragAlphaLand",
+              )
+              val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "plDragElevLand")
+              val rowBg by animateColorAsState(
+                targetValue = when {
+                  isDragged -> scheme.surfaceContainerHighest
+                  selected -> scheme.secondaryContainer
+                  rowPressed -> scheme.onSurface.copy(alpha = 0.05f)
+                  else -> Color.Transparent
+                },
+                label = "plRowBgLand",
+              )
+              val borderColor by animateColorAsState(
+                targetValue = if (isDragged) scheme.primary.copy(alpha = 0.36f) else Color.Transparent,
+                label = "plBorderLand",
+              )
               val itemShape = RoundedCornerShape(XmusicRadius.sm)
               Row(
                 modifier = Modifier
@@ -978,30 +1009,27 @@ fun MyLibraryScreen(
                   .then(if (!isDragged) Modifier.animateItem() else Modifier)
                   .zIndex(if (isDragged) 1f else 0f)
                   .graphicsLayer {
-                    val s = dragScale * rowBouncy.scale
                     translationY = if (isDragged) dragState.dragDeltaY else 0f
-                    scaleX = s
-                    scaleY = s
+                    scaleX = dragScale
+                    scaleY = dragScale
+                    alpha = rowAlpha
                     shape = itemShape
                     clip = false
                     shadowElevation = dragElevation.toPx()
+                    ambientShadowColor = scheme.primary.copy(alpha = 0.25f)
+                    spotShadowColor = scheme.scrim.copy(alpha = 0.32f)
                   }
                   .testTag("library_tab_${pl.id}")
                   .clip(itemShape)
-                  .background(
-                    when {
-                      isDragged -> scheme.surfaceContainerHighest
-                      selected -> scheme.secondaryContainer
-                      else -> Color.Transparent
-                    },
-                  )
+                  .background(rowBg)
+                  .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), itemShape) else Modifier)
                   .clickable(
                     enabled = !dragState.isDragging,
-                    interactionSource = remember(pl.id) { MutableInteractionSource() },
+                    interactionSource = rowInteraction,
                     indication = null,
                   ) {
                     haptics.perform(HapticType.TICK)
-                    rowBouncy.trigger(0L) { openPlaylistAction(pl.id) }
+                    openPlaylistAction(pl.id)
                   }
                   .padding(start = 8.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1036,7 +1064,11 @@ fun MyLibraryScreen(
                     .testTag("library_playlist_more_${pl.id}"),
                 ) {
                   if (isRefreshing) {
-                    XmusicLoadingIndicator(size = 20.dp, contained = false)
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(16.dp),
+                      strokeWidth = 2.dp,
+                      color = if (selected) scheme.onSecondaryContainer else scheme.primary,
+                    )
                   } else {
                     Box {
                       Icon(
@@ -1215,6 +1247,7 @@ fun MyLibraryScreen(
                         BuiltinPlaylistTile(
                           spec = spec,
                           isDragged = isDragged,
+                          isAnyDragged = draggingBuiltinId != null,
                           dragOffset = if (isDragged) builtinDragOffset else Offset.Zero,
                           enabled = draggingBuiltinId == null && !dragState.isDragging,
                           onClick = { openBuiltinTileAction(spec.id) },
@@ -1319,57 +1352,80 @@ fun MyLibraryScreen(
                   stringResource(R.string.library_track_count, count)
                 }
                 val isDragged = dragState.draggingId == pl.id
+                val isAnyPlaylistDragged = dragState.isDragging
                 val isRefreshing = refreshingPlaylistId == pl.id || autoRefreshingId == pl.id
                 val hasPendingUpdate = pl.id in pendingUpdateIds
                 val rowInteraction = remember(pl.id) { MutableInteractionSource() }
                 val rowPressed by rowInteraction.collectIsPressedAsState()
-                val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 60, dampingRatio = 0.38f, stiffness = 430f)
                 val dragScale by animateFloatAsState(
                   targetValue = when {
-                    isDragged -> 1.025f
-                    rowPressed -> 0.975f
+                    isDragged -> 1.02f
+                    isAnyPlaylistDragged -> 0.988f
+                    rowPressed -> 0.98f
                     else -> 1f
                   },
                   animationSpec = if (rowPressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
                   label = "plDragScale",
                 )
-                val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "plDragElev")
-                val dragTopR by animateDpAsState(
-                  targetValue = if (isDragged || idx == 0) 20.dp else 6.dp,
-                  animationSpec = XmusicMotion.shapeMorph(),
-                  label = "plDragTopR",
+                val rowAlpha by animateFloatAsState(
+                  targetValue = if (isAnyPlaylistDragged && !isDragged) 0.84f else 1f,
+                  label = "plDragAlpha",
                 )
-                val dragBotR by animateDpAsState(
-                  targetValue = if (isDragged || idx == workingPlaylists.lastIndex) 20.dp else 6.dp,
+                val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "plDragElev")
+                // Keep each card's natural segmented corners while lifted so long-press never mutates shape.
+                val topR by animateDpAsState(
+                  targetValue = if (idx == 0) 20.dp else 6.dp,
                   animationSpec = XmusicMotion.shapeMorph(),
-                  label = "plDragBotR",
+                  label = "plTopR",
                 )
-                val dragCardShape = RoundedCornerShape(
-                  topStart = dragTopR.coerceAtLeast(0.dp),
-                  topEnd = dragTopR.coerceAtLeast(0.dp),
-                  bottomStart = dragBotR.coerceAtLeast(0.dp),
-                  bottomEnd = dragBotR.coerceAtLeast(0.dp),
+                val botR by animateDpAsState(
+                  targetValue = if (idx == workingPlaylists.lastIndex) 20.dp else 6.dp,
+                  animationSpec = XmusicMotion.shapeMorph(),
+                  label = "plBotR",
+                )
+                val cardShape = RoundedCornerShape(
+                  topStart = topR.coerceAtLeast(0.dp),
+                  topEnd = topR.coerceAtLeast(0.dp),
+                  bottomStart = botR.coerceAtLeast(0.dp),
+                  bottomEnd = botR.coerceAtLeast(0.dp),
+                )
+                // Use opaque surface while lifted so RenderNode shadow never bleeds through translucent glass.
+                val restingCardBg = XmusicGlass.cardContainer()
+                val cardBg by animateColorAsState(
+                  targetValue = when {
+                    isDragged -> scheme.surfaceContainerHighest
+                    rowPressed -> scheme.surfaceContainerHigh
+                    else -> restingCardBg
+                  },
+                  label = "plCardBg",
+                )
+                val borderColor by animateColorAsState(
+                  targetValue = if (isDragged) scheme.primary.copy(alpha = 0.38f) else Color.Transparent,
+                  label = "plCardBorder",
                 )
                 Column(
                   modifier = Modifier
                     .fillMaxWidth()
                     .then(if (!isDragged) Modifier.animateItem() else Modifier)
-                    .zIndex(if (isDragged) 1f else 0f)
-                    .graphicsLayer {
-                      val s = dragScale * rowBouncy.scale
-                      translationY = if (isDragged) dragState.dragDeltaY else 0f
-                      scaleX = s
-                      scaleY = s
-                      shape = dragCardShape
-                      clip = false
-                      shadowElevation = dragElevation.toPx()
-                    },
+                    .zIndex(if (isDragged) 1f else 0f),
                 ) {
                   SegmentedCardItem(
-                    index = if (isDragged) 0 else idx,
-                    count = if (isDragged) 1 else workingPlaylists.size,
-                    backgroundColor = if (isDragged) XmusicGlass.cardContainerHighest() else XmusicGlass.cardContainer(),
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = cardShape,
+                    backgroundColor = cardBg,
+                    border = if (isDragged) BorderStroke(1.dp, borderColor) else null,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .graphicsLayer {
+                        translationY = if (isDragged) dragState.dragDeltaY else 0f
+                        scaleX = dragScale
+                        scaleY = dragScale
+                        alpha = rowAlpha
+                        shape = cardShape
+                        clip = false
+                        shadowElevation = dragElevation.toPx()
+                        ambientShadowColor = scheme.primary.copy(alpha = 0.25f)
+                        spotShadowColor = scheme.scrim.copy(alpha = 0.34f)
+                      },
                   ) {
                     Row(
                       modifier = Modifier
@@ -1380,9 +1436,8 @@ fun MyLibraryScreen(
                           interactionSource = rowInteraction,
                           indication = null,
                         ) {
-                          if (rowBouncy.isPending) return@clickable
                           haptics.perform(HapticType.LIGHT)
-                          rowBouncy.trigger(140L) { openPlaylistAction(pl.id) }
+                          openPlaylistAction(pl.id)
                         }
                         .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                       verticalAlignment = Alignment.CenterVertically,
@@ -1422,7 +1477,11 @@ fun MyLibraryScreen(
                           .testTag("library_playlist_more_${pl.id}"),
                       ) {
                         if (isRefreshing) {
-                          XmusicLoadingIndicator(size = 22.dp, contained = false)
+                          CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.primary,
+                          )
                         } else {
                           Box {
                             Icon(
@@ -2396,8 +2455,6 @@ private fun LibraryDetailPane(
           ) { index, track ->
             val checked = track.id in selectedIds
             val isDragged = trackDragState.draggingId == track.id
-            val dragScale by animateFloatAsState(if (isDragged) 1.02f else 1f, label = "trDragScale")
-            val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "trDragElev")
             TrackListItem(
               track = track,
               index = index,
@@ -2406,6 +2463,9 @@ private fun LibraryDetailPane(
               selectionMode = selectionMode,
               isSelected = checked,
               isDownloaded = track.id in downloadedIds,
+              isDragged = isDragged,
+              isAnyDragged = trackDragState.isDragging,
+              dragTranslationY = if (isDragged) trackDragState.dragDeltaY else 0f,
               onClick = {
                 if (trackDragState.isDragging) return@TrackListItem
                 if (selectionMode) {
@@ -2420,24 +2480,7 @@ private fun LibraryDetailPane(
               onMoreClick = { onOpenTrackActions(track) },
               modifier = Modifier
                 .then(if (!isDragged) Modifier.animateItem() else Modifier)
-                .zIndex(if (isDragged) 1f else 0f)
-                .graphicsLayer {
-                  translationY = if (isDragged) trackDragState.dragDeltaY else 0f
-                  scaleX = dragScale
-                  scaleY = dragScale
-                  shape = RoundedCornerShape(XmusicRadius.sm)
-                  clip = false
-                  shadowElevation = dragElevation.toPx()
-                }
-                .then(
-                  if (isDragged) {
-                    Modifier
-                      .clip(RoundedCornerShape(XmusicRadius.sm))
-                      .background(scheme.surfaceContainerHighest)
-                  } else {
-                    Modifier
-                  },
-                ),
+                .zIndex(if (isDragged) 1f else 0f),
             )
           }
         }
@@ -2606,45 +2649,51 @@ private fun BuiltinPlaylistTile(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   isDragged: Boolean = false,
+  isAnyDragged: Boolean = false,
   dragOffset: Offset = Offset.Zero,
   enabled: Boolean = true,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
-  val scope = rememberCoroutineScope()
-  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   var motionTrigger by remember { mutableIntStateOf(0) }
-  var isClickPending by remember { mutableStateOf(false) }
-  val clickScale = remember { Animatable(1f) }
-  val iconBoxScale = remember { Animatable(1f) }
   val iconMotionMod = rememberIconMotionModifier(spec.iconMotion, motionTrigger)
 
-  val dragScale by animateFloatAsState(
+  val tileScale by animateFloatAsState(
     targetValue = when {
-      isDragged -> 1.04f
-      pressed && enabled -> 0.96f
+      isDragged -> 1.03f
+      isAnyDragged -> 0.985f
+      pressed && enabled -> 0.97f
       else -> 1f
     },
-    animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    animationSpec = if (pressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "bTileScale",
   )
-  val dragElev by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bTileElev")
+  val tileAlpha by animateFloatAsState(
+    targetValue = if (isAnyDragged && !isDragged) 0.84f else 1f,
+    label = "bTileAlpha",
+  )
+  val dragElev by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "bTileElev")
+  // Switch to opaque surfaceContainerHighest immediately on drag so shadow never bleeds through.
   val cardColor by animateColorAsState(
     targetValue = when {
       isDragged -> scheme.surfaceContainerHighest
       spec.isHighlighted && spec.isPlaying -> scheme.primaryContainer
-      spec.isHighlighted -> scheme.primaryContainer.copy(alpha = 0.78f)
-      else -> scheme.surfaceContainerHigh.copy(alpha = 0.72f)
+      spec.isHighlighted -> scheme.primaryContainer.copy(alpha = 0.82f)
+      pressed && enabled -> scheme.surfaceContainerHigh
+      else -> scheme.surfaceContainerHigh.copy(alpha = 0.78f)
     },
     label = "bTileCardColor",
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (isDragged) scheme.primary.copy(alpha = 0.40f) else Color.Transparent,
+    label = "bTileBorder",
   )
   val iconBg by animateColorAsState(
     targetValue = when {
       spec.isHighlighted && spec.isPlaying -> scheme.primary
-      spec.isHighlighted -> scheme.primary.copy(alpha = 0.82f)
+      spec.isHighlighted -> scheme.primary.copy(alpha = 0.86f)
       else -> spec.iconBg
     },
     label = "bTileIconBg",
@@ -2662,17 +2711,20 @@ private fun BuiltinPlaylistTile(
   Surface(
     shape = tileShape,
     color = cardColor,
+    border = if (isDragged) BorderStroke(1.dp, borderColor) else null,
     modifier = modifier
       .zIndex(if (isDragged) 1f else 0f)
       .graphicsLayer {
-        val totalScale = dragScale * clickScale.value
         translationX = dragOffset.x
         translationY = dragOffset.y
-        scaleX = totalScale
-        scaleY = totalScale
+        scaleX = tileScale
+        scaleY = tileScale
+        alpha = tileAlpha
         shape = tileShape
         clip = false
         shadowElevation = dragElev.toPx()
+        ambientShadowColor = scheme.primary.copy(alpha = 0.25f)
+        spotShadowColor = scheme.scrim.copy(alpha = 0.34f)
       }
       .testTag(spec.testTag)
       .clip(tileShape)
@@ -2681,33 +2733,9 @@ private fun BuiltinPlaylistTile(
         interactionSource = interactionSource,
         indication = null,
         onClick = {
-          if (reducedMotion) {
-            haptics.perform(HapticType.LIGHT)
-            onClick()
-            return@clickable
-          }
-          if (isClickPending) return@clickable
-          isClickPending = true
           motionTrigger++
           haptics.perform(HapticType.LIGHT)
-          scope.launch {
-            try {
-              launch {
-                clickScale.snapTo(1f)
-                clickScale.animateTo(0.91f, tween(durationMillis = 65, easing = FastOutSlowInEasing))
-                clickScale.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 440f))
-              }
-              launch {
-                iconBoxScale.snapTo(1f)
-                iconBoxScale.animateTo(1.14f, tween(durationMillis = 75, easing = FastOutSlowInEasing))
-                iconBoxScale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 420f))
-              }
-              delay(175L)
-              onClick()
-            } finally {
-              isClickPending = false
-            }
-          }
+          onClick()
         },
       ),
   ) {
@@ -2722,16 +2750,16 @@ private fun BuiltinPlaylistTile(
       Box(
         modifier = Modifier
           .size(38.dp)
-          .graphicsLayer {
-            scaleX = iconBoxScale.value
-            scaleY = iconBoxScale.value
-          }
           .clip(RoundedCornerShape(12.dp))
           .background(iconBg),
         contentAlignment = Alignment.Center,
       ) {
         if (spec.isLoading) {
-          XmusicLoadingIndicator(size = 20.dp)
+          CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp,
+            color = iconTint,
+          )
         } else {
           Icon(
             imageVector = spec.icon,
@@ -2808,31 +2836,47 @@ private fun LandscapeBuiltinRow(
   spec: BuiltinPlaylistTileSpec,
   selected: Boolean,
   isDragged: Boolean,
+  isAnyDragged: Boolean,
   dragDeltaY: Float,
   enabled: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val context = LocalContext.current
   val haptics = LocalXmusicHaptics.current
-  val scope = rememberCoroutineScope()
-  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
   var motionTrigger by remember { mutableIntStateOf(0) }
-  var isClickPending by remember { mutableStateOf(false) }
-  val clickScale = remember { Animatable(1f) }
   val iconMotionMod = rememberIconMotionModifier(spec.iconMotion, motionTrigger)
-  val dragScale by animateFloatAsState(if (isDragged) 1.025f else 1f, label = "bDragScaleLand")
-  val dragElevation by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "bDragElevLand")
+  val dragScale by animateFloatAsState(
+    targetValue = when {
+      isDragged -> 1.02f
+      isAnyDragged -> 0.988f
+      pressed && enabled -> 0.98f
+      else -> 1f
+    },
+    animationSpec = if (pressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+    label = "bDragScaleLand",
+  )
+  val rowAlpha by animateFloatAsState(
+    targetValue = if (isAnyDragged && !isDragged) 0.84f else 1f,
+    label = "bDragAlphaLand",
+  )
+  val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "bDragElevLand")
   val rowColor by animateColorAsState(
     targetValue = when {
       isDragged -> scheme.surfaceContainerHighest
       spec.isHighlighted && spec.isPlaying -> scheme.primaryContainer
       spec.isHighlighted -> scheme.primaryContainer.copy(alpha = 0.72f)
       selected -> scheme.secondaryContainer
+      pressed && enabled -> scheme.onSurface.copy(alpha = 0.05f)
       else -> Color.Transparent
     },
     label = "bLandRowColor",
+  )
+  val borderColor by animateColorAsState(
+    targetValue = if (isDragged) scheme.primary.copy(alpha = 0.36f) else Color.Transparent,
+    label = "bLandBorderColor",
   )
   val iconBg by animateColorAsState(
     targetValue = if (spec.isHighlighted) scheme.primary else spec.iconBg,
@@ -2848,40 +2892,28 @@ private fun LandscapeBuiltinRow(
     modifier = modifier
       .zIndex(if (isDragged) 1f else 0f)
       .graphicsLayer {
-        val totalScale = dragScale * clickScale.value
         translationY = dragDeltaY
-        scaleX = totalScale
-        scaleY = totalScale
+        scaleX = dragScale
+        scaleY = dragScale
+        alpha = rowAlpha
         shape = itemShape
         clip = false
         shadowElevation = dragElevation.toPx()
+        ambientShadowColor = scheme.primary.copy(alpha = 0.25f)
+        spotShadowColor = scheme.scrim.copy(alpha = 0.32f)
       }
       .testTag(spec.testTag)
       .clip(itemShape)
       .background(rowColor)
-      .clickable(enabled = enabled) {
-        if (reducedMotion) {
-          haptics.perform(HapticType.LIGHT)
-          onClick()
-          return@clickable
-        }
-        if (isClickPending) return@clickable
-        isClickPending = true
+      .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), itemShape) else Modifier)
+      .clickable(
+        enabled = enabled,
+        interactionSource = interactionSource,
+        indication = null,
+      ) {
         motionTrigger++
         haptics.perform(HapticType.LIGHT)
-        scope.launch {
-          try {
-            launch {
-              clickScale.snapTo(1f)
-              clickScale.animateTo(0.93f, tween(durationMillis = 60, easing = FastOutSlowInEasing))
-              clickScale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 440f))
-            }
-            delay(175L)
-            onClick()
-          } finally {
-            isClickPending = false
-          }
-        }
+        onClick()
       }
       .padding(horizontal = 10.dp, vertical = 9.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -2895,7 +2927,11 @@ private fun LandscapeBuiltinRow(
       contentAlignment = Alignment.Center,
     ) {
       if (spec.isLoading) {
-        XmusicLoadingIndicator(size = 16.dp)
+        CircularProgressIndicator(
+          modifier = Modifier.size(15.dp),
+          strokeWidth = 2.dp,
+          color = iconTint,
+        )
       } else {
         Icon(
           imageVector = spec.icon,
@@ -2945,6 +2981,7 @@ private fun PlaylistCoverThumb(
   size: androidx.compose.ui.unit.Dp,
 ) {
   val scheme = MaterialTheme.colorScheme
+  var coverLoaded by remember(coverUrl) { mutableStateOf(false) }
   Box(
     modifier = Modifier
       .size(size)
@@ -2952,17 +2989,21 @@ private fun PlaylistCoverThumb(
       .background(scheme.primaryContainer.copy(alpha = 0.65f)),
     contentAlignment = Alignment.Center,
   ) {
-    Icon(
-      imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-      contentDescription = null,
-      tint = scheme.onPrimaryContainer.copy(alpha = 0.72f),
-      modifier = Modifier.size(size * 0.48f),
-    )
+    if (!coverLoaded) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+        contentDescription = null,
+        tint = scheme.onPrimaryContainer.copy(alpha = 0.72f),
+        modifier = Modifier.size(size * 0.48f),
+      )
+    }
     if (!coverUrl.isNullOrBlank()) {
       AsyncImage(
         model = coverUrl,
         contentDescription = null,
         contentScale = ContentScale.Crop,
+        onSuccess = { coverLoaded = true },
+        onError = { coverLoaded = false },
         modifier = Modifier.matchParentSize(),
       )
     }
@@ -3040,11 +3081,22 @@ private fun ManageRow(
   onClick: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
+  val interactionSource = remember { MutableInteractionSource() }
+  val pressed by interactionSource.collectIsPressedAsState()
+  val rowTint by animateColorAsState(
+    targetValue = if (pressed) scheme.onSurface.copy(alpha = 0.06f) else Color.Transparent,
+    label = "manageRowTint",
+  )
   Row(
     modifier = Modifier
       .fillMaxWidth()
       .testTag(testTag)
-      .clickable(onClick = onClick)
+      .background(rowTint)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        onClick = onClick,
+      )
       .padding(horizontal = XmusicSpacing.md, vertical = 14.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {

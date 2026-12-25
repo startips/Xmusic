@@ -1,12 +1,15 @@
 package com.startips.xmusic.ui.components.list
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -36,6 +39,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -239,6 +243,7 @@ fun SourceSelectorRow(
     items(workingSources, key = { it }) { src ->
       val selected = src == selectedSource
       val isDragged = draggingId == src
+      val isAnyDragged = draggingId != null
       val interactionSource = remember(src) { MutableInteractionSource() }
       val pressed by interactionSource.collectIsPressedAsState()
       var prevSelected by remember(src) { mutableStateOf(selected) }
@@ -247,28 +252,34 @@ fun SourceSelectorRow(
         val wasSelected = prevSelected
         prevSelected = selected
         if (!reducedMotion && selected && !wasSelected) {
-          selectPulse.animateTo(1.06f, tween(durationMillis = 80, easing = FastOutSlowInEasing))
+          selectPulse.animateTo(1.05f, tween(durationMillis = 80, easing = FastOutSlowInEasing))
           selectPulse.animateTo(1f, XmusicMotion.expressiveBounce())
         }
       }
       val dragScale by animateFloatAsState(
         targetValue = when {
-          isDragged -> 1.06f
-          pressed -> 0.94f
+          isDragged -> 1.05f
+          isAnyDragged -> 0.97f
+          pressed -> 0.96f
           else -> 1f
         },
-        animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
+        animationSpec = if (pressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
         label = "srcDragScale",
       )
-      val dragElev by animateDpAsState(if (isDragged) 6.dp else 0.dp, label = "srcDragElev")
+      val chipAlpha by animateFloatAsState(
+        targetValue = if (isAnyDragged && !isDragged) 0.80f else 1f,
+        label = "srcDragAlpha",
+      )
+      val dragElev by animateDpAsState(if (isDragged) 8.dp else 0.dp, label = "srcDragElev")
+      // Keep the chip's resting shape steady during long-press drag so it never snaps capsule <-> square.
       val chipRadius by animateDpAsState(
-        targetValue = when {
-          pressed -> 9.dp
-          selected -> 10.dp
-          else -> HomeHeaderMetrics.ChipHeight / 2f
-        },
+        targetValue = if (selected) 10.dp else HomeHeaderMetrics.ChipHeight / 2f,
         animationSpec = XmusicMotion.shapeMorph(),
         label = "srcChipRadius",
+      )
+      val borderColor by animateColorAsState(
+        targetValue = if (isDragged) scheme.primary.copy(alpha = 0.45f) else Color.Transparent,
+        label = "srcBorderColor",
       )
       val chipShape = RoundedCornerShape(chipRadius.coerceAtLeast(0.dp))
       Box(
@@ -280,9 +291,12 @@ fun SourceSelectorRow(
             translationX = if (isDragged) dragDeltaX else 0f
             scaleX = totalScale
             scaleY = totalScale
+            alpha = chipAlpha
             shape = chipShape
             clip = false
             shadowElevation = dragElev.toPx()
+            ambientShadowColor = scheme.primary.copy(alpha = 0.25f)
+            spotShadowColor = scheme.scrim.copy(alpha = 0.30f)
           }
           .testTag("source_chip_$src")
           .height(HomeHeaderMetrics.ChipHeight)
@@ -294,6 +308,7 @@ fun SourceSelectorRow(
               else -> XmusicGlass.chipContainer()
             },
           )
+          .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), chipShape) else Modifier)
           .clickable(
             enabled = draggingId == null,
             interactionSource = interactionSource,

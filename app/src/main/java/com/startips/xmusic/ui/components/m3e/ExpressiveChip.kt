@@ -7,7 +7,9 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -65,6 +67,8 @@ fun ExpressiveChip(
   unselectedContainerColor: Color = XmusicGlass.chipContainer(),
   unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
   actionDelayMs: Long = 0L,
+  lockShapeOnPress: Boolean = false,
+  border: BorderStroke? = null,
 ) {
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
@@ -73,7 +77,7 @@ fun ExpressiveChip(
   val latestOnClick by rememberUpdatedState(onClick)
 
   val targetRadius = when {
-    (pressed || bouncy.isPending) && enabled -> 9.dp
+    !lockShapeOnPress && (pressed || bouncy.isPending) && enabled -> 9.dp
     selected -> 10.dp
     else -> height / 2f
   }
@@ -83,13 +87,14 @@ fun ExpressiveChip(
     label = "chipRadius",
   )
   val animScale by animateFloatAsState(
-    targetValue = if (pressed && enabled) 0.94f else 1f,
+    targetValue = if (pressed && enabled) 0.96f else 1f,
     animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "chipScale",
   )
 
   val bgColor = if (selected) selectedContainerColor else unselectedContainerColor
   val fgColor = if (selected) selectedContentColor else unselectedContentColor
+  val chipShape = RoundedCornerShape(animRadius.coerceAtLeast(0.dp))
 
   Row(
     modifier = modifier
@@ -99,8 +104,9 @@ fun ExpressiveChip(
         scaleX = s
         scaleY = s
       }
-      .clip(RoundedCornerShape(animRadius.coerceAtLeast(0.dp)))
+      .clip(chipShape)
       .background(bgColor)
+      .then(if (border != null) Modifier.border(border, chipShape) else Modifier)
       .clickable(
         enabled = enabled,
         interactionSource = interactionSource,
