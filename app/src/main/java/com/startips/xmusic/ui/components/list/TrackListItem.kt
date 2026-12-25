@@ -3,10 +3,8 @@ package com.startips.xmusic.ui.components.list
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -153,10 +151,6 @@ fun TrackListItem(
     else -> Color.Transparent
   }
   val bgColor by animateColorAsState(targetValue = targetBgColor, label = "trackRowBg")
-  val borderColor by animateColorAsState(
-    targetValue = if (isDragged) scheme.primary.copy(alpha = 0.36f) else Color.Transparent,
-    label = "trackRowBorder",
-  )
   val titleColor = if (isPlayingTrack) scheme.onPrimaryContainer else scheme.onSurface
   val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
   val isTop3 = index < 3
@@ -180,7 +174,6 @@ fun TrackListItem(
       }
       .clip(rowShape)
       .background(bgColor)
-      .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), rowShape) else Modifier)
       .then(
         if (onLongClick != null) {
           Modifier.combinedClickable(

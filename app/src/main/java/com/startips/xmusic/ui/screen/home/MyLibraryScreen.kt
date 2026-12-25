@@ -31,9 +31,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -998,10 +996,6 @@ fun MyLibraryScreen(
                 },
                 label = "plRowBgLand",
               )
-              val borderColor by animateColorAsState(
-                targetValue = if (isDragged) scheme.primary.copy(alpha = 0.36f) else Color.Transparent,
-                label = "plBorderLand",
-              )
               val itemShape = RoundedCornerShape(XmusicRadius.sm)
               Row(
                 modifier = Modifier
@@ -1022,7 +1016,6 @@ fun MyLibraryScreen(
                   .testTag("library_tab_${pl.id}")
                   .clip(itemShape)
                   .background(rowBg)
-                  .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), itemShape) else Modifier)
                   .clickable(
                     enabled = !dragState.isDragging,
                     interactionSource = rowInteraction,
@@ -1399,10 +1392,6 @@ fun MyLibraryScreen(
                   },
                   label = "plCardBg",
                 )
-                val borderColor by animateColorAsState(
-                  targetValue = if (isDragged) scheme.primary.copy(alpha = 0.38f) else Color.Transparent,
-                  label = "plCardBorder",
-                )
                 Column(
                   modifier = Modifier
                     .fillMaxWidth()
@@ -1412,7 +1401,6 @@ fun MyLibraryScreen(
                   SegmentedCardItem(
                     shape = cardShape,
                     backgroundColor = cardBg,
-                    border = if (isDragged) BorderStroke(1.dp, borderColor) else null,
                     modifier = Modifier
                       .fillMaxWidth()
                       .graphicsLayer {
@@ -2686,10 +2674,6 @@ private fun BuiltinPlaylistTile(
     },
     label = "bTileCardColor",
   )
-  val borderColor by animateColorAsState(
-    targetValue = if (isDragged) scheme.primary.copy(alpha = 0.40f) else Color.Transparent,
-    label = "bTileBorder",
-  )
   val iconBg by animateColorAsState(
     targetValue = when {
       spec.isHighlighted && spec.isPlaying -> scheme.primary
@@ -2711,7 +2695,6 @@ private fun BuiltinPlaylistTile(
   Surface(
     shape = tileShape,
     color = cardColor,
-    border = if (isDragged) BorderStroke(1.dp, borderColor) else null,
     modifier = modifier
       .zIndex(if (isDragged) 1f else 0f)
       .graphicsLayer {
@@ -2874,10 +2857,6 @@ private fun LandscapeBuiltinRow(
     },
     label = "bLandRowColor",
   )
-  val borderColor by animateColorAsState(
-    targetValue = if (isDragged) scheme.primary.copy(alpha = 0.36f) else Color.Transparent,
-    label = "bLandBorderColor",
-  )
   val iconBg by animateColorAsState(
     targetValue = if (spec.isHighlighted) scheme.primary else spec.iconBg,
     label = "bLandIconBg",
@@ -2905,7 +2884,6 @@ private fun LandscapeBuiltinRow(
       .testTag(spec.testTag)
       .clip(itemShape)
       .background(rowColor)
-      .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), itemShape) else Modifier)
       .clickable(
         enabled = enabled,
         interactionSource = interactionSource,

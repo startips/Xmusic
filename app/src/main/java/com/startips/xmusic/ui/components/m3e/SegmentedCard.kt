@@ -1,8 +1,6 @@
 package com.startips.xmusic.ui.components.m3e
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -34,7 +32,6 @@ fun SegmentedCardItem(
   count: Int,
   modifier: Modifier = Modifier,
   backgroundColor: Color = XmusicGlass.sheetCard(),
-  border: BorderStroke? = null,
   content: @Composable BoxScope.() -> Unit,
 ) {
   val topRadius = if (index == 0) 20.dp else 6.dp
@@ -49,7 +46,6 @@ fun SegmentedCardItem(
     shape = shape,
     modifier = modifier,
     backgroundColor = backgroundColor,
-    border = border,
     content = content,
   )
 }
@@ -59,14 +55,12 @@ fun SegmentedCardItem(
   shape: Shape,
   modifier: Modifier = Modifier,
   backgroundColor: Color = XmusicGlass.sheetCard(),
-  border: BorderStroke? = null,
   content: @Composable BoxScope.() -> Unit,
 ) {
   Box(
     modifier = modifier
       .clip(shape)
-      .background(backgroundColor)
-      .then(if (border != null) Modifier.border(border, shape) else Modifier),
+      .background(backgroundColor),
     content = content,
   )
 }

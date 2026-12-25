@@ -7,9 +7,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -68,7 +66,6 @@ fun ExpressiveChip(
   unselectedContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
   actionDelayMs: Long = 0L,
   lockShapeOnPress: Boolean = false,
-  border: BorderStroke? = null,
 ) {
   val haptics = LocalXmusicHaptics.current
   val interactionSource = remember { MutableInteractionSource() }
@@ -106,7 +103,6 @@ fun ExpressiveChip(
       }
       .clip(chipShape)
       .background(bgColor)
-      .then(if (border != null) Modifier.border(border, chipShape) else Modifier)
       .clickable(
         enabled = enabled,
         interactionSource = interactionSource,

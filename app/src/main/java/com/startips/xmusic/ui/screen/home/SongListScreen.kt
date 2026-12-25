@@ -5,7 +5,6 @@ import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -395,10 +394,6 @@ fun SongListScreen(
           label = "tagChipRadius",
         )
         val dragShape = RoundedCornerShape(chipRadius.coerceAtLeast(0.dp))
-        val borderColor by animateColorAsState(
-          targetValue = if (isDragged) scheme.primary.copy(alpha = 0.45f) else Color.Transparent,
-          label = "tagBorderColor",
-        )
         Box(
           modifier = Modifier
             .then(if (!isDragged) Modifier.animateItem() else Modifier)
@@ -420,7 +415,6 @@ fun SongListScreen(
             selected = isSelected,
             highlighted = isDragged,
             lockShapeOnPress = true,
-            border = if (isDragged) BorderStroke(1.dp, borderColor) else null,
             onClick = { if (draggingTagId == null) vm.selectTag(tag.id) },
           )
         }
@@ -923,7 +917,6 @@ internal fun TagChip(
   onClick: () -> Unit,
   highlighted: Boolean = false,
   lockShapeOnPress: Boolean = false,
-  border: BorderStroke? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   ExpressiveChip(
@@ -935,6 +928,5 @@ internal fun TagChip(
     unselectedContainerColor = if (highlighted) scheme.primaryContainer else XmusicGlass.chipContainer(),
     unselectedContentColor = if (highlighted) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
     lockShapeOnPress = lockShapeOnPress,
-    border = border,
   )
 }

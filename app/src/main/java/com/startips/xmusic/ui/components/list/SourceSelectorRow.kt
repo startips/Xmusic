@@ -1,15 +1,12 @@
 package com.startips.xmusic.ui.components.list
 
 import androidx.annotation.StringRes
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
@@ -39,7 +36,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -277,10 +273,6 @@ fun SourceSelectorRow(
         animationSpec = XmusicMotion.shapeMorph(),
         label = "srcChipRadius",
       )
-      val borderColor by animateColorAsState(
-        targetValue = if (isDragged) scheme.primary.copy(alpha = 0.45f) else Color.Transparent,
-        label = "srcBorderColor",
-      )
       val chipShape = RoundedCornerShape(chipRadius.coerceAtLeast(0.dp))
       Box(
         modifier = Modifier
@@ -308,7 +300,6 @@ fun SourceSelectorRow(
               else -> XmusicGlass.chipContainer()
             },
           )
-          .then(if (isDragged) Modifier.border(BorderStroke(1.dp, borderColor), chipShape) else Modifier)
           .clickable(
             enabled = draggingId == null,
             interactionSource = interactionSource,
