@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,6 +23,7 @@ type clientConn struct {
 	conn     *websocket.Conn
 	send     chan []byte
 	cancel   context.CancelFunc
+	revoked  atomic.Bool
 }
 
 type Hub struct {
@@ -47,7 +49,9 @@ func (h *Hub) ServeConn(parentCtx context.Context, deviceID string, conn *websoc
 	defer func() {
 		h.remove(c)
 		cancel()
-		_ = conn.Close(websocket.StatusNormalClosure, "bye")
+		if !c.revoked.Load() {
+			_ = conn.Close(websocket.StatusNormalClosure, "bye")
+		}
 	}()
 
 	// Writer + 30s heartbeat ping goroutine (keeps Cloudflare Tunnel WS alive under 100s idle limit).
@@ -132,8 +136,11 @@ func (h *Hub) DisconnectDevice(deviceID string) {
 	}
 	h.mu.RUnlock()
 	for _, c := range conns {
-		c.cancel()
-		_ = c.conn.Close(websocket.StatusPolicyViolation, "device revoked")
+		c.revoked.Store(true)
+		go func(cc *clientConn) {
+			_ = cc.conn.Close(websocket.StatusPolicyViolation, "device revoked")
+			cc.cancel()
+		}(c)
 	}
 }
 

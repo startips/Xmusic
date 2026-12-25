@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -124,14 +125,56 @@ class XmusicSyncClient(
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val RECONNECT_DELAYS_MS = longArrayOf(2_000L, 5_000L, 10_000L, 30_000L)
 
+    private fun isLocalOrPrivateHost(rawHost: String): Boolean {
+      val host = rawHost.trim().trimStart('[').trimEnd(']').lowercase()
+      if (host.isEmpty()) return false
+      if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host == "::1") {
+        return true
+      }
+      val ipv4Parts = host.split('.')
+      if (ipv4Parts.size == 4 && ipv4Parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+        val nums = ipv4Parts.map { part ->
+          // Reject leading-zero octal ambiguity (e.g. 0177.0.0.1).
+          if (part.length > 1 && part.startsWith('0')) return false
+          part.toIntOrNull() ?: return false
+        }
+        if (nums.any { it !in 0..255 }) return false
+        val a = nums[0]
+        val b = nums[1]
+        if (a == 127 || a == 10) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 192 && b == 168) return true
+        return false
+      }
+      if (host.contains(':')) {
+        val clean = host.substringBefore('%')
+        if (clean == "::1" || clean == "0:0:0:0:0:0:0:1") return true
+        val parsed = runCatching { java.net.InetAddress.getByName(clean) }.getOrNull() ?: return false
+        return parsed.isLoopbackAddress || parsed.isSiteLocalAddress || parsed.isLinkLocalAddress
+      }
+      return false
+    }
+
     internal fun normalizeServerUrl(raw: String): String {
       val trimmed = raw.trim().trimEnd('/')
       require(trimmed.isNotEmpty()) { "Server URL is empty" }
-      return if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
+      val withScheme = if (trimmed.contains("://")) {
         trimmed
       } else {
         "https://$trimmed"
       }
+      val parsed = withScheme.toHttpUrlOrNull()
+        ?: throw IllegalArgumentException("Invalid sync server URL")
+      require(parsed.scheme == "https" || parsed.scheme == "http") {
+        "Sync server URL must use http:// or https://"
+      }
+      require(parsed.username.isEmpty() && parsed.password.isEmpty()) {
+        "Embedded credentials in sync server URL are not allowed"
+      }
+      if (parsed.scheme == "http" && !isLocalOrPrivateHost(parsed.host)) {
+        throw IllegalArgumentException("HTTPS is required for remote sync servers")
+      }
+      return withScheme.trimEnd('/')
     }
 
     internal fun toWebSocketUrl(httpBase: String): String {

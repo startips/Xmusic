@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -45,11 +46,20 @@ type Server struct {
 	modMu      map[string]*sync.Mutex
 	touchMu    sync.Mutex
 	lastTouch  map[string]int64
-	rateMu     sync.Mutex
-	rateWindow map[string][]time.Time
-	adminMu    sync.Mutex
-	adminSess  map[string]time.Time
+	rateMu        sync.Mutex
+	rateWindow    map[string][]time.Time
+	lastRateSweep time.Time
+	nowFunc       func() time.Time
+	adminMu       sync.Mutex
+	adminSess     map[string]time.Time
 }
+
+const (
+	rateWindowDuration = 5 * time.Minute
+	rateMaxAttempts    = 10
+	rateSweepInterval  = 1 * time.Minute
+	rateMaxTrackedIPs  = 4096
+)
 
 func NewServer(cfg config.Config, st *store.Store, wsHub *hub.Hub) *Server {
 	modMu := make(map[string]*sync.Mutex, len(merge.AllModules))
@@ -63,6 +73,7 @@ func NewServer(cfg config.Config, st *store.Store, wsHub *hub.Hub) *Server {
 		modMu:      modMu,
 		lastTouch:  make(map[string]int64),
 		rateWindow: make(map[string][]time.Time),
+		nowFunc:    time.Now,
 		adminSess:  make(map[string]time.Time),
 	}
 }
@@ -105,39 +116,105 @@ func (s *Server) Handler() http.Handler {
 
 // --- Helpers ---
 
-func clientIP(r *http.Request) string {
-	if cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
-		return cfIP
+func (s *Server) parseRemoteAddr(r *http.Request) (netip.Addr, string) {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || host == "" {
+		host = r.RemoteAddr
+	}
+	host = strings.TrimSpace(host)
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+		addr = addr.Unmap()
+		return addr, addr.String()
+	}
+	return netip.Addr{}, host
+}
+
+func (s *Server) isTrustedProxyAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || len(s.cfg.TrustedProxies) == 0 {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, prefix := range s.cfg.TrustedProxies {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) isTrustedProxy(r *http.Request) bool {
+	addr, _ := s.parseRemoteAddr(r)
+	return s.isTrustedProxyAddr(addr)
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	remoteAddr, fallback := s.parseRemoteAddr(r)
+	if !s.isTrustedProxyAddr(remoteAddr) {
+		return fallback
+	}
+	if s.cfg.TrustCFHeader {
+		if cfRaw := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfRaw != "" {
+			if cfAddr, err := netip.ParseAddr(cfRaw); err == nil {
+				return cfAddr.Unmap().String()
+			}
+		}
 	}
 	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if idx := strings.IndexByte(xff, ','); idx >= 0 {
-			return strings.TrimSpace(xff[:idx])
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidate := strings.TrimSpace(parts[i])
+			if candidate == "" {
+				continue
+			}
+			addr, err := netip.ParseAddr(candidate)
+			if err != nil {
+				return fallback
+			}
+			addr = addr.Unmap()
+			if !s.isTrustedProxyAddr(addr) {
+				return addr.String()
+			}
 		}
-		return xff
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
+	return fallback
 }
 
 func (s *Server) allowAuthAttempt(ip string) bool {
-	now := time.Now()
-	cutoff := now.Add(-5 * time.Minute)
+	now := s.nowFunc()
+	cutoff := now.Add(-rateWindowDuration)
 
 	s.rateMu.Lock()
 	defer s.rateMu.Unlock()
 
-	hits := s.rateWindow[ip]
+	if now.Sub(s.lastRateSweep) >= rateSweepInterval || len(s.rateWindow) >= rateMaxTrackedIPs {
+		for k, v := range s.rateWindow {
+			kept := v[:0]
+			for _, t := range v {
+				if t.After(cutoff) {
+					kept = append(kept, t)
+				}
+			}
+			if len(kept) == 0 {
+				delete(s.rateWindow, k)
+			} else {
+				s.rateWindow[k] = kept
+			}
+		}
+		s.lastRateSweep = now
+	}
+
+	hits, exists := s.rateWindow[ip]
 	filtered := hits[:0]
 	for _, t := range hits {
 		if t.After(cutoff) {
 			filtered = append(filtered, t)
 		}
 	}
-	if len(filtered) >= 10 {
+	if len(filtered) >= rateMaxAttempts {
 		s.rateWindow[ip] = filtered
+		return false
+	}
+	if !exists && len(s.rateWindow) >= rateMaxTrackedIPs {
 		return false
 	}
 	s.rateWindow[ip] = append(filtered, now)
@@ -237,11 +314,8 @@ func extractBearerToken(r *http.Request) string {
 	return ""
 }
 
-func (s *Server) authenticateDevice(r *http.Request, allowQueryToken bool) (*store.Device, error) {
+func (s *Server) authenticateDevice(r *http.Request) (*store.Device, error) {
 	token := extractBearerToken(r)
-	if token == "" && allowQueryToken {
-		token = strings.TrimSpace(r.URL.Query().Get("token"))
-	}
 	if token == "" {
 		return nil, store.ErrNotFound
 	}
@@ -265,7 +339,7 @@ func (s *Server) authenticateDevice(r *http.Request, allowQueryToken bool) (*sto
 
 func (s *Server) withDeviceAuth(next deviceHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		dev, err := s.authenticateDevice(r, false)
+		dev, err := s.authenticateDevice(r)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
@@ -321,7 +395,7 @@ type pairRequest struct {
 }
 
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if !s.allowAuthAttempt(ip) {
 		writeError(w, http.StatusTooManyRequests, "too many attempts, try again later")
 		return
@@ -430,7 +504,13 @@ func (s *Server) revokeDeviceWithStatsFold(ctx context.Context, targetID string)
 	mu := s.modMu[merge.ModuleListeningStats]
 	mu.Lock()
 	defer mu.Unlock()
-	return s.store.RevokeDeviceFoldingStats(ctx, targetID, store.NowMs(), merge.AggregateListeningStats)
+	ok, err := s.store.RevokeDeviceFoldingStats(ctx, targetID, store.NowMs(), merge.AggregateListeningStats)
+	if ok {
+		s.touchMu.Lock()
+		delete(s.lastTouch, targetID)
+		s.touchMu.Unlock()
+	}
+	return ok, err
 }
 
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request, _ *store.Device) {
@@ -466,7 +546,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request, dev *stor
 	})
 }
 
-func (s *Server) handleGetModule(w http.ResponseWriter, r *http.Request, _ *store.Device) {
+func (s *Server) handleGetModule(w http.ResponseWriter, r *http.Request, dev *store.Device) {
 	module := strings.TrimSpace(r.PathValue("module"))
 	if !merge.IsValidModule(module) {
 		writeError(w, http.StatusBadRequest, "invalid module")
@@ -495,6 +575,9 @@ func (s *Server) handleGetModule(w http.ResponseWriter, r *http.Request, _ *stor
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load module")
 		return
+	}
+	if data.Revision > 0 && module != merge.ModuleListeningStats {
+		_ = s.store.UpsertDeviceModuleCursor(r.Context(), dev.ID, module, data.Revision, store.NowMs())
 	}
 	etag := `"` + data.SHA256 + `"`
 	w.Header().Set("ETag", etag)
@@ -573,7 +656,24 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 		nextRev = 1
 	} else if req.BaseRevision >= current.Revision {
 		finalPayload = incoming
-		if module == merge.ModulePlaylists {
+		if module == merge.ModuleSettings {
+			// Overlay onto current server snapshot so pushing at head from a device that
+			// omits common.apiSource or platform-specific keys never wipes them.
+			if overlaid, oErr := merge.MergeSettings(current.Payload, current.Payload, incoming); oErr == nil {
+				finalPayload = overlaid
+				inCanon := incoming
+				if ic, cErr := merge.CanonicalizeJSON(incoming); cErr == nil {
+					inCanon = ic
+				}
+				ovCanon := overlaid
+				if oc, cErr := merge.CanonicalizeJSON(overlaid); cErr == nil {
+					ovCanon = oc
+				}
+				if store.HashBytes(ovCanon) != store.HashBytes(inCanon) {
+					merged = true
+				}
+			}
+		} else if module == merge.ModulePlaylists {
 			if deduped, changed, dErr := merge.DedupePlaylists(incoming); dErr == nil && changed {
 				finalPayload = deduped
 				merged = true
@@ -587,6 +687,9 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 			currentHash = store.HashBytes(curCanon)
 		}
 		if store.HashBytes(finalPayload) == currentHash {
+			if module != merge.ModuleListeningStats {
+				_ = s.store.UpsertDeviceModuleCursor(r.Context(), dev.ID, module, current.Revision, nowMs)
+			}
 			writeJSON(w, r, http.StatusOK, map[string]any{
 				"module":    module,
 				"revision":  current.Revision,
@@ -618,6 +721,9 @@ func (s *Server) handlePostModule(w http.ResponseWriter, r *http.Request, dev *s
 			currentHash = store.HashBytes(curCanon)
 		}
 		if store.HashBytes(mergedBytes) == currentHash {
+			if module != merge.ModuleListeningStats {
+				_ = s.store.UpsertDeviceModuleCursor(r.Context(), dev.ID, module, current.Revision, nowMs)
+			}
 			writeJSON(w, r, http.StatusOK, map[string]any{
 				"module":    module,
 				"revision":  current.Revision,
@@ -825,6 +931,9 @@ func (s *Server) serveModuleRollback(w http.ResponseWriter, r *http.Request, act
 		writeError(w, http.StatusInternalServerError, "failed to save rollback revision")
 		return
 	}
+	if actorID != "admin" && module != merge.ModuleListeningStats {
+		_ = s.store.UpsertDeviceModuleCursor(r.Context(), actorID, module, meta.Revision, nowMs)
+	}
 	s.hub.BroadcastModuleUpdated(module, meta.Revision, actorID, meta.UpdatedAt, true)
 
 	resp := map[string]any{
@@ -842,7 +951,7 @@ func (s *Server) serveModuleRollback(w http.ResponseWriter, r *http.Request, act
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	dev, err := s.authenticateDevice(r, true)
+	dev, err := s.authenticateDevice(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -874,7 +983,7 @@ type adminLoginRequest struct {
 }
 
 func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.allowAuthAttempt(clientIP(r)) {
+	if !s.allowAuthAttempt(s.clientIP(r)) {
 		writeError(w, http.StatusTooManyRequests, "too many attempts")
 		return
 	}
@@ -908,7 +1017,7 @@ func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   r.TLS != nil || (s.isTrustedProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")),
 		Expires:  exp,
 	})
 	writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "serverName": s.cfg.ServerName})

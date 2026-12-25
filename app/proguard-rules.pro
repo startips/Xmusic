@@ -11,7 +11,7 @@
 -keep class com.startips.xmusic.playback.session.** { *; }
 -keep class com.startips.xmusic.core.network.** { *; }
 -keep class com.startips.xmusic.data.musicsdk.nativebridge.** { *; }
--keep class uniffi.xmusic_sdk.** { *; }
+-keep class com.startips.xmusic.sdk.** { *; }
 -keep class com.sun.jna.** { *; }
 -keep class * implements com.sun.jna.** { *; }
 -dontwarn com.sun.jna.**

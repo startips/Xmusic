@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   Android:
     name: Android
@@ -42,18 +46,34 @@ jobs:
           KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+          MYAPP_UPLOAD_STORE_FILE: ${{ secrets.KEYSTORE_STORE_FILE }}
+          MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
         shell: bash
         run: |
+          for v in KEYSTORE_STORE_FILE_BASE64 KEYSTORE_STORE_FILE KEYSTORE_KEY_ALIAS KEYSTORE_PASSWORD KEYSTORE_KEY_PASSWORD; do
+            if [ -z "${!v:-}" ]; then
+              echo "Missing required signing secret: $v" >&2
+              exit 1
+            fi
+          done
+          if [[ "$KEYSTORE_STORE_FILE" == */* || "$KEYSTORE_STORE_FILE" == *".."* ]]; then
+            echo "Invalid KEYSTORE_STORE_FILE name" >&2
+            exit 1
+          fi
           trap 'rm -f "app/$KEYSTORE_STORE_FILE"' EXIT
           printf '%s' "$KEYSTORE_STORE_FILE_BASE64" | tr -d '\r\n ' | base64 --decode > "app/$KEYSTORE_STORE_FILE"
+          test -s "app/$KEYSTORE_STORE_FILE"
           ./gradlew assembleRelease \
             "-PMYAPP_VERSION_NAME=${PACKAGE_VERSION}" \
-            "-PMYAPP_UPLOAD_STORE_FILE=$KEYSTORE_STORE_FILE" \
-            "-PMYAPP_UPLOAD_KEY_ALIAS=$KEYSTORE_KEY_ALIAS" \
-            "-PMYAPP_UPLOAD_STORE_PASSWORD=$KEYSTORE_PASSWORD" \
-            "-PMYAPP_UPLOAD_KEY_PASSWORD=$KEYSTORE_KEY_PASSWORD" \
             --no-daemon
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "app/build/outputs/apk/release/xmusic-v${PACKAGE_VERSION}-arm64-v8a.apk"
+          APK="app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          if keytool -printcert -jarfile "$APK" | grep -q "CN=Android Debug"; then
+            echo "ERROR: Release APK is signed with Android Debug certificate!" >&2
+            exit 1
+          fi
+          cp "$APK" "app/build/outputs/apk/release/xmusic-v${PACKAGE_VERSION}-arm64-v8a.apk"
 
       - name: Create git tag
         uses: pkgdeps/git-tag-action@v3

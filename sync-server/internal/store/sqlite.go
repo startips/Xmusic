@@ -141,6 +141,14 @@ func (s *Store) migrate() error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS device_module_cursors (
+			device_id TEXT NOT NULL,
+			module TEXT NOT NULL,
+			revision INTEGER NOT NULL,
+			prev_revision INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (device_id, module)
+		);`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -306,6 +314,14 @@ func (s *Store) RevokeDeviceFoldingStats(
 			return false, err
 		}
 	}
+	if n > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM device_module_cursors WHERE device_id = ?`,
+			deviceID,
+		); err != nil {
+			return false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
@@ -389,63 +405,71 @@ func (s *Store) GetRevisionPayload(ctx context.Context, module string, revision 
 	return GunzipBytes(gz)
 }
 
-func (s *Store) SaveModuleRevision(ctx context.Context, module string, nextRev int64, payload []byte, deviceID string, nowMs int64, maxRevisions int) (*ModuleMeta, error) {
-	hash := HashBytes(payload)
-	gz, err := GzipBytes(payload)
-	if err != nil {
-		return nil, err
+const (
+	cursorMaxPinnedDevices = 32
+	cursorMaxInactivityMs  = int64(90 * 24 * time.Hour / time.Millisecond)
+)
+
+func shouldTrackDeviceCursor(deviceID, module string) bool {
+	if deviceID == "" || deviceID == "admin" || deviceID == "server_dedupe" || deviceID == BaselineShardDeviceID {
+		return false
 	}
+	return module != "listening_stats"
+}
+
+func upsertDeviceModuleCursorTx(ctx context.Context, tx *sql.Tx, deviceID, module string, revision, nowMs int64) error {
+	if revision <= 0 || !shouldTrackDeviceCursor(deviceID, module) {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO device_module_cursors (device_id, module, revision, prev_revision, updated_at)
+		 VALUES (?, ?, ?, 0, ?)
+		 ON CONFLICT(device_id, module) DO UPDATE SET
+		   prev_revision = CASE
+		     WHEN device_module_cursors.revision != excluded.revision THEN device_module_cursors.revision
+		     ELSE device_module_cursors.prev_revision
+		   END,
+		   revision = excluded.revision,
+		   updated_at = excluded.updated_at`,
+		deviceID, module, revision, nowMs,
+	)
+	return err
+}
+
+func (s *Store) UpsertDeviceModuleCursor(ctx context.Context, deviceID, module string, revision, nowMs int64) error {
+	if revision <= 0 || !shouldTrackDeviceCursor(deviceID, module) {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO device_module_cursors (device_id, module, revision, prev_revision, updated_at)
+		 VALUES (?, ?, ?, 0, ?)
+		 ON CONFLICT(device_id, module) DO UPDATE SET
+		   prev_revision = CASE
+		     WHEN device_module_cursors.revision != excluded.revision THEN device_module_cursors.revision
+		     ELSE device_module_cursors.prev_revision
+		   END,
+		   revision = excluded.revision,
+		   updated_at = excluded.updated_at`,
+		deviceID, module, revision, nowMs,
+	)
+	return err
+}
+
+func (s *Store) SaveModuleRevision(ctx context.Context, module string, nextRev int64, payload []byte, deviceID string, nowMs int64, maxRevisions int) (*ModuleMeta, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sync_modules (module, revision, sha256, payload_gzip, updated_at, updated_by)
-		 VALUES (?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(module) DO UPDATE SET
-		   revision = excluded.revision,
-		   sha256 = excluded.sha256,
-		   payload_gzip = excluded.payload_gzip,
-		   updated_at = excluded.updated_at,
-		   updated_by = excluded.updated_by`,
-		module, nextRev, hash, gz, nowMs, deviceID,
-	); err != nil {
+	meta, err := saveModuleRevisionTx(ctx, tx, module, nextRev, payload, deviceID, nowMs, maxRevisions)
+	if err != nil {
 		return nil, err
 	}
-
-	if _, err := tx.ExecContext(ctx,
-		`INSERT OR REPLACE INTO sync_revisions (module, revision, sha256, payload_gzip, created_at, device_id)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		module, nextRev, hash, gz, nowMs, deviceID,
-	); err != nil {
-		return nil, err
-	}
-
-	if maxRevisions > 0 {
-		cutoff := nextRev - int64(maxRevisions)
-		if cutoff > 0 {
-			if _, err := tx.ExecContext(ctx,
-				`DELETE FROM sync_revisions WHERE module = ? AND revision <= ?`,
-				module, cutoff,
-			); err != nil {
-				return nil, err
-			}
-		}
-	}
-
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &ModuleMeta{
-		Module:    module,
-		Revision:  nextRev,
-		SHA256:    hash,
-		UpdatedAt: nowMs,
-		UpdatedBy: deviceID,
-		SizeBytes: len(gz),
-	}, nil
+	return meta, nil
 }
 
 func (s *Store) ListModuleHistory(ctx context.Context, module string, limit int) ([]RevisionInfo, error) {
@@ -528,14 +552,43 @@ func saveModuleRevisionTx(
 	); err != nil {
 		return nil, err
 	}
+	if err := upsertDeviceModuleCursorTx(ctx, tx, deviceID, module, nextRev, nowMs); err != nil {
+		return nil, err
+	}
 	if maxRevisions > 0 {
 		cutoff := nextRev - int64(maxRevisions)
 		if cutoff > 0 {
-			if _, err := tx.ExecContext(ctx,
-				`DELETE FROM sync_revisions WHERE module = ? AND revision <= ?`,
-				module, cutoff,
-			); err != nil {
-				return nil, err
+			if module == "listening_stats" {
+				if _, err := tx.ExecContext(ctx,
+					`DELETE FROM sync_revisions WHERE module = ? AND revision <= ?`,
+					module, cutoff,
+				); err != nil {
+					return nil, err
+				}
+			} else {
+				activeSince := nowMs - cursorMaxInactivityMs
+				if _, err := tx.ExecContext(ctx,
+					`DELETE FROM sync_revisions
+					 WHERE module = ?
+					   AND revision <= ?
+					   AND revision NOT IN (
+					     SELECT c.revision FROM device_module_cursors c
+					     JOIN devices d ON d.id = c.device_id
+					     WHERE c.module = ? AND d.revoked_at IS NULL AND d.last_seen_at >= ? AND c.revision > 0
+					     ORDER BY d.last_seen_at DESC LIMIT ?
+					   )
+					   AND revision NOT IN (
+					     SELECT c.prev_revision FROM device_module_cursors c
+					     JOIN devices d ON d.id = c.device_id
+					     WHERE c.module = ? AND d.revoked_at IS NULL AND d.last_seen_at >= ? AND c.prev_revision > 0
+					     ORDER BY d.last_seen_at DESC LIMIT ?
+					   )`,
+					module, cutoff,
+					module, activeSince, cursorMaxPinnedDevices,
+					module, activeSince, cursorMaxPinnedDevices,
+				); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

@@ -48,27 +48,61 @@ android {
     }
 
     signingConfigs {
+        val resolvePropOrEnv: (String) -> String? = { key ->
+            project.findProperty(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val envOrPropStoreFile = resolvePropOrEnv("MYAPP_UPLOAD_STORE_FILE")
+        val envOrPropStorePass = resolvePropOrEnv("MYAPP_UPLOAD_STORE_PASSWORD")
+        val envOrPropKeyAlias = resolvePropOrEnv("MYAPP_UPLOAD_KEY_ALIAS")
+        val envOrPropKeyPass = resolvePropOrEnv("MYAPP_UPLOAD_KEY_PASSWORD")
+        val hasAllPropCreds = envOrPropStoreFile != null && envOrPropStorePass != null &&
+            envOrPropKeyAlias != null && envOrPropKeyPass != null
+
+        val keystorePropsFile = rootProject.file("keystore.properties")
+        val localProps = if (!hasAllPropCreds && keystorePropsFile.isFile) {
+            Properties().also { props -> FileInputStream(keystorePropsFile).use { props.load(it) } }
+        } else {
+            null
+        }
+        val localStoreFile = localProps?.getProperty("storeFile")?.trim()?.takeIf { it.isNotEmpty() }
+        val localStorePass = localProps?.getProperty("storePassword")?.trim()?.takeIf { it.isNotEmpty() }
+        val localKeyAlias = localProps?.getProperty("keyAlias")?.trim()?.takeIf { it.isNotEmpty() }
+        val localKeyPass = localProps?.getProperty("keyPassword")?.trim()?.takeIf { it.isNotEmpty() }
+        val hasAllLocalCreds = localStoreFile != null && localStorePass != null &&
+            localKeyAlias != null && localKeyPass != null
+
+        val resolvedStoreFile = when {
+            hasAllPropCreds -> file(envOrPropStoreFile!!)
+            hasAllLocalCreds -> file(localStoreFile!!)
+            else -> null
+        }
+        val isCi = System.getenv("CI").equals("true", ignoreCase = true)
+        val allowDebugReleaseSigning = !isCi &&
+            project.findProperty("xmusicAllowDebugReleaseSigning")?.toString()?.equals("true", ignoreCase = true) == true
+        val hasValidReleaseSigning = resolvedStoreFile != null && resolvedStoreFile.isFile && resolvedStoreFile.length() > 0L
+
+        extra["xmusicHasValidReleaseSigning"] = hasValidReleaseSigning
+        extra["xmusicAllowDebugReleaseSigning"] = allowDebugReleaseSigning
+        extra["xmusicReleaseStoreName"] = resolvedStoreFile?.name.orEmpty()
+
         create("release") {
-            if (project.hasProperty("MYAPP_UPLOAD_STORE_FILE")) {
-                storeFile = file(project.property("MYAPP_UPLOAD_STORE_FILE").toString())
-                storePassword = project.property("MYAPP_UPLOAD_STORE_PASSWORD").toString()
-                keyAlias = project.property("MYAPP_UPLOAD_KEY_ALIAS").toString()
-                keyPassword = project.property("MYAPP_UPLOAD_KEY_PASSWORD").toString()
-            } else {
-                val keystorePropsFile = rootProject.file("keystore.properties")
-                if (keystorePropsFile.exists()) {
-                    val props = Properties()
-                    FileInputStream(keystorePropsFile).use { props.load(it) }
-                    storeFile = file(props.getProperty("storeFile"))
-                    storePassword = props.getProperty("storePassword")
-                    keyAlias = props.getProperty("keyAlias")
-                    keyPassword = props.getProperty("keyPassword")
-                } else {
-                    storeFile = file("debug.keystore")
-                    storePassword = "android"
-                    keyAlias = "androiddebugkey"
-                    keyPassword = "android"
-                }
+            if (hasValidReleaseSigning && hasAllPropCreds) {
+                storeFile = resolvedStoreFile
+                storePassword = envOrPropStorePass
+                keyAlias = envOrPropKeyAlias
+                keyPassword = envOrPropKeyPass
+            } else if (hasValidReleaseSigning && hasAllLocalCreds) {
+                storeFile = resolvedStoreFile
+                storePassword = localStorePass
+                keyAlias = localKeyAlias
+                keyPassword = localKeyPass
+            } else if (allowDebugReleaseSigning) {
+                logger.warn("WARNING: Using debug.keystore for release signing because -PxmusicAllowDebugReleaseSigning=true is set.")
+                storeFile = file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
         getByName("debug") {
@@ -96,6 +130,39 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val needsReleaseSigning = allTasks.any { task ->
+        task.project == project && (
+            task.name.equals("assembleRelease", ignoreCase = true) ||
+                task.name.equals("packageRelease", ignoreCase = true) ||
+                task.name.equals("bundleRelease", ignoreCase = true) ||
+                task.name.equals("signReleaseBundle", ignoreCase = true)
+            )
+    }
+    if (needsReleaseSigning) {
+        val hasValid = project.extra.has("xmusicHasValidReleaseSigning") &&
+            (project.extra.get("xmusicHasValidReleaseSigning") as? Boolean == true)
+        val allowDebug = project.extra.has("xmusicAllowDebugReleaseSigning") &&
+            (project.extra.get("xmusicAllowDebugReleaseSigning") as? Boolean == true)
+        val storeName = if (project.extra.has("xmusicReleaseStoreName")) {
+            project.extra.get("xmusicReleaseStoreName") as? String ?: ""
+        } else {
+            ""
+        }
+        val isCi = System.getenv("CI").equals("true", ignoreCase = true)
+        if (!hasValid && !allowDebug) {
+            throw GradleException(
+                "Release signing is not configured or keystore file is missing/empty. " +
+                    "Provide keystore.properties or MYAPP_UPLOAD_* env/properties " +
+                    "(or pass -PxmusicAllowDebugReleaseSigning=true for local non-CI testing only)."
+            )
+        }
+        if (isCi && storeName.equals("debug.keystore", ignoreCase = true)) {
+            throw GradleException("Refusing to sign a CI release build with debug.keystore.")
+        }
     }
 }
 

@@ -21,8 +21,26 @@ class XmusicSyncUnitTest {
     assertEquals("https://sync.example.com", XmusicSyncClient.normalizeServerUrl("sync.example.com/"))
     assertEquals("https://sync.example.com", XmusicSyncClient.normalizeServerUrl("https://sync.example.com///"))
     assertEquals("http://127.0.0.1:8787", XmusicSyncClient.normalizeServerUrl("http://127.0.0.1:8787/"))
+    assertEquals("http://localhost:8787", XmusicSyncClient.normalizeServerUrl("http://localhost:8787/"))
+    assertEquals("http://192.168.1.50:8787", XmusicSyncClient.normalizeServerUrl("http://192.168.1.50:8787/"))
+    assertEquals("http://10.0.0.5:8787", XmusicSyncClient.normalizeServerUrl("http://10.0.0.5:8787/"))
+    assertEquals("http://nas.local:8787", XmusicSyncClient.normalizeServerUrl("http://nas.local:8787/"))
+    assertEquals("http://[::1]:8787", XmusicSyncClient.normalizeServerUrl("http://[::1]:8787/"))
     assertEquals("wss://sync.example.com/api/v1/ws", XmusicSyncClient.toWebSocketUrl("https://sync.example.com"))
     assertEquals("ws://127.0.0.1:8787/api/v1/ws", XmusicSyncClient.toWebSocketUrl("http://127.0.0.1:8787"))
+
+    val rejected = listOf(
+      "http://sync.example.com",
+      "http://8.8.8.8:8787",
+      "ftp://sync.example.com",
+      "http://user:pass@127.0.0.1:8787",
+      "https://user:pass@sync.example.com",
+      "http://0177.0.0.1:8787",
+    )
+    for (url in rejected) {
+      val failed = runCatching { XmusicSyncClient.normalizeServerUrl(url) }.isFailure
+      assertTrue("Expected URL to be rejected: $url", failed)
+    }
   }
 
   @Test
@@ -61,6 +79,10 @@ class XmusicSyncUnitTest {
       put("desktopLyric.enable", true)
       put("player.cacheSize", "2048")
       put("common.apiSource", "local_api_1")
+      put("common.enableHaptics", false)
+      put("library.builtinTileOrder", org.json.JSONArray().put("love").put("local"))
+      put("theme.customSeed", "#6366F1")
+      put("macos.somePref", "x")
     }.toString()
 
     val exportedWithoutApi = SettingsRepository.exportSyncableSettingsJson(localRaw, includeApiSource = false)
@@ -68,6 +90,7 @@ class XmusicSyncUnitTest {
     assertFalse(exportedWithoutApi.has("desktopLyric.enable"))
     assertFalse(exportedWithoutApi.has("player.cacheSize"))
     assertFalse(exportedWithoutApi.has("common.apiSource"))
+    assertFalse(exportedWithoutApi.has("macos.somePref"))
 
     val exportedWithApi = SettingsRepository.exportSyncableSettingsJson(localRaw, includeApiSource = true)
     assertEquals("local_api_1", exportedWithApi.getString("common.apiSource"))
@@ -76,7 +99,9 @@ class XmusicSyncUnitTest {
       put("common.themeMode", "dark")
       put("player.playQuality", "flac")
       put("desktopLyric.enable", false) // should be ignored
+      put("macos.somePref", "remote") // should be ignored
       put("common.apiSource", "remote_api_2")
+      put("theme.customSeed", JSONObject.NULL)
     }
     val mergedStr = SettingsRepository.mergeRemoteSettingsPreservingLocal(
       currentRawJson = localRaw,
@@ -89,6 +114,10 @@ class XmusicSyncUnitTest {
     assertTrue(merged.getBoolean("desktopLyric.enable"))
     assertEquals("2048", merged.getString("player.cacheSize"))
     assertEquals("local_api_1", merged.getString("common.apiSource"))
+    assertFalse(merged.getBoolean("common.enableHaptics"))
+    assertEquals("love", merged.getJSONArray("library.builtinTileOrder").getString(0))
+    assertTrue(merged.isNull("theme.customSeed"))
+    assertEquals("x", merged.getString("macos.somePref"))
   }
 
   @Test

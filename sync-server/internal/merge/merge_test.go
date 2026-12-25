@@ -311,4 +311,51 @@ func TestBatch1MergeFixes(t *testing.T) {
 	if err := ValidateStatsShard([]byte(`{"totalSeconds":"bad"}`)); err == nil {
 		t.Fatalf("expected error for wrong-type stats shard")
 	}
+
+	// P2-1: MergeSettings preserves omitted keys (e.g. common.apiSource / platform keys)
+	// while explicit null still clears nullable settings.
+	s2Base := []byte(`{"common.apiSource":"api_1","common.enableHaptics":true,"theme.customSeed":"#112233","common.themeMode":"light"}`)
+	s2Rem := []byte(`{"common.apiSource":"api_1","common.enableHaptics":true,"theme.customSeed":"#112233","common.themeMode":"dark"}`)
+	s2Loc := []byte(`{"common.themeMode":"dark","theme.customSeed":null}`)
+	s2Out, err := MergeSettings(s2Base, s2Rem, s2Loc)
+	if err != nil {
+		t.Fatalf("MergeSettings preserve omitted: %v", err)
+	}
+	var s2m map[string]any
+	if err := json.Unmarshal(s2Out, &s2m); err != nil {
+		t.Fatalf("unmarshal s2: %v", err)
+	}
+	if s2m["common.apiSource"] != "api_1" {
+		t.Fatalf("expected omitted common.apiSource preserved, got %+v", s2m)
+	}
+	if s2m["common.enableHaptics"] != true {
+		t.Fatalf("expected omitted Android key preserved, got %+v", s2m)
+	}
+	if s2m["theme.customSeed"] != nil {
+		t.Fatalf("expected explicit null to clear theme.customSeed, got %+v", s2m)
+	}
+
+	// P2-1: MergeUserApis 3-way merges activeApiId and clears it when target deleted.
+	uaBase := []byte(`{"apis":[{"id":"a1","script":"v1","updatedAt":100},{"id":"a2","script":"v1","updatedAt":100}],"activeApiId":"a1"}`)
+	uaRem := []byte(`{"apis":[{"id":"a1","script":"v1","updatedAt":100},{"id":"a2","script":"v1","updatedAt":100}],"activeApiId":"a1"}`)
+	uaLoc := []byte(`{"apis":[{"id":"a1","script":"v1","updatedAt":100},{"id":"a2","script":"v1","updatedAt":100}],"activeApiId":"a2"}`)
+	uaOut, err := MergeUserApis(uaBase, uaRem, uaLoc)
+	if err != nil {
+		t.Fatalf("MergeUserApis activeApiId: %v", err)
+	}
+	var uap userApisPayload
+	_ = json.Unmarshal(uaOut, &uap)
+	if uap.ActiveApiID != "a2" {
+		t.Fatalf("expected activeApiId=a2, got %+v", uap)
+	}
+	uaDel := []byte(`{"apis":[{"id":"a1","script":"v1","updatedAt":100}],"activeApiId":"a2"}`)
+	uaOut2, err := MergeUserApis(uaBase, uaDel, uaLoc)
+	if err != nil {
+		t.Fatalf("MergeUserApis activeApiId deleted: %v", err)
+	}
+	var uap2 userApisPayload
+	_ = json.Unmarshal(uaOut2, &uap2)
+	if uap2.ActiveApiID != "" {
+		t.Fatalf("expected deleted activeApiId cleared, got %+v", uap2)
+	}
 }

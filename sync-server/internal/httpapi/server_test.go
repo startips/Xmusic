@@ -362,3 +362,216 @@ func TestBatch1SecurityStatsPoisonAndRollbackEpoch(t *testing.T) {
 		t.Fatalf("expected canonical dedup keeping revision=1, got %d %+v", resp.StatusCode, p2)
 	}
 }
+
+func TestBatch3ASettingsOverlayPinnedCursorsRateLimitAndWS(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	trusted, err := config.ParseTrustedProxies("127.0.0.1/32,10.0.0.0/8")
+	if err != nil {
+		t.Fatalf("parse proxies: %v", err)
+	}
+	cfg := config.Config{
+		ListenAddr:     "127.0.0.1:0",
+		DataDir:        t.TempDir(),
+		MasterKey:      "test-master-key-12345",
+		ServerName:     "Test Xmusic Sync",
+		MaxRevisions:   5,
+		MaxBodyBytes:   4 * 1024 * 1024,
+		TrustedProxies: nil, // start untrusted for spoofing test
+		TrustCFHeader:  false,
+	}
+	api := NewServer(cfg, st, hub.New())
+	fakeNow := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	api.nowFunc = func() time.Time { return fakeNow }
+	ts := httptest.NewServer(api.Handler())
+	t.Cleanup(ts.Close)
+
+	// Pair A & B
+	resp, devA := doJSON(t, http.MethodPost, ts.URL+"/api/v1/auth/pair", "", map[string]any{
+		"secret": "test-master-key-12345", "deviceName": "A", "platform": "android",
+	}, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("pair A failed: %d", resp.StatusCode)
+	}
+	tokenA := devA["token"].(string)
+
+	resp, devB := doJSON(t, http.MethodPost, ts.URL+"/api/v1/auth/pair", "", map[string]any{
+		"secret": "test-master-key-12345", "deviceName": "B", "platform": "macos",
+	}, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("pair B failed: %d", resp.StatusCode)
+	}
+	tokenB := devB["token"].(string)
+	idB := devB["deviceId"].(string)
+
+	// P2-1: Fast-path settings push at head omits common.apiSource & Android keys -> server preserves them!
+	resp, s1 := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/settings", tokenA, map[string]any{
+		"baseRevision": 0,
+		"payload": map[string]any{
+			"common.themeMode":     "light",
+			"common.apiSource":     "api_android",
+			"common.enableHaptics": false,
+		},
+	}, nil)
+	if resp.StatusCode != 200 || int(s1["revision"].(float64)) != 1 {
+		t.Fatalf("settings s1 failed: %d %+v", resp.StatusCode, s1)
+	}
+	resp, s2 := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/settings", tokenB, map[string]any{
+		"baseRevision": 1, // head fast-path
+		"payload": map[string]any{
+			"common.themeMode": "dark",
+		},
+	}, nil)
+	if resp.StatusCode != 200 || int(s2["revision"].(float64)) != 2 {
+		t.Fatalf("settings s2 failed: %d %+v", resp.StatusCode, s2)
+	}
+	s2Payload := s2["payload"].(map[string]any)
+	if s2Payload["common.themeMode"] != "dark" || s2Payload["common.apiSource"] != "api_android" || s2Payload["common.enableHaptics"] != false {
+		t.Fatalf("expected omitted keys preserved on fast-path settings push, got %+v", s2Payload)
+	}
+
+	// P2-2: Pinned cursors prevent defaultList churn from evicting offline Device B's base revision (MaxRevisions=5).
+	resp, _ = doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/playlists", tokenA, map[string]any{
+		"baseRevision": 0,
+		"payload": map[string]any{
+			"defaultList": []any{},
+			"loveList":    []any{map[string]any{"id": "keep"}, map[string]any{"id": "del_by_b"}},
+			"userList":    []any{},
+		},
+	}, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("init playlists failed: %d", resp.StatusCode)
+	}
+	// Device B pulls r1 (pins cursor rev=1).
+	resp, _ = doJSON(t, http.MethodGet, ts.URL+"/api/v1/sync/modules/playlists", tokenB, nil, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("B GET r1 failed: %d", resp.StatusCode)
+	}
+	// Device A churns 12 revisions (> MaxRevisions=5) via defaultList.
+	for rev := 1; rev <= 12; rev++ {
+		def := make([]any, 0, rev)
+		for i := 0; i < rev; i++ {
+			def = append(def, map[string]any{"id": "d" + string(rune('a'+i))})
+		}
+		resp, _ = doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/playlists", tokenA, map[string]any{
+			"baseRevision": rev,
+			"payload": map[string]any{
+				"defaultList": def,
+				"loveList":    []any{map[string]any{"id": "keep"}, map[string]any{"id": "del_by_b"}},
+				"userList":    []any{},
+			},
+		}, nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("churn rev %d failed: %d", rev+1, resp.StatusCode)
+		}
+	}
+	// r1 must still exist for Device B's 3-way merge; intermediate r3 must have been pruned.
+	if _, err := st.GetRevisionPayload(context.Background(), "playlists", 1); err != nil {
+		t.Fatalf("expected pinned r1 retained, got err: %v", err)
+	}
+	if _, err := st.GetRevisionPayload(context.Background(), "playlists", 3); err == nil {
+		t.Fatalf("expected unpinned intermediate r3 pruned")
+	}
+	// Device B deletes "del_by_b" based on r1 -> must NOT resurrect!
+	resp, merged := doJSON(t, http.MethodPost, ts.URL+"/api/v1/sync/modules/playlists", tokenB, map[string]any{
+		"baseRevision": 1,
+		"payload": map[string]any{
+			"defaultList": []any{},
+			"loveList":    []any{map[string]any{"id": "keep"}},
+			"userList":    []any{},
+		},
+	}, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("B push after churn failed: %d %+v", resp.StatusCode, merged)
+	}
+	loveAfter := merged["payload"].(map[string]any)["loveList"].([]any)
+	if len(loveAfter) != 1 {
+		t.Fatalf("expected del_by_b NOT resurrected via pinned r1 3-way merge, got %+v", loveAfter)
+	}
+
+	// P3: WS ?token= query parameter must be rejected (401).
+	wsBase := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if c, qResp, err := websocket.Dial(ctx, wsBase+"?token="+tokenB, nil); err == nil {
+		_ = c.Close(websocket.StatusNormalClosure, "")
+		t.Fatalf("expected ?token= WS auth rejected, but dial succeeded")
+	} else if qResp == nil || qResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on ?token= WS auth, got resp=%v err=%v", qResp, err)
+	}
+
+	// P3: DisconnectDevice must deliver StatusPolicyViolation (1008) before cancelling context.
+	wsB, _, err := websocket.Dial(ctx, wsBase, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + tokenB}},
+	})
+	if err != nil {
+		t.Fatalf("ws dial B failed: %v", err)
+	}
+	readErrCh := make(chan error, 1)
+	go func() {
+		_, _, rErr := wsB.Read(ctx)
+		readErrCh <- rErr
+	}()
+	startRevoke := time.Now()
+	resp, _ = doJSON(t, http.MethodDelete, ts.URL+"/api/v1/devices/"+idB, tokenA, nil, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("revoke B failed: %d", resp.StatusCode)
+	}
+	if time.Since(startRevoke) > 2*time.Second {
+		t.Fatalf("revoke B blocked waiting for WS close handshake (%v)", time.Since(startRevoke))
+	}
+	readErr := <-readErrCh
+	if websocket.CloseStatus(readErr) != websocket.StatusPolicyViolation {
+		t.Fatalf("expected WS close status 1008 PolicyViolation, got %v (err=%v)", websocket.CloseStatus(readErr), readErr)
+	}
+
+	// P2-3: Untrusted caller spoofing CF-Connecting-IP/X-Forwarded-For gets rate limited on 11th attempt.
+	fakeNow = fakeNow.Add(10 * time.Minute)
+	for i := 0; i < 10; i++ {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/login", strings.NewReader(`{"masterKey":"wrong"}`))
+		req.Header.Set("CF-Connecting-IP", "1.2.3."+string(rune('0'+i)))
+		req.Header.Set("X-Forwarded-For", "9.9.9."+string(rune('0'+i)))
+		r2, _ := http.DefaultClient.Do(req)
+		_ = r2.Body.Close()
+		if r2.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d expected 401, got %d", i+1, r2.StatusCode)
+		}
+	}
+	req11, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/login", strings.NewReader(`{"masterKey":"wrong"}`))
+	req11.Header.Set("CF-Connecting-IP", "8.8.8.8")
+	r11, _ := http.DefaultClient.Do(req11)
+	_ = r11.Body.Close()
+	if r11.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 11th spoofed attempt, got %d", r11.StatusCode)
+	}
+
+	// Sweep clears expired entries.
+	fakeNow = fakeNow.Add(10 * time.Minute)
+	if !api.allowAuthAttempt("203.0.113.1") {
+		t.Fatalf("expected fresh IP allowed after sweep")
+	}
+	api.rateMu.Lock()
+	countAfterSweep := len(api.rateWindow)
+	api.rateMu.Unlock()
+	if countAfterSweep != 1 {
+		t.Fatalf("expected expired rateWindow keys swept leaving 1 entry, got %d", countAfterSweep)
+	}
+
+	// Trusted proxy right-to-left XFF extraction & CF header gating.
+	api.cfg.TrustedProxies = trusted
+	reqXFF := httptest.NewRequest(http.MethodPost, "/api/v1/admin/login", nil)
+	reqXFF.RemoteAddr = "127.0.0.1:12345"
+	reqXFF.Header.Set("X-Forwarded-For", "1.1.1.1, 2.2.2.2, 10.0.0.5")
+	reqXFF.Header.Set("CF-Connecting-IP", "3.3.3.3")
+	if got := api.clientIP(reqXFF); got != "2.2.2.2" {
+		t.Fatalf("expected rightmost untrusted XFF 2.2.2.2 (CF disabled), got %s", got)
+	}
+	api.cfg.TrustCFHeader = true
+	if got := api.clientIP(reqXFF); got != "3.3.3.3" {
+		t.Fatalf("expected CF-Connecting-IP 3.3.3.3 when TrustCFHeader enabled, got %s", got)
+	}
+}

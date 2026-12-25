@@ -1,4 +1,7 @@
-<?xml version="1.0" encoding="utf-8"?> 
-<network-security-config> 
-    <base-config cleartextTrafficPermitted="true" /> 
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Cleartext HTTP stays permitted for music CDNs/LAN desktop sync/custom sources because
+         Android domain-config does not support RFC1918 IP wildcards. Remote cloud sync servers
+         enforce HTTPS in XmusicSyncClient.normalizeServerUrl. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

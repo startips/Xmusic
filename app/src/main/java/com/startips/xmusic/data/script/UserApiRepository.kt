@@ -170,9 +170,9 @@ class UserApiRepository(
         if (activeApiId.isBlank()) {
           val savedId = settingsRepository.settings.value.apiSource
           if (savedId.isNotBlank() && listToUse.any { it.id == savedId }) {
-            activateApi(savedId)
+            activateApi(savedId, fromRemoteSync = true)
           } else if (listToUse.isNotEmpty() && savedId.isBlank()) {
-            activateApi(listToUse.first().id)
+            activateApi(listToUse.first().id, fromRemoteSync = true)
           }
         }
       } finally {
@@ -248,12 +248,16 @@ class UserApiRepository(
     info
   }
 
-  fun activateApi(apiId: String) {
+  fun activateApi(apiId: String, fromRemoteSync: Boolean = false) {
     val target = _apis.value.firstOrNull { it.id == apiId } ?: return
+    val prevActiveId = activeApiId
     val token = loadTokenSeq.incrementAndGet()
     activeLoadToken = token
     activeApiId = target.id
-    settingsRepository.update { it.copy(apiSource = target.id) }
+    settingsRepository.update(notifySync = !fromRemoteSync) { it.copy(apiSource = target.id) }
+    if (!fromRemoteSync && prevActiveId != target.id) {
+      onLocalApisMutated?.invoke()
+    }
 
     val prevWaiter = initWaiter
     val waiter = CompletableDeferred<UserApiStatus>()
@@ -372,7 +376,11 @@ class UserApiRepository(
         put("updatedAt", info.updatedAt.takeIf { it > 0L } ?: fallbackTs)
       })
     }
-    return JSONObject().put("apis", arr)
+    val out = JSONObject().put("apis", arr)
+    if (activeApiId.isNotBlank()) {
+      out.put("activeApiId", activeApiId)
+    }
+    return out
   }
 
   fun applySyncedApisJson(remoteObj: JSONObject) {
@@ -412,12 +420,15 @@ class UserApiRepository(
       _apis.value = newList
     }
     hydratedDeferred.complete(Unit)
+    val remoteActiveId = remoteObj.optString("activeApiId", "").trim()
     val desiredActive = settingsRepository.settings.value.apiSource
-    if (desiredActive.isNotBlank() && desiredActive in newIds) {
-      activateApi(desiredActive)
+    if (remoteActiveId.isNotBlank() && remoteActiveId in newIds) {
+      activateApi(remoteActiveId, fromRemoteSync = true)
+    } else if (desiredActive.isNotBlank() && desiredActive in newIds) {
+      activateApi(desiredActive, fromRemoteSync = true)
     } else if (activeApiId.isNotBlank() && activeApiId !in newIds) {
       if (newList.isNotEmpty()) {
-        activateApi(newList.first().id)
+        activateApi(newList.first().id, fromRemoteSync = true)
       } else {
         activeApiId = ""
         activeLoadToken = loadTokenSeq.incrementAndGet()
@@ -429,7 +440,7 @@ class UserApiRepository(
         _status.value = UserApiStatus.Idle
       }
     } else if (activeApiId.isBlank() && newList.isNotEmpty()) {
-      activateApi(newList.first().id)
+      activateApi(newList.first().id, fromRemoteSync = true)
     }
   }
 

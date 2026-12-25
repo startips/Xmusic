@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   MacRelease:
     name: Build, Sign & Publish macOS Release DMG
@@ -37,9 +41,11 @@ jobs:
         run: swift test
 
       - name: Resolve Release Version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         shell: bash
         run: |
-          VER="${{ github.event.inputs.version }}"
+          VER="$INPUT_VERSION"
           if [ -z "$VER" ]; then
             if [[ "${GITHUB_REF_NAME}" == macos-v* ]]; then
               VER="${GITHUB_REF_NAME#macos-v}"
@@ -47,7 +53,15 @@ jobs:
               VER="$(python3 -c "import json; print(json.load(open('macos/version.json'))['version'])")"
             fi
           fi
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release version (expected X.Y.Z): $VER" >&2
+            exit 1
+          fi
           BUILD="$(python3 -c "import json; print(json.load(open('macos/version.json'))['build'])")"
+          if ! [[ "$BUILD" =~ ^[0-9]+$ ]]; then
+            echo "Invalid build number in macos/version.json: $BUILD" >&2
+            exit 1
+          fi
           echo "RELEASE_VERSION=${VER}" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=${BUILD}" >> "$GITHUB_ENV"
           echo "TAG_NAME=macos-v${VER}" >> "$GITHUB_ENV"

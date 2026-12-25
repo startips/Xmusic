@@ -302,7 +302,7 @@ class SettingsRepository(
       obj.put("common.themeMode", settings.themeMode.settingValue)
       obj.put("theme.id", settings.themeSeedId)
       if (settings.customSeedColor.isNullOrBlank()) {
-        obj.remove("theme.customSeed")
+        obj.put("theme.customSeed", JSONObject.NULL)
       } else {
         obj.put("theme.customSeed", settings.customSeedColor)
       }
@@ -385,6 +385,9 @@ class SettingsRepository(
       "car.ignoreAudioFocus",
     )
 
+    internal fun isLocalOnlyKey(key: String): Boolean =
+      key in LOCAL_ONLY_SETTING_KEYS || key.startsWith("macos.")
+
     internal fun exportSyncableSettingsJson(rawJson: String?, includeApiSource: Boolean): JSONObject {
       val src = try {
         if (rawJson.isNullOrBlank()) JSONObject() else JSONObject(rawJson)
@@ -395,7 +398,7 @@ class SettingsRepository(
       val keys = src.keys()
       while (keys.hasNext()) {
         val k = keys.next()
-        if (k in LOCAL_ONLY_SETTING_KEYS) continue
+        if (isLocalOnlyKey(k)) continue
         if (!includeApiSource && k == "common.apiSource") continue
         out.put(k, src.get(k))
       }
@@ -412,19 +415,20 @@ class SettingsRepository(
       } catch (_: Exception) {
         JSONObject()
       }
+      // Start from all local keys so remote revisions authored by another platform (e.g. macOS)
+      // or older/partial clients never clobber platform-specific or unknown local keys.
       val merged = JSONObject()
+      val cKeys = current.keys()
+      while (cKeys.hasNext()) {
+        val k = cKeys.next()
+        merged.put(k, current.get(k))
+      }
       val rKeys = remoteObj.keys()
       while (rKeys.hasNext()) {
         val k = rKeys.next()
-        if (k in LOCAL_ONLY_SETTING_KEYS) continue
+        if (isLocalOnlyKey(k)) continue
         if (!includeApiSource && k == "common.apiSource") continue
         merged.put(k, remoteObj.get(k))
-      }
-      for (localKey in LOCAL_ONLY_SETTING_KEYS) {
-        if (current.has(localKey)) merged.put(localKey, current.get(localKey))
-      }
-      if (!includeApiSource && current.has("common.apiSource")) {
-        merged.put("common.apiSource", current.get("common.apiSource"))
       }
       if (!merged.has("version")) merged.put("version", "2.1")
       return merged.toString()
@@ -474,7 +478,7 @@ class SettingsRepository(
     }
   }
 
-  fun update(transform: (AppSettings) -> AppSettings) {
+  fun update(notifySync: Boolean = true, transform: (AppSettings) -> AppSettings) {
     val next = synchronized(stateLock) {
       val current = _settings.value
       val updated = transform(current)
@@ -491,7 +495,9 @@ class SettingsRepository(
         saveFastBootCache(merged)
       }
     }
-    onLocalSettingsMutated?.invoke()
+    if (notifySync) {
+      onLocalSettingsMutated?.invoke()
+    }
   }
 
   fun applyRestoredSettingsSync(rawJson: String) {

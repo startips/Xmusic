@@ -48,10 +48,17 @@ jobs:
 
       - name: Resolve Dev Version
         id: ver
+        env:
+          INPUT_TARGET_VERSION: ${{ inputs.target_version }}
+          INPUT_DEV_NUM: ${{ inputs.dev_num }}
         shell: bash
         run: |
           BASE_VER="$(python3 -c "import json; print(json.load(open('publish/version.json'))['version'])")"
-          TARGET_VER="${{ github.event.inputs.target_version }}"
+          if ! [[ "$BASE_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid base version in publish/version.json: $BASE_VER" >&2
+            exit 1
+          fi
+          TARGET_VER="$INPUT_TARGET_VERSION"
           if [ -z "$TARGET_VER" ]; then
             IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
             if [ "${MAJOR:-0}" -lt 4 ]; then
@@ -60,8 +67,12 @@ jobs:
               TARGET_VER="${MAJOR}.${MINOR}.$((PATCH + 1))"
             fi
           fi
+          if ! [[ "$TARGET_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid target_version (expected X.Y.Z): $TARGET_VER" >&2
+            exit 1
+          fi
 
-          DEV_NUM="${{ github.event.inputs.dev_num }}"
+          DEV_NUM="$INPUT_DEV_NUM"
           if [ -z "$DEV_NUM" ]; then
             MAX_NUM=0
             while IFS= read -r tag; do
@@ -71,6 +82,10 @@ jobs:
               fi
             done < <(git tag -l "v${TARGET_VER}-dev.*")
             DEV_NUM=$((MAX_NUM + 1))
+          fi
+          if ! [[ "$DEV_NUM" =~ ^[1-9][0-9]?$ ]]; then
+            echo "Invalid dev_num (expected 1-99): $DEV_NUM" >&2
+            exit 1
           fi
 
           FULL_VER="${TARGET_VER}-dev.${DEV_NUM}"
@@ -89,31 +104,47 @@ jobs:
           KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+          MYAPP_UPLOAD_STORE_FILE: ${{ secrets.KEYSTORE_STORE_FILE }}
+          MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
         shell: bash
         run: |
+          for v in KEYSTORE_STORE_FILE_BASE64 KEYSTORE_STORE_FILE KEYSTORE_KEY_ALIAS KEYSTORE_PASSWORD KEYSTORE_KEY_PASSWORD; do
+            if [ -z "${!v:-}" ]; then
+              echo "Missing required signing secret: $v" >&2
+              exit 1
+            fi
+          done
+          if [[ "$KEYSTORE_STORE_FILE" == */* || "$KEYSTORE_STORE_FILE" == *".."* ]]; then
+            echo "Invalid KEYSTORE_STORE_FILE name" >&2
+            exit 1
+          fi
           trap 'rm -f "app/$KEYSTORE_STORE_FILE"' EXIT
           printf '%s' "$KEYSTORE_STORE_FILE_BASE64" | tr -d '\r\n ' | base64 --decode > "app/$KEYSTORE_STORE_FILE"
+          test -s "app/$KEYSTORE_STORE_FILE"
           ./gradlew assembleRelease \
             "-PMYAPP_VERSION_NAME=${TARGET_VERSION}" \
             "-PMYAPP_VERSION_SUFFIX=dev.${DEV_NUM}" \
             "-PMYAPP_DEV_BUILD_NUM=${DEV_NUM}" \
-            "-PMYAPP_UPLOAD_STORE_FILE=$KEYSTORE_STORE_FILE" \
-            "-PMYAPP_UPLOAD_KEY_ALIAS=$KEYSTORE_KEY_ALIAS" \
-            "-PMYAPP_UPLOAD_STORE_PASSWORD=$KEYSTORE_PASSWORD" \
-            "-PMYAPP_UPLOAD_KEY_PASSWORD=$KEYSTORE_KEY_PASSWORD" \
             --no-daemon
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "app/build/outputs/apk/release/xmusic-v${FULL_VERSION}-arm64-v8a.apk"
+          APK="app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          if keytool -printcert -jarfile "$APK" | grep -q "CN=Android Debug"; then
+            echo "ERROR: Release APK is signed with Android Debug certificate!" >&2
+            exit 1
+          fi
+          cp "$APK" "app/build/outputs/apk/release/xmusic-v${FULL_VERSION}-arm64-v8a.apk"
 
       - name: Generate Release Notes & MD5
+        env:
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
         shell: bash
         run: |
           NOTES_FILE="./dev-release-notes.md"
-          CUSTOM_NOTES="${{ github.event.inputs.release_notes }}"
           {
-            echo "## Xmusic v${FULL_VERSION}（开发版预览构建）"
-            echo ""
-            if [ -n "$CUSTOM_NOTES" ]; then
-              echo "$CUSTOM_NOTES"
+            printf '## Xmusic v%s（开发版预览构建）\n\n' "$FULL_VERSION"
+            if [ -n "$INPUT_RELEASE_NOTES" ]; then
+              printf '%s\n' "$INPUT_RELEASE_NOTES"
             else
               LAST_TAG="$(git describe --tags --match "v*" --abbrev=0 2>/dev/null || true)"
               echo "### Recent Changes"

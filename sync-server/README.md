@@ -38,6 +38,13 @@ Lightweight self-hosted multi-device sync server for Xmusic (Go + SQLite WAL + W
    - Open `https://sync.example.com/admin`, sign in with `SYNC_MASTER_KEY`, and click **Generate Pair Code** (or enter `SYNC_MASTER_KEY` directly during initial pairing in Xmusic).
    - In Xmusic: **Settings → Backup & Sync → Xmusic Cloud Sync**, enter `https://sync.example.com` and your pair code / master key, then tap **Pair & Sync**.
 
+## Reverse Proxy & Rate Limiting
+
+By default, the server ignores `X-Forwarded-For`, `CF-Connecting-IP`, and `X-Forwarded-Proto` headers to prevent rate-limit spoofing. When running behind a trusted reverse proxy or `cloudflared`, set:
+
+- `SYNC_TRUSTED_PROXIES`: comma-separated trusted proxy IPs or CIDRs (e.g., `127.0.0.1/32,::1/128`, or include `172.16.0.0/12` when `cloudflared` runs on the host forwarding to Docker).
+- `SYNC_TRUST_CF_HEADER=true`: only if Cloudflare sits directly in front of the trusted proxy and overwrites `CF-Connecting-IP`.
+
 ## Backup & Restore
 
 All persistent data lives in `./data/sync.db` (SQLite WAL). To back up safely while running:

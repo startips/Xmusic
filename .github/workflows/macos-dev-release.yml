@@ -46,16 +46,27 @@ jobs:
         run: swift test
 
       - name: Resolve macOS Dev Version
+        env:
+          INPUT_TARGET_VERSION: ${{ inputs.target_version }}
+          INPUT_DEV_NUM: ${{ inputs.dev_num }}
         shell: bash
         run: |
           BASE_VER="$(python3 -c "import json; print(json.load(open('macos/version.json'))['version'])")"
-          TARGET_VER="${{ github.event.inputs.target_version }}"
+          if ! [[ "$BASE_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid base version in macos/version.json: $BASE_VER" >&2
+            exit 1
+          fi
+          TARGET_VER="$INPUT_TARGET_VERSION"
           if [ -z "$TARGET_VER" ]; then
             IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
             TARGET_VER="${MAJOR:-0}.${MINOR:-1}.$(( ${PATCH:-0} + 1 ))"
           fi
+          if ! [[ "$TARGET_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid target_version (expected X.Y.Z): $TARGET_VER" >&2
+            exit 1
+          fi
 
-          DEV_NUM="${{ github.event.inputs.dev_num }}"
+          DEV_NUM="$INPUT_DEV_NUM"
           if [ -z "$DEV_NUM" ]; then
             MAX_NUM=0
             while IFS= read -r tag; do
@@ -65,6 +76,10 @@ jobs:
               fi
             done < <(git tag -l "macos-v${TARGET_VER}-dev.*")
             DEV_NUM=$((MAX_NUM + 1))
+          fi
+          if ! [[ "$DEV_NUM" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Invalid dev_num (expected positive integer): $DEV_NUM" >&2
+            exit 1
           fi
 
           FULL_VER="${TARGET_VER}-dev.${DEV_NUM}"

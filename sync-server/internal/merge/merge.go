@@ -734,14 +734,9 @@ func MergeSettings(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 			out[k] = lv
 		}
 	}
-	// Keys deleted on local (in base, not in local): delete unless remote modified them.
-	for k, bv := range base {
-		if _, inLocal := local[k]; !inLocal {
-			if rv, inRemote := remote[k]; inRemote && canonicalJSON(rv) == canonicalJSON(bv) {
-				delete(out, k)
-			}
-		}
-	}
+	// Settings keys are additive/overlay-only so omitting keys (e.g. common.apiSource
+	// when user_apis sync is off, or platform-specific keys) never wipes them on other
+	// devices. Nullable settings use explicit JSON null to clear values.
 	return json.Marshal(out)
 }
 
@@ -960,7 +955,8 @@ type userApiEntry struct {
 }
 
 type userApisPayload struct {
-	Apis []userApiEntry `json:"apis"`
+	Apis        []userApiEntry `json:"apis"`
+	ActiveApiID string         `json:"activeApiId,omitempty"`
 }
 
 func userApiContentEqual(a, b userApiEntry) bool {
@@ -1067,7 +1063,34 @@ func MergeUserApis(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {
 		}
 		return out[i].ID < out[j].ID
 	})
-	return json.Marshal(userApisPayload{Apis: out})
+	activeID := ""
+	baseActive := strings.TrimSpace(base.ActiveApiID)
+	remoteActive := strings.TrimSpace(remote.ActiveApiID)
+	localActive := strings.TrimSpace(local.ActiveApiID)
+	if !hasBase {
+		if remoteActive != "" {
+			activeID = remoteActive
+		} else {
+			activeID = localActive
+		}
+	} else if localActive != baseActive {
+		activeID = localActive
+	} else {
+		activeID = remoteActive
+	}
+	if activeID != "" {
+		found := false
+		for _, a := range out {
+			if a.ID == activeID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			activeID = ""
+		}
+	}
+	return json.Marshal(userApisPayload{Apis: out, ActiveApiID: activeID})
 }
 
 func ValidateJSONPayload(raw json.RawMessage) ([]byte, error) {
