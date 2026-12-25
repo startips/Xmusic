@@ -209,6 +209,7 @@ final class AppStateModel {
     var downloadTracks: [MusicTrack] = []
     var recentTracks: [MusicTrack] = []
     var userPlaylists: [UserPlaylistInfo] = []
+    var userPlaylistCounts: [String: Int] = [:]
     var playlistTracksRevision: Int = 0
     var refreshingPlaylistId: String?
     var autoRefreshingPlaylistId: String?
@@ -274,11 +275,19 @@ final class AppStateModel {
     private let miniPlayerController = MiniPlayerPanelController()
     private var desktopSurfacesAttached = false
 
+    private struct AutoRefreshJob: Equatable {
+        let playlistId: String
+        let enforceTtl: Bool
+    }
+
     private var lastProgressTickWall: Date?
     private var pendingStatsTrack: MusicTrack?
     private var pendingStatsSeconds: Int64 = 0
     private var searchTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
+    private var radioTask: Task<Void, Never>?
+    private var switchSourceTask: Task<Void, Never>?
+    private var playRequestEpoch: UInt64 = 0
     private var prefetchTask: Task<Void, Never>?
     private var lyricTask: Task<Void, Never>?
     private var paletteTask: Task<Void, Never>?
@@ -289,13 +298,13 @@ final class AppStateModel {
     private var toastTask: Task<Void, Never>?
     private var startupAutoRefreshTask: Task<Void, Never>?
     private var statsAutoRefreshTask: Task<Void, Never>?
-    private var activeAutoRefreshTask: Task<Void, Never>?
+    private var autoRefreshWorkerTask: Task<Void, Never>?
+    private var pendingAutoRefreshJobs: [AutoRefreshJob] = []
     private var lastAutoSweepAtMs: Int64 = 0
     private var lastLocalAutoScanAtMs: Int64 = 0
     private static let keyLocalFolders = "@macos_local_folders_v1"
     private var managedLocalFolders: [String] = []
     private var autoRefreshFailureBackoffMs: [String: Int64] = [:]
-    private var isAutoSweepRunning: Bool = false
     private var preparedNextTrack: PreparedNextTrack?
     private var lyricMemoryCache: [String: ParsedLyrics] = [:]
     private var isApplyingRemoteSettings = false
@@ -423,21 +432,12 @@ final class AppStateModel {
         }
         userApiRepo.onStateChanged = { [weak self] apis, status, activeId in
             Task { @MainActor in
-                guard let self else { return }
-                let apiChanged = self.activeApiId != activeId
-                self.userApis = apis
-                self.userApiStatus = status
-                self.activeApiId = activeId
-                if self.settings.apiSource != activeId {
-                    self.settings.apiSource = activeId
-                    self.persistSettings()
-                }
-                if apiChanged {
-                    self.cancelNextTrackPrefetch()
-                    if self.playback.isPlaying {
-                        self.scheduleNextTrackPrefetch()
-                    }
-                }
+                self?.handleUserApiStateChanged(apis: apis, status: status, activeId: activeId, fromRemoteSync: false)
+            }
+        }
+        userApiRepo.onRemoteStateChanged = { [weak self] apis, status, activeId in
+            Task { @MainActor in
+                self?.handleUserApiStateChanged(apis: apis, status: status, activeId: activeId, fromRemoteSync: true)
             }
         }
         userApiRepo.onLocalApisMutated = { [weak self] in
@@ -559,13 +559,30 @@ final class AppStateModel {
         }
     }
 
-    func persistSettings() {
+    private func handleUserApiStateChanged(apis: [UserApiInfo], status: UserApiStatus, activeId: String, fromRemoteSync: Bool) {
+        let apiChanged = self.activeApiId != activeId
+        self.userApis = apis
+        self.userApiStatus = status
+        self.activeApiId = activeId
+        if self.settings.apiSource != activeId {
+            self.settings.apiSource = activeId
+            self.persistSettings(markSync: !fromRemoteSync)
+        }
+        if apiChanged {
+            self.cancelNextTrackPrefetch()
+            if self.playback.isPlaying {
+                self.scheduleNextTrackPrefetch()
+            }
+        }
+    }
+
+    func persistSettings(markSync overrideMarkSync: Bool? = nil) {
         let prevSnapshot = settingsBox.get()
         let snapshot = settings
         settingsBox.set(snapshot)
         applySettingsSideEffects(from: prevSnapshot, to: snapshot)
         let db = self.storage
-        let markSync = !isApplyingRemoteSettings
+        let markSync = overrideMarkSync ?? !isApplyingRemoteSettings
         let client = self.syncClient
         ioQueue.async {
             if let db {
@@ -602,6 +619,8 @@ final class AppStateModel {
         )
         refreshMenuBarTitle()
         if !next.dynamicCoverColor || playback.currentTrack?.img == nil {
+            paletteTask?.cancel()
+            paletteTask = nil
             playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: next.themeSeedId).color)
         } else if !prev.dynamicCoverColor, let cur = playback.currentTrack {
             loadCoverPalette(for: cur)
@@ -676,11 +695,15 @@ final class AppStateModel {
     }
 
     private func persistEqProfiles(storage: XmusicStorageEngine) {
-        let existing = try? storage.getItem(DspConfig.keyProfiles)
-        if let serialized = try? DspConfig.serializeProfilesJSON(existingRaw: existing, profiles: customEqProfiles) {
-            try? storage.setItem(DspConfig.keyProfiles, value: serialized)
-            if let syncClient {
-                Task { await syncClient.markDirty(.eqProfiles) }
+        let profilesSnapshot = customEqProfiles
+        let client = self.syncClient
+        ioQueue.async {
+            let existing = try? storage.getItem(DspConfig.keyProfiles)
+            if let serialized = try? DspConfig.serializeProfilesJSON(existingRaw: existing, profiles: profilesSnapshot) {
+                try? storage.setItem(DspConfig.keyProfiles, value: serialized)
+                if let client {
+                    Task { await client.markDirty(.eqProfiles) }
+                }
             }
         }
     }
@@ -738,15 +761,18 @@ final class AppStateModel {
 
     func startPrivateRadio(autoPlay: Bool = true) {
         guard let radioEngine else { return }
+        radioTask?.cancel()
         isLoadingRadio = true
         isRadioModeActive = true
         refreshRadioTasteSummary()
-        Task { [weak self] in
+        let requestEpoch = playRequestEpoch
+        radioTask = Task { [weak self] in
             guard let self else { return }
             let batch = await radioEngine.generateBatch(targetCount: 20)
+            guard !Task.isCancelled else { return }
             self.radioCandidates = batch
             self.isLoadingRadio = false
-            if autoPlay, let first = batch.first {
+            if autoPlay, self.playRequestEpoch == requestEpoch, let first = batch.first {
                 self.playTrack(first.track, fromList: batch.map(\.track))
             }
         }
@@ -755,11 +781,55 @@ final class AppStateModel {
     func dislikeRadioTrack(_ candidate: RadioCandidate) {
         tasteStore?.recordDislike(candidate.track)
         radioCandidates.removeAll { $0.id == candidate.id }
+        let wasCurrent = playback.currentTrack?.id == candidate.track.id
+        let wasPrefetched = playback.prefetchedTrackId == candidate.track.id || preparedNextTrack?.trackId == candidate.track.id
+        playback.queue.removeAll { $0.id == candidate.track.id }
+        queuePlanner.syncQueue(playback.queue, anchorTrackId: wasCurrent ? nil : playback.currentTrack?.id)
         refreshRadioTasteSummary()
-        if playback.currentTrack?.id == candidate.track.id {
-            playNextTrack()
+        if wasCurrent {
+            if let next = playback.queue.first {
+                playTrack(next)
+            } else {
+                stopAndResetPlayback()
+            }
+        } else if wasPrefetched {
+            cancelNextTrackPrefetch()
+            if playback.isPlaying {
+                scheduleNextTrackPrefetch()
+            }
         }
         showToast(String(localized: "radio.toast.disliked"))
+    }
+
+    private func stopAndResetPlayback() {
+        playRequestEpoch &+= 1
+        playTask?.cancel()
+        playTask = nil
+        radioTask?.cancel()
+        radioTask = nil
+        switchSourceTask?.cancel()
+        switchSourceTask = nil
+        lyricTask?.cancel()
+        lyricTask = nil
+        paletteTask?.cancel()
+        paletteTask = nil
+        cancelNextTrackPrefetch()
+        audioBackend.stop()
+        playback.currentTrack = nil
+        playback.isPlaying = false
+        playback.isLoading = false
+        playback.actualQuality = ""
+        playback.errorMessage = nil
+        playback.lyrics = .empty
+        playback.activeLyricIndex = -1
+        playback.isLoadingLyrics = false
+        progress.currentSeconds = 0.0
+        progress.durationSeconds = 0.0
+        progress.bufferedSeconds = 0.0
+        lastProgressTickWall = nil
+        let seed = XmusicThemeSeeds.find(id: settings.themeSeedId).color
+        playback.fluidColors = .defaultForSeed(seed)
+        refreshMenuBarTitle()
     }
 
     private func applyRemoteSettings(_ parsed: AppSettings) {
@@ -854,9 +924,14 @@ final class AppStateModel {
     func onAppWillTerminate() {
         cancelNextTrackPrefetch()
         playTask?.cancel()
+        radioTask?.cancel()
+        switchSourceTask?.cancel()
+        lyricTask?.cancel()
+        paletteTask?.cancel()
         startupAutoRefreshTask?.cancel()
         statsAutoRefreshTask?.cancel()
-        activeAutoRefreshTask?.cancel()
+        autoRefreshWorkerTask?.cancel()
+        pendingAutoRefreshJobs.removeAll()
         flushPendingListeningStats(synchronous: true)
         ioQueue.sync {}
         statsRepo?.flushSync()
@@ -874,16 +949,32 @@ final class AppStateModel {
 
     private func refreshPlaylistSnapshots() {
         guard let playlistRepo else { return }
-        favoriteTracks = playlistRepo.tracks(for: PlaylistRepository.listIdLove)
-        localTracks = playlistRepo.tracks(for: PlaylistRepository.listIdLocal)
-        downloadTracks = playlistRepo.tracks(for: PlaylistRepository.listIdDownload)
-        recentTracks = playlistRepo.tracks(for: PlaylistRepository.listIdDefault)
-        userPlaylists = playlistRepo.userPlaylists()
-        let validIds = Set(userPlaylists.map(\.id))
+        let fav = playlistRepo.tracks(for: PlaylistRepository.listIdLove)
+        if favoriteTracks != fav { favoriteTracks = fav }
+        let loc = playlistRepo.tracks(for: PlaylistRepository.listIdLocal)
+        if localTracks != loc { localTracks = loc }
+        let dl = playlistRepo.tracks(for: PlaylistRepository.listIdDownload)
+        if downloadTracks != dl { downloadTracks = dl }
+        let rec = playlistRepo.tracks(for: PlaylistRepository.listIdDefault)
+        if recentTracks != rec { recentTracks = rec }
+        let lists = playlistRepo.userPlaylists()
+        if userPlaylists != lists { userPlaylists = lists }
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(lists.count)
+        for pl in lists {
+            counts[pl.id] = playlistRepo.trackCount(for: pl.id)
+        }
+        if userPlaylistCounts != counts { userPlaylistCounts = counts }
+        let validIds = Set(lists.map(\.id))
         pendingAutoRefreshPlaylistIds = pendingAutoRefreshPlaylistIds.intersection(validIds)
         autoRefreshFailureBackoffMs = autoRefreshFailureBackoffMs.filter { validIds.contains($0.key) }
-        playback.likedIds = playlistRepo.favoriteTrackIds()
+        let liked = playlistRepo.favoriteTrackIds()
+        if playback.likedIds != liked { playback.likedIds = liked }
         playlistTracksRevision += 1
+    }
+
+    func playlistTrackCount(_ listId: String) -> Int {
+        userPlaylistCounts[listId] ?? 0
     }
 
     func tracksForPlaylist(_ listId: String) -> [MusicTrack] {
@@ -1017,13 +1108,48 @@ final class AppStateModel {
         }
     }
 
+    private func enqueueAutoRefreshJobs(_ jobs: [AutoRefreshJob]) {
+        var added = false
+        for job in jobs {
+            if let existingIdx = pendingAutoRefreshJobs.firstIndex(where: { $0.playlistId == job.playlistId }) {
+                if !job.enforceTtl && pendingAutoRefreshJobs[existingIdx].enforceTtl {
+                    pendingAutoRefreshJobs[existingIdx] = job
+                }
+            } else {
+                pendingAutoRefreshJobs.append(job)
+                added = true
+            }
+        }
+        guard added || autoRefreshWorkerTask == nil else { return }
+        drainAutoRefreshQueue()
+    }
+
+    private func drainAutoRefreshQueue() {
+        guard autoRefreshWorkerTask == nil else { return }
+        autoRefreshWorkerTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.autoRefreshWorkerTask = nil }
+            let gapNs = UInt64(PlaylistAutoRefreshPolicy.interPlaylistDelaySec * 1_000_000_000.0)
+            while !Task.isCancelled && !self.pendingAutoRefreshJobs.isEmpty {
+                let job = self.pendingAutoRefreshJobs.removeFirst()
+                guard let pl = self.playlistRepo?.userPlaylists().first(where: { $0.id == job.playlistId }) else {
+                    continue
+                }
+                await self.runSilentRefresh(for: pl, enforceTtl: job.enforceTtl)
+                if job.enforceTtl && !self.pendingAutoRefreshJobs.isEmpty && !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: gapNs)
+                }
+            }
+        }
+    }
+
     private func scheduleStartupAutoRefresh() {
         startupAutoRefreshTask?.cancel()
         startupAutoRefreshTask = Task { [weak self] in
             let delayNs = UInt64(PlaylistAutoRefreshPolicy.startupDelaySec * 1_000_000_000.0)
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled, let self else { return }
-            await self.refreshStatsPlaylistsSilently()
+            self.enqueueStatsPlaylistsAutoRefresh()
             self.runOnlineAutoRefreshSweep(ignoreCooldown: true)
         }
     }
@@ -1034,8 +1160,19 @@ final class AppStateModel {
             let delayNs = UInt64(PlaylistAutoRefreshPolicy.statsDebounceSec * 1_000_000_000.0)
             try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled, let self else { return }
-            await self.refreshStatsPlaylistsSilently()
+            self.enqueueStatsPlaylistsAutoRefresh()
         }
+    }
+
+    private func enqueueStatsPlaylistsAutoRefresh() {
+        guard let playlistRepo else { return }
+        let jobs = playlistRepo.userPlaylists()
+            .filter {
+                $0.source == ListeningStatsRepository.sourceStats &&
+                    ListeningStatsRepository.isValidStatsSourceListId($0.sourceListId)
+            }
+            .map { AutoRefreshJob(playlistId: $0.id, enforceTtl: false) }
+        enqueueAutoRefreshJobs(jobs)
     }
 
     private func triggerAutoRefreshSweepIfNeeded() {
@@ -1043,7 +1180,7 @@ final class AppStateModel {
     }
 
     private func runOnlineAutoRefreshSweep(ignoreCooldown: Bool) {
-        guard !isAutoSweepRunning, let playlistRepo else { return }
+        guard let playlistRepo else { return }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         if !ignoreCooldown && (nowMs - lastAutoSweepAtMs) < PlaylistAutoRefreshPolicy.sweepCooldownMs {
             return
@@ -1057,33 +1194,7 @@ final class AppStateModel {
             lastFailedAtMs: autoRefreshFailureBackoffMs
         )
         guard !due.isEmpty else { return }
-        isAutoSweepRunning = true
-        let previous = activeAutoRefreshTask
-        activeAutoRefreshTask = Task { [weak self] in
-            _ = await previous?.value
-            guard let self else { return }
-            defer { self.isAutoSweepRunning = false }
-            let gapNs = UInt64(PlaylistAutoRefreshPolicy.interPlaylistDelaySec * 1_000_000_000.0)
-            for (idx, pl) in due.enumerated() {
-                guard !Task.isCancelled else { return }
-                await self.runSilentRefresh(for: pl, enforceTtl: true)
-                if idx < due.count - 1 {
-                    try? await Task.sleep(nanoseconds: gapNs)
-                }
-            }
-        }
-    }
-
-    private func refreshStatsPlaylistsSilently() async {
-        guard let playlistRepo else { return }
-        let statsLists = playlistRepo.userPlaylists().filter {
-            $0.source == ListeningStatsRepository.sourceStats &&
-                ListeningStatsRepository.isValidStatsSourceListId($0.sourceListId)
-        }
-        for pl in statsLists {
-            guard !Task.isCancelled else { return }
-            await runSilentRefresh(for: pl, enforceTtl: false)
-        }
+        enqueueAutoRefreshJobs(due.map { AutoRefreshJob(playlistId: $0.id, enforceTtl: true) })
     }
 
     private func checkAutoRefreshForUserPlaylist(id: String) {
@@ -1109,12 +1220,7 @@ final class AppStateModel {
             }
         }
 
-        let previous = activeAutoRefreshTask
-        activeAutoRefreshTask = Task { [weak self] in
-            _ = await previous?.value
-            guard !Task.isCancelled, let self else { return }
-            await self.runSilentRefresh(for: pl, enforceTtl: !isStats)
-        }
+        enqueueAutoRefreshJobs([AutoRefreshJob(playlistId: pl.id, enforceTtl: !isStats)])
     }
 
     private func runSilentRefresh(for playlist: UserPlaylistInfo, enforceTtl: Bool) async {
@@ -1325,10 +1431,13 @@ final class AppStateModel {
     }
 
     func switchTrackSource(_ track: MusicTrack) {
+        switchSourceTask?.cancel()
         showToast(String(localized: "toast.switching_source"))
-        Task { [weak self] in
+        let requestEpoch = playRequestEpoch
+        switchSourceTask = Task { [weak self] in
             guard let self else { return }
             let candidates = await self.sdkRegistry.findOtherSources(for: track)
+            guard !Task.isCancelled, self.playRequestEpoch == requestEpoch else { return }
             guard let best = candidates.first else {
                 self.showToast(String(localized: "toast.no_alt_source"))
                 return
@@ -1638,6 +1747,10 @@ final class AppStateModel {
     }
 
     func playTrack(_ track: MusicTrack, fromList list: [MusicTrack]? = nil) {
+        playRequestEpoch &+= 1
+        let currentEpoch = playRequestEpoch
+        radioTask?.cancel()
+        switchSourceTask?.cancel()
         flushPendingListeningStats()
         if let list, !list.isEmpty {
             playback.queue = list
@@ -1693,18 +1806,21 @@ final class AppStateModel {
                     guard FileManager.default.fileExists(atPath: path) else {
                         throw NSError(domain: "Xmusic", code: 404, userInfo: [NSLocalizedDescriptionKey: String(localized: "error.local_file_missing")])
                     }
+                    guard !Task.isCancelled, self.playRequestEpoch == currentEpoch else { return }
                     self.playback.actualQuality = (track.localExt ?? "LOCAL").uppercased()
                     try await self.audioBackend.load(AudioStreamRequest(url: fileURL, isLocalFile: true), autoPlay: true)
+                    guard !Task.isCancelled, self.playRequestEpoch == currentEpoch else { return }
                     self.scheduleNextTrackPrefetch()
                 } else {
                     try await self.resolveAndPlayWithFallback(track: track, prepared: matchingPrepared)
+                    guard !Task.isCancelled, self.playRequestEpoch == currentEpoch else { return }
                     self.refreshAudioCacheStats()
                     self.scheduleNextTrackPrefetch()
                 }
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.playRequestEpoch == currentEpoch else { return }
                 self.playback.isLoading = false
                 self.playback.isPlaying = false
                 self.playback.errorMessage = error.localizedDescription
@@ -2015,7 +2131,10 @@ final class AppStateModel {
         let trackId = track.id
         paletteTask = Task { [weak self] in
             let extracted = await CoverPaletteExtractor.extract(from: img, fallbackSeed: seed)
-            guard !Task.isCancelled, let self, self.playback.currentTrack?.id == trackId else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.settings.dynamicCoverColor,
+                  self.playback.currentTrack?.id == trackId else { return }
             self.playback.fluidColors = extracted
         }
     }
@@ -2068,8 +2187,14 @@ final class AppStateModel {
 
     func togglePlayPause() {
         if playback.currentTrack == nil {
-            if let first = playback.queue.first ?? searchResults.first ?? favoriteTracks.first ?? localTracks.first {
-                playTrack(first, fromList: searchResults.isEmpty ? nil : searchResults)
+            if let first = playback.queue.first {
+                playTrack(first, fromList: playback.queue)
+            } else if let first = searchResults.first {
+                playTrack(first, fromList: searchResults)
+            } else if let first = favoriteTracks.first {
+                playTrack(first, fromList: favoriteTracks)
+            } else if let first = localTracks.first {
+                playTrack(first, fromList: localTracks)
             }
             return
         }

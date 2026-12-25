@@ -113,6 +113,7 @@ public final class UserApiRepository: @unchecked Sendable {
     public static let urlCacheTTLSec: TimeInterval = 600.0
 
     public var onStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
+    public var onRemoteStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
     public var onLog: (@Sendable (String, String) -> Void)?
     public var onLocalApisMutated: (@Sendable () -> Void)?
 
@@ -124,18 +125,32 @@ public final class UserApiRepository: @unchecked Sendable {
     private var status: UserApiStatus = .idle
     private var activeApiId: String = ""
     private var activeLoadToken: Int64 = 0
+    private var activeLoadFromRemoteSync = false
     private var initWaiters: [UUID: CheckedContinuation<UserApiStatus, Error>] = [:]
 
     private func isCurrentToken(_ token: Int64) -> Bool {
         lock.withLock { activeLoadToken == token }
     }
 
+    private func emitState(_ list: [UserApiInfo], _ newStatus: UserApiStatus, _ apiId: String, fromRemoteSync: Bool) {
+        if fromRemoteSync, let handler = onRemoteStateChanged {
+            handler(list, newStatus, apiId)
+        } else {
+            onStateChanged?(list, newStatus, apiId)
+        }
+    }
+
     public init(storage: XmusicStorageEngine? = nil, nativeSdk: NativeXmusicSdk? = nil) {
         self.storage = storage
-        self.nativeSdk = nativeSdk ?? (try! NativeXmusicSdk(
-            http: AppleHostHttpClient(),
-            config: NativeSdkConfig(cacheDir: nil, hotUpdatePublicKeyB64: nil, hotUpdateManifestUrl: nil)
-        ))
+        if let provided = nativeSdk {
+            self.nativeSdk = provided
+        } else if let shared = SharedNativeSdkBox.shared.currentRegistered() {
+            self.nativeSdk = shared
+        } else if let created = SharedNativeSdkBox.makeSdk(cacheDir: nil) {
+            self.nativeSdk = created
+        } else {
+            preconditionFailure("Failed to initialize NativeXmusicSdk")
+        }
         if let stored = loadStoredApiList(), !stored.isEmpty {
             lock.lock()
             apis = stored
@@ -206,7 +221,7 @@ public final class UserApiRepository: @unchecked Sendable {
         return info
     }
 
-    public func activateApi(_ apiId: String, inMemoryScript: String? = nil) {
+    public func activateApi(_ apiId: String, inMemoryScript: String? = nil, fromRemoteSync: Bool = false) {
         lock.lock()
         guard let target = apis.first(where: { $0.id == apiId }) else {
             lock.unlock()
@@ -214,13 +229,14 @@ public final class UserApiRepository: @unchecked Sendable {
         }
         activeLoadToken += 1
         let token = activeLoadToken
+        activeLoadFromRemoteSync = fromRemoteSync
         activeApiId = target.id
         status = .initializing(apiId: target.id, name: target.name)
         let listCopy = apis
         let statusCopy = status
         lock.unlock()
 
-        onStateChanged?(listCopy, statusCopy, target.id)
+        emitState(listCopy, statusCopy, target.id, fromRemoteSync: fromRemoteSync)
 
         let scriptText = inMemoryScript ?? (try? storage?.getItem("\(Self.keyUserApiList)\(target.id)"))
         guard let scriptText, !scriptText.isEmpty else {
@@ -288,9 +304,10 @@ public final class UserApiRepository: @unchecked Sendable {
         onLocalApisMutated?()
     }
 
-    /// Exports local custom sources in exact `sync-server` `user_apis` schema (`{"apis": [...]}`).
+    /// Exports local custom sources in exact `sync-server` `user_apis` schema (`{"apis": [...], "activeApiId": "..."}`).
     public func exportSyncPayloadObject() -> [String: Any] {
-        let list = snapshot().apis
+        let snap = snapshot()
+        let list = snap.apis
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         var arr: [[String: Any]] = []
         for info in list {
@@ -310,7 +327,11 @@ public final class UserApiRepository: @unchecked Sendable {
                 "updatedAt": info.updatedAt > 0 ? info.updatedAt : nowMs,
             ])
         }
-        return ["apis": arr]
+        var out: [String: Any] = ["apis": arr]
+        if !snap.activeApiId.isEmpty {
+            out["activeApiId"] = snap.activeApiId
+        }
+        return out
     }
 
     /// Applies remote synced `user_apis` payload (`{"apis": [...]}`) without re-triggering `onLocalApisMutated`.
@@ -358,18 +379,30 @@ public final class UserApiRepository: @unchecked Sendable {
             return activeApiId
         }
 
-        if let desired = desiredActiveId, !desired.isEmpty, newIds.contains(desired) {
-            activateApi(desired, inMemoryScript: scripts[desired])
+        let remoteActiveId = (remoteObj["activeApiId"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let preferredActiveId: String?
+        if let remoteActiveId, !remoteActiveId.isEmpty, newIds.contains(remoteActiveId) {
+            preferredActiveId = remoteActiveId
+        } else if let desiredActiveId, !desiredActiveId.isEmpty, newIds.contains(desiredActiveId) {
+            preferredActiveId = desiredActiveId
+        } else {
+            preferredActiveId = nil
+        }
+
+        if let preferredActiveId {
+            activateApi(preferredActiveId, inMemoryScript: scripts[preferredActiveId], fromRemoteSync: true)
         } else if currentActive.isEmpty, let first = newList.first {
-            activateApi(first.id, inMemoryScript: scripts[first.id])
+            activateApi(first.id, inMemoryScript: scripts[first.id], fromRemoteSync: true)
         } else if !currentActive.isEmpty, !newIds.contains(currentActive) {
             if let first = newList.first {
-                activateApi(first.id, inMemoryScript: scripts[first.id])
+                activateApi(first.id, inMemoryScript: scripts[first.id], fromRemoteSync: true)
             } else {
                 var token: Int64 = 0
                 let waiters: [CheckedContinuation<UserApiStatus, Error>] = lock.withLock {
                     activeApiId = ""
                     activeLoadToken += 1
+                    activeLoadFromRemoteSync = true
                     token = activeLoadToken
                     status = .idle
                     let pending = Array(initWaiters.values)
@@ -382,11 +415,11 @@ public final class UserApiRepository: @unchecked Sendable {
                     guard let self, self.isCurrentToken(token) else { return }
                     sdk.userApiUnloadScript()
                 }
-                onStateChanged?(newList, .idle, "")
+                emitState(newList, .idle, "", fromRemoteSync: true)
             }
         } else {
             let snap = snapshot()
-            onStateChanged?(snap.apis, snap.status, snap.activeApiId)
+            emitState(snap.apis, snap.status, snap.activeApiId, fromRemoteSync: true)
         }
     }
 
@@ -489,6 +522,7 @@ public final class UserApiRepository: @unchecked Sendable {
             return
         }
         status = newStatus
+        let fromRemote = activeLoadFromRemoteSync
         let waiters = Array(initWaiters.values)
         initWaiters.removeAll()
         let listCopy = apis
@@ -496,7 +530,7 @@ public final class UserApiRepository: @unchecked Sendable {
         lock.unlock()
 
         waiters.forEach { $0.resume(returning: newStatus) }
-        onStateChanged?(listCopy, newStatus, apiId)
+        emitState(listCopy, newStatus, apiId, fromRemoteSync: fromRemote)
     }
 
     private func loadStoredApiList() -> [UserApiInfo]? {

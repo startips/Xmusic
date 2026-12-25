@@ -104,6 +104,11 @@ struct SettingsView: View {
                             }
                         )) {
                             Text("settings.audio.output_default").tag("")
+                            if let uid = app.settings.macOutputDeviceUID,
+                               !uid.isEmpty,
+                               !app.outputDevices.contains(where: { $0.uid == uid }) {
+                                Text("settings.audio.output_unavailable").tag(uid)
+                            }
                             ForEach(app.outputDevices) { dev in
                                 Text("\(dev.name) (\(Int(dev.nominalSampleRate / 1000))kHz)").tag(dev.uid)
                             }
@@ -179,6 +184,9 @@ struct SettingsView: View {
                         Text("eq.preset.jazz").tag("jazz")
                         Text("eq.preset.vocal").tag("vocal")
                         Text("eq.preset.bass").tag("bass")
+                        if app.settings.eqPreset == "custom" {
+                            Text("eq.preset.custom").tag("custom")
+                        }
                         if !app.customEqProfiles.isEmpty {
                             Divider()
                             ForEach(app.customEqProfiles) { profile in
@@ -612,8 +620,12 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "xmusic-backup.json"
         if panel.runModal() == .OK, let url = panel.url {
-            try? Data(json.utf8).write(to: url, options: .atomic)
-            app.showToast(String(localized: "toast.backup_exported"))
+            do {
+                try Data(json.utf8).write(to: url, options: .atomic)
+                app.showToast(String(localized: "toast.backup_exported"))
+            } catch {
+                app.showToast(String(format: String(localized: "toast.backup_export_failed"), error.localizedDescription))
+            }
         }
     }
 

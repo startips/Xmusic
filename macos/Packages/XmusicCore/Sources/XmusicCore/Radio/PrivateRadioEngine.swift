@@ -120,11 +120,43 @@ public final class TasteProfileStore: @unchecked Sendable {
         var displayName: String
         var delta: Double
         var updatedAtMs: Int64
+
+        init(displayName: String, delta: Double, updatedAtMs: Int64) {
+            self.displayName = displayName
+            self.delta = delta
+            self.updatedAtMs = updatedAtMs
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case displayName, delta, updatedAtMs
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? ""
+            delta = try c.decodeIfPresent(Double.self, forKey: .delta) ?? 0.0
+            updatedAtMs = try c.decodeIfPresent(Int64.self, forKey: .updatedAtMs) ?? 0
+        }
     }
 
     private struct SkipRecord: Codable {
         var titleKey: String
         var skippedAtMs: Int64
+
+        init(titleKey: String, skippedAtMs: Int64) {
+            self.titleKey = titleKey
+            self.skippedAtMs = skippedAtMs
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case titleKey, skippedAtMs
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            titleKey = try c.decodeIfPresent(String.self, forKey: .titleKey) ?? ""
+            skippedAtMs = try c.decodeIfPresent(Int64.self, forKey: .skippedAtMs) ?? 0
+        }
     }
 
     private struct PersistedProfile: Codable {
@@ -132,6 +164,29 @@ public final class TasteProfileStore: @unchecked Sendable {
         var dislikedTracks: [DislikedRadioTrack] = []
         var artistFeedback: [String: ArtistFeedback] = [:]
         var recentSkips: [SkipRecord] = []
+
+        init() {}
+
+        private enum CodingKeys: String, CodingKey {
+            case seedGenreIds, dislikedTracks, artistFeedback, recentSkips
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            seedGenreIds = try c.decodeIfPresent([String].self, forKey: .seedGenreIds) ?? []
+            dislikedTracks = try c.decodeIfPresent([DislikedRadioTrack].self, forKey: .dislikedTracks) ?? []
+            artistFeedback = try c.decodeIfPresent([String: ArtistFeedback].self, forKey: .artistFeedback) ?? [:]
+            recentSkips = try c.decodeIfPresent([SkipRecord].self, forKey: .recentSkips) ?? []
+        }
+    }
+
+    private static func pruneArtistFeedback(_ map: inout [String: ArtistFeedback]) {
+        guard map.count > maxArtistFeedback else { return }
+        let sortedKeys = map.sorted { $0.value.updatedAtMs < $1.value.updatedAtMs }.map(\.key)
+        let excess = map.count - maxArtistFeedback
+        for i in 0..<excess {
+            map.removeValue(forKey: sortedKeys[i])
+        }
     }
 
     private let storage: XmusicStorageEngine
@@ -184,6 +239,7 @@ public final class TasteProfileStore: @unchecked Sendable {
                 let prev = profile.artistFeedback[key]?.delta ?? 0.0
                 let next = min(max(prev + boost, -12.0), 12.0)
                 profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
+                Self.pruneArtistFeedback(&profile.artistFeedback)
                 return profile
             }
             persist(snapshot)
@@ -206,6 +262,7 @@ public final class TasteProfileStore: @unchecked Sendable {
                     let prev = profile.artistFeedback[key]?.delta ?? 0.0
                     let next = min(max(prev - 0.65, -12.0), 12.0)
                     profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
+                    Self.pruneArtistFeedback(&profile.artistFeedback)
                 }
                 return profile
             }
@@ -236,6 +293,7 @@ public final class TasteProfileStore: @unchecked Sendable {
                     let prev = profile.artistFeedback[key]?.delta ?? 0.0
                     let next = min(max(prev - 2.8, -12.0), 12.0)
                     profile.artistFeedback[key] = ArtistFeedback(displayName: artist, delta: next, updatedAtMs: nowMs)
+                    Self.pruneArtistFeedback(&profile.artistFeedback)
                 }
                 return profile
             }
@@ -243,8 +301,16 @@ public final class TasteProfileStore: @unchecked Sendable {
         }
     }
 
-    public func isBlocked(_ track: MusicTrack, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {
-        let rules = Self.parseDislikeRules(try? storage.getItem(BackupCodec.keyDislike))
+    public func loadDislikeRules() -> [DislikeRule] {
+        Self.parseDislikeRules(try? storage.getItem(BackupCodec.keyDislike))
+    }
+
+    public func isBlocked(
+        _ track: MusicTrack,
+        rules preloadedRules: [DislikeRule]? = nil,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> Bool {
+        let rules = preloadedRules ?? loadDislikeRules()
         for r in rules where r.matches(name: track.name, singer: track.singer) {
             return true
         }
@@ -360,11 +426,12 @@ public actor PrivateRadioEngine {
 
     public func generateBatch(excludingIds: Set<String> = [], targetCount: Int = 18) async -> [RadioCandidate] {
         let summary = tasteStore.buildSummary()
+        let dislikeRules = tasteStore.loadDislikeRules()
         var candidates: [RadioCandidate] = []
         var seenKeys = Set<String>()
 
         func appendIfValid(_ track: MusicTrack, reason: RadioTrackReason, baseScore: Double) {
-            guard !excludingIds.contains(track.id), !tasteStore.isBlocked(track) else { return }
+            guard !excludingIds.contains(track.id), !tasteStore.isBlocked(track, rules: dislikeRules) else { return }
             let key = TasteProfileStore.trackTitleKey(track)
             guard seenKeys.insert(key).inserted else { return }
             let jitter = Double.random(in: 0.0...0.35)

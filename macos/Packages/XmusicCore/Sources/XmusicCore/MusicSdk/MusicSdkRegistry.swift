@@ -1,31 +1,50 @@
 import Foundation
 import XmusicSdk
 
+/// Thread-safe holder sharing the app's registered `NativeXmusicSdk` instance so
+/// `CrossSourceMatcher` and `UserApiRepository` avoid redundant WASM/QuickJS runtimes and `try!`.
+final class SharedNativeSdkBox: @unchecked Sendable {
+    static let shared = SharedNativeSdkBox()
+
+    private let lock = NSLock()
+    private weak var registeredSdk: NativeXmusicSdk?
+
+    func register(_ sdk: NativeXmusicSdk) {
+        lock.withLock { registeredSdk = sdk }
+    }
+
+    func currentRegistered() -> NativeXmusicSdk? {
+        lock.withLock { registeredSdk }
+    }
+
+    static func makeSdk(cacheDir: String?) -> NativeXmusicSdk? {
+        if let created = try? NativeXmusicSdk(
+            http: AppleHostHttpClient(),
+            config: NativeSdkConfig(cacheDir: cacheDir, hotUpdatePublicKeyB64: nil, hotUpdateManifestUrl: nil)
+        ) {
+            return created
+        }
+        if cacheDir != nil {
+            return try? NativeXmusicSdk(
+                http: AppleHostHttpClient(),
+                config: NativeSdkConfig(cacheDir: nil, hotUpdatePublicKeyB64: nil, hotUpdateManifestUrl: nil)
+            )
+        }
+        return nil
+    }
+}
+
 /// Pure cross-source track matcher delegated to the Rust `xmusic-sdk` core
 /// (1:1 port of `findMusic` and `versionChars` across Android/macOS/iOS/Desktop/Web).
 public enum CrossSourceMatcher {
-    private static let fallbackLock = NSLock()
-    private static var fallbackSdk: NativeXmusicSdk?
-
-    private static func sharedFallbackSdk() -> NativeXmusicSdk {
-        fallbackLock.lock()
-        defer { fallbackLock.unlock() }
-        if let existing = fallbackSdk {
-            return existing
-        }
-        let created = try! NativeXmusicSdk(
-            http: AppleHostHttpClient(),
-            config: NativeSdkConfig(cacheDir: nil, hotUpdatePublicKeyB64: nil, hotUpdateManifestUrl: nil)
-        )
-        fallbackSdk = created
-        return created
-    }
-
     public static func findMatchingTracks(
         target: MusicTrack,
         sourceResults: [SearchMusicResult]
     ) -> [MusicTrack] {
-        let sdk = sharedFallbackSdk()
+        guard let sdk = SharedNativeSdkBox.shared.currentRegistered()
+            ?? SharedNativeSdkBox.makeSdk(cacheDir: nil) else {
+            return []
+        }
         let res = (try? sdk.findMatchingTracks(
             target: target.toNative(),
             sourceResults: sourceResults.map { $0.toNative() }
@@ -159,19 +178,15 @@ public final class MusicSdkRegistry: @unchecked Sendable {
         if let dir {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        let sdk = try! NativeXmusicSdk(
-            http: AppleHostHttpClient(),
-            config: NativeSdkConfig(
-                cacheDir: dir?.path,
-                hotUpdatePublicKeyB64: nil,
-                hotUpdateManifestUrl: nil
-            )
-        )
+        guard let sdk = SharedNativeSdkBox.makeSdk(cacheDir: dir?.path) else {
+            preconditionFailure("Failed to initialize NativeXmusicSdk even without cache directory")
+        }
         self.init(nativeSdk: sdk)
     }
 
     public init(nativeSdk: NativeXmusicSdk) {
         self.nativeSdk = nativeSdk
+        SharedNativeSdkBox.shared.register(nativeSdk)
         self.wy = WyPlatformSdk(sourceId: "wy", nativeSdk: nativeSdk)
         self.kw = RustMusicPlatformSdk(sourceId: "kw", nativeSdk: nativeSdk)
         self.tx = TxPlatformSdk(sourceId: "tx", nativeSdk: nativeSdk)

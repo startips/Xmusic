@@ -48,13 +48,16 @@ struct FluidPaletteColors: Equatable, Sendable {
 /// - Automatically pauses rendering (`mtkView.isPaused = true`) when paused, window occluded,
 ///   minimized, Low Power Mode, or Reduce Motion — guaranteeing zero idle GPU/CPU burn.
 struct FluidBgMetalView: View {
+    @MainActor private static let sharedMetalDevice: (any MTLDevice)? = MTLCreateSystemDefaultDevice()
+
     let colors: FluidPaletteColors
     let isPlaying: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if MTLCreateSystemDefaultDevice() != nil {
+        if let device = Self.sharedMetalDevice {
             FluidMTKViewRepresentable(
+                device: device,
                 colors: colors,
                 isPlaying: isPlaying,
                 reduceMotion: reduceMotion
@@ -84,6 +87,7 @@ struct FluidBgMetalView: View {
 }
 
 private struct FluidMTKViewRepresentable: NSViewRepresentable {
+    let device: any MTLDevice
     let colors: FluidPaletteColors
     let isPlaying: Bool
     let reduceMotion: Bool
@@ -94,7 +98,7 @@ private struct FluidMTKViewRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> MTKView {
         let mtkView = MTKView()
-        mtkView.device = MTLCreateSystemDefaultDevice()
+        mtkView.device = device
         // Explicitly non-sRGB `.bgra8Unorm` so sRGB-space orb blending matches Android AGSL without washout.
         mtkView.colorPixelFormat = .bgra8Unorm
         mtkView.framebufferOnly = true

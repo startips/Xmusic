@@ -22,6 +22,13 @@ final class ArtworkImageCache: @unchecked Sendable {
         return URLSession(configuration: cfg)
     }()
 
+    private struct SendableImageBox: @unchecked Sendable {
+        let image: NSImage?
+    }
+
+    private let inFlightLock = NSLock()
+    private var inFlight: [String: Task<SendableImageBox, Never>] = [:]
+
     func cachedImage(for key: String) -> NSImage? {
         cache.object(forKey: key as NSString)
     }
@@ -32,22 +39,39 @@ final class ArtworkImageCache: @unchecked Sendable {
             return hit
         }
         guard let url = URL(string: urlString) else { return nil }
-        do {
-            let (data, response) = try await session.data(from: url)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                return nil
+
+        let task: Task<SendableImageBox, Never> = inFlightLock.withLock {
+            if let existing = inFlight[key] {
+                return existing
             }
-            let image: NSImage? = await Task.detached(priority: .userInitiated) {
-                Self.downsample(data: data, maxPixelSize: maxPixelSize)
-            }.value
-            if let image {
-                let cost = maxPixelSize * maxPixelSize * 4
-                cache.setObject(image, forKey: key as NSString, cost: cost)
+            let created = Task<SendableImageBox, Never> { [weak self] in
+                guard let self else { return SendableImageBox(image: nil) }
+                defer {
+                    self.inFlightLock.withLock {
+                        _ = self.inFlight.removeValue(forKey: key)
+                    }
+                }
+                do {
+                    let (data, response) = try await self.session.data(from: url)
+                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        return SendableImageBox(image: nil)
+                    }
+                    let downsampled = await Task.detached(priority: .userInitiated) {
+                        SendableImageBox(image: Self.downsample(data: data, maxPixelSize: maxPixelSize))
+                    }.value
+                    if let img = downsampled.image {
+                        let cost = maxPixelSize * maxPixelSize * 4
+                        self.cache.setObject(img, forKey: key as NSString, cost: cost)
+                    }
+                    return downsampled
+                } catch {
+                    return SendableImageBox(image: nil)
+                }
             }
-            return image
-        } catch {
-            return nil
+            inFlight[key] = created
+            return created
         }
+        return await task.value.image
     }
 
     private static func downsample(data: Data, maxPixelSize: Int) -> NSImage? {

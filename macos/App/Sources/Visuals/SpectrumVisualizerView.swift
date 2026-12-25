@@ -1,8 +1,10 @@
+import AppKit
 import SwiftUI
 import XmusicCore
 
 /// Real-time 1024-pt FFT visualizer supporting `bars` and `ribbon` modes.
-/// Automatically registers/unregisters as a spectrum consumer and pauses `TimelineView` when not playing or hidden.
+/// Automatically registers/unregisters as a spectrum consumer and pauses `TimelineView`
+/// when not playing, occluded, miniaturized, closed, or when the app is hidden.
 struct SpectrumVisualizerView: View {
     let analyzer: AudioSpectrumAnalyzer
     let mode: String
@@ -10,9 +12,11 @@ struct SpectrumVisualizerView: View {
     let tint: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isWindowVisible = true
+    @State private var isConsumerRegistered = false
 
     var body: some View {
-        let active = isPlaying && mode != "off" && !reduceMotion
+        let active = isPlaying && mode != "off" && !reduceMotion && isWindowVisible
         if mode == "off" {
             EmptyView()
         } else {
@@ -54,8 +58,132 @@ struct SpectrumVisualizerView: View {
                     }
                 }
             }
-            .onAppear { analyzer.registerConsumer() }
-            .onDisappear { analyzer.unregisterConsumer() }
+            .background(
+                WindowVisibilityObserverView { visible in
+                    isWindowVisible = visible
+                    syncConsumer(shouldRegister: isPlaying && mode != "off" && !reduceMotion && visible)
+                }
+            )
+            .onAppear { syncConsumer(shouldRegister: active) }
+            .onChange(of: active) { _, next in syncConsumer(shouldRegister: next) }
+            .onDisappear { syncConsumer(shouldRegister: false) }
         }
+    }
+
+    private func syncConsumer(shouldRegister: Bool) {
+        if shouldRegister && !isConsumerRegistered {
+            isConsumerRegistered = true
+            analyzer.registerConsumer()
+        } else if !shouldRegister && isConsumerRegistered {
+            isConsumerRegistered = false
+            analyzer.unregisterConsumer()
+        }
+    }
+}
+
+private final class VisibilityObservingNSView: NSView {
+    var onVisibilityChanged: ((Bool) -> Void)?
+    private var windowObservers: [NSObjectProtocol] = []
+    private var appObservers: [NSObjectProtocol] = []
+    private var lastReported: Bool?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        clearWindowObservers()
+        if newWindow == nil {
+            clearAppObservers()
+            report(false)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else {
+            report(false)
+            return
+        }
+        installObservers(for: window)
+        refreshVisibility()
+    }
+
+    func tearDown() {
+        clearWindowObservers()
+        clearAppObservers()
+    }
+
+    private func installObservers(for window: NSWindow) {
+        clearWindowObservers()
+        let nc = NotificationCenter.default
+        let windowNames: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+            NSWindow.willCloseNotification,
+        ]
+        for name in windowNames {
+            let isClose = (name == NSWindow.willCloseNotification)
+            windowObservers.append(nc.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    if isClose {
+                        self?.report(false)
+                    } else {
+                        self?.refreshVisibility()
+                    }
+                }
+            })
+        }
+        if appObservers.isEmpty {
+            appObservers.append(nc.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.report(false) }
+            })
+            appObservers.append(nc.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshVisibility() }
+            })
+        }
+    }
+
+    private func refreshVisibility() {
+        guard let window else {
+            report(false)
+            return
+        }
+        let visible = !NSApp.isHidden && window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        report(visible)
+    }
+
+    private func report(_ visible: Bool) {
+        guard lastReported != visible else { return }
+        lastReported = visible
+        onVisibilityChanged?(visible)
+    }
+
+    private func clearWindowObservers() {
+        let nc = NotificationCenter.default
+        for obs in windowObservers { nc.removeObserver(obs) }
+        windowObservers.removeAll()
+    }
+
+    private func clearAppObservers() {
+        let nc = NotificationCenter.default
+        for obs in appObservers { nc.removeObserver(obs) }
+        appObservers.removeAll()
+    }
+}
+
+private struct WindowVisibilityObserverView: NSViewRepresentable {
+    let onVisibilityChanged: (Bool) -> Void
+
+    func makeNSView(context: Context) -> VisibilityObservingNSView {
+        let view = VisibilityObservingNSView()
+        view.onVisibilityChanged = onVisibilityChanged
+        return view
+    }
+
+    func updateNSView(_ nsView: VisibilityObservingNSView, context: Context) {
+        nsView.onVisibilityChanged = onVisibilityChanged
+    }
+
+    static func dismantleNSView(_ nsView: VisibilityObservingNSView, coordinator: ()) {
+        nsView.tearDown()
     }
 }

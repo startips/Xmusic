@@ -2,12 +2,13 @@ import Foundation
 import XmusicSdk
 
 /// Host-injected `URLSession` implementation of `XmusicSdk.NativeHttpClient` for Apple platforms (macOS/iOS).
-/// Uses Apple's native TLS stack & system proxy settings, enforces a 16 MB streaming cap,
-/// and applies SSRF URL + 3xx redirect validation when `request.enforceSsrf == true`.
+/// Uses a single shared ephemeral `URLSession` with Apple's native TLS stack & system proxy settings,
+/// enforces a 16 MB streaming cap, restricts schemes to `http`/`https`, and applies SSRF URL + 3xx redirect
+/// validation when `request.enforceSsrf == true`.
 public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
     public static let maxResponseBytes = ScriptURLValidator.maxDecompressedResponseBytes
 
-    private final class RequestSessionDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+    private final class TaskState {
         let enforceSsrf: Bool
         let allowLoopback: Bool
         let maxBytes: Int
@@ -15,6 +16,7 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
         var data = Data()
         var httpResponse: HTTPURLResponse?
         var ssrfError: String?
+        var invalidSchemeError: String?
         var overflowed = false
         var transportError: Error?
 
@@ -22,6 +24,19 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
             self.enforceSsrf = enforceSsrf
             self.allowLoopback = allowLoopback
             self.maxBytes = maxBytes
+        }
+    }
+
+    private final class SharedSessionDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var states: [Int: TaskState] = [:]
+
+        func register(_ taskId: Int, state: TaskState) {
+            lock.withLock { states[taskId] = state }
+        }
+
+        func remove(_ taskId: Int) -> TaskState? {
+            lock.withLock { states.removeValue(forKey: taskId) }
         }
 
         func urlSession(
@@ -31,8 +46,21 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            if enforceSsrf && !allowLoopback, let url = request.url, !ScriptURLValidator.isAllowedResolvingDNS(url) {
-                ssrfError = "Blocked local/private network redirect"
+            let state: TaskState? = lock.withLock { states[task.taskIdentifier] }
+            guard let state else {
+                completionHandler(nil)
+                return
+            }
+            guard let url = request.url,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                lock.withLock { state.invalidSchemeError = "Blocked non-http(s) redirect" }
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            if state.enforceSsrf && !state.allowLoopback && !ScriptURLValidator.isAllowedResolvingDNS(url) {
+                lock.withLock { state.ssrfError = "Blocked local/private network redirect" }
                 completionHandler(nil)
                 task.cancel()
                 return
@@ -46,34 +74,74 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
             didReceive response: URLResponse,
             completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
         ) {
-            httpResponse = response as? HTTPURLResponse
-            completionHandler(.allow)
+            let shouldCancel: Bool = lock.withLock {
+                guard let state = states[dataTask.taskIdentifier] else { return true }
+                state.httpResponse = response as? HTTPURLResponse
+                if response.expectedContentLength > Int64(state.maxBytes) {
+                    state.overflowed = true
+                    return true
+                }
+                return false
+            }
+            completionHandler(shouldCancel ? .cancel : .allow)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-            if data.count + chunk.count > maxBytes {
-                overflowed = true
-                dataTask.cancel()
-                return
+            let shouldCancel: Bool = lock.withLock {
+                guard let state = states[dataTask.taskIdentifier] else { return true }
+                if state.data.count + chunk.count > state.maxBytes {
+                    state.overflowed = true
+                    return true
+                }
+                state.data.append(chunk)
+                return false
             }
-            data.append(chunk)
+            if shouldCancel {
+                dataTask.cancel()
+            }
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            transportError = error
-            semaphore.signal()
+            let state: TaskState? = lock.withLock {
+                guard let st = states[task.taskIdentifier] else { return nil }
+                st.transportError = error
+                return st
+            }
+            state?.semaphore.signal()
         }
     }
 
-    public var allowLoopbackForTest = false
+    private let stateLock = NSLock()
+    private var _allowLoopbackForTest = false
+    private let delegate = SharedSessionDelegate()
+    private let session: URLSession
 
-    public init() {}
+    public var allowLoopbackForTest: Bool {
+        get { stateLock.withLock { _allowLoopbackForTest } }
+        set { stateLock.withLock { _allowLoopbackForTest = newValue } }
+    }
+
+    public init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 60.0
+        config.timeoutIntervalForResource = 65.0
+        self.session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+    }
 
     public func execute(request: NativeHttpRequest) throws -> NativeHttpResponse {
-        guard let url = URL(string: request.url) else {
+        guard let url = URL(string: request.url),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
             throw NativeSdkError.InvalidInput(reason: "Invalid URL: \(request.url)")
         }
-        if request.enforceSsrf && !allowLoopbackForTest && !ScriptURLValidator.isAllowedResolvingDNS(url) {
+        let allowLoopback = allowLoopbackForTest
+        if request.enforceSsrf && !allowLoopback && !ScriptURLValidator.isAllowedResolvingDNS(url) {
             throw NativeSdkError.SsrfBlocked(reason: "Blocked local/private network request")
         }
 
@@ -94,41 +162,38 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
             urlRequest.httpBody = body
         }
 
-        let delegate = RequestSessionDelegate(
+        let state = TaskState(
             enforceSsrf: request.enforceSsrf,
-            allowLoopback: allowLoopbackForTest,
+            allowLoopback: allowLoopback,
             maxBytes: Self.maxResponseBytes
         )
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = timeoutSec
-        config.timeoutIntervalForResource = timeoutSec + 2.0
-
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
         let task = session.dataTask(with: urlRequest)
+        let taskId = task.taskIdentifier
+        delegate.register(taskId, state: state)
+        defer { _ = delegate.remove(taskId) }
         task.resume()
 
-        let waitResult = delegate.semaphore.wait(timeout: .now() + timeoutSec + 3.0)
+        let waitResult = state.semaphore.wait(timeout: .now() + timeoutSec + 3.0)
         if waitResult == .timedOut {
             task.cancel()
             throw NativeSdkError.Timeout(reason: "HTTP request timed out")
         }
-        if let ssrf = delegate.ssrfError {
+        if let invalidScheme = state.invalidSchemeError {
+            throw NativeSdkError.InvalidInput(reason: invalidScheme)
+        }
+        if let ssrf = state.ssrfError {
             throw NativeSdkError.SsrfBlocked(reason: ssrf)
         }
-        if delegate.overflowed {
+        if state.overflowed {
             throw NativeSdkError.Network(reason: "Response body exceeds \(Self.maxResponseBytes) bytes")
         }
-        if let err = delegate.transportError {
+        if let err = state.transportError {
             throw NativeSdkError.Network(reason: err.localizedDescription)
         }
 
-        let status = delegate.httpResponse?.statusCode ?? 0
+        let status = state.httpResponse?.statusCode ?? 0
         var respHeaders: [NativeHttpHeader] = []
-        if let all = delegate.httpResponse?.allHeaderFields {
+        if let all = state.httpResponse?.allHeaderFields {
             for (k, v) in all {
                 respHeaders.append(NativeHttpHeader(name: String(describing: k), value: String(describing: v)))
             }
@@ -137,8 +202,8 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
             statusCode: UInt16(clamping: status),
             statusMessage: HTTPURLResponse.localizedString(forStatusCode: status),
             headers: respHeaders,
-            body: delegate.data,
-            finalUrl: delegate.httpResponse?.url?.absoluteString ?? request.url
+            body: state.data,
+            finalUrl: state.httpResponse?.url?.absoluteString ?? request.url
         )
     }
 }

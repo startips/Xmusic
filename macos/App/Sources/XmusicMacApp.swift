@@ -6,6 +6,8 @@ extension Notification.Name {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var mainWindow: NSWindow?
+    var openMainWindow: (@MainActor () -> Void)?
     var hideToMenuBarOnClose: () -> Bool = { true }
     var onSpaceKeyPressed: (() -> Void)?
     var onSeekRelative: ((Double) -> Void)?
@@ -58,18 +60,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
-            showMainWindow()
+        MainActor.assumeIsolated {
+            let mainVisible = mainWindow.map { $0.isVisible && !$0.isMiniaturized } ?? false
+            if !flag || !mainVisible {
+                showMainWindow()
+            }
         }
         return true
     }
 
+    @MainActor
     func showMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        for window in NSApp.windows where window.canBecomeMain {
-            window.makeKeyAndOrderFront(nil)
-            break
+        if let win = mainWindow {
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.makeKeyAndOrderFront(nil)
+            return
         }
+        if let candidate = NSApp.windows.first(where: { win in
+            guard win.canBecomeMain, !(win is NSPanel) else { return false }
+            let id = win.identifier?.rawValue ?? ""
+            return !id.localizedCaseInsensitiveContains("settings") && !id.localizedCaseInsensitiveContains("preferences")
+        }) {
+            mainWindow = candidate
+            if candidate.isMiniaturized {
+                candidate.deminiaturize(nil)
+            }
+            candidate.makeKeyAndOrderFront(nil)
+            return
+        }
+        openMainWindow?()
+    }
+}
+
+private struct MainWindowAccessor: NSViewRepresentable {
+    let onResolve: @MainActor (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let resolve = onResolve
+        Task { @MainActor [weak view] in
+            if let window = view?.window {
+                resolve(window)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        let resolve = onResolve
+        Task { @MainActor [weak nsView] in
+            if let window = nsView?.window {
+                resolve(window)
+            }
+        }
+    }
+}
+
+private struct MainWindowSceneHost<Content: View>: View {
+    @Environment(\.openWindow) private var openWindow
+    let appDelegate: AppDelegate
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .background(
+                MainWindowAccessor { window in
+                    appDelegate.mainWindow = window
+                }
+            )
+            .onAppear {
+                let open = openWindow
+                appDelegate.openMainWindow = {
+                    open(id: "main")
+                }
+            }
     }
 }
 
@@ -82,38 +149,42 @@ struct XmusicMacApp: App {
 
     var body: some Scene {
         Window("Xmusic", id: "main") {
-            MainWindowView()
-                .environment(appModel)
-                .preferredColorScheme(appModel.preferredColorScheme)
-                .frame(minWidth: 880, minHeight: 580)
-                .onAppear {
-                    let model = appModel
-                    let delegate = appDelegate
-                    appDelegate.hideToMenuBarOnClose = { [weak model] in
-                        model?.settings.macHideToMenuBarOnClose ?? true
-                    }
-                    appDelegate.onSpaceKeyPressed = { [weak model] in
-                        Task { @MainActor in
-                            model?.togglePlayPause()
+            MainWindowSceneHost(appDelegate: appDelegate) {
+                MainWindowView()
+                    .environment(appModel)
+                    .preferredColorScheme(appModel.preferredColorScheme)
+                    .frame(minWidth: 880, minHeight: 580)
+                    .onAppear {
+                        let model = appModel
+                        let delegate = appDelegate
+                        appDelegate.hideToMenuBarOnClose = { [weak model] in
+                            model?.settings.macHideToMenuBarOnClose ?? true
+                        }
+                        appDelegate.onSpaceKeyPressed = { [weak model] in
+                            Task { @MainActor in
+                                model?.togglePlayPause()
+                            }
+                        }
+                        appDelegate.onSeekRelative = { [weak model] delta in
+                            Task { @MainActor in
+                                model?.seekBy(deltaSeconds: delta)
+                            }
+                        }
+                        appDelegate.onDidBecomeActive = { [weak model] in
+                            Task { @MainActor in
+                                model?.onAppDidBecomeActive()
+                            }
+                        }
+                        appDelegate.onWillTerminateApp = { [weak model] in
+                            model?.onAppWillTerminate()
+                        }
+                        model.attachDesktopSurfaces {
+                            Task { @MainActor in
+                                delegate.showMainWindow()
+                            }
                         }
                     }
-                    appDelegate.onSeekRelative = { [weak model] delta in
-                        Task { @MainActor in
-                            model?.seekBy(deltaSeconds: delta)
-                        }
-                    }
-                    appDelegate.onDidBecomeActive = { [weak model] in
-                        Task { @MainActor in
-                            model?.onAppDidBecomeActive()
-                        }
-                    }
-                    appDelegate.onWillTerminateApp = { [weak model] in
-                        model?.onAppWillTerminate()
-                    }
-                    model.attachDesktopSurfaces {
-                        delegate.showMainWindow()
-                    }
-                }
+            }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 780)

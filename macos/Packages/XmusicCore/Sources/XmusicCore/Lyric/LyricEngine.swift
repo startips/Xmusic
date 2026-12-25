@@ -74,7 +74,7 @@ public enum LyricEngine {
         guard !trimmedBase.isEmpty else { return .empty }
 
         let offsetMs = extractOffsetMs(from: trimmedBase)
-        let mainEntries = parseTimedLines(trimmedBase)
+        let mainEntries = parseTimedLinesWithInlineTranslation(trimmedBase)
         guard !mainEntries.isEmpty else { return .empty }
 
         let transEntries = parseTimedLines(info.tlyric)
@@ -93,7 +93,7 @@ public enum LyricEngine {
         var anyWords = false
 
         for i in 0..<mainEntries.count {
-            let (timeMs, text) = mainEntries[i]
+            let (timeMs, text, inlineTrans) = mainEntries[i]
             let words = nearestValue(in: wordMap, for: timeMs, toleranceMs: 80) ?? []
             if !words.isEmpty { anyWords = true }
 
@@ -106,7 +106,7 @@ public enum LyricEngine {
                 nextStartMs = timeMs + 5000
             }
 
-            let translation = nearestValue(in: transMap, for: timeMs, toleranceMs: 80)
+            let translation = nearestValue(in: transMap, for: timeMs, toleranceMs: 80) ?? inlineTrans
             let roma = nearestValue(in: romaMap, for: timeMs, toleranceMs: 80)
 
             result.append(
@@ -234,9 +234,9 @@ public enum LyricEngine {
         return 0
     }
 
-    private static func parseTimedLines(_ raw: String) -> [(Int, String)] {
+    private static func parseTimedLinesWithInlineTranslation(_ raw: String) -> [(Int, String, String?)] {
         guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        var byTime: [Int: String] = [:]
+        var byTime: [Int: (text: String, translation: String?)] = [:]
         let lines = raw.components(separatedBy: CharacterSet.newlines)
 
         for rawLine in lines {
@@ -256,13 +256,21 @@ public enum LyricEngine {
             for tm in timeMatches {
                 let label = fieldNS.substring(with: tm.range)
                 guard let ms = parseTimeLabelMs(label) else { continue }
-                if byTime[ms] == nil {
-                    byTime[ms] = text
+                if let existing = byTime[ms] {
+                    if existing.text != text, existing.translation == nil {
+                        byTime[ms] = (existing.text, text)
+                    }
+                } else {
+                    byTime[ms] = (text, nil)
                 }
             }
         }
 
-        return byTime.sorted { $0.key < $1.key }
+        return byTime.sorted { $0.key < $1.key }.map { ($0.key, $0.value.text, $0.value.translation) }
+    }
+
+    private static func parseTimedLines(_ raw: String) -> [(Int, String)] {
+        parseTimedLinesWithInlineTranslation(raw).map { ($0.0, $0.1) }
     }
 
     private static func parseWordTimedLines(_ lxlyric: String) -> [(Int, [LyricWordSpan])] {

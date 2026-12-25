@@ -8,28 +8,56 @@ final class MiniPlayerPanelController {
     private var panel: NSPanel?
     private weak var appModel: AppStateModel?
     private var onShowMainWindow: (() -> Void)?
+    private var screenObserver: NSObjectProtocol?
 
     func attach(appModel: AppStateModel, onShowMainWindow: @escaping () -> Void) {
         self.appModel = appModel
         self.onShowMainWindow = onShowMainWindow
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.clampPanelToScreens() }
+            }
+        }
     }
 
     func sync(visible: Bool) {
         if visible {
             ensurePanel()
+            attachHostingViewIfNeeded()
+            clampPanelToScreens()
             panel?.orderFrontRegardless()
         } else {
             panel?.orderOut(nil)
+            panel?.contentView = NSView()
         }
     }
 
     func teardown() {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+        panel?.contentView = NSView()
         panel?.close()
         panel = nil
     }
 
+    private func clampPanelToScreens() {
+        guard let panel else { return }
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        guard !screens.isEmpty else { return }
+        let clamped = DesktopLyricsPanelController.clampedOrigin(for: panel.frame, visibleScreenFrames: screens)
+        if clamped != panel.frame.origin {
+            panel.setFrameOrigin(clamped)
+        }
+    }
+
     private func ensurePanel() {
-        guard panel == nil, let appModel, let onShowMainWindow else { return }
+        guard panel == nil else { return }
 
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let w: CGFloat = 312
@@ -49,23 +77,30 @@ final class MiniPlayerPanelController {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isMovableByWindowBackground = true
         p.hidesOnDeactivate = false
+        p.contentView = NSView()
+        self.panel = p
+    }
 
+    private func attachHostingViewIfNeeded() {
+        guard let panel, let appModel, let onShowMainWindow else { return }
+        if panel.contentView is NSHostingView<AnyView> { return }
         let host = NSHostingView(
-            rootView: MiniPlayerContentView(
-                onExpandMain: { [weak appModel] in
-                    appModel?.isMiniPlayerPresented = false
-                    onShowMainWindow()
-                },
-                onClose: { [weak appModel] in
-                    appModel?.isMiniPlayerPresented = false
-                }
+            rootView: AnyView(
+                MiniPlayerContentView(
+                    onExpandMain: { [weak appModel] in
+                        appModel?.isMiniPlayerPresented = false
+                        onShowMainWindow()
+                    },
+                    onClose: { [weak appModel] in
+                        appModel?.isMiniPlayerPresented = false
+                    }
+                )
+                .environment(appModel)
             )
-            .environment(appModel)
         )
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
-        p.contentView = host
-        self.panel = p
+        panel.contentView = host
     }
 }
 

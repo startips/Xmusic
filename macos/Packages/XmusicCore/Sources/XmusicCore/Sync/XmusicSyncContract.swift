@@ -1,5 +1,93 @@
 import Darwin
 import Foundation
+import LocalAuthentication
+import Security
+
+public protocol SyncTokenStore: Sendable {
+    func loadToken(account: String) -> String?
+    @discardableResult
+    func saveToken(_ token: String, account: String) -> Bool
+    func deleteToken(account: String)
+}
+
+public final class InMemorySyncTokenStore: SyncTokenStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [String: String] = [:]
+
+    public init() {}
+
+    public func loadToken(account: String) -> String? {
+        lock.withLock { tokens[account] }
+    }
+
+    @discardableResult
+    public func saveToken(_ token: String, account: String) -> Bool {
+        lock.withLock { tokens[account] = token }
+        return true
+    }
+
+    public func deleteToken(account: String) {
+        lock.withLock { _ = tokens.removeValue(forKey: account) }
+    }
+}
+
+/// Keychain-backed token store for macOS. Intentionally avoids `kSecUseDataProtectionKeychain`
+/// (which requires provisioning entitlements on unsigned builds) and attaches a non-interactive
+/// `LAContext` so locked CI keychains fail immediately (`errSecInteractionNotAllowed`) instead of hanging.
+public final class KeychainSyncTokenStore: SyncTokenStore, @unchecked Sendable {
+    private let service: String
+
+    public init(service: String = "com.startips.xmusic.sync") {
+        self.service = service
+    }
+
+    private func baseQuery(account: String) -> [String: Any] {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecUseAuthenticationContext as String: context,
+        ]
+    }
+
+    public func loadToken(account: String) -> String? {
+        var query = baseQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else {
+            return nil
+        }
+        let token = String(decoding: data, as: UTF8.self)
+        return token.isEmpty ? nil : token
+    }
+
+    @discardableResult
+    public func saveToken(_ token: String, account: String) -> Bool {
+        let data = Data(token.utf8)
+        let query = baseQuery(account: account)
+        let attributes: [String: Any] = [kSecValueData as String: data]
+        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        if updateStatus == errSecItemNotFound {
+            var addQuery = query
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        }
+        return false
+    }
+
+    public func deleteToken(account: String) {
+        let query = baseQuery(account: account)
+        _ = SecItemDelete(query as CFDictionary)
+    }
+}
 
 public enum SyncModule: String, CaseIterable, Codable, Sendable {
     case playlists = "playlists"
@@ -95,10 +183,48 @@ public enum XmusicSyncContract {
             throw URLError(.badURL)
         }
         let lower = trimmed.lowercased()
+        let withScheme: String
         if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
-            return trimmed
+            withScheme = trimmed
+        } else if lower.contains("://") {
+            throw URLError(.unsupportedURL)
+        } else {
+            withScheme = "https://\(trimmed)"
         }
-        return "https://\(trimmed)"
+        guard let components = URLComponents(string: withScheme),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              components.user == nil,
+              components.password == nil,
+              let host = components.host?.trimmingCharacters(in: CharacterSet(charactersIn: " []")).lowercased(),
+              !host.isEmpty else {
+            throw URLError(.badURL)
+        }
+        if scheme == "http" && !isLocalOrLanHost(host) {
+            throw URLError(.secureConnectionFailed)
+        }
+        var normalized = withScheme
+        while normalized.hasSuffix("/") {
+            normalized.removeLast()
+        }
+        return normalized
+    }
+
+    private static func isLocalOrLanHost(_ host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") {
+            return true
+        }
+        var v4 = in_addr()
+        if host.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
+            let h = UInt32(bigEndian: v4.s_addr)
+            let b0 = (h >> 24) & 0xFF
+            let b1 = (h >> 16) & 0xFF
+            return b0 == 127 || b0 == 10 || (b0 == 172 && (16...31).contains(b1)) || (b0 == 192 && b1 == 168)
+        }
+        if host == "::1" {
+            return true
+        }
+        return false
     }
 
     public static func toWebSocketURL(_ httpBase: String) -> String {

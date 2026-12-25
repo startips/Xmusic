@@ -199,7 +199,11 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, key, -1, Self.sqliteTransient)
-        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_DONE { return nil }
+        guard rc == SQLITE_ROW else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
 
         if sqlite3_column_type(stmt, 1) != SQLITE_NULL, let cBlob = sqlite3_column_text(stmt, 1) {
             let fileName = String(cString: cBlob)
@@ -232,6 +236,34 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         }
     }
 
+    public func listKeys(withPrefix prefix: String) throws -> [String] {
+        guard !prefix.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        let pattern = "\(Self.escapeLikeTerm(prefix))%"
+        var stmt: OpaquePointer?
+        let sql = "SELECT k FROM kv_store WHERE k LIKE ? ESCAPE '\\';"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, pattern, -1, Self.sqliteTransient)
+        var keys: [String] = []
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(stmt, 0) {
+                    keys.append(String(cString: cStr))
+                }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+            }
+        }
+        return keys
+    }
+
     public func removeItems(withPrefix prefix: String) throws {
         guard !prefix.isEmpty else { return }
         lock.lock()
@@ -241,13 +273,21 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         var blobFiles: [String] = []
         var selectStmt: OpaquePointer?
         let selectSQL = "SELECT blob_file FROM kv_store WHERE k LIKE ? ESCAPE '\\' AND blob_file IS NOT NULL;"
-        if sqlite3_prepare_v2(db, selectSQL, -1, &selectStmt, nil) == SQLITE_OK {
-            defer { sqlite3_finalize(selectStmt) }
-            sqlite3_bind_text(selectStmt, 1, pattern, -1, Self.sqliteTransient)
-            while sqlite3_step(selectStmt) == SQLITE_ROW {
+        guard sqlite3_prepare_v2(db, selectSQL, -1, &selectStmt, nil) == SQLITE_OK else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(selectStmt) }
+        sqlite3_bind_text(selectStmt, 1, pattern, -1, Self.sqliteTransient)
+        while true {
+            let rc = sqlite3_step(selectStmt)
+            if rc == SQLITE_ROW {
                 if let cStr = sqlite3_column_text(selectStmt, 0) {
                     blobFiles.append(String(cString: cStr))
                 }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
             }
         }
 
@@ -336,11 +376,18 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         }
 
         var result: [MusicTrack] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let cStr = sqlite3_column_text(stmt, 0) else { continue }
-            let json = String(cString: cStr)
-            if let track = MusicTrack.fromStorageJSONString(json) {
-                result.append(track)
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                guard let cStr = sqlite3_column_text(stmt, 0) else { continue }
+                let json = String(cString: cStr)
+                if let track = MusicTrack.fromStorageJSONString(json) {
+                    result.append(track)
+                }
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
             }
         }
         return result
@@ -371,8 +418,12 @@ public final class XmusicStorageEngine: @unchecked Sendable {
         }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, key, -1, Self.sqliteTransient)
-        guard sqlite3_step(stmt) == SQLITE_ROW,
-              sqlite3_column_type(stmt, 0) != SQLITE_NULL,
+        let rc = sqlite3_step(stmt)
+        if rc == SQLITE_DONE { return nil }
+        guard rc == SQLITE_ROW else {
+            throw StorageError.sqlFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        guard sqlite3_column_type(stmt, 0) != SQLITE_NULL,
               let cStr = sqlite3_column_text(stmt, 0) else {
             return nil
         }

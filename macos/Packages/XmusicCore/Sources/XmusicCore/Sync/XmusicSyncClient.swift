@@ -63,10 +63,12 @@ public actor XmusicSyncClient {
     private static let reconnectDelaysSec: [UInt64] = [2, 4, 8, 15, 30]
     private static let allModules: [String] = SyncModule.allCases.map(\.rawValue)
 
+    private static let tokenAccountPrefix = "sync_token_"
     private let storage: XmusicStorageEngine
     private let playlists: PlaylistRepository
     private let stats: ListeningStatsRepository
     private let userApis: UserApiRepository
+    private let tokenStore: any SyncTokenStore
     private let session: URLSession
     private let getCurrentSettings: @Sendable () -> AppSettings
     private let applyRestoredSettings: @Sendable (AppSettings, String) -> Void
@@ -74,6 +76,7 @@ public actor XmusicSyncClient {
     private let onStateChanged: (@Sendable (XmusicSyncState) -> Void)?
 
     private var config: StoredSyncConfig
+    private var tokenStoredInKeychain = false
     private var state = XmusicSyncState()
     private var applyingRemoteModule: String?
     private var inForeground = true
@@ -95,6 +98,7 @@ public actor XmusicSyncClient {
         stats: ListeningStatsRepository,
         userApis: UserApiRepository,
         session: URLSession? = nil,
+        tokenStore: any SyncTokenStore = KeychainSyncTokenStore(),
         getCurrentSettings: @escaping @Sendable () -> AppSettings,
         applyRestoredSettings: @escaping @Sendable (AppSettings, String) -> Void,
         onEqProfilesRestored: (@Sendable () -> Void)? = nil,
@@ -104,6 +108,7 @@ public actor XmusicSyncClient {
         self.playlists = playlists
         self.stats = stats
         self.userApis = userApis
+        self.tokenStore = tokenStore
         if let session {
             self.session = session
         } else {
@@ -117,7 +122,25 @@ public actor XmusicSyncClient {
         self.onEqProfilesRestored = onEqProfilesRestored
         self.onStateChanged = onStateChanged
 
-        let loaded = XmusicSyncContract.parseConfigJSON(try? storage.getItem(XmusicSyncContract.keyConfig))
+        var loaded = XmusicSyncContract.parseConfigJSON(try? storage.getItem(XmusicSyncContract.keyConfig))
+        var inKeychain = false
+        if !loaded.deviceId.isEmpty {
+            let acct = "\(Self.tokenAccountPrefix)\(loaded.deviceId)"
+            if let kcToken = tokenStore.loadToken(account: acct), !kcToken.isEmpty {
+                loaded.token = kcToken
+                inKeychain = true
+            } else if !loaded.token.isEmpty {
+                if tokenStore.saveToken(loaded.token, account: acct) {
+                    inKeychain = true
+                    var persisted = loaded
+                    persisted.token = ""
+                    if let serialized = try? XmusicSyncContract.serializeConfigJSON(persisted) {
+                        try? storage.setItem(XmusicSyncContract.keyConfig, value: serialized)
+                    }
+                }
+            }
+        }
+        self.tokenStoredInKeychain = inKeychain
         self.config = loaded
         self.state.isPaired = loaded.isPaired
         self.state.serverUrl = loaded.serverUrl
@@ -188,6 +211,11 @@ public actor XmusicSyncClient {
             let serverName = (resp["serverName"] as? String) ?? ""
             let returnedDeviceName = (resp["deviceName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? finalName
 
+            let prevDeviceId = config.deviceId
+            if !prevDeviceId.isEmpty && prevDeviceId != deviceId {
+                tokenStore.deleteToken(account: "\(Self.tokenAccountPrefix)\(prevDeviceId)")
+            }
+            tokenStoredInKeychain = tokenStore.saveToken(token, account: "\(Self.tokenAccountPrefix)\(deviceId)")
             updateConfig { prev in
                 var next = prev
                 next.serverUrl = baseUrl
@@ -221,6 +249,10 @@ public actor XmusicSyncClient {
         closeWebSocket(reason: "Unpaired")
         for t in debounceTasks.values { t.cancel() }
         debounceTasks.removeAll()
+        if !old.deviceId.isEmpty {
+            tokenStore.deleteToken(account: "\(Self.tokenAccountPrefix)\(old.deviceId)")
+        }
+        tokenStoredInKeychain = false
 
         updateConfig { prev in
             var next = prev
@@ -816,6 +848,10 @@ public actor XmusicSyncClient {
             return
         }
         closeWebSocket(reason: "Unauthorized")
+        if !config.deviceId.isEmpty {
+            tokenStore.deleteToken(account: "\(Self.tokenAccountPrefix)\(config.deviceId)")
+        }
+        tokenStoredInKeychain = false
         updateConfig { prev in
             var next = prev
             next.token = ""
@@ -875,7 +911,11 @@ public actor XmusicSyncClient {
 
     private func updateConfig(_ transform: (StoredSyncConfig) -> StoredSyncConfig) {
         config = transform(config)
-        if let serialized = try? XmusicSyncContract.serializeConfigJSON(config) {
+        var toPersist = config
+        if tokenStoredInKeychain && !toPersist.token.isEmpty {
+            toPersist.token = ""
+        }
+        if let serialized = try? XmusicSyncContract.serializeConfigJSON(toPersist) {
             try? storage.setItem(XmusicSyncContract.keyConfig, value: serialized)
         }
         state.isPaired = config.isPaired

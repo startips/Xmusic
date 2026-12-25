@@ -6,7 +6,6 @@ import XmusicCore
 struct MainWindowView: View {
     @Environment(AppStateModel.self) private var app
     @Environment(\.colorScheme) private var colorScheme
-    @FocusState private var isCommandInputFocused: Bool
     @FocusState private var isSearchFieldFocused: Bool
 
     @State private var isDropTargeted = false
@@ -61,32 +60,17 @@ struct MainWindowView: View {
                     .padding(.bottom, 14)
 
                     if let toast = app.toastMessage {
-                        VStack {
-                            Text(toast)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(primaryText)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.5))
-                                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
-                                .padding(.top, 14)
-                            Spacer()
-                        }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        ToastBannerOverlay(
+                            message: toast,
+                            primaryText: primaryText,
+                            borderColor: borderColor
+                        )
                     }
                 }
                 .inspector(isPresented: $app.isInspectorPresented) {
-                    QueueInspectorView(
-                        tracks: app.playback.queue,
-                        currentTrackId: app.playback.currentTrack?.id,
-                        prefetchedTrackId: app.playback.prefetchedTrackId,
-                        playMode: app.playback.playMode,
-                        playModeLabel: app.playModeLabel(app.playback.playMode),
+                    QueueInspectorContainerView(
                         accentColor: app.effectiveAccentColor,
-                        secondaryText: secondaryText,
-                        onPlay: { app.playTrack($0) },
-                        onCyclePlayMode: { app.cyclePlayMode() }
+                        secondaryText: secondaryText
                     )
                     .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
                 }
@@ -131,8 +115,12 @@ struct MainWindowView: View {
             }
 
             if app.isCommandPalettePresented {
-                commandPaletteOverlay
-                    .zIndex(10)
+                CommandPaletteOverlayView(
+                    primaryText: primaryText,
+                    secondaryText: secondaryText,
+                    borderColor: borderColor
+                )
+                .zIndex(10)
             }
         }
         .tint(app.effectiveAccentColor)
@@ -235,8 +223,89 @@ struct MainWindowView: View {
     // MARK: - Sidebar
 
     private var sidebar: some View {
+        MainSidebarView(
+            showNewPlaylistPopover: $showNewPlaylistPopover,
+            newPlaylistName: $newPlaylistName,
+            renamingPlaylist: $renamingPlaylist,
+            renameDraft: $renameDraft,
+            onCommitNewPlaylist: commitNewPlaylist
+        )
+    }
+
+    private func commitNewPlaylist() {
+        let trimmed = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        app.createUserPlaylist(name: trimmed)
+        newPlaylistName = ""
+        showNewPlaylistPopover = false
+    }
+
+    // MARK: - Main Detail Content Router
+
+    private var contentArea: some View {
+        MainDetailContentView(
+            primaryText: primaryText,
+            secondaryText: secondaryText,
+            borderColor: borderColor,
+            playlistFilterQuery: $playlistFilterQuery,
+            isSearchFieldFocused: $isSearchFieldFocused
+        )
+    }
+}
+
+private struct ToastBannerOverlay: View {
+    let message: String
+    let primaryText: Color
+    let borderColor: Color
+
+    var body: some View {
+        VStack {
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(primaryText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+                .padding(.top, 14)
+            Spacer()
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+}
+
+private struct QueueInspectorContainerView: View {
+    @Environment(AppStateModel.self) private var app
+    let accentColor: Color
+    let secondaryText: Color
+
+    var body: some View {
+        QueueInspectorView(
+            tracks: app.playback.queue,
+            currentTrackId: app.playback.currentTrack?.id,
+            prefetchedTrackId: app.playback.prefetchedTrackId,
+            playMode: app.playback.playMode,
+            playModeLabel: app.playModeLabel(app.playback.playMode),
+            accentColor: accentColor,
+            secondaryText: secondaryText,
+            onPlay: { app.playTrack($0) },
+            onCyclePlayMode: { app.cyclePlayMode() }
+        )
+    }
+}
+
+private struct MainSidebarView: View {
+    @Environment(AppStateModel.self) private var app
+    @Binding var showNewPlaylistPopover: Bool
+    @Binding var newPlaylistName: String
+    @Binding var renamingPlaylist: UserPlaylistInfo?
+    @Binding var renameDraft: String
+    let onCommitNewPlaylist: () -> Void
+
+    var body: some View {
         @Bindable var app = app
-        return List(selection: $app.selectedSidebar) {
+        List(selection: $app.selectedSidebar) {
             Section("nav.section.discover") {
                 ForEach(NavigationSection.discover) { item in
                     Label(item.titleKey, systemImage: item.systemImage)
@@ -281,7 +350,7 @@ struct MainWindowView: View {
                                         .frame(width: 6, height: 6)
                                         .help(String(localized: "playlist.refresh.update_available"))
                                 }
-                                let count = app.tracksForPlaylist(list.id).count
+                                let count = app.playlistTrackCount(list.id)
                                 if count > 0 {
                                     Text("\(count)")
                                         .font(.system(size: 11))
@@ -327,17 +396,13 @@ struct MainWindowView: View {
                                 .font(.system(size: 13, weight: .semibold))
                             TextField("playlist.name.placeholder", text: $newPlaylistName)
                                 .textFieldStyle(.roundedBorder)
-                                .onSubmit {
-                                    commitNewPlaylist()
-                                }
+                                .onSubmit(onCommitNewPlaylist)
                             HStack {
                                 Spacer()
-                                Button("action.create") {
-                                    commitNewPlaylist()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .disabled(newPlaylistName.trimmingCharacters(in: .whitespaces).isEmpty)
+                                Button("action.create", action: onCommitNewPlaylist)
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .disabled(newPlaylistName.trimmingCharacters(in: .whitespaces).isEmpty)
                             }
                         }
                         .padding(14)
@@ -349,14 +414,6 @@ struct MainWindowView: View {
         .listStyle(.sidebar)
     }
 
-    private func commitNewPlaylist() {
-        let trimmed = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        app.createUserPlaylist(name: trimmed)
-        newPlaylistName = ""
-        showNewPlaylistPopover = false
-    }
-
     private func sidebarCount(for section: NavigationSection) -> Int {
         switch section {
         case .favorites: return app.favoriteTracks.count
@@ -365,11 +422,18 @@ struct MainWindowView: View {
         default: return 0
         }
     }
+}
 
-    // MARK: - Main Detail Content Router
+private struct MainDetailContentView: View {
+    @Environment(AppStateModel.self) private var app
+    let primaryText: Color
+    let secondaryText: Color
+    let borderColor: Color
+    @Binding var playlistFilterQuery: String
+    var isSearchFieldFocused: FocusState<Bool>.Binding
 
     @ViewBuilder
-    private var contentArea: some View {
+    var body: some View {
         switch app.selectedSidebar ?? .search {
         case .search:
             searchScreen
@@ -641,7 +705,7 @@ struct MainWindowView: View {
                 TextField("search.placeholder", text: $app.searchKeyword)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
-                    .focused($isSearchFieldFocused)
+                    .focused(isSearchFieldFocused)
                     .onSubmit {
                         app.performSearch()
                     }
@@ -1244,10 +1308,18 @@ struct MainWindowView: View {
     }
 
     // MARK: - Command Palette
+}
 
-    private var commandPaletteOverlay: some View {
+private struct CommandPaletteOverlayView: View {
+    @Environment(AppStateModel.self) private var app
+    @FocusState private var isCommandInputFocused: Bool
+    let primaryText: Color
+    let secondaryText: Color
+    let borderColor: Color
+
+    var body: some View {
         @Bindable var app = app
-        return ZStack {
+        ZStack {
             Color.black.opacity(0.28)
                 .ignoresSafeArea()
                 .onTapGesture {
@@ -1693,11 +1765,7 @@ private struct FloatingPlayerDockView: View {
                         .foregroundStyle(primaryText)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(app.playback.errorMessage ?? app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(app.playback.errorMessage == nil ? secondaryText : Color.red)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    DockSubtitleText(secondaryText: secondaryText)
                 }
                 .frame(minWidth: 140, maxWidth: 230, alignment: .leading)
                 .contentShape(Rectangle())
@@ -1830,6 +1898,20 @@ private struct FloatingPlayerDockView: View {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(accentColor.opacity(0.16))
             .overlay(Image(systemName: "music.note").foregroundStyle(accentColor))
+    }
+}
+
+/// Isolated subview so lyric line changes only repaint the dock subtitle.
+private struct DockSubtitleText: View {
+    @Environment(AppStateModel.self) private var app
+    let secondaryText: Color
+
+    var body: some View {
+        Text(app.playback.errorMessage ?? app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+            .font(.system(size: 11))
+            .foregroundStyle(app.playback.errorMessage == nil ? secondaryText : Color.red)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 }
 

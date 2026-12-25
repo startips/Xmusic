@@ -14,23 +14,42 @@ final class DesktopLyricsPanelController {
     private weak var appModel: AppStateModel?
     private var dragStartMouse: NSPoint?
     private var dragStartOrigin: NSPoint?
+    private var screenObserver: NSObjectProtocol?
 
     func attach(appModel: AppStateModel) {
         self.appModel = appModel
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.clampPanelToScreens() }
+            }
+        }
         sync(enabled: appModel.settings.desktopLyricEnabled, locked: appModel.settings.desktopLyricLocked)
     }
 
     func sync(enabled: Bool, locked: Bool) {
         if enabled {
             ensurePanel()
+            attachHostingViewIfNeeded()
             applyLockState(locked)
+            clampPanelToScreens()
             panel?.orderFrontRegardless()
         } else {
             panel?.orderOut(nil)
+            // Detach SwiftUI hosting tree so hidden panel stops subscribing to high-frequency progress ticks.
+            panel?.contentView = NSView()
         }
     }
 
     func teardown() {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+        panel?.contentView = NSView()
         panel?.close()
         panel = nil
     }
@@ -53,25 +72,61 @@ final class DesktopLyricsPanelController {
     func handleDragEnded() {
         dragStartMouse = nil
         dragStartOrigin = nil
+        clampPanelToScreens()
         if let frame = panel?.frame {
             UserDefaults.standard.set(Double(frame.origin.x), forKey: Self.originXKey)
             UserDefaults.standard.set(Double(frame.origin.y), forKey: Self.originYKey)
         }
     }
 
+    private func clampPanelToScreens() {
+        guard let panel else { return }
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        guard !screens.isEmpty else { return }
+        let clamped = Self.clampedOrigin(for: panel.frame, visibleScreenFrames: screens)
+        if clamped != panel.frame.origin {
+            panel.setFrameOrigin(clamped)
+        }
+    }
+
+    static func clampedOrigin(for frame: NSRect, visibleScreenFrames: [NSRect]) -> NSPoint {
+        guard !visibleScreenFrames.isEmpty else { return frame.origin }
+        let targetScreen = visibleScreenFrames.first { $0.intersects(frame) }
+            ?? visibleScreenFrames.min(by: {
+                let d0 = hypot(frame.midX - $0.midX, frame.midY - $0.midY)
+                let d1 = hypot(frame.midX - $1.midX, frame.midY - $1.midY)
+                return d0 < d1
+            })!
+        let maxX = max(targetScreen.minX, targetScreen.maxX - frame.width)
+        let maxY = max(targetScreen.minY, targetScreen.maxY - frame.height)
+        return NSPoint(
+            x: min(max(frame.origin.x, targetScreen.minX), maxX),
+            y: min(max(frame.origin.y, targetScreen.minY), maxY)
+        )
+    }
+
     private func ensurePanel() {
-        guard panel == nil, let appModel else { return }
+        guard panel == nil else { return }
 
         let defaultWidth: CGFloat = 680
         let defaultHeight: CGFloat = 118
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let screenFrame = NSScreen.main?.visibleFrame ?? screens.first ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let savedX = UserDefaults.standard.object(forKey: Self.originXKey) as? Double
         let savedY = UserDefaults.standard.object(forKey: Self.originYKey) as? Double
-        let originX: CGFloat = savedX.map { CGFloat($0) } ?? (screenFrame.midX - defaultWidth / 2)
-        let originY: CGFloat = savedY.map { CGFloat($0) } ?? (screenFrame.minY + 64)
+        let rawOrigin = NSPoint(
+            x: savedX.map { CGFloat($0) } ?? (screenFrame.midX - defaultWidth / 2),
+            y: savedY.map { CGFloat($0) } ?? (screenFrame.minY + 64)
+        )
+        let initialOrigin = screens.isEmpty
+            ? rawOrigin
+            : Self.clampedOrigin(
+                for: NSRect(origin: rawOrigin, size: NSSize(width: defaultWidth, height: defaultHeight)),
+                visibleScreenFrames: screens
+            )
 
         let p = NSPanel(
-            contentRect: NSRect(x: originX, y: originY, width: defaultWidth, height: defaultHeight),
+            contentRect: NSRect(origin: initialOrigin, size: NSSize(width: defaultWidth, height: defaultHeight)),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -83,18 +138,25 @@ final class DesktopLyricsPanelController {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.hidesOnDeactivate = false
         p.acceptsMouseMovedEvents = true
+        p.contentView = NSView()
+        self.panel = p
+    }
 
+    private func attachHostingViewIfNeeded() {
+        guard let panel, let appModel else { return }
+        if panel.contentView is NSHostingView<AnyView> { return }
         let host = NSHostingView(
-            rootView: DesktopLyricsOverlayView(
-                onDragChanged: { [weak self] in self?.handleDragChanged() },
-                onDragEnded: { [weak self] in self?.handleDragEnded() }
+            rootView: AnyView(
+                DesktopLyricsOverlayView(
+                    onDragChanged: { [weak self] in self?.handleDragChanged() },
+                    onDragEnded: { [weak self] in self?.handleDragEnded() }
+                )
+                .environment(appModel)
             )
-            .environment(appModel)
         )
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
-        p.contentView = host
-        self.panel = p
+        panel.contentView = host
     }
 
     private func applyLockState(_ locked: Bool) {

@@ -33,12 +33,16 @@ public struct BrowseCacheLookup<Value: Sendable>: Sendable {
 /// - Per-source last selected leaderboard / songlist state restoration.
 public final class BrowseCacheRepository: @unchecked Sendable {
     public static let keyPrefix = "@browse_cache__"
+    public static let diskIndexKey = "@browse_cache__index_v1"
     public static let listTTLSec: TimeInterval = 30.0 * 60.0
     public static let searchTTLSec: TimeInterval = 10.0 * 60.0
+    public static let defaultMaxDiskEntries = 80
+    public static let diskMaxAgeSec: TimeInterval = 7.0 * 24.0 * 3600.0
     private static let maxMemEntries = 60
     private static let maxSearchEntries = 30
 
     private let storage: XmusicStorageEngine?
+    private let maxDiskEntries: Int
     private let lock = NSLock()
 
     private var songListsMem: [String: BrowseCacheEntry<SongListPageResult>] = [:]
@@ -46,9 +50,11 @@ public final class BrowseCacheRepository: @unchecked Sendable {
     private var leaderboardDetailMem: [String: BrowseCacheEntry<LeaderboardDetailResult>] = [:]
     private var searchMem: [String: BrowseCacheEntry<[MusicTrack]>] = [:]
     private var lastLeaderboardIdBySource: [String: String] = [:]
+    private var diskIndex: [String: Int64]?
 
-    public init(storage: XmusicStorageEngine? = nil) {
+    public init(storage: XmusicStorageEngine? = nil, maxDiskEntries: Int = defaultMaxDiskEntries) {
         self.storage = storage
+        self.maxDiskEntries = max(1, maxDiskEntries)
     }
 
     // MARK: - Per-source UI Selection Memory
@@ -144,7 +150,8 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         let mKey = Self.songListMemKey(source: result.source, sortId: sortId, tagId: tagId, page: result.page)
         lock.withLock { Self.putBounded(&songListsMem, key: mKey, value: entry, maxCount: Self.maxMemEntries) }
         if let storage, let json = Self.serializeSongListPage(entry) {
-            try? storage.setItem(Self.songListDiskKey(source: result.source, sortId: sortId, tagId: tagId, page: result.page), value: json)
+            let diskKey = Self.songListDiskKey(source: result.source, sortId: sortId, tagId: tagId, page: result.page)
+            writeDiskEntry(storage: storage, key: diskKey, json: json, cachedAtMs: entry.cachedAtMs)
         }
     }
 
@@ -154,7 +161,8 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         let mKey = Self.detailMemKey(source: result.source, id: playlistId)
         lock.withLock { Self.putBounded(&songListDetailMem, key: mKey, value: entry, maxCount: Self.maxMemEntries) }
         if let storage, let json = Self.serializeSongListDetail(entry) {
-            try? storage.setItem(Self.songListDetailDiskKey(source: result.source, playlistId: playlistId), value: json)
+            let diskKey = Self.songListDetailDiskKey(source: result.source, playlistId: playlistId)
+            writeDiskEntry(storage: storage, key: diskKey, json: json, cachedAtMs: entry.cachedAtMs)
         }
     }
 
@@ -164,7 +172,8 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         let mKey = Self.detailMemKey(source: result.source, id: bangId)
         lock.withLock { Self.putBounded(&leaderboardDetailMem, key: mKey, value: entry, maxCount: Self.maxMemEntries) }
         if let storage, let json = Self.serializeLeaderboardDetail(entry) {
-            try? storage.setItem(Self.leaderboardDetailDiskKey(source: result.source, bangId: bangId), value: json)
+            let diskKey = Self.leaderboardDetailDiskKey(source: result.source, bangId: bangId)
+            writeDiskEntry(storage: storage, key: diskKey, json: json, cachedAtMs: entry.cachedAtMs)
         }
     }
 
@@ -182,8 +191,68 @@ public final class BrowseCacheRepository: @unchecked Sendable {
             songListDetailMem.removeAll()
             leaderboardDetailMem.removeAll()
             searchMem.removeAll()
+            diskIndex = nil
         }
         try? storage?.removeItems(withPrefix: Self.keyPrefix)
+    }
+
+    private func writeDiskEntry(storage: XmusicStorageEngine, key: String, json: String, cachedAtMs: Int64) {
+        try? storage.setItem(key, value: json)
+        let eviction: (toDelete: [String], serializedIndex: String?) = lock.withLock {
+            var index = loadDiskIndexLocked(storage: storage)
+            index[key] = cachedAtMs
+            let cutoffMs = cachedAtMs - Int64(Self.diskMaxAgeSec * 1000.0)
+            var removed: [String] = []
+            for (k, ts) in index where k != key && ts > 0 && ts < cutoffMs {
+                removed.append(k)
+            }
+            for k in removed { index.removeValue(forKey: k) }
+            if index.count > maxDiskEntries {
+                let overflow = index
+                    .filter { $0.key != key }
+                    .sorted { $0.value < $1.value }
+                    .prefix(index.count - maxDiskEntries)
+                    .map(\.key)
+                for k in overflow {
+                    index.removeValue(forKey: k)
+                    removed.append(k)
+                }
+            }
+            diskIndex = index
+            let serialized = (try? JSONSerialization.data(withJSONObject: index, options: []))
+                .map { String(decoding: $0, as: UTF8.self) }
+            return (removed, serialized)
+        }
+        for staleKey in eviction.toDelete {
+            try? storage.removeItem(staleKey)
+        }
+        if let serialized = eviction.serializedIndex {
+            try? storage.setItem(Self.diskIndexKey, value: serialized)
+        }
+    }
+
+    private func loadDiskIndexLocked(storage: XmusicStorageEngine) -> [String: Int64] {
+        if let existing = diskIndex {
+            return existing
+        }
+        var loaded: [String: Int64] = [:]
+        if let raw = try? storage.getItem(Self.diskIndexKey),
+           let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for (k, v) in obj where k != Self.diskIndexKey {
+                if let n = v as? NSNumber {
+                    loaded[k] = n.int64Value
+                }
+            }
+        }
+        // Reconcile any pre-index legacy disk cache keys so eviction bounds them too.
+        if let allKeys = try? storage.listKeys(withPrefix: Self.keyPrefix) {
+            for k in allKeys where k != Self.diskIndexKey && loaded[k] == nil {
+                loaded[k] = 0
+            }
+        }
+        diskIndex = loaded
+        return loaded
     }
 
     // MARK: - Key Helpers

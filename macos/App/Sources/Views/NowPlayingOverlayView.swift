@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import XmusicCore
 
@@ -6,9 +7,6 @@ import XmusicCore
 struct NowPlayingOverlayView: View {
     @Environment(AppStateModel.self) private var app
     let onDismiss: () -> Void
-
-    @State private var isUserScrollingLyrics = false
-    @State private var resumeFollowTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -33,7 +31,7 @@ struct NowPlayingOverlayView: View {
                     HStack(spacing: 32) {
                         leftColumn(availableWidth: leftWidth)
                             .frame(width: leftWidth)
-                        rightLyricColumn
+                        NowPlayingLyricColumnView()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .padding(.horizontal, 32)
@@ -247,11 +245,30 @@ struct NowPlayingOverlayView: View {
         }
     }
 
-    private var rightLyricColumn: some View {
+    private var coverPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(.white.opacity(0.08))
+            .overlay(
+                Image(systemName: "music.note")
+                    .font(.system(size: 56))
+                    .foregroundStyle(.white.opacity(0.4))
+            )
+    }
+}
+
+/// Isolated lyric column subscribing to `activeLyricIndex` & scroll state so Metal backdrop,
+/// album art, and spectrum visualizer are never invalidated on every lyric line advance.
+private struct NowPlayingLyricColumnView: View {
+    @Environment(AppStateModel.self) private var app
+    @State private var isUserScrollingLyrics = false
+    @State private var resumeFollowDeadline: Date?
+    @State private var resumeFollowTask: Task<Void, Never>?
+
+    var body: some View {
         let lyrics = app.playback.lyrics
         let activeIdx = app.playback.activeLyricIndex
 
-        return ZStack(alignment: .bottom) {
+        ZStack(alignment: .bottom) {
             if app.playback.isLoadingLyrics {
                 ProgressView()
                     .tint(.white)
@@ -282,6 +299,9 @@ struct NowPlayingOverlayView: View {
                                     showRoma: app.settings.showLyricRoma,
                                     onSeek: {
                                         isUserScrollingLyrics = false
+                                        resumeFollowDeadline = nil
+                                        resumeFollowTask?.cancel()
+                                        resumeFollowTask = nil
                                         app.seek(to: Double(line.timeMs) / 1000.0)
                                     }
                                 )
@@ -292,6 +312,11 @@ struct NowPlayingOverlayView: View {
                         }
                         .padding(.horizontal, 12)
                     }
+                    .background(
+                        LyricScrollWheelMonitor {
+                            pauseAutoFollowTemporarily()
+                        }
+                    )
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 8).onChanged { _ in
                             pauseAutoFollowTemporarily()
@@ -312,7 +337,9 @@ struct NowPlayingOverlayView: View {
                         if isUserScrollingLyrics && activeIdx >= 0 {
                             Button {
                                 isUserScrollingLyrics = false
+                                resumeFollowDeadline = nil
                                 resumeFollowTask?.cancel()
+                                resumeFollowTask = nil
                                 withAnimation(.spring(response: 0.42, dampingFraction: 0.90)) {
                                     proxy.scrollTo(activeIdx, anchor: .center)
                                 }
@@ -331,26 +358,101 @@ struct NowPlayingOverlayView: View {
                 }
             }
         }
+        .onDisappear {
+            resumeFollowTask?.cancel()
+            resumeFollowTask = nil
+            resumeFollowDeadline = nil
+        }
     }
 
     private func pauseAutoFollowTemporarily() {
         isUserScrollingLyrics = true
-        resumeFollowTask?.cancel()
-        resumeFollowTask = Task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            guard !Task.isCancelled else { return }
-            isUserScrollingLyrics = false
+        resumeFollowDeadline = Date().addingTimeInterval(4.0)
+        guard resumeFollowTask == nil else { return }
+        resumeFollowTask = Task { @MainActor in
+            defer { resumeFollowTask = nil }
+            while !Task.isCancelled {
+                guard let deadline = resumeFollowDeadline else { break }
+                let remaining = deadline.timeIntervalSinceNow
+                if remaining <= 0 {
+                    resumeFollowDeadline = nil
+                    isUserScrollingLyrics = false
+                    break
+                }
+                let sleepNs = UInt64(max(0.05, remaining) * 1_000_000_000.0)
+                try? await Task.sleep(nanoseconds: sleepNs)
+            }
+        }
+    }
+}
+
+/// macOS 14.0-compatible scroll-wheel detector scoped strictly to the lyric view bounds.
+private final class ScrollWheelMonitorNSView: NSView {
+    var onScrollWheel: (@MainActor () -> Void)?
+    private var monitor: Any?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            removeMonitor()
         }
     }
 
-    private var coverPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .fill(.white.opacity(0.08))
-            .overlay(
-                Image(systemName: "music.note")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.white.opacity(0.4))
-            )
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitor()
+        } else {
+            removeMonitor()
+        }
+    }
+
+    func tearDown() {
+        removeMonitor()
+    }
+
+    private func installMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self,
+                  let window = self.window,
+                  event.window === window else {
+                return event
+            }
+            let localPoint = self.convert(event.locationInWindow, from: nil)
+            if self.bounds.contains(localPoint) {
+                let callback = self.onScrollWheel
+                Task { @MainActor in
+                    callback?()
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+}
+
+private struct LyricScrollWheelMonitor: NSViewRepresentable {
+    let onScrollWheel: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> ScrollWheelMonitorNSView {
+        let view = ScrollWheelMonitorNSView()
+        view.onScrollWheel = onScrollWheel
+        return view
+    }
+
+    func updateNSView(_ nsView: ScrollWheelMonitorNSView, context: Context) {
+        nsView.onScrollWheel = onScrollWheel
+    }
+
+    static func dismantleNSView(_ nsView: ScrollWheelMonitorNSView, coordinator: ()) {
+        nsView.tearDown()
     }
 }
 

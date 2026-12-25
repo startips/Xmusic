@@ -497,6 +497,22 @@
         }
       }
     },
+    "eq.preset.custom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义"
+          }
+        }
+      }
+    },
     "eq.preset.flat": {
       "localizations": {
         "en": {
@@ -1981,6 +1997,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "音频输出设备"
+          }
+        }
+      }
+    },
+    "settings.audio.output_unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnected Output Device"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已断开的输出设备"
           }
         }
       }
@@ -3485,6 +3517,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已自动换源至 %@"
+          }
+        }
+      }
+    },
+    "toast.backup_export_failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to export backup: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出备份失败：%@"
           }
         }
       }

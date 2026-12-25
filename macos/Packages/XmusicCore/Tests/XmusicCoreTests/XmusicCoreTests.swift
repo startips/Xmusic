@@ -585,6 +585,7 @@ final class XmusicCoreTests: XCTestCase {
             stats: stats,
             userApis: userApis,
             session: mockSession,
+            tokenStore: InMemorySyncTokenStore(),
             getCurrentSettings: { AppSettings() },
             applyRestoredSettings: { _, _ in }
         )
@@ -1007,6 +1008,7 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertEqual(playlists.userPlaylists().first?.locationUpdateTime, 1_750_000_000_000)
         XCTAssertEqual(mutatedCount, beforeTouch)
 
+        playlists.flushSync()
         let reloaded = PlaylistRepository(storage: storage)
         XCTAssertEqual(reloaded.userPlaylists().first?.locationUpdateTime, 1_750_000_000_000)
     }
@@ -1269,5 +1271,125 @@ private final class MockSyncURLProtocol: URLProtocol, @unchecked Sendable {
             if n > 0 { data.append(buf, count: n) } else { break }
         }
         return data
+    }
+}
+
+extension XmusicCoreTests {
+    func testBatch3CAuditFixes() async throws {
+        // 1. SettingsCodec preserves local/unknown keys and writes NSNull for cleared customSeed
+        let localRaw = #"{"version":"2.1","common.themeMode":"dark","custom.futureFlag":"keep","macos.useSystemAccent":true,"theme.customSeed":"\#ff0000"}"#
+        let mergedRaw = try SettingsCodec.mergeRemoteSettingsPreservingLocal(
+            currentRawJSON: localRaw,
+            remoteObj: ["common.themeMode": "light", "macos.useSystemAccent": false],
+            includeApiSource: false
+        )
+        let mergedObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(mergedRaw.utf8)) as? [String: Any])
+        XCTAssertEqual(mergedObj["common.themeMode"] as? String, "light")
+        XCTAssertEqual(mergedObj["custom.futureFlag"] as? String, "keep")
+        XCTAssertEqual(mergedObj["macos.useSystemAccent"] as? Bool, true)
+
+        let clearedSettings = AppSettings(customSeedColor: nil)
+        let clearedRaw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: localRaw, settings: clearedSettings)
+        let clearedObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(clearedRaw.utf8)) as? [String: Any])
+        XCTAssertTrue(clearedObj["theme.customSeed"] is NSNull)
+
+        // 2. XmusicSyncContract.normalizeServerURL enforces HTTPS for public hosts
+        XCTAssertEqual(try XmusicSyncContract.normalizeServerURL("sync.example.com/"), "https://sync.example.com")
+        XCTAssertEqual(try XmusicSyncContract.normalizeServerURL("http://localhost:8080/"), "http://localhost:8080")
+        XCTAssertEqual(try XmusicSyncContract.normalizeServerURL("http://nas.local:9000"), "http://nas.local:9000")
+        XCTAssertEqual(try XmusicSyncContract.normalizeServerURL("http://192.168.1.10:8080"), "http://192.168.1.10:8080")
+        XCTAssertEqual(try XmusicSyncContract.normalizeServerURL("http://10.0.0.5:8080"), "http://10.0.0.5:8080")
+        XCTAssertEqual(try XmusicSyncContract.normalizeServerURL("http://127.0.0.1:8080"), "http://127.0.0.1:8080")
+        XCTAssertThrowsError(try XmusicSyncContract.normalizeServerURL("http://sync.example.com"))
+        XCTAssertThrowsError(try XmusicSyncContract.normalizeServerURL("https://user:pass@sync.example.com"))
+        XCTAssertThrowsError(try XmusicSyncContract.normalizeServerURL("ftp://sync.example.com"))
+
+        // 3. LyricEngine parses bilingual inline lines sharing the same timestamp
+        let bilingual = LyricEngine.parse(lrcText: "[00:02.00]Hello\n[00:02.00]你好\n[00:05.00]World")
+        XCTAssertEqual(bilingual.lines.count, 2)
+        XCTAssertEqual(bilingual.lines[0].text, "Hello")
+        XCTAssertEqual(bilingual.lines[0].translation, "你好")
+
+        // 4. Legacy plaintext token migrates into SyncTokenStore and clears SQLite plaintext
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-batch3c-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let playlists = PlaylistRepository(storage: storage)
+        let stats = ListeningStatsRepository(storage: storage)
+        let userApis = UserApiRepository(storage: storage)
+        let legacyCfg = StoredSyncConfig(
+            serverUrl: "https://sync.example.com",
+            deviceId: "dev_legacy",
+            token: "secret_legacy_tok"
+        )
+        try storage.setItem(XmusicSyncContract.keyConfig, value: try XmusicSyncContract.serializeConfigJSON(legacyCfg))
+        let memStore = InMemorySyncTokenStore()
+        let syncClient = XmusicSyncClient(
+            storage: storage,
+            playlists: playlists,
+            stats: stats,
+            userApis: userApis,
+            tokenStore: memStore,
+            getCurrentSettings: { AppSettings() },
+            applyRestoredSettings: { _, _ in }
+        )
+        let migratedCfg = await syncClient.currentConfig()
+        XCTAssertEqual(migratedCfg.token, "secret_legacy_tok")
+        XCTAssertEqual(memStore.loadToken(account: "sync_token_dev_legacy"), "secret_legacy_tok")
+        let persistedAfter = XmusicSyncContract.parseConfigJSON(try storage.getItem(XmusicSyncContract.keyConfig))
+        XCTAssertEqual(persistedAfter.token, "")
+
+        // 5. UserApiRepository exports & applies activeApiId
+        let scriptA = "// @name SourceA\n// @version 1.0\n// @author Dev\n"
+        let scriptB = "// @name SourceB\n// @version 1.0\n// @author Dev\n"
+        let infoA = try userApis.importFromScript(scriptA)
+        let infoB = try userApis.importFromScript(scriptB)
+        let exported = userApis.exportSyncPayloadObject()
+        XCTAssertEqual(exported["activeApiId"] as? String, infoB.id)
+        var remoteObj = exported
+        remoteObj["activeApiId"] = infoA.id
+        userApis.applySyncedApisObject(remoteObj)
+        XCTAssertEqual(userApis.snapshot().activeApiId, infoA.id)
+
+        // 6. BrowseCacheRepository bounds disk entries
+        let browse = BrowseCacheRepository(storage: storage, maxDiskEntries: 3)
+        for i in 1...5 {
+            let page = SongListPageResult(
+                list: [SongListItem(id: "sl_\(i)", name: "List \(i)", author: "A", source: "wy")],
+                total: 1,
+                page: i,
+                limit: 1,
+                source: "wy"
+            )
+            browse.saveSongLists(page)
+        }
+        let diskKeys = try storage.listKeys(withPrefix: BrowseCacheRepository.keyPrefix)
+            .filter { $0 != BrowseCacheRepository.diskIndexKey }
+        XCTAssertLessThanOrEqual(diskKeys.count, 3)
+
+        // 7. TasteProfileStore caps artistFeedback at 200 and handles partial JSON
+        let taste = TasteProfileStore(storage: storage, playlists: playlists, stats: stats)
+        for i in 0..<215 {
+            let t = MusicTrack(id: "wy_t_\(i)", source: "wy", songId: "\(i)", name: "S\(i)", singer: "Artist\(i)", albumName: "")
+            taste.recordPositiveSignal(t, strong: false)
+        }
+        taste.flushSync()
+        let rawTaste = try XCTUnwrap(storage.getItem(TasteProfileStore.keyRadioProfile))
+        let tasteObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(rawTaste.utf8)) as? [String: Any])
+        let feedbackMap = try XCTUnwrap(tasteObj["artistFeedback"] as? [String: Any])
+        XCTAssertLessThanOrEqual(feedbackMap.count, 200)
+
+        try storage.setItem(TasteProfileStore.keyRadioProfile, value: #"{"seedGenreIds":["rock"]}"#)
+        taste.reloadFromStorage()
+        XCTAssertEqual(taste.buildSummary().seedGenreIds, ["rock"])
+
+        // 8. SdkHttp rejects non-http(s) URLs
+        do {
+            _ = try await SdkHttp.getText(url: "file:///etc/hosts")
+            XCTFail("Expected invalidURL error for file://")
+        } catch SdkHttpError.invalidURL {
+            // expected
+        }
     }
 }

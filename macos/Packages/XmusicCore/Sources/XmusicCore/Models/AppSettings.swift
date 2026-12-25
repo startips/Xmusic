@@ -268,7 +268,7 @@ public enum SettingsCodec {
         if let custom = settings.customSeedColor, !custom.isEmpty {
             obj["theme.customSeed"] = custom
         } else {
-            obj.removeValue(forKey: "theme.customSeed")
+            obj["theme.customSeed"] = NSNull()
         }
         obj["theme.dynamicBg"] = settings.dynamicBg
         obj["theme.dynamicCoverColor"] = settings.dynamicCoverColor
@@ -332,17 +332,12 @@ public enum SettingsCodec {
         includeApiSource: Bool
     ) throws -> String {
         let current = parseJSONObject(currentRawJSON)
-        var merged: [String: Any] = [:]
+        // Start from all local keys so keys omitted by older clients/servers are preserved.
+        var merged = current
         for (key, value) in remoteObj {
             if isLocalOnlyKey(key) { continue }
             if !includeApiSource && key == "common.apiSource" { continue }
             merged[key] = value
-        }
-        for (key, value) in current where isLocalOnlyKey(key) {
-            merged[key] = value
-        }
-        if !includeApiSource, let localApi = current["common.apiSource"] {
-            merged["common.apiSource"] = localApi
         }
         if merged["version"] == nil {
             merged["version"] = "2.1"
