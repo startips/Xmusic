@@ -6,6 +6,21 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [4.2.4](https://github.com/startips/Xmusic/compare/v4.2.3...v4.2.4) - 2026-12-25
+
+### 交互动效与视觉优化
+
+- **底部栏 / 横屏侧边栏顺向微动**：切换主导航 Tab 时，悬浮底栏胶囊与横屏侧边栏新增轻柔克制的顺向惯性微推与柔和回中动效（跟手拖动滑块期间保持静止，省电/减弱动画模式下自动静默）
+- **恢复并统一全应用 Q 弹点击反馈**：完整恢复曲库 2×3 内置卡片、横屏侧栏、我的歌单、歌单广场与搜索歌单卡片的弹簧按压回弹及图标弹出动效；歌曲列表行新增 0 延迟即刻响应的轻量点击回弹反馈
+- **移除拖拽细线描边**：移除卡片、歌曲行、歌单标签及音源芯片在长按拖拽浮起时的 `1dp` 描边细线，保留原分段圆角、实底容器、柔和阴影与周边微缩降透明层次
+
+### 修复
+
+- **彻底消除切歌时上一首“闪烁/抖动”**：
+  - 歌曲列表项改为新歌单向同色渐入、上一首失焦同帧干脆退高亮，并将按压底色与高亮态解耦；同步修复横屏歌单行、内置入口行、管理菜单及上拉加载条向透明黑插值导致的暗灰闪烁
+  - 修复开启「封面动态取色」时切歌先清空主题色导致的二次跳色闪屏：手动与无缝切歌期间保留旧封面色直至新封面取色完成，同封面直接跳过重复取色，并将 `LocalXmusicExtraColors` 改为 `compositionLocalOf` 消除整树无效重组
+  - 修复「试听列表」点歌置顶触发列表位移动画导致上一首跟着下移抖动的问题（现仅在长按拖拽排序时启用补位动画）
+
 ## [4.2.3](https://github.com/startips/Xmusic/compare/v4.2.2...v4.2.3) - 2026-12-25
 
 ### 优化与修复
