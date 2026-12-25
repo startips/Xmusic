@@ -200,7 +200,9 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
 | `dialogPop()` | `0.64f` | `480f` | 对话框弹出入场 |
 
 - **顶栏切换动效**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) `HomeTopBar` & `HomeHeaderMetrics`）：Tab 切换时标题与内容区伴随方向性平滑位移（`TAB_ENTER_MS = 260ms` / `TAB_EXIT_MS = 180ms`）与淡入淡出。
-- **底部导航联动形变**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) + [JellyIndicator.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/JellyIndicator.kt)）：切换 Tab 时由果冻指示胶囊驱动头尾不同刚度的弹性拉伸。
+- **底部导航 / 侧边栏联动形变**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) + [JellyIndicator.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/JellyIndicator.kt)）：
+  - 内部胶囊指示器由 `rememberJellySpan` 驱动头尾异步刚度果冻拉伸；
+  - 外层悬浮胶囊本体由 `rememberNavDockMomentum` 驱动克制的顺向惯性微推（跨 1~3 格为 **`1.8~3.0dp`**、主副轴微形变 `1.007~1.011×` / `0.995~0.992×`、`68ms` 轻推 + `spring(0.54f, 420f)` 柔和回中），手指跟手滑动（`isScrubbing`）期间保持静止，减弱动画模式下自动静默。
 - **原生波形进度条**（[WavyProgressBar.kt](app/src/main/java/com/startips/xmusic/ui/components/player/WavyProgressBar.kt) + [WavyProgressView.kt](app/src/main/java/com/startips/xmusic/ui/view/WavyProgressView.kt)）：支持 `'off' | 'bars' | 'ribbon'` 三种频谱可视化模式。
 
 ### 5.2 触感反馈分级（[SystemUiHelper.kt](app/src/main/java/com/startips/xmusic/core/util/SystemUiHelper.kt) & `LocalXmusicHaptics`）
@@ -208,10 +210,31 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
 所有触感通过 `LocalXmusicHaptics.current.perform(HapticType.*)` 统一派发并受 `common.enableHaptics` 开关控制：
 - `HapticType.TICK`：底部导航切换、`ExpressiveSwitch`、`ExpressiveButtonGroup` 选项切换；
 - `HapticType.SCRUB_TICK`：进度条/均衡器精细拖动刻度反馈；
-- `HapticType.LIGHT`：`ExpressiveButton`、`ExpressiveIconButton`、播控按钮常规点击；
+- `HapticType.LIGHT`：`ExpressiveButton`、`ExpressiveIconButton`、播控按钮、歌曲行与歌单卡片常规点击；
 - `HapticType.CONFIRM`：长按操作与确认类反馈；
 - `HapticType.HEART`：收藏/红心操作；
 - `HapticType.HEAVY`：高权重破坏性或强确认动作。
+
+### 5.3 动效与渲染工程踩坑清单（Motion & Rendering Pitfalls）
+
+以下均为真机实测暴露出的典型坑点，后续改动列表、卡片、拖拽与主题联动时必须严格遵守：
+
+1. **严禁对 `Color.Transparent`（`#00000000`）做 `animateColorAsState` 插值（会导致退高亮“灰黑闪”）**
+   - **根因**：Compose 的 `Color.Transparent` RGB 通道是纯黑 `(0, 0, 0)`，`animateColorAsState` 在 Oklab 色彩空间会同时插值 RGB 与 Alpha；带色底衬（如播放行 `primaryContainer`）向 `Color.Transparent` 淡出时，中段会混出明显发暗发灰的脏色闪一下。
+   - **规范**：淡出动画必须保持**同 RGB 仅动画化 Alpha**（`baseColor.copy(alpha = ...)`）。歌曲列表行（[TrackListItem.kt](app/src/main/java/com/startips/xmusic/ui/components/list/TrackListItem.kt)）更应使用**单向高亮策略**：新点播歌曲同 RGB 柔和渐入（`160ms`），上一首失焦时直接 `snapTo(0f)` 与文字颜色/字重同帧干脆退场；按压态底色（`pressOverlayAlpha`）与高亮态完全解耦。
+2. **切歌时严禁先将 `coverSeedColor` / `coverPaletteColors` 清零（会导致全页主题二次跳闪）**
+   - **根因**：`dynamicCoverColor` 默认开启；若切歌瞬间先同步置 `null`、再等异步封面取色写回，整页会在 `50~200ms` 内发生「旧封面色 → 默认主题色（闪一下）→ 新封面色」双跳（同专辑曲目也会闪），正在退高亮的上一首歌会被牵连闪动。
+   - **规范**：[PlaybackManager.kt](app/src/main/java/com/startips/xmusic/playback/PlaybackManager.kt) 在手动切歌与无缝切歌时保留上一首封面主色直至新封面取色完成（仅在无封面/中性色/加载异常时回落默认色），同封面 URL（`shouldReuseCoverPalette`）直接跳过重复提取；同时 `LocalXmusicExtraColors` 必须使用 `compositionLocalOf`（而非 `staticCompositionLocalOf`），避免封面换色触发整棵 App 树全量重组。
+3. **点击 Q 弹反馈不能只依赖 `collectIsPressedAsState()`（真机轻点会“完全没动效”）**
+   - **根因**：真机手指轻触仅停留 `30~50ms`，在 `indication = null` 下仅靠 `pressed -> 0.97~0.98f` 缩放且立即切页，根本来不及完成缩放肉眼完全不可见；重构拖拽逻辑时极易误删原有点击弹跳。
+   - **规范**：切页/弹窗类入口（`BuiltinPlaylistTile`、`LandscapeBuiltinRow`、我的歌单卡片、歌单广场与搜索歌单卡片）必须保留 `rememberBouncyClickState` / `clickScale`（+ 图标 `iconBoxScale`）及 `140~175ms` 延迟跳转以完整呈现弹跳；高频即刻响应的歌曲行（`TrackListItem`）使用 `rowBouncy.trigger(0L)` 实现 **0 延迟开播 + 完整播完 `0.962f` Q 弹回弹**。
+4. **拖拽浮起态严禁添加 `1dp` 描边细线，且必须保持原有圆角几何**
+   - **规范**：拖拽卡片/列表行/芯片浮起时，仅通过实底容器色（`surfaceContainerHighest`，防半透明玻璃穿透投影）、软扩散阴影、轻微放大（`1.02~1.05×`）与邻居微缩降透明（`0.80~0.84f`）表达层级，**严禁叠加 `Modifier.border` / `BorderStroke` 描边细线**，且须保持原分段圆角不变形。
+5. **自动置顶型列表严禁常驻 `Modifier.animateItem()`**
+   - **根因**：「试听列表（`LIST_ID_DEFAULT`）」每次点歌都会把新歌置顶到第 0 位、将上一首挤到第 1 位；若常驻 `animateItem()`，点歌会导致上一首歌跟着下移抖动。
+   - **规范**：[MyLibraryScreen.kt](app/src/main/java/com/startips/xmusic/ui/screen/home/MyLibraryScreen.kt) 通过 `shouldAnimateLibraryTrackItem()` 限定「试听列表」仅在拖拽排序期间开启 `animateItem()` 补位动画。
+6. **悬浮导航条微动效保持克制尺度**
+   - **规范**：`BottomNavBar` / `FloatingNavRail` 的顺向惯性微推须控制在 `1.8~3.0dp` 轻量区间并配偏稳阻尼（`0.54f`），避免过大位移喧宾夺主，且拖动滑块切 Tab 时保持本体静止。
 
 ---
 
@@ -256,7 +279,10 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
 | :--- | :--- |
 | 在 Composable 中硬编码 `Color(0xFF...)` 静态色值 | 全部从 `MaterialTheme.colorScheme` 与 `LocalXmusicExtraColors.current` 读取，透明变体用 `.copy(alpha = ...)` |
 | 使用纯黑 `#000000` 或高饱和 AI 霓虹紫/青外发光渐变 | 暗色用带种子倾向的深炭色阶梯；强调色严格受单种子系统约束 |
-| 无意义地“卡片套卡片”、四处堆砌 `shadowElevation` 或粗边框 | 用 `surfaceContainer*` 色调阶差与留白/分组卡片区分层级 |
+| 无意义地“卡片套卡片”、四处堆砌 `shadowElevation` 或给拖拽浮起卡片加 `1dp` 描边细线 | 用 `surfaceContainer*` 色调阶差与留白/分组卡片区分层级；拖拽浮起靠实底容器、软阴影、微放大与邻居降透明表达，保持原有圆角、严禁加描边细线 |
+| 用 `animateColorAsState` 把带色背景插值到 `Color.Transparent`（`#00000000`）或切歌先清零 `coverSeedColor` | 退高亮保持同 RGB 仅动画化 Alpha（歌曲行退场直接 `snapTo(0f)`）；切歌保留旧封面色直至新取色完成，`LocalXmusicExtraColors` 使用 `compositionLocalOf` |
+| 卡片/歌单/歌曲仅靠 `collectIsPressedAsState()` 提供反馈而删掉 `BouncyClickState` / `clickScale` | 切页类卡片/歌单保留 `rememberBouncyClickState`（+ `140~175ms` 延迟），歌曲行用 `rowBouncy.trigger(0L)` 保证轻触也有清晰 Q 弹反馈且不延迟播放 |
+| 在自动置顶型列表（「试听列表」）上常驻 `Modifier.animateItem()` | 仅在显式拖拽排序期间启用 `animateItem()`，避免点歌置顶时上一首跟着位移闪动 |
 | 直接使用 `FontWeight.Normal (400)` 写中文主/副文案导致 `MiSans` 发虚偏细 | 副文案统一用 `XmusicSecondaryWeight (450)`，主文案/标签/开关项用 `Medium (500)`，激活态/分组标题用 `SemiBold (600)` |
 | 给歌单双行标题套固定高度容器或在子页面二次叠乘 `fontScale` | 歌单卡片标题采用 `14.sp Medium` / `lineHeight = 19.5.sp` / `maxLines = 2` 且不写死高度；DP 缩放仅由 `XmusicTheme` 的 `computeAdaptiveFontBoost` 统一注入 |
 | 按钮/标题/Tab 不加 `maxLines = 1` 导致英文折行撑高 | 关键单行文本必须设 `maxLines = 1` + `TextOverflow.Ellipsis` + `Modifier.weight(1f)` |
