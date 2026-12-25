@@ -118,6 +118,23 @@ internal object SplashTimingPolicy {
     val u = t.coerceIn(0f, 1f)
     return (1f - emergenceEase(u)).coerceIn(0f, 1f)
   }
+
+  /**
+   * Damped celebratory nod angle (in degrees) as the minimalist Santa hat lands on the medallion.
+   */
+  fun festiveHatNodDegrees(t: Float): Float {
+    val u = t.coerceIn(0f, 1f)
+    if (u <= 0f || u >= 1f) return 0f
+    return (exp(-5.0 * u) * sin(2.5 * PI * u) * 7.5).toFloat()
+  }
+
+  /**
+   * Gentle horizontal winter wind sway for falling snowflakes and stardust.
+   */
+  fun snowWindSway(tSec: Float, phase: Float, amplitude: Float): Float {
+    if (amplitude <= 0f) return 0f
+    return (sin(tSec * 2.1 + phase) * amplitude).toFloat()
+  }
 }
 
 /**
@@ -300,20 +317,22 @@ object XmusicSplashController {
 }
 
 /**
- * Hardware-accelerated "Acoustic String → X-Note Morph" (~2.0s) cold-start splash view.
+ * Hardware-accelerated "Winter Starlight × Acoustic String → X-Note Morph" (~2.0s) cold-start splash view.
  *
- * Choreography:
- * 1. (0.00s - 0.44s) A luminous acoustic string expands from center and plucks into a damped
- *    standing wave with stereo overtone ghosting and glowing harmonic endpoint nodes.
- * 2. (0.38s - 0.98s) The vibrating string coils inward and splits into two kinetic light ribbons
- *    that trace the exact Xmusic left slash and right musical note before crystallizing into the
- *    solid 3-layer vector emblem; their intersection snaps the center diamond into place with
- *    a soft expanding resonance halo.
- * 3. (0.84s - 1.72s) A borderless frosted-glass medallion blooms behind the emblem with a
- *    diagonal specular sheen, while "Xmusic" converges with elastic letter-spacing over a
- *    settling miniature harmonic wave.
- * 4. (1.72s - 2.04s) The frosted medallion gently expands and turns translucent, lifting like a
- *    frosted veil into the home interface.
+ * Choreography (Christmas Edition — Proposal 1: Winter Starlight & Warm Gold Acoustic String):
+ * 1. (0.00s - 0.68s) A warm champagne-gold & icy-white acoustic string expands from center and
+ *    plucks into a damped standing wave, shaking loose delicate geometric snowflakes and warm gold
+ *    stardust alongside gentle ambient winter snowfall.
+ * 2. (0.39s - 0.98s) The vibrating string coils inward into two kinetic light ribbons led by
+ *    4-point star sparkles that trace the exact Xmusic slash and musical note before crystallizing
+ *    into the 3-layer emblem; their intersection triggers a soft golden-tinted resonance halo
+ *    ringed with fading star glints.
+ * 3. (0.78s - 1.72s) A borderless frosted-glass medallion blooms behind the emblem with a warm
+ *    champagne-gold diagonal sheen and a minimalist velvet-crimson Santa hat perched on its
+ *    top-right shoulder with a playful spring nod, while "Xmusic", the settling mini harmonic
+ *    wave, and a refined "Merry Christmas" subtitle emerge below.
+ * 4. (1.72s - 2.04s) The medallion and winter particles lift and fade smoothly like a frosted
+ *    veil into the home interface.
  */
 private class XmusicSplashView(
   context: Context,
@@ -323,11 +342,27 @@ private class XmusicSplashView(
   private val onTapSkip: () -> Unit,
 ) : View(context) {
 
+  private class SnowParticle(
+    val fromString: Boolean,
+    val spawnMs: Float,
+    val uRatio: Float, // normalized horizontal position [0, 1] along string or viewport
+    val startYFrac: Float, // ambient vertical start fraction
+    val fallSpeedDp: Float,
+    val radiusDp: Float,
+    val phase: Float,
+    val swayDp: Float,
+    val rotSpeedDeg: Float,
+    val isGold: Boolean,
+    val isCrystal: Boolean,
+    val baseAlpha: Float,
+  )
+
   companion object {
     private const val EXIT_DURATION_MS = 320f
     private const val FAST_EXIT_DURATION_MS = 190f
     private const val REDUCED_EXIT_DURATION_MS = 120f
     private const val WORDMARK_TEXT = "Xmusic"
+    private const val GREETING_TEXT = "MERRY CHRISTMAS"
 
     private const val RAW_CENTER_X = 53.68f
     private const val RAW_CENTER_Y = 54.16f
@@ -337,7 +372,60 @@ private class XmusicSplashView(
     private const val STRING_SEGMENTS = 72
     private const val HALO_SEGMENTS = 80
     private const val MINI_WAVE_SEGMENTS = 36
+    private const val HALO_STAR_COUNT = 6
+    private const val STRING_SNOW_COUNT = 16
+    private const val AMBIENT_SNOW_COUNT = 12
+    private const val TOTAL_SNOW_COUNT = STRING_SNOW_COUNT + AMBIENT_SNOW_COUNT
     private const val TWO_PI = (PI * 2.0).toFloat()
+
+    // Golden-ratio deterministic particle layout (0 runtime randomness jitter, 0 per-frame GC)
+    private fun buildSnowParticles(): Array<SnowParticle> {
+      return Array(TOTAL_SNOW_COUNT) { idx ->
+        val isFromString = idx < STRING_SNOW_COUNT
+        val localIdx = if (isFromString) idx else (idx - STRING_SNOW_COUNT)
+        val frac1 = ((idx * 0.6180339f) % 1f)
+        val frac2 = (((idx * 7 + 3) * 0.381966f) % 1f)
+        if (isFromString) {
+          // Evenly scattered along string with gentle jitter, staggered release across pluck peak
+          val u = ((localIdx + 0.5f) / STRING_SNOW_COUNT + (frac1 - 0.5f) * 0.05f).coerceIn(0.04f, 0.96f)
+          val isGold = localIdx % 3 != 0
+          val isCrystal = !isGold && localIdx % 2 == 0
+          SnowParticle(
+            fromString = true,
+            spawnMs = 110f + frac2 * 250f,
+            uRatio = u,
+            startYFrac = 0f,
+            fallSpeedDp = 24f + frac1 * 34f,
+            radiusDp = if (isCrystal) (3.0f + frac2 * 1.9f) else (1.5f + frac2 * 1.8f),
+            phase = frac1 * TWO_PI,
+            swayDp = 6f + frac2 * 10f,
+            rotSpeedDeg = (if (localIdx % 2 == 0) 1f else -1f) * (24f + frac1 * 38f),
+            isGold = isGold,
+            isCrystal = isCrystal,
+            baseAlpha = if (isGold) (0.58f + frac2 * 0.28f) else (0.52f + frac2 * 0.30f),
+          )
+        } else {
+          // Ambient drifting winter snowfall across upper/mid viewport with depth layering
+          val u = ((localIdx + 0.5f) / AMBIENT_SNOW_COUNT + (frac2 - 0.5f) * 0.07f).coerceIn(0.05f, 0.95f)
+          val isCrystal = localIdx % 3 == 0
+          val isGold = localIdx % 5 == 1
+          SnowParticle(
+            fromString = false,
+            spawnMs = 0f,
+            uRatio = u,
+            startYFrac = 0.05f + frac1 * 0.72f,
+            fallSpeedDp = 16f + frac2 * 22f,
+            radiusDp = if (isCrystal) (3.4f + frac1 * 2.2f) else (1.6f + frac1 * 2.2f),
+            phase = frac2 * TWO_PI,
+            swayDp = 8f + frac1 * 12f,
+            rotSpeedDeg = (if (localIdx % 2 == 0) 1f else -1f) * (16f + frac2 * 28f),
+            isGold = isGold,
+            isCrystal = isCrystal,
+            baseAlpha = if (isCrystal) (0.36f + frac2 * 0.22f) else (0.28f + frac2 * 0.24f),
+          )
+        }
+      }
+    }
 
     private fun withAlpha(color: Int, alphaFraction: Float): Int {
       val a = (255f * alphaFraction.coerceIn(0f, 1f)).roundToInt()
@@ -431,10 +519,41 @@ private class XmusicSplashView(
   private fun spToPx(sp: Float): Float =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
 
-  // Three-layer brand colors
+  // Three-layer brand colors + refined Christmas accents
   private val emblemLeftColor: Int
   private val emblemRightColor: Int
   private val emblemOverlapColor: Int
+  private val festiveGoldColor: Int
+  private val festiveSnowColor: Int
+  private val festivePineColor: Int
+  private val festiveBerryLightColor: Int
+  private val festiveBerryDarkColor: Int
+  private val festiveFurColor: Int = 0xFFFDFBF7.toInt()
+
+  // Pre-allocated winter snow/stardust particles & paints (zero per-frame GC)
+  private val snowParticles = buildSnowParticles()
+  private val snowFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val snowStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+  }
+  private val starPath = Path()
+
+  // Minimalist geometric Santa hat perched on the medallion's top-right shoulder
+  private val hatBodyPath = Path()
+  private val hatBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private var hatBodyShader: LinearGradient? = null
+  private val hatShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val hatTrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val hatTrimStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val hatTrimRect = RectF()
+  private var hatHalfW = 0f
+  private var hatHeight = 0f
+  private var hatPomX = 0f
+  private var hatPomY = 0f
+  private var hatPomR = 0f
+  private var hatAnchorX = 0f
+  private var hatAnchorY = 0f
 
   // Pre-allocated paints, shaders, matrices & paths (zero per-frame GC)
   private val bgPaint = Paint(Paint.DITHER_FLAG).apply { color = palette.backgroundColor }
@@ -459,7 +578,6 @@ private class XmusicSplashView(
     strokeCap = Paint.Cap.ROUND
     strokeJoin = Paint.Join.ROUND
   }
-  private val stringNodePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val stringPath = Path()
   private val stringGhostPath = Path()
   private var stringGradient: LinearGradient? = null
@@ -515,7 +633,7 @@ private class XmusicSplashView(
   private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private var sheenShader: LinearGradient? = null
 
-  // Wordmark & settling mini harmonic wave
+  // Wordmark, settling mini harmonic wave & refined Christmas greeting
   private val wordmarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     color = palette.onSurfaceColor
     textAlign = Paint.Align.CENTER
@@ -523,6 +641,12 @@ private class XmusicSplashView(
   }
   private val wordmarkCharWidths = FloatArray(WORDMARK_TEXT.length)
   private val wordmarkSingleChar = CharArray(1)
+  private val greetingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textAlign = Paint.Align.CENTER
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+  }
+  private val greetingCharWidths = FloatArray(GREETING_TEXT.length)
+  private val greetingSingleChar = CharArray(1)
   private val miniWavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeCap = Paint.Cap.ROUND
@@ -541,6 +665,7 @@ private class XmusicSplashView(
   private var emblemScale = 1f
   private var wordmarkY = 0f
   private var miniWaveY = 0f
+  private var greetingY = 0f
   private var isLandscape = false
 
   private var firstDrawUptimeMs = -1L
@@ -618,6 +743,30 @@ private class XmusicSplashView(
     emblemRightPaint.color = emblemRightColor
     emblemOverlapPaint.color = emblemOverlapColor
 
+    // Refined Christmas winter accents adapted for Dark & Light tonal surfaces
+    if (palette.isDark) {
+      festiveGoldColor = 0xFFEEC574.toInt()
+      festiveSnowColor = 0xFFF2F7FF.toInt()
+      festivePineColor = 0xFF28896D.toInt()
+      festiveBerryLightColor = 0xFFE55365.toInt()
+      festiveBerryDarkColor = 0xFFA62233.toInt()
+    } else {
+      festiveGoldColor = 0xFFCE942C.toInt()
+      festiveSnowColor = 0xFF8EB4D8.toInt()
+      festivePineColor = 0xFF1F7A5F.toInt()
+      festiveBerryLightColor = 0xFFD94456.toInt()
+      festiveBerryDarkColor = 0xFF9C1D2E.toInt()
+    }
+
+    greetingPaint.color = blendColor(palette.onSurfaceColor, festiveGoldColor, if (palette.isDark) 0.56f else 0.44f)
+    hatTrimPaint.color = festiveFurColor
+    hatTrimStrokePaint.color = if (palette.isDark) {
+      withAlpha(festiveGoldColor, 0.24f)
+    } else {
+      withAlpha(Color.BLACK, 0.11f)
+    }
+    hatShadowPaint.color = withAlpha(Color.BLACK, if (palette.isDark) 0.30f else 0.12f)
+
     // Frosted matte medallion fill aligned with XmusicGlass borderless aesthetic
     val discBaseColor = if (palette.isDark) {
       blendColor(palette.primaryContainerColor, palette.backgroundColor, 0.34f)
@@ -626,9 +775,10 @@ private class XmusicSplashView(
     }
     discFillPaint.color = withAlpha(discBaseColor, if (palette.isDark) 0.86f else 0.90f)
 
-    buildWashShader(0, palette.primaryColor, if (palette.isDark) 0.14f else 0.085f)
-    buildWashShader(1, palette.tertiaryColor, if (palette.isDark) 0.11f else 0.065f)
-    buildWashShader(2, emblemLeftColor, if (palette.isDark) 0.20f else 0.12f)
+    // Subtle winter pine + warm champagne-gold hearth glow blended with user's active palette
+    buildWashShader(0, blendColor(palette.primaryColor, festivePineColor, 0.28f), if (palette.isDark) 0.14f else 0.085f)
+    buildWashShader(1, festiveGoldColor, if (palette.isDark) 0.13f else 0.085f)
+    buildWashShader(2, blendColor(emblemLeftColor, festiveGoldColor, 0.24f), if (palette.isDark) 0.21f else 0.125f)
   }
 
   private fun buildWashShader(idx: Int, baseColor: Int, peakAlpha: Float) {
@@ -650,7 +800,7 @@ private class XmusicSplashView(
     val minDim = min(wf, hf)
 
     centerX = wf * 0.5f
-    centerY = hf * (if (isLandscape) 0.43f else 0.45f)
+    centerY = hf * (if (isLandscape) 0.40f else 0.44f)
 
     val discDiameter = if (isLandscape) {
       (minDim * 0.28f).coerceIn(92f * density, 114f * density)
@@ -662,6 +812,46 @@ private class XmusicSplashView(
     discRect.set(-discRadius, -discRadius, discRadius, discRadius)
     discClipPath.reset()
     discClipPath.addRoundRect(discRect, discCornerRadius, discCornerRadius, Path.Direction.CW)
+
+    // Precompute minimalist geometric Santa hat anchored to the medallion's top-right rounded shoulder
+    hatAnchorX = discRadius * 0.74f
+    hatAnchorY = -discRadius * 0.78f
+    hatHalfW = discRadius * 0.40f
+    hatHeight = hatHalfW * 1.26f
+    hatPomX = hatHalfW * 1.06f
+    hatPomY = -hatHeight * 0.62f
+    hatPomR = hatHalfW * 0.31f
+    hatTrimRect.set(-hatHalfW, -hatHalfW * 0.23f, hatHalfW, hatHalfW * 0.22f)
+    hatTrimStrokePaint.strokeWidth = 0.85f * density
+    hatBodyPath.reset()
+    hatBodyPath.moveTo(-hatHalfW * 0.86f, -hatHalfW * 0.04f)
+    hatBodyPath.cubicTo(
+      -hatHalfW * 0.62f,
+      -hatHeight * 1.18f,
+      hatHalfW * 0.28f,
+      -hatHeight * 1.46f,
+      hatHalfW * 1.02f,
+      -hatHeight * 0.68f,
+    )
+    hatBodyPath.cubicTo(
+      hatHalfW * 0.72f,
+      -hatHeight * 0.50f,
+      hatHalfW * 0.78f,
+      -hatHeight * 0.22f,
+      hatHalfW * 0.86f,
+      -hatHalfW * 0.04f,
+    )
+    hatBodyPath.close()
+    hatBodyShader = LinearGradient(
+      -hatHalfW,
+      -hatHeight * 1.25f,
+      hatHalfW * 0.9f,
+      0f,
+      intArrayOf(festiveBerryLightColor, festiveBerryDarkColor),
+      floatArrayOf(0f, 1f),
+      Shader.TileMode.CLAMP,
+    )
+    hatBodyPaint.shader = hatBodyShader
 
     stringHalfSpan = if (isLandscape) {
       (wf * 0.28f).coerceIn(120f * density, 240f * density)
@@ -675,8 +865,11 @@ private class XmusicSplashView(
 
     wordmarkPaint.textSize = spToPx(if (isLandscape) 20f else 24f)
     wordmarkPaint.getTextWidths(WORDMARK_TEXT, wordmarkCharWidths)
-    wordmarkY = centerY + discRadius + (if (isLandscape) 34f else 44f) * density
-    miniWaveY = wordmarkY + (if (isLandscape) 16f else 20f) * density
+    greetingPaint.textSize = spToPx(if (isLandscape) 10.5f else 11.5f)
+    greetingPaint.getTextWidths(GREETING_TEXT, greetingCharWidths)
+    wordmarkY = centerY + discRadius + (if (isLandscape) 30f else 42f) * density
+    miniWaveY = wordmarkY + (if (isLandscape) 14f else 18f) * density
+    greetingY = min(miniWaveY + (if (isLandscape) 21f else 26f) * density, hf - 18f * density)
 
     // Transform brand vector paths & centerline guides centered at (0, 0)
     val m = Matrix().apply {
@@ -703,20 +896,20 @@ private class XmusicSplashView(
     leftGuideLength = leftGuideMeasure.length
     rightGuideLength = rightGuideMeasure.length
 
-    // String horizontal gradient
+    // Warm gold & icy-white Christmas acoustic string horizontal gradient
     stringGradient = LinearGradient(
       centerX - stringHalfSpan,
       0f,
       centerX + stringHalfSpan,
       0f,
       intArrayOf(
-        withAlpha(palette.primaryColor, 0f),
-        emblemLeftColor,
-        palette.primaryColor,
-        palette.tertiaryColor,
-        withAlpha(palette.tertiaryColor, 0f),
+        withAlpha(festiveSnowColor, 0f),
+        blendColor(emblemLeftColor, festiveSnowColor, 0.45f),
+        festiveGoldColor,
+        blendColor(palette.tertiaryColor, festiveSnowColor, 0.35f),
+        withAlpha(festiveGoldColor, 0f),
       ),
-      floatArrayOf(0f, 0.14f, 0.50f, 0.86f, 1f),
+      floatArrayOf(0f, 0.16f, 0.50f, 0.84f, 1f),
       Shader.TileMode.CLAMP,
     )
     stringCorePaint.shader = stringGradient
@@ -739,14 +932,14 @@ private class XmusicSplashView(
     )
     discShadowPaint.shader = discShadowShader
 
-    // Vertical frosted-glass top sheen on medallion
+    // Vertical frosted-glass top sheen with a subtle warm champagne rim
     discSheenShader = LinearGradient(
       0f,
       -discRadius,
       0f,
       discRadius,
       intArrayOf(
-        withAlpha(Color.WHITE, if (palette.isDark) 0.12f else 0.42f),
+        withAlpha(blendColor(Color.WHITE, festiveGoldColor, 0.25f), if (palette.isDark) 0.15f else 0.44f),
         Color.TRANSPARENT,
         withAlpha(Color.BLACK, if (palette.isDark) 0.08f else 0.02f),
       ),
@@ -755,7 +948,7 @@ private class XmusicSplashView(
     )
     discSheenPaint.shader = discSheenShader
 
-    // Diagonal post-settle specular sheen across emblem + medallion
+    // Warm champagne-gold diagonal post-settle specular sheen across emblem + medallion
     sheenShader = LinearGradient(
       -discRadius,
       -discRadius,
@@ -763,7 +956,7 @@ private class XmusicSplashView(
       discRadius,
       intArrayOf(
         Color.TRANSPARENT,
-        withAlpha(Color.WHITE, if (palette.isDark) 0.24f else 0.36f),
+        withAlpha(blendColor(Color.WHITE, festiveGoldColor, 0.42f), if (palette.isDark) 0.28f else 0.38f),
         Color.TRANSPARENT,
       ),
       floatArrayOf(0.32f, 0.50f, 0.68f),
@@ -872,14 +1065,255 @@ private class XmusicSplashView(
     ribbonCorePaint.strokeWidth = coreWidthPx
     canvas.drawPath(traceSegmentPath, ribbonCorePaint)
 
-    // Leading spark droplet at the ribbon tip
+    // Leading 4-point star sparkle at the ribbon tip
     if (progress < 0.96f && measure.getPosTan(head, tracePos, null)) {
       val tipAlpha = fadeAlpha * (1f - ((progress - 0.75f) / 0.25f).coerceIn(0f, 1f))
       if (tipAlpha > 0.02f) {
-        sparkPaint.color = withAlpha(if (palette.isDark) Color.WHITE else baseColor, tipAlpha * 0.88f)
-        canvas.drawCircle(tracePos[0], tracePos[1], coreWidthPx * 0.62f, sparkPaint)
+        val starCol = if (palette.isDark) festiveGoldColor else blendColor(baseColor, festiveGoldColor, 0.55f)
+        drawFourPointStar(
+          canvas = canvas,
+          cx = tracePos[0],
+          cy = tracePos[1],
+          outerR = coreWidthPx * 1.18f,
+          rotDeg = progress * 110f,
+          color = withAlpha(starCol, tipAlpha * 0.92f),
+        )
+        sparkPaint.color = withAlpha(Color.WHITE, tipAlpha * 0.85f)
+        canvas.drawCircle(tracePos[0], tracePos[1], coreWidthPx * 0.36f, sparkPaint)
       }
     }
+  }
+
+  /**
+   * Draws a crisp 4-point diamond sparkle (0 allocations).
+   */
+  private fun drawFourPointStar(
+    canvas: Canvas,
+    cx: Float,
+    cy: Float,
+    outerR: Float,
+    rotDeg: Float,
+    color: Int,
+  ) {
+    if (outerR <= 0.5f) return
+    val innerR = outerR * 0.27f
+    starPath.reset()
+    starPath.moveTo(0f, -outerR)
+    starPath.lineTo(innerR, -innerR)
+    starPath.lineTo(outerR, 0f)
+    starPath.lineTo(innerR, innerR)
+    starPath.lineTo(0f, outerR)
+    starPath.lineTo(-innerR, innerR)
+    starPath.lineTo(-outerR, 0f)
+    starPath.lineTo(-innerR, -innerR)
+    starPath.close()
+
+    sparkPaint.color = color
+    canvas.save()
+    canvas.translate(cx, cy)
+    if (rotDeg != 0f) canvas.rotate(rotDeg)
+    canvas.drawPath(starPath, sparkPaint)
+    canvas.restore()
+  }
+
+  /**
+   * Draws a delicate 6-branch geometric snowflake using pure line strokes (0 allocations).
+   */
+  private fun drawSnowCrystal(
+    canvas: Canvas,
+    cx: Float,
+    cy: Float,
+    radius: Float,
+    rotDeg: Float,
+    color: Int,
+  ) {
+    if (radius <= 1f) return
+    snowStrokePaint.color = color
+    snowStrokePaint.strokeWidth = (radius * 0.20f).coerceIn(0.85f * density, 1.55f * density)
+    val branchStart = radius * 0.56f
+    val branchLen = radius * 0.30f
+
+    canvas.save()
+    canvas.translate(cx, cy)
+    canvas.rotate(rotDeg)
+    // 3 intersecting axes = 6 symmetric arms
+    for (arm in 0 until 3) {
+      if (arm > 0) canvas.rotate(60f)
+      canvas.drawLine(0f, -radius, 0f, radius, snowStrokePaint)
+      // Tiny V-branches near both tips
+      canvas.drawLine(0f, -branchStart, -branchLen * 0.62f, -(branchStart + branchLen * 0.72f), snowStrokePaint)
+      canvas.drawLine(0f, -branchStart, branchLen * 0.62f, -(branchStart + branchLen * 0.72f), snowStrokePaint)
+      canvas.drawLine(0f, branchStart, -branchLen * 0.62f, branchStart + branchLen * 0.72f, snowStrokePaint)
+      canvas.drawLine(0f, branchStart, branchLen * 0.62f, branchStart + branchLen * 0.72f, snowStrokePaint)
+    }
+    canvas.restore()
+  }
+
+  /**
+   * Draws ambient winter snowfall and stardust shaken loose from the plucked acoustic string.
+   */
+  private fun drawWinterStarSnow(canvas: Canvas, w: Float, h: Float, elapsedMs: Float, tSec: Float, cy: Float) {
+    if (reducedMotion) {
+      // Static calm winter motif for reduced-motion accessibility
+      for (i in STRING_SNOW_COUNT until TOTAL_SNOW_COUNT) {
+        val p = snowParticles[i]
+        val x = w * p.uRatio
+        val y = h * p.startYFrac
+        val r = p.radiusDp * density
+        val col = if (p.isGold) festiveGoldColor else festiveSnowColor
+        if (p.isCrystal) {
+          drawSnowCrystal(canvas, x, y, r, p.phase * 57.3f, withAlpha(col, p.baseAlpha * 0.85f))
+        } else {
+          snowFillPaint.color = withAlpha(col, p.baseAlpha * 0.8f)
+          canvas.drawCircle(x, y, r, snowFillPaint)
+        }
+      }
+      return
+    }
+
+    val ambientFadeIn = easeOutCubic((elapsedMs / 420f).coerceIn(0f, 1f))
+    for (i in 0 until TOTAL_SNOW_COUNT) {
+      val p = snowParticles[i]
+      val ageMs = elapsedMs - p.spawnMs
+      if (ageMs <= 0f) continue
+      val ageSec = ageMs / 1000f
+
+      val x: Float
+      val y: Float
+      val alphaFrac: Float
+      val sway = SplashTimingPolicy.snowWindSway(tSec, p.phase, p.swayDp * density)
+
+      if (p.fromString) {
+        val baseX = (centerX - stringHalfSpan * 0.92f) + (stringHalfSpan * 1.84f) * p.uRatio
+        // Slight upward pop on string pluck, then smooth winter gravity drift
+        val popLift = -14f * density * sin((ageSec * 3.6f).coerceIn(0f, PI.toFloat())) * exp(-2.4 * ageSec).toFloat()
+        val fallDist = p.fallSpeedDp * density * ageSec
+        x = baseX + sway * (0.45f + 0.55f * (ageSec / 1.4f).coerceIn(0f, 1f))
+        y = cy + popLift + fallDist
+        val lifeIn = easeOutCubic((ageMs / 160f).coerceIn(0f, 1f))
+        val lifeOut = (1f - easeInOutCubic(((ageMs - 1100f) / 720f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+        alphaFrac = p.baseAlpha * lifeIn * lifeOut
+      } else {
+        x = w * p.uRatio + sway
+        val rawY = h * p.startYFrac + p.fallSpeedDp * density * ageSec
+        y = rawY % (h + 24f * density) - 12f * density
+        val edgeFade = (1f - ((y - h * 0.82f) / (h * 0.18f)).coerceIn(0f, 1f))
+        alphaFrac = p.baseAlpha * ambientFadeIn * edgeFade
+      }
+
+      if (alphaFrac <= 0.015f) continue
+      val twinkle = 0.78f + 0.22f * sin(tSec * 4.4f + p.phase)
+      val finalAlpha = alphaFrac * twinkle
+      val r = p.radiusDp * density
+      val baseColor = if (p.isGold) festiveGoldColor else festiveSnowColor
+
+      when {
+        p.isCrystal -> {
+          drawSnowCrystal(
+            canvas = canvas,
+            cx = x,
+            cy = y,
+            radius = r,
+            rotDeg = p.phase * 57.3f + ageSec * p.rotSpeedDeg,
+            color = withAlpha(baseColor, finalAlpha),
+          )
+        }
+        p.isGold && r >= 2.2f * density -> {
+          drawFourPointStar(
+            canvas = canvas,
+            cx = x,
+            cy = y,
+            outerR = r * 1.45f,
+            rotDeg = ageSec * p.rotSpeedDeg * 0.6f,
+            color = withAlpha(baseColor, finalAlpha),
+          )
+        }
+        else -> {
+          snowFillPaint.color = withAlpha(baseColor, finalAlpha * 0.36f)
+          canvas.drawCircle(x, y, r * 1.65f, snowFillPaint)
+          snowFillPaint.color = withAlpha(if (palette.isDark) Color.WHITE else baseColor, finalAlpha * 0.92f)
+          canvas.drawCircle(x, y, r * 0.72f, snowFillPaint)
+        }
+      }
+    }
+  }
+
+  /**
+   * Draws the minimalist geometric velvet-crimson Santa hat perched on the medallion's top-right corner.
+   */
+  private fun drawFestiveMedallionHat(canvas: Canvas, elapsedMs: Float) {
+    val hatT = if (reducedMotion) 1f else ((elapsedMs - 910f) / 480f).coerceIn(0f, 1f)
+    if (hatT <= 0f) return
+    val scale = if (reducedMotion) 1f else (0.35f + 0.65f * SplashTimingPolicy.springOvershoot(hatT))
+    val alphaFrac = easeOutCubic((hatT * 1.6f).coerceIn(0f, 1f))
+    val nodDeg = if (reducedMotion) 0f else SplashTimingPolicy.festiveHatNodDegrees(hatT)
+
+    canvas.save()
+    canvas.translate(hatAnchorX, hatAnchorY)
+    canvas.rotate(32f + nodDeg)
+    canvas.scale(scale, scale)
+
+    // Subtle soft contact shadow under fur cuff
+    hatShadowPaint.alpha = (255f * (if (palette.isDark) 0.32f else 0.14f) * alphaFrac).roundToInt()
+    canvas.drawOval(
+      -hatHalfW * 0.92f,
+      hatHalfW * 0.06f,
+      hatHalfW * 0.92f,
+      hatHalfW * 0.34f,
+      hatShadowPaint,
+    )
+
+    // Velvet crimson conical body
+    hatBodyPaint.alpha = (255f * alphaFrac).roundToInt()
+    canvas.drawPath(hatBodyPath, hatBodyPaint)
+
+    // Fluffy snow-white pom-pom at drooping tip
+    val trimAlpha = (255f * alphaFrac).roundToInt()
+    val strokeAlpha = (255f * (if (palette.isDark) 0.24f else 0.12f) * alphaFrac).roundToInt()
+    hatTrimPaint.alpha = trimAlpha
+    hatTrimStrokePaint.alpha = strokeAlpha
+    canvas.drawCircle(hatPomX, hatPomY, hatPomR, hatTrimPaint)
+    canvas.drawCircle(hatPomX, hatPomY, hatPomR, hatTrimStrokePaint)
+
+    // Rounded snow-white fur cuff
+    val cuffR = hatHalfW * 0.22f
+    canvas.drawRoundRect(hatTrimRect, cuffR, cuffR, hatTrimPaint)
+    canvas.drawRoundRect(hatTrimRect, cuffR, cuffR, hatTrimStrokePaint)
+    canvas.restore()
+  }
+
+  /**
+   * Draws the refined "MERRY CHRISTMAS" subtitle flanked by two tiny geometric snow crystals.
+   */
+  private fun drawFestiveGreeting(
+    canvas: Canvas,
+    cx: Float,
+    baselineY: Float,
+    extraTrackingPx: Float,
+    alphaFraction: Float,
+  ) {
+    if (alphaFraction <= 0.01f) return
+    greetingPaint.alpha = (255f * alphaFraction.coerceIn(0f, 1f)).roundToInt()
+    var totalWidth = 0f
+    for (i in greetingCharWidths.indices) {
+      totalWidth += greetingCharWidths[i]
+      if (i < greetingCharWidths.lastIndex) totalWidth += extraTrackingPx
+    }
+    var cursorX = cx - totalWidth * 0.5f
+    for (i in GREETING_TEXT.indices) {
+      val cw = greetingCharWidths[i]
+      greetingSingleChar[0] = GREETING_TEXT[i]
+      canvas.drawText(greetingSingleChar, 0, 1, cursorX + cw * 0.5f, baselineY, greetingPaint)
+      cursorX += cw + extraTrackingPx
+    }
+
+    // Flanking miniature geometric snow crystals (no emoji font variance across ROMs)
+    val ornamentCy = baselineY - greetingPaint.textSize * 0.34f
+    val ornamentOffset = totalWidth * 0.5f + 11f * density
+    val ornamentColor = withAlpha(festiveGoldColor, alphaFraction * 0.85f)
+    val crystalR = 3.4f * density
+    drawSnowCrystal(canvas, cx - ornamentOffset, ornamentCy, crystalR, 15f, ornamentColor)
+    drawSnowCrystal(canvas, cx + ornamentOffset, ornamentCy, crystalR, -15f, ornamentColor)
   }
 
   private fun drawTrackedWordmark(canvas: Canvas, cx: Float, baselineY: Float, extraTrackingPx: Float, alphaFraction: Float) {
@@ -969,6 +1403,9 @@ private class XmusicSplashView(
     }
     canvas.drawRect(0f, 0f, w, h, noisePaint)
 
+    // 1B. Winter Starlight Snowfall & String-Shaken Stardust
+    drawWinterStarSnow(canvas, w, h, elapsedMs, tSec, cy)
+
     // 2. Phase 1: Plucked Acoustic String & Standing Wave (0ms - 680ms, skipped in reducedMotion)
     if (!reducedMotion && elapsedMs < 720f) {
       val expandT = easeOutCubic((elapsedMs / 240f).coerceIn(0f, 1f))
@@ -1013,32 +1450,58 @@ private class XmusicSplashView(
         stringCorePaint.alpha = (255f * stringAlpha * 0.95f).roundToInt()
         canvas.drawPath(stringPath, stringCorePaint)
 
-        // Glowing endpoint anchor nodes glued to the exact tips of the coiling S-curve string
-        val nodeR = (3.4f - 1.2f * collapseT) * density
+        // Glowing 4-point star anchor nodes glued to the exact tips of the coiling S-curve string
+        val nodeR = (5.4f - 1.8f * collapseT) * density
         val endCurveOffsetY = collapseT * 14f * density
-        stringNodePaint.color = withAlpha(emblemLeftColor, stringAlpha * 0.88f)
-        canvas.drawCircle(centerX - currentHalfSpan, cy - endCurveOffsetY, nodeR, stringNodePaint)
-        stringNodePaint.color = withAlpha(palette.tertiaryColor, stringAlpha * 0.88f)
-        canvas.drawCircle(centerX + currentHalfSpan, cy + endCurveOffsetY, nodeR, stringNodePaint)
+        drawFourPointStar(
+          canvas = canvas,
+          cx = centerX - currentHalfSpan,
+          cy = cy - endCurveOffsetY,
+          outerR = nodeR,
+          rotDeg = tSec * 45f,
+          color = withAlpha(festiveGoldColor, stringAlpha * 0.92f),
+        )
+        drawFourPointStar(
+          canvas = canvas,
+          cx = centerX + currentHalfSpan,
+          cy = cy + endCurveOffsetY,
+          outerR = nodeR,
+          rotDeg = -tSec * 45f,
+          color = withAlpha(blendColor(festiveSnowColor, festiveGoldColor, 0.35f), stringAlpha * 0.92f),
+        )
       }
     }
 
-    // 3. Expanding Soft Resonance Halo when X-Note Intersection Snaps (740ms - 1780ms)
+    // 3. Expanding Soft Winter Starlight Resonance Halo when X-Note Intersection Snaps (740ms - 1780ms)
     if (!reducedMotion && elapsedMs > 720f && elapsedMs < 1850f) {
       val haloP = ((elapsedMs - 740f) / 1060f).coerceIn(0f, 1f)
       if (haloP > 0f && haloP < 1f) {
         val haloEased = easeOutCubic(haloP)
         val haloR = discRadius * (0.86f + 1.18f * haloEased)
         val haloAmp = (2.2f - 1.5f * haloP) * density
-        val haloAlpha = (1f - haloP).pow(2.2f) * (if (palette.isDark) 0.34f else 0.24f)
-        haloRingPaint.color = withAlpha(palette.primaryColor, haloAlpha)
+        val haloAlpha = (1f - haloP).pow(2.2f) * (if (palette.isDark) 0.36f else 0.26f)
+        val haloColor = blendColor(palette.primaryColor, festiveGoldColor, 0.45f)
+        haloRingPaint.color = withAlpha(haloColor, haloAlpha)
         haloRingPaint.strokeWidth = (2.0f - 1.0f * haloP) * density
         buildResonanceHaloPath(centerX, cy, haloR, haloAmp, tSec * 1.5f)
         canvas.drawPath(haloRingPath, haloRingPaint)
+
+        // 6 delicate starlight glints radiating cleanly along the expanding halo
+        val glintAlpha = (1f - haloP).pow(1.8f) * (if (palette.isDark) 0.72f else 0.56f)
+        val glintR = (4.6f - 2.2f * haloP) * density
+        if (glintAlpha > 0.02f) {
+          val glintColor = withAlpha(festiveGoldColor, glintAlpha)
+          for (s in 0 until HALO_STAR_COUNT) {
+            val angle = (s.toFloat() / HALO_STAR_COUNT) * TWO_PI + tSec * 0.35f
+            val sx = centerX + haloR * cos(angle)
+            val sy = cy + haloR * sin(angle)
+            drawFourPointStar(canvas, sx, sy, glintR, angle * 57.3f, glintColor)
+          }
+        }
       }
     }
 
-    // 4. Phase 3: Borderless Frosted-Glass Medallion blooming behind the emblem (800ms+)
+    // 4. Phase 3: Borderless Frosted-Glass Medallion + Minimalist Santa Hat (780ms+)
     val discT = if (reducedMotion) 1f else ((elapsedMs - 780f) / 480f).coerceIn(0f, 1f)
     if (discT > 0f) {
       val discSpring = SplashTimingPolicy.springOvershoot(discT)
@@ -1060,6 +1523,9 @@ private class XmusicSplashView(
 
       discSheenPaint.alpha = (255f * discAlpha).roundToInt()
       canvas.drawRoundRect(discRect, discCornerRadius, discCornerRadius, discSheenPaint)
+
+      // Minimalist geometric Santa hat perched on top-right shoulder (never occludes main emblem)
+      drawFestiveMedallionHat(canvas, elapsedMs)
       canvas.restore()
     }
 
@@ -1129,13 +1595,19 @@ private class XmusicSplashView(
       canvas.drawPath(scaledOverlapPath, emblemOverlapPaint)
       canvas.restore()
 
-      // Brief luminous spark ping on diamond snap
+      // Brief luminous warm-gold star ping on diamond snap
       if (!reducedMotion && overlapT < 0.72f) {
         val sparkP = (overlapT / 0.72f).coerceIn(0f, 1f)
-        val sparkAlpha = sin(sparkP * PI).toFloat() * (if (palette.isDark) 0.55f else 0.42f)
-        val sparkR = (4f + 10f * easeOutCubic(sparkP)) * density
-        sparkPaint.color = withAlpha(if (palette.isDark) Color.WHITE else emblemLeftColor, sparkAlpha)
-        canvas.drawCircle(0f, 0f, sparkR, sparkPaint)
+        val sparkAlpha = sin(sparkP * PI).toFloat() * (if (palette.isDark) 0.65f else 0.48f)
+        val sparkR = (6f + 12f * easeOutCubic(sparkP)) * density
+        drawFourPointStar(
+          canvas = canvas,
+          cx = 0f,
+          cy = 0f,
+          outerR = sparkR,
+          rotDeg = sparkP * 28f,
+          color = withAlpha(if (palette.isDark) festiveGoldColor else emblemLeftColor, sparkAlpha),
+        )
       }
     }
 
@@ -1197,9 +1669,24 @@ private class XmusicSplashView(
         val y = baseY + env * settleAmp * sin((3.0 * PI * u - tSec * 5.2f)).toFloat()
         if (i == 0) miniWavePath.moveTo(x, y) else miniWavePath.lineTo(x, y)
       }
-      miniWavePaint.color = withAlpha(palette.primaryColor, waveAlpha)
+      miniWavePaint.color = withAlpha(blendColor(palette.primaryColor, festiveGoldColor, 0.32f), waveAlpha)
       miniWavePaint.strokeWidth = 2.0f * density
       canvas.drawPath(miniWavePath, miniWavePaint)
+    }
+
+    // 7. Refined "MERRY CHRISTMAS" Subtitle with Flanking Geometric Snow Crystals
+    val greetT = if (reducedMotion) 1f else ((elapsedMs - 1100f) / 420f).coerceIn(0f, 1f)
+    if (greetT > 0f) {
+      val greetEased = easeOutCubic(greetT)
+      val dy = (1f - greetEased) * 7f * density + exitLiftPx * 0.35f
+      val trackingPx = (if (reducedMotion) 2.2f else (2.2f + (1f - greetEased) * 1.8f)) * density
+      drawFestiveGreeting(
+        canvas = canvas,
+        cx = centerX,
+        baselineY = greetingY + dy,
+        extraTrackingPx = trackingPx,
+        alphaFraction = greetEased * 0.84f,
+      )
     }
 
     if (!reducedMotion || isExiting) {

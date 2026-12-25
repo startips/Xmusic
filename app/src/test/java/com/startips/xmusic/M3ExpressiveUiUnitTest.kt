@@ -94,6 +94,29 @@ class M3ExpressiveUiUnitTest {
   }
 
   @Test
+  fun splashFestiveHatNodAndSnowWindSwayAreBoundedAndConverge() {
+    assertEquals(0f, SplashTimingPolicy.festiveHatNodDegrees(0f), 0.0001f)
+    assertEquals(0f, SplashTimingPolicy.festiveHatNodDegrees(1f), 0.0001f)
+
+    var earlyNodPeak = 0f
+    var lateNodPeak = 0f
+    for (step in 1..40) {
+      val early = kotlin.math.abs(SplashTimingPolicy.festiveHatNodDegrees(step / 120f))
+      val late = kotlin.math.abs(SplashTimingPolicy.festiveHatNodDegrees(0.75f + step / 160f))
+      if (early > earlyNodPeak) earlyNodPeak = early
+      if (late > lateNodPeak) lateNodPeak = late
+    }
+    assertTrue("Expected noticeable initial festive hat nod, got $earlyNodPeak", earlyNodPeak > 2.5f)
+    assertTrue("Expected festive hat nod to settle cleanly: early=$earlyNodPeak late=$lateNodPeak", lateNodPeak < earlyNodPeak * 0.35f)
+
+    assertEquals(0f, SplashTimingPolicy.snowWindSway(1.2f, 0.5f, 0f), 0.0001f)
+    for (step in 0..30) {
+      val sway = SplashTimingPolicy.snowWindSway(step * 0.1f, 0.8f, 12f)
+      assertTrue("Snow wind sway must stay within [-12, 12], got $sway", sway in -12.001f..12.001f)
+    }
+  }
+
+  @Test
   fun listeningStatsSessionTrackerRequiresOver15SecondsToQualify() {
     val tracker = ListeningStatsSessionTracker()
     tracker.onTrackSessionStarted("track_a")
