@@ -5,6 +5,9 @@ import XmusicCore
 
 struct SettingsView: View {
     @Environment(AppStateModel.self) private var app
+    @State private var logCategoryFilter: LogCategory? = nil
+    @State private var logLevelFilter: Int = 0
+    @State private var logSearchQuery: String = ""
 
     var body: some View {
         TabView {
@@ -20,11 +23,13 @@ struct SettingsView: View {
                 .tabItem { Label("settings.tab.sync", systemImage: "icloud") }
             storageTab
                 .tabItem { Label("settings.tab.storage", systemImage: "internaldrive") }
+            logsTab
+                .tabItem { Label("settings.tab.logs", systemImage: "doc.text.magnifyingglass") }
             aboutTab
                 .tabItem { Label("settings.tab.about", systemImage: "info.circle") }
         }
-        .frame(width: 660)
-        .frame(minHeight: 380, maxHeight: 620)
+        .frame(width: 720)
+        .frame(minHeight: 420, maxHeight: 640)
         .tint(app.effectiveAccentColor)
     }
 
@@ -72,6 +77,8 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.vertical, 4)
+
+                Toggle("settings.theme.dynamic_bg", isOn: settingBinding(\.dynamicBg))
 
                 Toggle("settings.theme.dynamic_cover_color", isOn: settingBinding(\.dynamicCoverColor))
 
@@ -125,6 +132,7 @@ struct SettingsView: View {
                         Text("visualizer.off").tag("off")
                         Text("visualizer.bars").tag("bars")
                         Text("visualizer.ribbon").tag("ribbon")
+                        Text("visualizer.ambient").tag("ambient")
                     }
                     .pickerStyle(.segmented)
 
@@ -264,7 +272,7 @@ struct SettingsView: View {
                                     app.persistSettings()
                                 }
                             ),
-                            in: 0...12,
+                            in: 0...15,
                             step: 0.5
                         )
                         .disabled(!app.settings.eqEnabled)
@@ -291,6 +299,34 @@ struct SettingsView: View {
                         .buttonStyle(.borderedProminent)
                     }
                 }
+
+                if !app.customEqProfiles.isEmpty {
+                    Section("eq.section.saved_profiles") {
+                        ForEach(app.customEqProfiles) { profile in
+                            HStack(spacing: 10) {
+                                Text(profile.name)
+                                    .font(.system(size: 13, weight: app.settings.eqPreset == profile.id ? .semibold : .regular))
+                                Spacer()
+                                if app.settings.eqPreset == profile.id {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(app.effectiveAccentColor)
+                                } else {
+                                    Button("settings.sources.activate") {
+                                        app.applyEqPreset(profile.id)
+                                    }
+                                    .controlSize(.small)
+                                }
+                                Button(role: .destructive) {
+                                    app.deleteCustomEqProfile(id: profile.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.plain)
+                                .help(Text("eq.delete_profile"))
+                            }
+                        }
+                    }
+                }
             }
             .formStyle(.grouped)
             .padding(16)
@@ -309,6 +345,10 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(app.isImportingSource || app.sourceImportURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("settings.sources.import_file") {
+                        importSourceFileWithPanel()
+                    }
+                    .disabled(app.isImportingSource)
                     if app.isImportingSource {
                         ProgressView().controlSize(.small)
                     }
@@ -694,19 +734,224 @@ struct SettingsView: View {
         }
     }
 
-    private func placeholderTab(title: LocalizedStringKey, systemImage: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: systemImage)
-                .font(.system(size: 28))
-                .foregroundStyle(.secondary)
-            Text(title)
-                .font(.system(size: 15, weight: .semibold))
-            Text("settings.placeholder.coming_soon")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+    private func importSourceFileWithPanel() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        var types: [UTType] = [.javaScript]
+        if let jsType = UTType(filenameExtension: "js"), !types.contains(jsType) {
+            types.append(jsType)
         }
-        .frame(maxWidth: .infinity, minHeight: 240)
-        .padding(24)
+        panel.allowedContentTypes = types
+        if panel.runModal() == .OK, let url = panel.url {
+            app.importSourceFromFile(url)
+        }
+    }
+
+    private func exportLogsWithPanel() {
+        let content = app.exportFullLogsText()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "xmusic-macos-runtime-log.txt"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try Data(content.utf8).write(to: url, options: .atomic)
+                app.showToast(String(localized: "toast.logs_exported"))
+            } catch {
+                app.showToast(String(format: String(localized: "toast.logs_export_failed"), error.localizedDescription))
+            }
+        }
+    }
+
+    private var filteredLogEntries: [LogEntry] {
+        let query = logSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return app.logEntries.filter { entry in
+            if let cat = logCategoryFilter, entry.category != cat {
+                return false
+            }
+            if logLevelFilter == 1 && entry.level == .info {
+                return false
+            }
+            if logLevelFilter == 2 && entry.level != .error {
+                return false
+            }
+            if !query.isEmpty {
+                let haystack = "\(entry.tag) \(entry.category.rawValue) \(entry.message)".lowercased()
+                if !haystack.contains(query) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private var logsTab: some View {
+        let displayed = Array(filteredLogEntries.reversed())
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(
+                        format: String(localized: "settings.logs.summary"),
+                        Int64(displayed.count),
+                        AppLogRepository.formatByteSize(app.logFileSizeBytes)
+                    ))
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    Text(app.logFileURL.lastPathComponent)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    app.refreshLogsFromDisk()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .help(Text("action.refresh"))
+
+                Button("settings.logs.copy") {
+                    app.copyLogsToClipboard(entries: Array(displayed.reversed()))
+                }
+                .controlSize(.small)
+
+                Button("settings.logs.export") {
+                    exportLogsWithPanel()
+                }
+                .controlSize(.small)
+
+                Button("settings.logs.reveal") {
+                    app.revealLogFileInFinder()
+                }
+                .controlSize(.small)
+
+                Button("settings.logs.clear", role: .destructive) {
+                    app.clearLogs()
+                }
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 18) {
+                Toggle("settings.logs.user_api", isOn: settingBinding(\.enableUserApiLog))
+                Toggle("settings.logs.sync", isOn: settingBinding(\.enableSyncLog))
+            }
+            .toggleStyle(.checkbox)
+            .font(.system(size: 12))
+
+            HStack(spacing: 8) {
+                TextField("settings.logs.search_placeholder", text: $logSearchQuery)
+                    .textFieldStyle(.roundedBorder)
+                Picker("", selection: $logLevelFilter) {
+                    Text("settings.logs.level.all").tag(0)
+                    Text("settings.logs.level.warn_error").tag(1)
+                    Text("settings.logs.level.error_only").tag(2)
+                }
+                .labelsHidden()
+                .frame(width: 148)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    logCategoryPill(title: String(localized: "settings.logs.category.all"), category: nil)
+                    ForEach(LogCategory.allCases) { category in
+                        logCategoryPill(title: category.rawValue, category: category)
+                    }
+                }
+            }
+
+            Divider()
+
+            if displayed.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 24))
+                        .foregroundStyle(.secondary.opacity(0.7))
+                    Text("settings.logs.empty")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(displayed) { entry in
+                            logRowView(entry)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .textSelection(.enabled)
+            }
+        }
+        .padding(16)
+        .onAppear {
+            app.refreshLogsFromDisk()
+        }
+    }
+
+    private func logCategoryPill(title: String, category: LogCategory?) -> some View {
+        let selected = logCategoryFilter == category
+        return Button {
+            logCategoryFilter = category
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(selected ? app.effectiveAccentColor : Color.primary.opacity(0.08))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func logRowView(_ entry: LogEntry) -> some View {
+        let levelColor: Color = switch entry.level {
+        case .error: .red
+        case .warn: .orange
+        case .info: .secondary
+        }
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(entry.level.rawValue)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(levelColor)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(levelColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                Text("\(entry.category.rawValue)/\(entry.tag)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(formatLogTimestamp(entry.timestampMs))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            Text(entry.message)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(entry.level == .error ? .red : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(entry.level == .error ? Color.red.opacity(0.06) : Color.primary.opacity(0.035))
+        )
+    }
+
+    private static let logTimeFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "HH:mm:ss.SSS"
+        return fmt
+    }()
+
+    private func formatLogTimestamp(_ ms: Int64) -> String {
+        Self.logTimeFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
     }
 
     private var aboutTab: some View {

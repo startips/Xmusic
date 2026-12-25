@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import MediaPlayer
@@ -59,7 +60,17 @@ final class AVPlayerBackend: AudioPlayerBackend {
     private var fadeGeneration: UInt64 = 0
     private var fadeStep: Int = 0
     private var currentTrackInfo: (title: String, artist: String, album: String, duration: Double)?
+    private var currentArtwork: MPMediaItemArtwork?
     private var remoteCommandsConfigured = false
+    private var loadContinuation: CheckedContinuation<Void, Error>?
+    private var loadContinuationItemId: ObjectIdentifier?
+    private var loadTimeoutTask: Task<Void, Never>?
+
+    var hasLoadedMedia: Bool {
+        guard let item = player.currentItem else { return false }
+        if case .failed = state { return false }
+        return item.status != .failed && state != .idle
+    }
 
     init(configureRemoteCommands shouldConfigureRemoteCommands: Bool = true) {
         self.cleanup = AVPlayerCleanupResources(player: player)
@@ -118,52 +129,104 @@ final class AVPlayerBackend: AudioPlayerBackend {
             }
         }
 
-        cleanup.statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
-            Task { @MainActor in
-                guard let self, self.player.currentItem === observed else { return }
-                switch observed.status {
-                case .failed:
-                    self.shouldAutoPlayWhenReady = false
-                    let msg = observed.error?.localizedDescription ?? "Playback failed"
-                    self.state = .failed(message: msg)
-                case .readyToPlay:
-                    let rawDur = observed.duration.seconds
-                    if rawDur.isFinite && rawDur > 0 {
-                        self.durationSec = rawDur
-                    }
-                    if self.shouldAutoPlayWhenReady {
-                        self.shouldAutoPlayWhenReady = false
-                        self.isPausedByFade = false
-                        if self.player.rate == 0 {
-                            self.player.play()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                self.loadContinuation = continuation
+                self.loadContinuationItemId = itemId
+
+                self.cleanup.statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
+                    Task { @MainActor in
+                        guard let self, self.player.currentItem === observed else { return }
+                        switch observed.status {
+                        case .failed:
+                            self.shouldAutoPlayWhenReady = false
+                            let err = observed.error ?? NSError(
+                                domain: "Xmusic.AVPlayer",
+                                code: -1,
+                                userInfo: [NSLocalizedDescriptionKey: "Playback failed"]
+                            )
+                            self.state = .failed(message: err.localizedDescription)
+                            self.completePendingLoad(for: itemId, result: .failure(err))
+                        case .readyToPlay:
+                            let rawDur = observed.duration.seconds
+                            if rawDur.isFinite && rawDur > 0 {
+                                self.durationSec = rawDur
+                            }
+                            if self.shouldAutoPlayWhenReady {
+                                self.shouldAutoPlayWhenReady = false
+                                self.isPausedByFade = false
+                                if self.player.rate == 0 {
+                                    self.player.play()
+                                }
+                                if self.softPlayPause {
+                                    self.rampVolume(to: self.volume, durationSec: 0.18, pauseAtEnd: false)
+                                } else {
+                                    self.player.volume = self.volume
+                                }
+                                self.state = .playing
+                            } else if self.state == .buffering && self.player.rate > 0 {
+                                self.state = .playing
+                            }
+                            self.updateNowPlayingInfo()
+                            self.completePendingLoad(for: itemId, result: .success(()))
+                        default:
+                            break
                         }
-                        if self.softPlayPause {
-                            self.rampVolume(to: self.volume, durationSec: 0.18, pauseAtEnd: false)
-                        } else {
-                            self.player.volume = self.volume
-                        }
-                        self.state = .playing
-                    } else if self.state == .buffering && self.player.rate > 0 {
-                        self.state = .playing
                     }
+                }
+
+                self.loadTimeoutTask?.cancel()
+                self.loadTimeoutTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard let self, !Task.isCancelled else { return }
+                    let err = NSError(
+                        domain: "Xmusic.AVPlayer",
+                        code: NSURLErrorTimedOut,
+                        userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for stream to become playable"]
+                    )
+                    if self.loadContinuationItemId == itemId {
+                        self.state = .failed(message: err.localizedDescription)
+                        self.completePendingLoad(for: itemId, result: .failure(err))
+                    }
+                }
+
+                self.player.replaceCurrentItem(with: item)
+                if autoPlay {
+                    self.isPausedByFade = false
+                    self.shouldAutoPlayWhenReady = true
+                    self.cancelFade()
+                    self.player.volume = self.softPlayPause ? 0.0 : self.volume
+                    self.player.play()
                     self.updateNowPlayingInfo()
-                default:
-                    break
+                } else {
+                    self.shouldAutoPlayWhenReady = false
+                    self.state = .paused
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.loadContinuationItemId == itemId {
+                    self.completePendingLoad(for: itemId, result: .failure(CancellationError()))
                 }
             }
         }
+    }
 
-        player.replaceCurrentItem(with: item)
-        if autoPlay {
-            isPausedByFade = false
-            shouldAutoPlayWhenReady = true
-            cancelFade()
-            player.volume = softPlayPause ? 0.0 : volume
-            player.play()
-            updateNowPlayingInfo()
-        } else {
-            shouldAutoPlayWhenReady = false
-            state = .paused
+    private func completePendingLoad(for itemId: ObjectIdentifier?, result: Result<Void, Error>) {
+        if let itemId, let activeId = loadContinuationItemId, itemId != activeId {
+            return
+        }
+        loadTimeoutTask?.cancel()
+        loadTimeoutTask = nil
+        guard let cont = loadContinuation else { return }
+        loadContinuation = nil
+        loadContinuationItemId = nil
+        switch result {
+        case .success:
+            cont.resume()
+        case .failure(let error):
+            cont.resume(throwing: error)
         }
     }
 
@@ -171,6 +234,16 @@ final class AVPlayerBackend: AudioPlayerBackend {
         currentTrackInfo = (title, artist, album, duration)
         if duration > 0 && durationSec <= 0 {
             durationSec = duration
+        }
+        updateNowPlayingInfo()
+    }
+
+    func updateArtwork(_ image: NSImage?) {
+        if let image {
+            let size = image.size
+            currentArtwork = MPMediaItemArtwork(boundsSize: size) { _ in image }
+        } else {
+            currentArtwork = nil
         }
         updateNowPlayingInfo()
     }
@@ -250,6 +323,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
     }
 
     private func stopInternal(resetTrackInfo: Bool) {
+        completePendingLoad(for: nil, result: .failure(CancellationError()))
         cancelFade()
         isPausedByFade = false
         shouldAutoPlayWhenReady = false
@@ -266,6 +340,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
         bufferedSec = 0.0
         if resetTrackInfo {
             currentTrackInfo = nil
+            currentArtwork = nil
         }
         onProgressChanged?(0.0, 0.0, 0.0)
     }
@@ -400,6 +475,9 @@ final class AVPlayerBackend: AudioPlayerBackend {
         let dur = durationSec > 0 ? durationSec : info.duration
         if dur > 0 {
             dict[MPMediaItemPropertyPlaybackDuration] = dur
+        }
+        if let currentArtwork {
+            dict[MPMediaItemPropertyArtwork] = currentArtwork
         }
         center.nowPlayingInfo = dict
     }

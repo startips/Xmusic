@@ -74,6 +74,7 @@ public actor XmusicSyncClient {
     private let applyRestoredSettings: @Sendable (AppSettings, String) -> Void
     private let onEqProfilesRestored: (@Sendable () -> Void)?
     private let onStateChanged: (@Sendable (XmusicSyncState) -> Void)?
+    private let onLog: (@Sendable (LogLevel, String, String) -> Void)?
 
     private var config: StoredSyncConfig
     private var tokenStoredInKeychain = false
@@ -102,7 +103,8 @@ public actor XmusicSyncClient {
         getCurrentSettings: @escaping @Sendable () -> AppSettings,
         applyRestoredSettings: @escaping @Sendable (AppSettings, String) -> Void,
         onEqProfilesRestored: (@Sendable () -> Void)? = nil,
-        onStateChanged: (@Sendable (XmusicSyncState) -> Void)? = nil
+        onStateChanged: (@Sendable (XmusicSyncState) -> Void)? = nil,
+        onLog: (@Sendable (LogLevel, String, String) -> Void)? = nil
     ) {
         self.storage = storage
         self.playlists = playlists
@@ -121,6 +123,7 @@ public actor XmusicSyncClient {
         self.applyRestoredSettings = applyRestoredSettings
         self.onEqProfilesRestored = onEqProfilesRestored
         self.onStateChanged = onStateChanged
+        self.onLog = onLog
 
         var loaded = XmusicSyncContract.parseConfigJSON(try? storage.getItem(XmusicSyncContract.keyConfig))
         var inKeychain = false
@@ -233,6 +236,7 @@ public actor XmusicSyncClient {
             state.lastError = nil
             state.statusMessage = "Paired"
             emitState()
+            onLog?(.info, "Sync", "Paired device \(returnedDeviceName) (\(deviceId)) with \(baseUrl)")
 
             openWebSocketIfNeeded()
             await syncAllInternal(forceInitialPush: true)
@@ -240,6 +244,7 @@ public actor XmusicSyncClient {
             state.isConnecting = false
             state.lastError = error.localizedDescription
             emitState()
+            onLog?(.error, "Sync", "Pair failed: \(error.localizedDescription)")
             throw error
         }
     }
@@ -513,12 +518,15 @@ public actor XmusicSyncClient {
                 state.lastError = nil
                 state.statusMessage = "Synced"
                 emitState()
+                onLog?(.info, "Sync", "Full sync completed (\(deviceCount) devices)")
             } catch XmusicSyncError.unauthorized {
+                onLog?(.error, "Sync", "Full sync unauthorized (401)")
                 handleUnauthorized(forToken: activeToken)
             } catch {
                 state.isSyncing = false
                 state.lastError = error.localizedDescription
                 emitState()
+                onLog?(.error, "Sync", "Full sync failed: \(error.localizedDescription)")
             }
         }
     }
@@ -547,12 +555,15 @@ public actor XmusicSyncClient {
                 state.lastError = nil
                 state.statusMessage = "Synced"
                 emitState()
+                onLog?(.info, "Sync", "Module synced: \(module)")
             } catch XmusicSyncError.unauthorized {
+                onLog?(.error, "Sync", "Module sync [\(module)] unauthorized (401)")
                 handleUnauthorized(forToken: activeToken)
             } catch {
                 state.isSyncing = false
                 state.lastError = error.localizedDescription
                 emitState()
+                onLog?(.error, "Sync", "Module sync [\(module)] failed: \(error.localizedDescription)")
             }
         }
     }
@@ -802,6 +813,7 @@ public actor XmusicSyncClient {
     private func handleWebSocketFailure(task: URLSessionWebSocketTask, statusCode: Int?) {
         guard wsTask === task else { return }
         let failedToken = config.token
+        onLog?(.warn, "SyncWS", "WebSocket closed/failed (status=\(statusCode.map(String.init) ?? "none"))")
         closeWebSocket(reason: "Failure")
         if statusCode == 401 {
             handleUnauthorized(forToken: failedToken)

@@ -8,18 +8,17 @@ import XmusicCore
 /// so the Metal 4-Orb background smoothly adapts to the playing cover.
 enum CoverPaletteExtractor {
     static func extract(from urlString: String?, fallbackSeed: XmusicCore.RGBColor) async -> FluidPaletteColors {
-        guard let urlString, let url = URL(string: urlString) else {
-            return .defaultForSeed(fallbackSeed)
+        await extractWithImage(from: urlString, fallbackSeed: fallbackSeed).0
+    }
+
+    static func extractWithImage(from urlString: String?, fallbackSeed: XmusicCore.RGBColor) async -> (FluidPaletteColors, NSImage?) {
+        guard let urlString, !urlString.isEmpty else {
+            return (.defaultForSeed(fallbackSeed), nil)
         }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard let image = NSImage(data: data) else {
-                return .defaultForSeed(fallbackSeed)
-            }
-            return extract(from: image, fallbackSeed: fallbackSeed)
-        } catch {
-            return .defaultForSeed(fallbackSeed)
+        guard let image = await ArtworkImageCache.shared.loadImage(urlString: urlString, maxPixelSize: 512) else {
+            return (.defaultForSeed(fallbackSeed), nil)
         }
+        return (extract(from: image, fallbackSeed: fallbackSeed), image)
     }
 
     static func extract(from image: NSImage, fallbackSeed: XmusicCore.RGBColor) -> FluidPaletteColors {

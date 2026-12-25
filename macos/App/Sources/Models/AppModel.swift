@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import SwiftUI
@@ -244,6 +245,10 @@ final class AppStateModel {
     var isRadioModeActive: Bool = false
     var tasteSummary: TasteProfileSummary = TasteProfileSummary()
 
+    // Runtime Logs state
+    var logEntries: [LogEntry] = []
+    var logFileSizeBytes: Int64 = 0
+
     let playback = PlaybackStateModel()
     let progress = PlaybackProgressModel()
 
@@ -257,6 +262,7 @@ final class AppStateModel {
     }
 
     private let storage: XmusicStorageEngine?
+    private let logRepo: AppLogRepository
     private let sdkRegistry = MusicSdkRegistry()
     private let userApiRepo: UserApiRepository
     private let playlistRepo: PlaylistRepository?
@@ -302,7 +308,7 @@ final class AppStateModel {
     private var pendingAutoRefreshJobs: [AutoRefreshJob] = []
     private var lastAutoSweepAtMs: Int64 = 0
     private var lastLocalAutoScanAtMs: Int64 = 0
-    private static let keyLocalFolders = "@macos_local_folders_v1"
+    private nonisolated static let keyLocalFolders = "@macos_local_folders_v1"
     private var managedLocalFolders: [String] = []
     private var autoRefreshFailureBackoffMs: [String: Int64] = [:]
     private var preparedNextTrack: PreparedNextTrack?
@@ -351,6 +357,12 @@ final class AppStateModel {
         )
 
         let box = SettingsMirrorBox(loadedSettings)
+        let logDir = (FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Logs/Xmusic", isDirectory: true))
+            ?? (appSupport?.appendingPathComponent("Logs", isDirectory: true))
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("XmusicLogs", isDirectory: true)
+        let logger = AppLogRepository(directoryURL: logDir, getSettings: { box.get() })
+        self.logRepo = logger
         self.playlistRepo = pRepo
         self.statsRepo = sRepo
         self.browseCache = BrowseCacheRepository(storage: db)
@@ -361,6 +373,24 @@ final class AppStateModel {
 
         // All stored properties are now initialized; safe to set @Observable properties and capture `self`.
         self.settings = loadedSettings
+        let initialLogSnap = logger.snapshot()
+        self.logEntries = initialLogSnap.entries
+        self.logFileSizeBytes = initialLogSnap.fileSizeBytes
+        logger.onLogsChanged = { [weak self] entries, size in
+            Task { @MainActor in
+                self?.logEntries = entries
+                self?.logFileSizeBytes = size
+            }
+        }
+        AppleHostHttpClient.setDiagnosticLogger { level, tag, message in
+            logger.log(level: LogLevel.fromToken(level), category: .userApi, tag: tag, message: message)
+        }
+        self.userApiRepo.onLog = { level, message in
+            logger.log(level: LogLevel.fromToken(level), category: .userApi, tag: "UserApi", message: message)
+        }
+        self.audioBackend.onDiagnosticLog = { level, tag, message in
+            logger.log(level: level, category: .playback, tag: tag, message: message)
+        }
         if let rawFolders = try? db?.getItem(Self.keyLocalFolders),
            let data = rawFolders.data(using: .utf8),
            let paths = try? JSONDecoder().decode([String].self, from: data) {
@@ -372,11 +402,18 @@ final class AppStateModel {
         self.leaderboardSource = PlatformSource(rawValue: loadedSettings.leaderboardSource) ?? .wy
 
         if let db, let pRepo, let sRepo {
+            let tokenStore: any SyncTokenStore
+            if let appSupport {
+                tokenStore = AdaptiveSyncTokenStore(directoryURL: appSupport)
+            } else {
+                tokenStore = KeychainSyncTokenStore()
+            }
             self.syncClient = XmusicSyncClient(
                 storage: db,
                 playlists: pRepo,
                 stats: sRepo,
                 userApis: self.userApiRepo,
+                tokenStore: tokenStore,
                 getCurrentSettings: { box.get() },
                 applyRestoredSettings: { [weak self] parsed, _ in
                     box.set(parsed)
@@ -393,6 +430,9 @@ final class AppStateModel {
                     Task { @MainActor in
                         self?.syncState = newState
                     }
+                },
+                onLog: { level, tag, message in
+                    logger.log(level: level, category: .sync, tag: tag, message: message)
                 }
             )
         }
@@ -499,11 +539,21 @@ final class AppStateModel {
                 self.lastProgressTickWall = nil
                 self.flushPendingListeningStats()
                 self.playback.errorMessage = msg
+                self.logRepo.log(level: .error, category: .playback, tag: "AudioBackend", message: "Backend failed: \(msg)")
             }
         }
         audioBackend.onRemoteTogglePlayPause = { [weak self] in self?.togglePlayPause() }
         audioBackend.onRemoteNext = { [weak self] in self?.playNextTrack() }
         audioBackend.onRemotePrevious = { [weak self] in self?.playPreviousTrack() }
+
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.1"
+        let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        logRepo.log(
+            level: .info,
+            category: .app,
+            tag: "App",
+            message: "Xmusic macOS v\(appVer) (\(appBuild)) initialized · quality=\(settings.playQuality) · sources=\(userApis.count)"
+        )
 
         // Auto-activate saved or first imported custom source
         if !settings.apiSource.isEmpty && userApis.contains(where: { $0.id == settings.apiSource }) {
@@ -564,6 +614,25 @@ final class AppStateModel {
         self.userApis = apis
         self.userApiStatus = status
         self.activeApiId = activeId
+        switch status {
+        case .ready(_, let name, let sources):
+            logRepo.log(
+                level: .info,
+                category: .userApi,
+                tag: "UserApi",
+                message: "Custom source ready: \(name) [\(sources.keys.sorted().joined(separator: ","))]",
+                alwaysRecord: true
+            )
+        case .failed(_, let name, let err):
+            logRepo.log(
+                level: .error,
+                category: .userApi,
+                tag: "UserApi",
+                message: "Custom source failed (\(name)): \(err)"
+            )
+        default:
+            break
+        }
         if self.settings.apiSource != activeId {
             self.settings.apiSource = activeId
             self.persistSettings(markSync: !fromRemoteSync)
@@ -573,6 +642,72 @@ final class AppStateModel {
             if self.playback.isPlaying {
                 self.scheduleNextTrackPrefetch()
             }
+        }
+    }
+
+    // MARK: - Runtime Logs
+
+    var logFileURL: URL {
+        logRepo.logFileURL
+    }
+
+    private func activeApiDiagnosticSummary() -> String? {
+        switch userApiStatus {
+        case .ready(_, let name, let sources):
+            return "\(name) (ready: \(sources.keys.sorted().joined(separator: ",")))"
+        case .initializing(_, let name):
+            return "\(name) (initializing)"
+        case .failed(_, let name, let err):
+            return "\(name) (failed: \(err))"
+        case .idle:
+            return userApis.isEmpty ? "none" : "idle (\(userApis.count) installed)"
+        }
+    }
+
+    func refreshLogsFromDisk() {
+        logRepo.refreshFromDisk()
+    }
+
+    func clearLogs() {
+        logRepo.clearLogs()
+        showToast(String(localized: "toast.logs_cleared"))
+    }
+
+    func copyLogsToClipboard(entries: [LogEntry]) {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.1"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        let text = logRepo.buildExportText(
+            entries: entries,
+            includeHeader: true,
+            appVersion: ver,
+            buildNumber: build,
+            activeApiSummary: activeApiDiagnosticSummary()
+        )
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        showToast(String(localized: "toast.logs_copied"))
+    }
+
+    func exportFullLogsText() -> String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.1"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        return logRepo.readFullDiskLogWithHeader(
+            appVersion: ver,
+            buildNumber: build,
+            activeApiSummary: activeApiDiagnosticSummary()
+        )
+    }
+
+    func revealLogFileInFinder() {
+        logRepo.flushSync()
+        let fileURL = logRepo.logFileURL
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+        } else {
+            let dir = fileURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(dir)
         }
     }
 
@@ -937,6 +1072,7 @@ final class AppStateModel {
         statsRepo?.flushSync()
         playlistRepo?.flushSync()
         tasteStore?.flushSync()
+        logRepo.flushSync()
         audioBackend.stop()
         desktopLyricsController.teardown()
         menuBarController.teardown()
@@ -1772,6 +1908,7 @@ final class AppStateModel {
 
         playback.currentTrack = track
         playback.errorMessage = nil
+        playback.actualQuality = ""
         playback.isLoading = true
         playback.lyrics = .empty
         playback.activeLyricIndex = -1
@@ -1783,6 +1920,7 @@ final class AppStateModel {
         lastProgressTickWall = nil
         refreshMenuBarTitle()
 
+        audioBackend.updateArtwork(nil)
         loadLyrics(for: track)
         loadCoverPalette(for: track)
 
@@ -1795,6 +1933,12 @@ final class AppStateModel {
             artist: track.singer,
             album: track.albumName,
             duration: track.durationSec
+        )
+        logRepo.log(
+            level: .info,
+            category: .playback,
+            tag: "Player",
+            message: "Play request: [\(track.source)] \(track.name) - \(track.singer) (quality=\(settings.playQuality))"
         )
 
         playTask?.cancel()
@@ -1824,6 +1968,12 @@ final class AppStateModel {
                 self.playback.isLoading = false
                 self.playback.isPlaying = false
                 self.playback.errorMessage = error.localizedDescription
+                self.logRepo.log(
+                    level: .error,
+                    category: .playback,
+                    tag: "Player",
+                    message: "Playback failed for [\(track.source)] \(track.name): \(error.localizedDescription)"
+                )
             }
         }
     }
@@ -1984,6 +2134,7 @@ final class AppStateModel {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                logRepo.log(level: .warn, category: .playback, tag: "Fallback", message: "Prefetched load failed: \(error.localizedDescription)")
                 lastError = error
             }
         }
@@ -1995,6 +2146,7 @@ final class AppStateModel {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            logRepo.log(level: .warn, category: .playback, tag: "Fallback", message: "Primary [\(track.source)/\(preferred)] failed: \(error.localizedDescription)")
             lastError = error
         }
 
@@ -2006,6 +2158,7 @@ final class AppStateModel {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                logRepo.log(level: .warn, category: .playback, tag: "Fallback", message: "128k retry [\(track.source)] failed: \(error.localizedDescription)")
                 lastError = error
             }
         }
@@ -2017,10 +2170,12 @@ final class AppStateModel {
             do {
                 try await resolveAndLoadSingle(track: alt, quality: preferred, forceRefresh: false)
                 showToast(String(format: String(localized: "toast.auto_switched_source"), alt.source.uppercased()))
+                logRepo.log(level: .info, category: .playback, tag: "Fallback", message: "Auto-switched [\(track.source)] -> [\(alt.source)] for \(track.name)")
                 return
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                logRepo.log(level: .warn, category: .playback, tag: "Fallback", message: "Alt source [\(alt.source)] failed: \(error.localizedDescription)")
                 lastError = error
             }
         }
@@ -2124,18 +2279,26 @@ final class AppStateModel {
     private func loadCoverPalette(for track: MusicTrack) {
         paletteTask?.cancel()
         let seed = XmusicThemeSeeds.find(id: settings.themeSeedId).color
-        guard settings.dynamicCoverColor, let img = track.img, !img.isEmpty else {
+        guard let img = track.img, !img.isEmpty else {
             playback.fluidColors = .defaultForSeed(seed)
             return
         }
         let trackId = track.id
+        let extractColors = settings.dynamicCoverColor
+        if !extractColors {
+            playback.fluidColors = .defaultForSeed(seed)
+        }
         paletteTask = Task { [weak self] in
-            let extracted = await CoverPaletteExtractor.extract(from: img, fallbackSeed: seed)
+            let (extracted, image) = await CoverPaletteExtractor.extractWithImage(from: img, fallbackSeed: seed)
             guard !Task.isCancelled,
                   let self,
-                  self.settings.dynamicCoverColor,
                   self.playback.currentTrack?.id == trackId else { return }
-            self.playback.fluidColors = extracted
+            if let image {
+                self.audioBackend.updateArtwork(image)
+            }
+            if self.settings.dynamicCoverColor {
+                self.playback.fluidColors = extracted
+            }
         }
     }
 
@@ -2186,7 +2349,7 @@ final class AppStateModel {
     }
 
     func togglePlayPause() {
-        if playback.currentTrack == nil {
+        guard let cur = playback.currentTrack else {
             if let first = playback.queue.first {
                 playTrack(first, fromList: playback.queue)
             } else if let first = searchResults.first {
@@ -2200,6 +2363,8 @@ final class AppStateModel {
         }
         if playback.isPlaying {
             audioBackend.pause()
+        } else if playback.errorMessage != nil || !audioBackend.hasLoadedMedia {
+            playTrack(cur)
         } else {
             audioBackend.play()
         }
@@ -2295,11 +2460,26 @@ final class AppStateModel {
                 let info = try await self.userApiRepo.importFromURL(raw)
                 self.isImportingSource = false
                 self.sourceImportURL = ""
+                self.logRepo.log(level: .info, category: .userApi, tag: "UserApi", message: "Imported custom source from URL: \(info.name) v\(info.version)", alwaysRecord: true)
                 self.showToast(String(format: String(localized: "toast.source_imported"), info.name))
             } catch {
                 self.isImportingSource = false
                 self.sourceImportError = error.localizedDescription
+                self.logRepo.log(level: .error, category: .userApi, tag: "UserApi", message: "Failed to import source from URL: \(error.localizedDescription)")
             }
+        }
+    }
+
+    func importSourceFromFile(_ url: URL) {
+        sourceImportError = nil
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let info = try userApiRepo.importFromScript(text)
+            logRepo.log(level: .info, category: .userApi, tag: "UserApi", message: "Imported custom source from file: \(info.name) v\(info.version)", alwaysRecord: true)
+            showToast(String(format: String(localized: "toast.source_imported"), info.name))
+        } catch {
+            sourceImportError = error.localizedDescription
+            logRepo.log(level: .error, category: .userApi, tag: "UserApi", message: "Failed to import source file: \(error.localizedDescription)")
         }
     }
 

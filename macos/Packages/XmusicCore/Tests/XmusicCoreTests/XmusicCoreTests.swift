@@ -1392,4 +1392,79 @@ extension XmusicCoreTests {
             // expected
         }
     }
+
+    func testPlaybackSsrfFakeIpLogsAndTokenStore() async throws {
+        // 1. Literal 198.18.0.0/15 remains blocked while DNS-resolved TUN Fake-IP 198.18.x.x is allowed
+        XCTAssertFalse(ScriptURLValidator.isAllowed(URL(string: "http://198.18.0.1/api")!))
+        XCTAssertTrue(ScriptURLValidator.isDisallowedResolvedIPv4String("198.18.3.193", allowBenchmarkFakeIP: false))
+        XCTAssertFalse(ScriptURLValidator.isDisallowedResolvedIPv4String("198.18.3.193", allowBenchmarkFakeIP: true))
+        XCTAssertFalse(ScriptURLValidator.isDisallowedResolvedIPv4String("198.19.255.1", allowBenchmarkFakeIP: true))
+        // Private / loopback / link-local / CGNAT remain strictly blocked even when Fake-IP is allowed
+        for privateIP in ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1"] {
+            XCTAssertTrue(
+                ScriptURLValidator.isDisallowedResolvedIPv4String(privateIP, allowBenchmarkFakeIP: true),
+                "Private IP must remain blocked: \(privateIP)"
+            )
+        }
+
+        // 2. FileSyncTokenStore persists owner-only (0600) tokens across instances
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-token-log-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileStore = FileSyncTokenStore(directoryURL: tempDir)
+        XCTAssertTrue(fileStore.saveToken("tok_adhoc_123", account: "sync_token_dev1"))
+        let reloadedStore = FileSyncTokenStore(directoryURL: tempDir)
+        XCTAssertEqual(reloadedStore.loadToken(account: "sync_token_dev1"), "tok_adhoc_123")
+        let tokenFile = tempDir.appendingPathComponent("sync_tokens.json")
+        let attrs = try FileManager.default.attributesOfItem(atPath: tokenFile.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        XCTAssertEqual(perms & 0o777, 0o600)
+        reloadedStore.deleteToken(account: "sync_token_dev1")
+        XCTAssertNil(reloadedStore.loadToken(account: "sync_token_dev1"))
+
+        // 3. AppLogRepository redaction, settings filtering, disk reload, and newline-safe rotation
+        let redacted = AppLogRepository.redactSensitive(
+            "GET https://u:pass123@example.com/api?token=abc123&vkey=xyz Authorization: Bearer secret_jwt {\"secret\":\"top\"}"
+        )
+        XCTAssertFalse(redacted.contains("pass123"))
+        XCTAssertFalse(redacted.contains("abc123"))
+        XCTAssertFalse(redacted.contains("xyz"))
+        XCTAssertFalse(redacted.contains("secret_jwt"))
+        XCTAssertFalse(redacted.contains("top"))
+
+        let logDir = tempDir.appendingPathComponent("logs", isDirectory: true)
+        var settings = AppSettings()
+        settings.enableUserApiLog = false
+        settings.enableSyncLog = false
+        let settingsLock = NSLock()
+        let logRepo = AppLogRepository(directoryURL: logDir) {
+            settingsLock.withLock { settings }
+        }
+        logRepo.log(level: .info, category: .userApi, tag: "UserApi", message: "ignored info")
+        logRepo.log(level: .error, category: .userApi, tag: "UserApi", message: "recorded error")
+        logRepo.log(level: .info, category: .playback, tag: "Player", message: "play started")
+        logRepo.flushSync()
+
+        let snap = logRepo.snapshot()
+        XCTAssertEqual(snap.entries.count, 2)
+        XCTAssertEqual(snap.entries[0].message, "recorded error")
+        XCTAssertEqual(snap.entries[1].message, "play started")
+        XCTAssertGreaterThan(snap.fileSizeBytes, 0)
+
+        let reloadedLogs = AppLogRepository(directoryURL: logDir) { AppSettings() }
+        reloadedLogs.flushSync()
+        XCTAssertEqual(reloadedLogs.snapshot().entries.count, 2)
+
+        // Newline-safe trimming
+        let sample = Data((0..<20).map { "line-\($0)-payload\n" }.joined().utf8)
+        let trimmed = AppLogRepository.trimLogBytesIfNeeded(sample, maxBytes: 100, targetBytes: 60)
+        XCTAssertLessThanOrEqual(trimmed.count, 100)
+        XCTAssertTrue(String(decoding: trimmed, as: UTF8.self).hasPrefix("line-"))
+
+        logRepo.clearLogs()
+        logRepo.flushSync()
+        XCTAssertTrue(logRepo.snapshot().entries.isEmpty)
+        XCTAssertEqual(logRepo.snapshot().fileSizeBytes, 0)
+    }
 }

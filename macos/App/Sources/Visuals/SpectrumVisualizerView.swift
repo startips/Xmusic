@@ -44,6 +44,27 @@ struct SpectrumVisualizerView: View {
                             with: .color(tint.opacity(0.85)),
                             style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
                         )
+                    } else if mode == "ambient" {
+                        let energy = bars.reduce(Float(0), +) / Float(max(1, bars.count))
+                        let midY = size.height * 0.55
+                        var wave = Path()
+                        wave.move(to: CGPoint(x: 0, y: size.height))
+                        for i in 0..<bars.count {
+                            let x = size.width * CGFloat(i) / CGFloat(max(1, bars.count - 1))
+                            let smoothed = CGFloat(bars[i] * 0.65 + energy * 0.35)
+                            let y = max(2, midY - smoothed * size.height * 0.45)
+                            wave.addLine(to: CGPoint(x: x, y: y))
+                        }
+                        wave.addLine(to: CGPoint(x: size.width, y: size.height))
+                        wave.closeSubpath()
+                        context.fill(
+                            wave,
+                            with: .linearGradient(
+                                Gradient(colors: [tint.opacity(0.45), tint.opacity(0.05)]),
+                                startPoint: CGPoint(x: size.width * 0.5, y: 0),
+                                endPoint: CGPoint(x: size.width * 0.5, y: size.height)
+                            )
+                        )
                     } else {
                         let count = bars.count
                         let gap: CGFloat = 3

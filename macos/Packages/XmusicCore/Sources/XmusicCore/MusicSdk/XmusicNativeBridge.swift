@@ -8,6 +8,24 @@ import XmusicSdk
 public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
     public static let maxResponseBytes = ScriptURLValidator.maxDecompressedResponseBytes
 
+    private static let loggerLock = NSLock()
+    private static var _diagnosticLogger: (@Sendable (String, String, String) -> Void)?
+
+    public static func setDiagnosticLogger(_ logger: (@Sendable (String, String, String) -> Void)?) {
+        loggerLock.withLock { _diagnosticLogger = logger }
+    }
+
+    fileprivate static func emitLog(level: String, tag: String, message: String) {
+        let logger = loggerLock.withLock { _diagnosticLogger }
+        logger?(level, tag, message)
+    }
+
+    fileprivate static func redactedTarget(_ url: URL) -> String {
+        let host = url.host ?? "unknown"
+        let path = url.path.isEmpty ? "/" : url.path
+        return "\(host)\(path)"
+    }
+
     private final class TaskState {
         let enforceSsrf: Bool
         let allowLoopback: Bool
@@ -16,6 +34,7 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
         var data = Data()
         var httpResponse: HTTPURLResponse?
         var ssrfError: String?
+        var dnsError: String?
         var invalidSchemeError: String?
         var overflowed = false
         var transportError: Error?
@@ -59,11 +78,23 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
                 task.cancel()
                 return
             }
-            if state.enforceSsrf && !state.allowLoopback && !ScriptURLValidator.isAllowedResolvingDNS(url) {
-                lock.withLock { state.ssrfError = "Blocked local/private network redirect" }
-                completionHandler(nil)
-                task.cancel()
-                return
+            if state.enforceSsrf && !state.allowLoopback {
+                switch ScriptURLValidator.validateResolvingDNS(url) {
+                case .allowed:
+                    break
+                case .blocked(let reason):
+                    AppleHostHttpClient.emitLog(level: "W", tag: "Http", message: "Redirect blocked [\(AppleHostHttpClient.redactedTarget(url))]: \(reason)")
+                    lock.withLock { state.ssrfError = reason }
+                    completionHandler(nil)
+                    task.cancel()
+                    return
+                case .dnsResolutionFailed(_, let message):
+                    AppleHostHttpClient.emitLog(level: "E", tag: "Http", message: "Redirect DNS failed [\(AppleHostHttpClient.redactedTarget(url))]: \(message)")
+                    lock.withLock { state.dnsError = "DNS resolution failed: \(message)" }
+                    completionHandler(nil)
+                    task.cancel()
+                    return
+                }
             }
             completionHandler(request)
         }
@@ -138,23 +169,36 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
         guard let url = URL(string: request.url),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
+            Self.emitLog(level: "W", tag: "Http", message: "Invalid request URL scheme")
             throw NativeSdkError.InvalidInput(reason: "Invalid URL: \(request.url)")
         }
+        let target = Self.redactedTarget(url)
         let allowLoopback = allowLoopbackForTest
-        if request.enforceSsrf && !allowLoopback && !ScriptURLValidator.isAllowedResolvingDNS(url) {
-            throw NativeSdkError.SsrfBlocked(reason: "Blocked local/private network request")
+        if request.enforceSsrf && !allowLoopback {
+            switch ScriptURLValidator.validateResolvingDNS(url) {
+            case .allowed:
+                break
+            case .blocked(let reason):
+                Self.emitLog(level: "W", tag: "Http", message: "SSRF blocked [\(target)]: \(reason)")
+                throw NativeSdkError.SsrfBlocked(reason: reason)
+            case .dnsResolutionFailed(_, let message):
+                Self.emitLog(level: "E", tag: "Http", message: "DNS failed [\(target)]: \(message)")
+                throw NativeSdkError.Network(reason: "DNS resolution failed for \(url.host ?? "host"): \(message)")
+            }
         }
 
         let timeoutSec = min(max(Double(request.timeoutMs) / 1000.0, 2.0), 60.0)
         var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSec)
+        let methodStr: String
         switch request.method {
-        case .get: urlRequest.httpMethod = "GET"
-        case .post: urlRequest.httpMethod = "POST"
-        case .put: urlRequest.httpMethod = "PUT"
-        case .delete: urlRequest.httpMethod = "DELETE"
-        case .patch: urlRequest.httpMethod = "PATCH"
-        case .head: urlRequest.httpMethod = "HEAD"
+        case .get: methodStr = "GET"
+        case .post: methodStr = "POST"
+        case .put: methodStr = "PUT"
+        case .delete: methodStr = "DELETE"
+        case .patch: methodStr = "PATCH"
+        case .head: methodStr = "HEAD"
         }
+        urlRequest.httpMethod = methodStr
         for hdr in request.headers where !hdr.name.isEmpty {
             urlRequest.addValue(hdr.value, forHTTPHeaderField: hdr.name)
         }
@@ -176,22 +220,32 @@ public final class AppleHostHttpClient: NativeHttpClient, @unchecked Sendable {
         let waitResult = state.semaphore.wait(timeout: .now() + timeoutSec + 3.0)
         if waitResult == .timedOut {
             task.cancel()
+            Self.emitLog(level: "W", tag: "Http", message: "Timeout [\(methodStr) \(target)] after \(Int(timeoutSec))s")
             throw NativeSdkError.Timeout(reason: "HTTP request timed out")
         }
         if let invalidScheme = state.invalidSchemeError {
+            Self.emitLog(level: "W", tag: "Http", message: "Blocked redirect scheme [\(methodStr) \(target)]: \(invalidScheme)")
             throw NativeSdkError.InvalidInput(reason: invalidScheme)
         }
         if let ssrf = state.ssrfError {
             throw NativeSdkError.SsrfBlocked(reason: ssrf)
         }
+        if let dns = state.dnsError {
+            throw NativeSdkError.Network(reason: dns)
+        }
         if state.overflowed {
+            Self.emitLog(level: "W", tag: "Http", message: "Response exceeded 16 MB limit [\(methodStr) \(target)]")
             throw NativeSdkError.Network(reason: "Response body exceeds \(Self.maxResponseBytes) bytes")
         }
         if let err = state.transportError {
+            Self.emitLog(level: "E", tag: "Http", message: "Transport error [\(methodStr) \(target)]: \(err.localizedDescription)")
             throw NativeSdkError.Network(reason: err.localizedDescription)
         }
 
         let status = state.httpResponse?.statusCode ?? 0
+        if request.enforceSsrf && (status == 0 || status >= 400) {
+            Self.emitLog(level: "W", tag: "Http", message: "HTTP \(status) [\(methodStr) \(target)]")
+        }
         var respHeaders: [NativeHttpHeader] = []
         if let all = state.httpResponse?.allHeaderFields {
             for (k, v) in all {

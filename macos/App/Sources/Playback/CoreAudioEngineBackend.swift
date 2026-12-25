@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -183,6 +184,7 @@ private final class ChannelPointerScratch: @unchecked Sendable {
 private final class CoreAudioCleanupResources: @unchecked Sendable {
     let engine: AVAudioEngine
     var progressTimer: Timer?
+    var fadeTimer: Timer?
     var configChangeObserver: NSObjectProtocol?
     var deviceMonitor: CoreAudioDeviceMonitor?
     var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
@@ -201,6 +203,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     var onRemoteNext: (() -> Void)?
     var onRemotePrevious: (() -> Void)?
     var onRemoteTogglePlayPause: (() -> Void)?
+    var onDiagnosticLog: ((LogLevel, String, String) -> Void)?
 
     private(set) var state: AudioBackendState = .idle {
         didSet {
@@ -218,7 +221,9 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         didSet {
             let clamped = min(max(volume, 0.0), 1.0)
             if clamped != volume { volume = clamped }
-            engine.mainMixerNode.outputVolume = clamped
+            if cleanup.fadeTimer == nil && !isPausedByFade {
+                engine.mainMixerNode.outputVolume = clamped
+            }
             fallbackBackend.volume = clamped
         }
     }
@@ -227,6 +232,14 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         didSet {
             fallbackBackend.softPlayPause = softPlayPause
         }
+    }
+
+    var hasLoadedMedia: Bool {
+        if case .failed = state { return false }
+        if usingFallback {
+            return fallbackBackend.hasLoadedMedia
+        }
+        return activeFileURL != nil && state != .idle
     }
 
     let dspProcessor = XmusicDspProcessor()
@@ -239,6 +252,9 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     private var isRebuildingGraph = false
     private var selectedOutputDeviceUID: String?
     private var loadToken: UInt64 = 0
+    private var isPausedByFade = false
+    private var fadeGeneration: UInt64 = 0
+    private var fadeStep: Int = 0
 
     private let decodeQueue = DispatchQueue(label: "com.startips.xmusic.coreaudio.decode", qos: .userInteractive)
     private var activeFileURL: URL?
@@ -251,6 +267,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     private let cleanup: CoreAudioCleanupResources
 
     private var currentTrackInfo: (title: String, artist: String, album: String, duration: Double)?
+    private var currentArtwork: MPMediaItemArtwork?
     private var remoteCommandsConfigured = false
 
     init(cacheDirectory: URL, maxCacheSizeMb: Int = 1024) {
@@ -300,6 +317,8 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             box.isEnginePlaying = false
         }
         cleanup.ringBuffer?.wakeWaiters()
+        cleanup.fadeTimer?.invalidate()
+        cleanup.fadeTimer = nil
         cleanup.progressTimer?.invalidate()
         cleanup.progressTimer = nil
         cleanup.deviceMonitor?.stop()
@@ -349,12 +368,14 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
                 }
                 // Propagate fast-fail HTTP and empty/non-audio responses so caller can fallback to 128k or another source.
                 if let cacheErr = error as? AudioCacheError {
+                    onDiagnosticLog?(.warn, "StreamCache", "Stream cache rejected URL: \(cacheErr.localizedDescription)")
                     switch cacheErr {
                     case .fastFailHTTP, .emptyStream, .invalidAudioContent:
                         throw cacheErr
                     }
                 }
                 // Ensure CoreAudio engine is stopped before handing off to AVPlayer fallback so both never play simultaneously.
+                onDiagnosticLog?(.warn, "AudioEngine", "Stream cache failed (\(error.localizedDescription)); falling back to AVPlayer")
                 engine.stop()
                 usingFallback = true
                 try await fallbackBackend.load(request, autoPlay: autoPlay)
@@ -376,6 +397,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             guard token == loadToken else {
                 throw CancellationError()
             }
+            onDiagnosticLog?(.warn, "AudioEngine", "AVAudioFile open failed (\(error.localizedDescription)); falling back to AVPlayer")
             engine.stop()
             usingFallback = true
             let fallbackReq = request.isLocalFile
@@ -413,7 +435,13 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         startDecodeLoop(fileURL: localURL, startFrame: 0, ring: ring, generation: gen)
 
         if autoPlay {
+            cancelFade()
+            isPausedByFade = false
+            engine.mainMixerNode.outputVolume = softPlayPause ? 0.0 : volume
             try startEngineIfNeeded()
+            if softPlayPause {
+                rampMixerVolume(to: volume, durationSec: 0.18, pauseAtEnd: false)
+            }
             state = .playing
         } else {
             state = .paused
@@ -431,14 +459,39 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         updateNowPlayingInfo()
     }
 
+    func updateArtwork(_ image: NSImage?) {
+        if let image {
+            let size = image.size
+            currentArtwork = MPMediaItemArtwork(boundsSize: size) { _ in image }
+        } else {
+            currentArtwork = nil
+        }
+        fallbackBackend.updateArtwork(image)
+        updateNowPlayingInfo()
+    }
+
     func play() {
         if usingFallback {
             fallbackBackend.play()
             return
         }
         guard activeFileURL != nil else { return }
+        cancelFade()
+        isPausedByFade = false
         playbackState.withLock { $0.isEnginePlaying = true }
-        try? startEngineIfNeeded()
+        if softPlayPause {
+            engine.mainMixerNode.outputVolume = 0.0
+        } else {
+            engine.mainMixerNode.outputVolume = volume
+        }
+        do {
+            try startEngineIfNeeded()
+        } catch {
+            onDiagnosticLog?(.error, "AudioEngine", "Failed to start AVAudioEngine: \(error.localizedDescription)")
+        }
+        if softPlayPause {
+            rampMixerVolume(to: volume, durationSec: 0.18, pauseAtEnd: false)
+        }
         state = .playing
         updateNowPlayingInfo()
     }
@@ -449,10 +502,20 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             return
         }
         guard activeFileURL != nil else { return }
-        playbackState.withLock { $0.isEnginePlaying = false }
-        engine.pause()
-        state = .paused
-        updateNowPlayingInfo()
+        cancelFade()
+        if softPlayPause && engine.isRunning && playbackState.withLock({ $0.isEnginePlaying }) {
+            isPausedByFade = true
+            state = .paused
+            updateNowPlayingInfo()
+            rampMixerVolume(to: 0.0, durationSec: 0.14, pauseAtEnd: true)
+        } else {
+            isPausedByFade = false
+            playbackState.withLock { $0.isEnginePlaying = false }
+            engine.pause()
+            engine.mainMixerNode.outputVolume = volume
+            state = .paused
+            updateNowPlayingInfo()
+        }
     }
 
     func stop() {
@@ -617,10 +680,16 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         generation: UInt64
     ) {
         let stateBox = self.playbackState
-        decodeQueue.async {
+        decodeQueue.async { [weak self] in
             guard stateBox.withLock({ $0.decodeGeneration }) == generation else { return }
-            guard let file = try? AVAudioFile(forReading: fileURL) else {
-                ring.markEOF(generation: generation)
+            let file: AVAudioFile
+            do {
+                file = try AVAudioFile(forReading: fileURL)
+            } catch {
+                let msg = error.localizedDescription
+                Task { @MainActor [weak self] in
+                    self?.handleDecodeFailure(generation: generation, message: msg)
+                }
                 return
             }
             let fmt = file.processingFormat
@@ -628,12 +697,18 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             file.framePosition = clampedStart
             let chunkFrames: AVAudioFrameCount = 4096
             guard let pcmBuf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: chunkFrames) else {
-                ring.markEOF(generation: generation)
+                Task { @MainActor [weak self] in
+                    self?.handleDecodeFailure(generation: generation, message: "Failed to allocate PCM decode buffer")
+                }
                 return
             }
 
             while true {
                 if stateBox.withLock({ $0.decodeGeneration }) != generation { return }
+                if file.framePosition >= file.length {
+                    ring.markEOF(generation: generation)
+                    return
+                }
 
                 let hasSpace = ring.waitForSpace(minFrames: Int(chunkFrames)) {
                     stateBox.withLock { $0.decodeGeneration } == generation
@@ -652,12 +727,69 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
                     if written < 0 { return }
                 } catch {
                     if stateBox.withLock({ $0.decodeGeneration }) == generation {
-                        ring.markEOF(generation: generation)
+                        let nearEnd = file.length > 0 && Double(file.framePosition) / Double(file.length) >= 0.98
+                        if nearEnd {
+                            ring.markEOF(generation: generation)
+                        } else {
+                            let msg = error.localizedDescription
+                            Task { @MainActor [weak self] in
+                                self?.handleDecodeFailure(generation: generation, message: msg)
+                            }
+                        }
                     }
                     return
                 }
             }
         }
+    }
+
+    private func handleDecodeFailure(generation: UInt64, message: String) {
+        guard !usingFallback else { return }
+        guard playbackState.withLock({ $0.decodeGeneration }) == generation else { return }
+        cancelFade()
+        isPausedByFade = false
+        playbackState.withLock { $0.isEnginePlaying = false }
+        engine.pause()
+        onDiagnosticLog?(.error, "AudioDecode", "Audio decode error: \(message)")
+        state = .failed(message: message)
+        updateNowPlayingInfo()
+    }
+
+    private func rampMixerVolume(to target: Float, durationSec: Double, pauseAtEnd: Bool) {
+        let steps = 10
+        let stepInterval = max(0.01, durationSec / Double(steps))
+        let start = engine.mainMixerNode.outputVolume
+        fadeGeneration &+= 1
+        let token = fadeGeneration
+        fadeStep = 0
+        cleanup.fadeTimer?.invalidate()
+        cleanup.fadeTimer = Timer.scheduledTimer(withTimeInterval: stepInterval, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard let self, self.fadeGeneration == token else {
+                    timer.invalidate()
+                    return
+                }
+                self.fadeStep += 1
+                let t = Float(min(1.0, Double(self.fadeStep) / Double(steps)))
+                self.engine.mainMixerNode.outputVolume = start + (target - start) * t
+                if self.fadeStep >= steps {
+                    timer.invalidate()
+                    self.cleanup.fadeTimer = nil
+                    if pauseAtEnd {
+                        self.playbackState.withLock { $0.isEnginePlaying = false }
+                        self.engine.pause()
+                        self.engine.mainMixerNode.outputVolume = self.volume
+                        self.isPausedByFade = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func cancelFade() {
+        fadeGeneration &+= 1
+        cleanup.fadeTimer?.invalidate()
+        cleanup.fadeTimer = nil
     }
 
     private func handlePlaybackEnded(generation: UInt64) {
@@ -672,6 +804,8 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
 
     private func stopInternal(resetTrackInfo: Bool) {
         loadToken &+= 1
+        cancelFade()
+        isPausedByFade = false
         fallbackBackend.stop(preserveTrackInfo: !resetTrackInfo)
         usingFallback = false
         let nextGen = playbackState.withLock { box -> UInt64 in
@@ -683,6 +817,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             return box.decodeGeneration
         }
         engine.stop()
+        engine.mainMixerNode.outputVolume = volume
         ringBuffer?.reset(generation: nextGen)
         dspProcessor.spectrum.reset()
         activeFileURL = nil
@@ -691,6 +826,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         bufferedSec = 0.0
         if resetTrackInfo {
             currentTrackInfo = nil
+            currentArtwork = nil
         }
         syncProgressTimer()
         onProgressChanged?(0.0, 0.0, 0.0)
@@ -774,6 +910,9 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         let dur = durationSec > 0 ? durationSec : info.duration
         if dur > 0 {
             dict[MPMediaItemPropertyPlaybackDuration] = dur
+        }
+        if let currentArtwork {
+            dict[MPMediaItemPropertyArtwork] = currentArtwork
         }
         center.nowPlayingInfo = dict
     }

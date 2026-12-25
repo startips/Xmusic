@@ -89,6 +89,176 @@ public final class KeychainSyncTokenStore: SyncTokenStore, @unchecked Sendable {
     }
 }
 
+/// Owner-only (`0600`) file-backed token store for ad-hoc / unsigned macOS builds whose CDHash
+/// changes on every update (causing non-interactive Legacy Keychain lookups to fail after upgrade).
+public final class FileSyncTokenStore: SyncTokenStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private let fileURL: URL
+
+    public init(directoryURL: URL, fileName: String = "sync_tokens.json") {
+        self.fileURL = directoryURL.appendingPathComponent(fileName, isDirectory: false)
+    }
+
+    public func loadToken(account: String) -> String? {
+        lock.withLock {
+            let map = readAllUnlocked()
+            guard let token = map[account], !token.isEmpty else { return nil }
+            return token
+        }
+    }
+
+    @discardableResult
+    public func saveToken(_ token: String, account: String) -> Bool {
+        lock.withLock {
+            var map = readAllUnlocked()
+            map[account] = token
+            return writeAllUnlocked(map)
+        }
+    }
+
+    public func deleteToken(account: String) {
+        lock.withLock {
+            var map = readAllUnlocked()
+            guard map.removeValue(forKey: account) != nil else { return }
+            _ = writeAllUnlocked(map)
+        }
+    }
+
+    private func readAllUnlocked() -> [String: String] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func writeAllUnlocked(_ map: [String: String]) -> Bool {
+        let dir = fileURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(map)
+            let tmpURL = dir.appendingPathComponent(".\(fileURL.lastPathComponent).\(UUID().uuidString).tmp")
+            let fd = tmpURL.path.withCString { cPath in
+                open(cPath, O_WRONLY | O_CREAT | O_TRUNC, mode_t(0o600))
+            }
+            guard fd >= 0 else { return false }
+            var writeSucceeded = true
+            data.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                var offset = 0
+                while offset < rawBuf.count {
+                    let written = write(fd, base.advanced(by: offset), rawBuf.count - offset)
+                    if written <= 0 {
+                        writeSucceeded = false
+                        break
+                    }
+                    offset += written
+                }
+            }
+            if writeSucceeded {
+                _ = fchmod(fd, mode_t(0o600))
+                _ = fsync(fd)
+            }
+            close(fd)
+            guard writeSucceeded else {
+                try? FileManager.default.removeItem(at: tmpURL)
+                return false
+            }
+            let renamed = tmpURL.path.withCString { src in
+                fileURL.path.withCString { dst in
+                    rename(src, dst) == 0
+                }
+            }
+            if !renamed {
+                try? FileManager.default.removeItem(at: tmpURL)
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+/// Uses Keychain on team-signed builds and falls back to an owner-only (`0600`) file store on
+/// ad-hoc / unsigned builds so upgrading an ad-hoc `.app` never drops Cloud Sync pairing.
+public final class AdaptiveSyncTokenStore: SyncTokenStore, @unchecked Sendable {
+    private let preferKeychain: Bool
+    private let keychain: KeychainSyncTokenStore
+    private let fileStore: FileSyncTokenStore
+
+    public init(
+        directoryURL: URL,
+        service: String = "com.startips.xmusic.sync",
+        preferKeychain: Bool? = nil
+    ) {
+        self.preferKeychain = preferKeychain ?? Self.hasTeamSignedCodeIdentity()
+        self.keychain = KeychainSyncTokenStore(service: service)
+        self.fileStore = FileSyncTokenStore(directoryURL: directoryURL)
+    }
+
+    public static func hasTeamSignedCodeIdentity() -> Bool {
+        var code: SecCode?
+        guard SecCodeCopySelf(SecCSFlags(), &code) == errSecSuccess, let code else {
+            return false
+        }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode) == errSecSuccess, let staticCode else {
+            return false
+        }
+        var infoRef: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(staticCode, flags, &infoRef) == errSecSuccess,
+              let info = infoRef as? [String: Any],
+              let teamId = info[kSecCodeInfoTeamIdentifier as String] as? String else {
+            return false
+        }
+        return !teamId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public func loadToken(account: String) -> String? {
+        if preferKeychain {
+            if let token = keychain.loadToken(account: account) {
+                return token
+            }
+            if let migrated = fileStore.loadToken(account: account) {
+                if keychain.saveToken(migrated, account: account) {
+                    fileStore.deleteToken(account: account)
+                }
+                return migrated
+            }
+            return nil
+        } else {
+            if let token = fileStore.loadToken(account: account) {
+                return token
+            }
+            if let migrated = keychain.loadToken(account: account) {
+                _ = fileStore.saveToken(migrated, account: account)
+                return migrated
+            }
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func saveToken(_ token: String, account: String) -> Bool {
+        if preferKeychain {
+            if keychain.saveToken(token, account: account) {
+                fileStore.deleteToken(account: account)
+                return true
+            }
+            return fileStore.saveToken(token, account: account)
+        } else {
+            return fileStore.saveToken(token, account: account)
+        }
+    }
+
+    public func deleteToken(account: String) {
+        keychain.deleteToken(account: account)
+        fileStore.deleteToken(account: account)
+    }
+}
+
 public enum SyncModule: String, CaseIterable, Codable, Sendable {
     case playlists = "playlists"
     case listeningStats = "listening_stats"
@@ -302,6 +472,12 @@ public enum XmusicSyncContract {
 public enum ScriptURLValidator {
     public static let maxDecompressedResponseBytes = 16 * 1024 * 1024
 
+    public enum DNSValidationResult: Equatable, Sendable {
+        case allowed
+        case blocked(reason: String)
+        case dnsResolutionFailed(code: Int32, message: String)
+    }
+
     public static func isAllowed(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             return false
@@ -327,7 +503,7 @@ public enum ScriptURLValidator {
 
         var v4 = in_addr()
         if rawHost.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
-            return !isDisallowedIPv4(v4)
+            return !isDisallowedIPv4(v4, allowBenchmarkFakeIP: false)
         }
         // Reject non-canonical IPv4 literals parsed by BSD inet_aton (hex 0x7f000001, octal 0177.0.0.1,
         // short 127.1, decimal 2130706433) and numeric-only forms.
@@ -347,7 +523,7 @@ public enum ScriptURLValidator {
             guard rawHost.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 else {
                 return false
             }
-            return !isDisallowedIPv6(v6)
+            return !isDisallowedIPv6(v6, allowBenchmarkFakeIP: false)
         }
         return true
     }
@@ -355,23 +531,31 @@ public enum ScriptURLValidator {
     /// Performs full SSRF validation including synchronous `getaddrinfo` DNS resolution,
     /// rejecting any hostname that resolves to loopback, link-local, RFC1918, CGNAT, ULA,
     /// multicast, or reserved IPv4/IPv6 addresses.
-    public static func isAllowedResolvingDNS(_ url: URL) -> Bool {
+    ///
+    /// Note: For public hostnames resolved via DNS, RFC 2544 `198.18.0.0/15` is permitted
+    /// because macOS TUN / Fake-IP proxy clients map external domains to `198.18.x.x`
+    /// (aligning with Android `AndroidHostHttpClient`). Literal `198.18.x.x` URLs remain blocked.
+    public static func validateResolvingDNS(_ url: URL) -> DNSValidationResult {
         guard isAllowed(url),
               let rawHost = url.host?.trimmingCharacters(in: CharacterSet(charactersIn: " []")).lowercased(),
               !rawHost.isEmpty else {
-            return false
+            return .blocked(reason: "Blocked local/private network request")
         }
         var v4 = in_addr()
         if rawHost.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
-            return !isDisallowedIPv4(v4)
+            return isDisallowedIPv4(v4, allowBenchmarkFakeIP: false)
+                ? .blocked(reason: "Blocked local/private IPv4 address")
+                : .allowed
         }
         if rawHost.contains(":") {
             let strippedZone = rawHost.split(separator: "%", maxSplits: 1).first.map(String.init) ?? rawHost
             var v6 = in6_addr()
             guard strippedZone.withCString({ inet_pton(AF_INET6, $0, &v6) }) == 1 else {
-                return false
+                return .blocked(reason: "Invalid IPv6 address")
             }
-            return !isDisallowedIPv6(v6)
+            return isDisallowedIPv6(v6, allowBenchmarkFakeIP: false)
+                ? .blocked(reason: "Blocked local/private IPv6 address")
+                : .allowed
         }
 
         var hints = addrinfo()
@@ -382,7 +566,8 @@ public enum ScriptURLValidator {
             getaddrinfo(cHost, nil, &hints, &res)
         }
         guard rc == 0, let first = res else {
-            return false
+            let msg = String(cString: gai_strerror(rc))
+            return .dnsResolutionFailed(code: rc, message: msg)
         }
         defer { freeaddrinfo(first) }
 
@@ -393,17 +578,33 @@ public enum ScriptURLValidator {
             if let sa = info.ai_addr {
                 if info.ai_family == AF_INET {
                     let sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-                    if isDisallowedIPv4(sin.sin_addr) { return false }
+                    if isDisallowedIPv4(sin.sin_addr, allowBenchmarkFakeIP: true) {
+                        return .blocked(reason: "Blocked local/private network address for \(rawHost)")
+                    }
                     sawAddress = true
                 } else if info.ai_family == AF_INET6 {
                     let sin6 = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
-                    if isDisallowedIPv6(sin6.sin6_addr) { return false }
+                    if isDisallowedIPv6(sin6.sin6_addr, allowBenchmarkFakeIP: true) {
+                        return .blocked(reason: "Blocked local/private IPv6 address for \(rawHost)")
+                    }
                     sawAddress = true
                 }
             }
             cur = info.ai_next
         }
-        return sawAddress
+        return sawAddress ? .allowed : .dnsResolutionFailed(code: EAI_NODATA, message: "No DNS address records for \(rawHost)")
+    }
+
+    public static func isAllowedResolvingDNS(_ url: URL) -> Bool {
+        validateResolvingDNS(url) == .allowed
+    }
+
+    /// Evaluates whether a resolved IPv4 address should be blocked for SSRF.
+    /// Exposed as internal helper so unit tests can verify DNS-resolved Fake-IP vs literal IP behavior deterministically.
+    static func isDisallowedResolvedIPv4String(_ ip: String, allowBenchmarkFakeIP: Bool) -> Bool {
+        var v4 = in_addr()
+        guard ip.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 else { return true }
+        return isDisallowedIPv4(v4, allowBenchmarkFakeIP: allowBenchmarkFakeIP)
     }
 
     /// Canonical dotted-quad IPv4: exactly 4 ASCII decimal octets, no leading zeros, each <= 255.
@@ -436,7 +637,7 @@ public enum ScriptURLValidator {
         return true
     }
 
-    private static func isDisallowedIPv4(_ addr: in_addr) -> Bool {
+    private static func isDisallowedIPv4(_ addr: in_addr, allowBenchmarkFakeIP: Bool = false) -> Bool {
         let hostOrder = UInt32(bigEndian: addr.s_addr)
         let b0 = (hostOrder >> 24) & 0xFF
         let b1 = (hostOrder >> 16) & 0xFF
@@ -445,12 +646,12 @@ public enum ScriptURLValidator {
         if b0 == 169 && b1 == 254 { return true }                                 // 169.254.0.0/16 link-local
         if b0 == 172 && (16...31).contains(b1) { return true }                    // 172.16.0.0/12
         if b0 == 192 && b1 == 168 { return true }                                 // 192.168.0.0/16
-        if b0 == 198 && (b1 & 0xFE) == 18 { return true }                         // 198.18.0.0/15 benchmark
+        if !allowBenchmarkFakeIP && b0 == 198 && (b1 & 0xFE) == 18 { return true } // 198.18.0.0/15 literal benchmark
         if b0 >= 224 { return true }                                              // multicast / reserved
         return false
     }
 
-    private static func isDisallowedIPv6(_ addr: in6_addr) -> Bool {
+    private static func isDisallowedIPv6(_ addr: in6_addr, allowBenchmarkFakeIP: Bool = false) -> Bool {
         var bytes = [UInt8](repeating: 0, count: 16)
         var copy = addr
         withUnsafeBytes(of: &copy) { raw in
@@ -463,13 +664,13 @@ public enum ScriptURLValidator {
         // IPv4-mapped IPv6 ::ffff:a.b.c.d
         if bytes.prefix(10).allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
             let mapped = UInt32(bytes[12]) << 24 | UInt32(bytes[13]) << 16 | UInt32(bytes[14]) << 8 | UInt32(bytes[15])
-            return isDisallowedIPv4(in_addr(s_addr: mapped.bigEndian))
+            return isDisallowedIPv4(in_addr(s_addr: mapped.bigEndian), allowBenchmarkFakeIP: allowBenchmarkFakeIP)
         }
         // NAT64 well-known prefix 64:ff9b::/96
         if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B
             && bytes[4..<12].allSatisfy({ $0 == 0 }) {
             let mapped = UInt32(bytes[12]) << 24 | UInt32(bytes[13]) << 16 | UInt32(bytes[14]) << 8 | UInt32(bytes[15])
-            return isDisallowedIPv4(in_addr(s_addr: mapped.bigEndian))
+            return isDisallowedIPv4(in_addr(s_addr: mapped.bigEndian), allowBenchmarkFakeIP: allowBenchmarkFakeIP)
         }
         if (bytes[0] & 0xFE) == 0xFC { return true }                              // fc00::/7 ULA
         if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }          // fe80::/10 link-local

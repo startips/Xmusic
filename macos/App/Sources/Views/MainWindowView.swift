@@ -75,23 +75,25 @@ struct MainWindowView: View {
                     .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
                 }
                 .toolbar {
-                    ToolbarItem(placement: .navigation) {
-                        Button {
-                            app.isCommandPalettePresented = true
-                        } label: {
-                            Label("command.palette.open", systemImage: "command")
-                        }
-                        .help("⌘K")
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                                app.isInspectorPresented.toggle()
+                    if !app.isNowPlayingPresented {
+                        ToolbarItem(placement: .navigation) {
+                            Button {
+                                app.isCommandPalettePresented = true
+                            } label: {
+                                Label("command.palette.open", systemImage: "command")
                             }
-                        } label: {
-                            Label("dock.queue", systemImage: "sidebar.right")
+                            .help("⌘K")
                         }
-                        .help("⌥⌘U")
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                                    app.isInspectorPresented.toggle()
+                                }
+                            } label: {
+                                Label("dock.queue", systemImage: "sidebar.right")
+                            }
+                            .help("⌥⌘U")
+                        }
                     }
                 }
             }
@@ -1544,75 +1546,87 @@ private struct TrackListTableView: View {
     let onRemoveFromList: ((MusicTrack) -> Void)?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("#")
-                    .frame(width: 58, alignment: .leading)
-                Text("table.col.title")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("table.col.artist")
-                    .frame(width: 150, alignment: .leading)
-                Text("table.col.album")
-                    .frame(width: 150, alignment: .leading)
-                Text("table.col.duration")
-                    .frame(width: 56, alignment: .trailing)
-            }
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(secondaryText)
-            .padding(.horizontal, 28)
-            .padding(.vertical, 6)
+        GeometryReader { geo in
+            let showAlbum = geo.size.width >= 640
+            let artistWidth: CGFloat = geo.size.width >= 760 ? 150 : (geo.size.width >= 520 ? 120 : 92)
+            let albumWidth: CGFloat = geo.size.width >= 820 ? 150 : 120
 
-            Divider()
-                .padding(.horizontal, 24)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("#")
+                        .frame(width: 58, alignment: .leading)
+                    Text("table.col.title")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("table.col.artist")
+                        .frame(width: artistWidth, alignment: .leading)
+                    if showAlbum {
+                        Text("table.col.album")
+                            .frame(width: albumWidth, alignment: .leading)
+                    }
+                    Text("table.col.duration")
+                        .frame(width: 56, alignment: .trailing)
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(secondaryText)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 6)
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                        TrackRowView(
-                            index: index + 1,
-                            track: track,
-                            isCurrent: track.id == currentTrackId,
-                            isLiked: likedIds.contains(track.id),
-                            accentColor: accentColor,
-                            primaryText: primaryText,
-                            secondaryText: secondaryText,
-                            onPlay: { onPlay(track) },
-                            onEnqueueNext: { onEnqueueNext(track) },
-                            onToggleLike: { onToggleLike(track) }
-                        )
-                        .contextMenu {
-                            Button("table.menu.play") { onPlay(track) }
-                            Button("table.menu.play_next") { onEnqueueNext(track) }
-                            Button(likedIds.contains(track.id) ? "table.menu.unlike" : "table.menu.like") {
-                                onToggleLike(track)
-                            }
-                            if !userPlaylists.isEmpty {
-                                Menu("table.menu.add_to_playlist") {
-                                    ForEach(userPlaylists) { pl in
-                                        Button(pl.name) {
-                                            onAddToPlaylist(track, pl.id)
+                Divider()
+                    .padding(.horizontal, 24)
+
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                            TrackRowView(
+                                index: index + 1,
+                                track: track,
+                                isCurrent: track.id == currentTrackId,
+                                isLiked: likedIds.contains(track.id),
+                                artistWidth: artistWidth,
+                                albumWidth: albumWidth,
+                                showAlbum: showAlbum,
+                                accentColor: accentColor,
+                                primaryText: primaryText,
+                                secondaryText: secondaryText,
+                                onPlay: { onPlay(track) },
+                                onEnqueueNext: { onEnqueueNext(track) },
+                                onToggleLike: { onToggleLike(track) }
+                            )
+                            .contextMenu {
+                                Button("table.menu.play") { onPlay(track) }
+                                Button("table.menu.play_next") { onEnqueueNext(track) }
+                                Button(likedIds.contains(track.id) ? "table.menu.unlike" : "table.menu.like") {
+                                    onToggleLike(track)
+                                }
+                                if !userPlaylists.isEmpty {
+                                    Menu("table.menu.add_to_playlist") {
+                                        ForEach(userPlaylists) { pl in
+                                            Button(pl.name) {
+                                                onAddToPlaylist(track, pl.id)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            if !track.isLocal {
-                                Divider()
-                                Button("table.menu.switch_source") {
-                                    onSwitchSource(track)
+                                if !track.isLocal {
+                                    Divider()
+                                    Button("table.menu.switch_source") {
+                                        onSwitchSource(track)
+                                    }
                                 }
-                            }
-                            if let onRemoveFromList {
-                                Divider()
-                                Button("table.menu.remove", role: .destructive) {
-                                    onRemoveFromList(track)
+                                if let onRemoveFromList {
+                                    Divider()
+                                    Button("table.menu.remove", role: .destructive) {
+                                        onRemoveFromList(track)
+                                    }
                                 }
                             }
                         }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 4)
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
     }
 }
@@ -1622,6 +1636,9 @@ private struct TrackRowView: View {
     let track: MusicTrack
     let isCurrent: Bool
     let isLiked: Bool
+    let artistWidth: CGFloat
+    let albumWidth: CGFloat
+    let showAlbum: Bool
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
@@ -1640,20 +1657,23 @@ private struct TrackRowView: View {
                     .foregroundStyle(isCurrent ? accentColor : secondaryText)
                     .frame(width: 20, alignment: .trailing)
 
-                ZStack {
-                    CachedAsyncImage(urlString: track.img, maxPixelSize: 80) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accentColor.opacity(0.14))
+                Button(action: onPlay) {
+                    ZStack {
+                        CachedAsyncImage(urlString: track.img, maxPixelSize: 80) {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accentColor.opacity(0.14))
+                        }
+                        if isHovered || isCurrent {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.black.opacity(0.38))
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
                     }
-                    if isHovered || isCurrent {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.black.opacity(0.38))
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .frame(width: 32, height: 32)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .buttonStyle(.plain)
             }
             .frame(width: 58, alignment: .leading)
 
@@ -1676,14 +1696,16 @@ private struct TrackRowView: View {
                 .foregroundStyle(secondaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(width: 150, alignment: .leading)
+                .frame(width: artistWidth, alignment: .leading)
 
-            Text(track.albumName)
-                .font(.system(size: 12))
-                .foregroundStyle(secondaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: 150, alignment: .leading)
+            if showAlbum {
+                Text(track.albumName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(width: albumWidth, alignment: .leading)
+            }
 
             HStack(spacing: 8) {
                 if isHovered {
@@ -1744,141 +1766,160 @@ private struct FloatingPlayerDockView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Button {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                        app.isNowPlayingPresented = true
-                    }
-                } label: {
-                    CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 120) {
-                        artworkPlaceholder
-                    }
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help(String(localized: "command.palette.now_playing"))
+            GeometryReader { geo in
+                let w = geo.size.width
+                let isCompact = w < 560
+                let isUltraCompact = w < 440
+                let coverSize: CGFloat = isUltraCompact ? 38 : 44
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(primaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    DockSubtitleText(secondaryText: secondaryText)
-                }
-                .frame(minWidth: 140, maxWidth: 230, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                        app.isNowPlayingPresented = true
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 12) {
-                    Button { app.cyclePlayMode() } label: {
-                        Image(systemName: app.playback.playMode.symbolName)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(app.playback.playMode == .listLoop ? secondaryText : accentColor)
+                HStack(spacing: isUltraCompact ? 8 : (isCompact ? 10 : 14)) {
+                    Button {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                            app.isNowPlayingPresented = true
+                        }
+                    } label: {
+                        CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 120) {
+                            artworkPlaceholder
+                        }
+                        .frame(width: coverSize, height: coverSize)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(app.playModeLabel(app.playback.playMode))
+                    .help(String(localized: "command.palette.now_playing"))
 
-                    Button { app.playPreviousTrack() } label: {
-                        Image(systemName: "backward.fill")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        DockSubtitleText(secondaryText: secondaryText)
                     }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "dock.previous"))
+                    .frame(minWidth: 60, maxWidth: isCompact ? 160 : 230, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                            app.isNowPlayingPresented = true
+                        }
+                    }
 
-                    Button { app.togglePlayPause() } label: {
-                        ZStack {
-                            Circle().fill(accentColor)
-                            if app.playback.isLoading {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.white)
-                            } else {
-                                Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: isUltraCompact ? 9 : (isCompact ? 10 : 12)) {
+                        if !isUltraCompact {
+                            Button { app.cyclePlayMode() } label: {
+                                Image(systemName: app.playback.playMode.symbolName)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(app.playback.playMode == .listLoop ? secondaryText : accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .help(app.playModeLabel(app.playback.playMode))
+                        }
+
+                        Button { app.playPreviousTrack() } label: {
+                            Image(systemName: "backward.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "dock.previous"))
+
+                        Button { app.togglePlayPause() } label: {
+                            ZStack {
+                                Circle().fill(accentColor)
+                                if app.playback.isLoading {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(width: isUltraCompact ? 32 : 34, height: isUltraCompact ? 32 : 34)
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "dock.play_pause"))
+
+                        Button { app.playNextTrack() } label: {
+                            Image(systemName: "forward.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "dock.next"))
+                    }
+                    .fixedSize()
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: isUltraCompact ? 9 : (isCompact ? 10 : 12)) {
+                        if !isCompact {
+                            DockTimeLabel(secondaryText: secondaryText)
+
+                            if !app.playback.actualQuality.isEmpty {
+                                Text(app.playback.actualQuality.uppercased())
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(accentColor)
+                                    .padding(.horizontal, 5)
+                                    .frame(height: 16)
+                                    .background(accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .fixedSize()
                             }
                         }
-                        .frame(width: 34, height: 34)
+
+                        Button { showVolumePopover.toggle() } label: {
+                            Image(systemName: app.playback.volume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .foregroundStyle(secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $showVolumePopover, arrowEdge: .top) {
+                            Slider(
+                                value: Binding(
+                                    get: { app.playback.volume },
+                                    set: { app.setVolume($0) }
+                                ),
+                                in: 0...1
+                            )
+                            .frame(width: 120)
+                            .padding(12)
+                        }
+
+                        Button {
+                            if let cur = app.playback.currentTrack {
+                                app.toggleFavorite(cur)
+                            }
+                        } label: {
+                            Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
+                                .foregroundStyle(app.playback.isCurrentLiked ? Color.red : secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "dock.like"))
+
+                        if !isUltraCompact {
+                            Button {
+                                app.toggleDesktopLyrics()
+                            } label: {
+                                Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
+                                    .foregroundStyle(app.settings.desktopLyricEnabled ? accentColor : secondaryText)
+                            }
+                            .buttonStyle(.plain)
+                            .help("⌘⇧L")
+                        }
+
+                        Button {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                                app.isInspectorPresented.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "list.bullet")
+                                .foregroundStyle(app.isInspectorPresented ? accentColor : secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "dock.queue"))
                     }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "dock.play_pause"))
-
-                    Button { app.playNextTrack() } label: {
-                        Image(systemName: "forward.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "dock.next"))
+                    .fixedSize()
                 }
-
-                Spacer(minLength: 8)
-
-                DockTimeLabel(secondaryText: secondaryText)
-
-                if !app.playback.actualQuality.isEmpty {
-                    Text(app.playback.actualQuality.uppercased())
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(accentColor)
-                        .padding(.horizontal, 5)
-                        .frame(height: 16)
-                        .background(accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                }
-
-                Button { showVolumePopover.toggle() } label: {
-                    Image(systemName: app.playback.volume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .foregroundStyle(secondaryText)
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showVolumePopover, arrowEdge: .top) {
-                    Slider(
-                        value: Binding(
-                            get: { app.playback.volume },
-                            set: { app.setVolume($0) }
-                        ),
-                        in: 0...1
-                    )
-                    .frame(width: 120)
-                    .padding(12)
-                }
-
-                Button {
-                    if let cur = app.playback.currentTrack {
-                        app.toggleFavorite(cur)
-                    }
-                } label: {
-                    Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
-                        .foregroundStyle(app.playback.isCurrentLiked ? Color.red : secondaryText)
-                }
-                .buttonStyle(.plain)
-                .help(String(localized: "dock.like"))
-
-                Button {
-                    app.toggleDesktopLyrics()
-                } label: {
-                    Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
-                        .foregroundStyle(app.settings.desktopLyricEnabled ? accentColor : secondaryText)
-                }
-                .buttonStyle(.plain)
-                .help("⌘⇧L")
-
-                Button {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                        app.isInspectorPresented.toggle()
-                    }
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .foregroundStyle(app.isInspectorPresented ? accentColor : secondaryText)
-                }
-                .buttonStyle(.plain)
-                .help(String(localized: "dock.queue"))
+                .padding(.horizontal, isUltraCompact ? 10 : 14)
+                .frame(width: w, height: 59)
             }
-            .padding(.horizontal, 14)
             .frame(height: 59)
 
             DockProgressBar(accentColor: accentColor, onSeek: { app.seek(to: $0) })
@@ -1933,11 +1974,14 @@ private struct DockProgressBar: View {
     let accentColor: Color
     let onSeek: (Double) -> Void
     @State private var isHovered = false
+    @State private var draggingRatio: Double? = nil
 
     var body: some View {
+        let activeBar = isHovered || draggingRatio != nil
         GeometryReader { geo in
             let dur = max(app.progress.durationSeconds, 0.0)
-            let ratio = dur > 0 ? min(max(app.progress.currentSeconds / dur, 0.0), 1.0) : 0.0
+            let playbackRatio = dur > 0 ? min(max(app.progress.currentSeconds / dur, 0.0), 1.0) : 0.0
+            let ratio = draggingRatio ?? playbackRatio
             ZStack(alignment: .leading) {
                 Rectangle().fill(Color.primary.opacity(0.08))
                 Rectangle().fill(accentColor).frame(width: geo.size.width * ratio)
@@ -1945,16 +1989,21 @@ private struct DockProgressBar: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard dur > 0, geo.size.width > 0 else { return }
+                        draggingRatio = min(max(value.location.x / geo.size.width, 0.0), 1.0)
+                    }
                     .onEnded { value in
+                        defer { draggingRatio = nil }
                         guard dur > 0, geo.size.width > 0 else { return }
                         let targetRatio = min(max(value.location.x / geo.size.width, 0.0), 1.0)
                         onSeek(dur * targetRatio)
                     }
             )
         }
-        .frame(height: isHovered ? 5 : 3)
+        .frame(height: activeBar ? 5 : 3)
         .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .animation(.easeOut(duration: 0.12), value: activeBar)
     }
 }
 

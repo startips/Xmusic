@@ -10,11 +10,16 @@ struct NowPlayingOverlayView: View {
 
     var body: some View {
         ZStack {
-            FluidBgMetalView(
-                colors: app.playback.fluidColors,
-                isPlaying: app.playback.isPlaying
-            )
-            .ignoresSafeArea()
+            if app.settings.dynamicBg {
+                FluidBgMetalView(
+                    colors: app.playback.fluidColors,
+                    isPlaying: app.playback.isPlaying
+                )
+                .ignoresSafeArea()
+            } else {
+                staticBackdrop
+                    .ignoresSafeArea()
+            }
 
             // Subtle dark scrim for WCAG AA+ contrast on lyrics
             Color.black.opacity(0.24)
@@ -23,23 +28,47 @@ struct NowPlayingOverlayView: View {
             VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 24)
-                    .padding(.top, 16)
-                    .padding(.bottom, 8)
+                    .padding(.top, 12)
+                    .padding(.bottom, 6)
 
                 GeometryReader { geo in
-                    let leftWidth = max(300, min(460, geo.size.width * 0.42))
-                    HStack(spacing: 32) {
-                        leftColumn(availableWidth: leftWidth)
-                            .frame(width: leftWidth)
+                    let hPad: CGFloat = geo.size.width < 960 ? 24 : 32
+                    let colSpacing: CGFloat = geo.size.width < 960 ? 24 : 32
+                    let bottomPad: CGFloat = geo.size.height < 540 ? 16 : 24
+                    let innerWidth = max(400, geo.size.width - hPad * 2 - colSpacing)
+                    let leftWidth = max(250, min(440, innerWidth * 0.42))
+                    let contentHeight = max(240, geo.size.height - bottomPad)
+
+                    HStack(spacing: colSpacing) {
+                        leftColumn(availableWidth: leftWidth, availableHeight: contentHeight)
+                            .frame(width: leftWidth, height: contentHeight)
                         NowPlayingLyricColumnView()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(.horizontal, 32)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, hPad)
+                    .padding(.bottom, bottomPad)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                    .clipped()
                 }
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var staticBackdrop: some View {
+        let base = app.playback.fluidColors.base
+        let orb0 = app.playback.fluidColors.orbs.first ?? SIMD4<Float>(0.2, 0.25, 0.35, 0.4)
+        let baseColor = Color(red: Double(base.x), green: Double(base.y), blue: Double(base.z))
+        let glowColor = Color(red: Double(orb0.x), green: Double(orb0.y), blue: Double(orb0.z)).opacity(0.45)
+        return ZStack {
+            baseColor
+            RadialGradient(
+                colors: [glowColor, Color.clear],
+                center: .topLeading,
+                startRadius: 40,
+                endRadius: 640
+            )
+        }
     }
 
     private var topBar: some View {
@@ -135,61 +164,116 @@ struct NowPlayingOverlayView: View {
         }
     }
 
-    private func leftColumn(availableWidth: CGFloat) -> some View {
-        let coverSide = max(220, min(340, availableWidth - 40))
-        return VStack(spacing: 20) {
-            Spacer(minLength: 8)
+    private func leftColumn(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
+        let hasVisualizer = app.settings.visualizerMode != "off"
+        let hasError = app.playback.errorMessage != nil
+        let compact = availableHeight < 540
+        let vSpacing: CGFloat = compact ? 12 : 16
+        let playBtnSize: CGFloat = compact ? 44 : 52
+        let vizHeight: CGFloat = compact ? 24 : 32
+        let titleBlockHeight: CGFloat = compact ? 42 : 48
+        let scrubberHeight: CGFloat = 38
+        let errorBannerHeight: CGFloat = 52
+        let itemCount = 4 + (hasVisualizer ? 1 : 0) + (hasError ? 1 : 0)
+        let nonCoverBudget = titleBlockHeight
+            + scrubberHeight
+            + playBtnSize
+            + (hasVisualizer ? vizHeight : 0)
+            + (hasError ? errorBannerHeight : 0)
+            + CGFloat(itemCount + 1) * vSpacing
+            + 12
+        let maxCoverByHeight = availableHeight - nonCoverBudget
+        let maxCoverByWidth = availableWidth - 24
+        let coverSide = max(120, min(340, min(maxCoverByWidth, maxCoverByHeight)))
+        let contentWidth = max(230, min(availableWidth - 12, max(coverSide, 260)))
+
+        return VStack(spacing: vSpacing) {
+            Spacer(minLength: 4)
 
             CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 720) {
                 coverPlaceholder
             }
             .frame(width: coverSide, height: coverSide)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 13 : 16, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: compact ? 13 : 16, style: .continuous)
                     .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
             )
-            .shadow(color: .black.opacity(0.42), radius: 32, y: 16)
+            .shadow(color: .black.opacity(0.42), radius: compact ? 20 : 28, y: compact ? 10 : 14)
             .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
             .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
 
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.system(size: compact ? 18 : 20, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: compact ? 12.5 : 13.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.70))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .frame(maxWidth: coverSide)
+            .frame(maxWidth: contentWidth)
 
-            if app.settings.visualizerMode != "off" {
+            if let errorMsg = app.playback.errorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.red.opacity(0.95))
+                    Text(errorMsg)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("action.retry") {
+                        app.togglePlayPause()
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.18), in: Capsule())
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: contentWidth)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.red.opacity(0.22))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.red.opacity(0.45), lineWidth: 0.75)
+                        )
+                )
+            }
+
+            if hasVisualizer {
                 SpectrumVisualizerView(
                     analyzer: app.spectrumAnalyzer,
                     mode: app.settings.visualizerMode,
                     isPlaying: app.playback.isPlaying,
                     tint: .white
                 )
-                .frame(maxWidth: coverSide)
-                .frame(height: 36)
+                .frame(maxWidth: contentWidth)
+                .frame(height: vizHeight)
             }
 
             NowPlayingScrubberView(accentColor: app.effectiveAccentColor) { target in
                 app.seek(to: target)
             }
-            .frame(maxWidth: coverSide)
+            .frame(maxWidth: contentWidth)
 
-            HStack(spacing: 22) {
+            HStack(spacing: compact ? 18 : 22) {
                 Button {
                     app.cyclePlayMode()
                 } label: {
                     Image(systemName: app.playback.playMode.symbolName)
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: compact ? 15 : 16, weight: .medium))
                         .foregroundStyle(app.playback.playMode == .listLoop ? .white.opacity(0.75) : app.effectiveAccentColor)
                 }
                 .buttonStyle(.plain)
@@ -197,7 +281,7 @@ struct NowPlayingOverlayView: View {
 
                 Button { app.playPreviousTrack() } label: {
                     Image(systemName: "backward.fill")
-                        .font(.system(size: 20))
+                        .font(.system(size: compact ? 18 : 20))
                         .foregroundStyle(.white.opacity(0.92))
                 }
                 .buttonStyle(.plain)
@@ -212,17 +296,17 @@ struct NowPlayingOverlayView: View {
                                 .tint(.black)
                         } else {
                             Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 20, weight: .bold))
+                                .font(.system(size: compact ? 18 : 20, weight: .bold))
                                 .foregroundStyle(.black)
                         }
                     }
-                    .frame(width: 52, height: 52)
+                    .frame(width: playBtnSize, height: playBtnSize)
                 }
                 .buttonStyle(.plain)
 
                 Button { app.playNextTrack() } label: {
                     Image(systemName: "forward.fill")
-                        .font(.system(size: 20))
+                        .font(.system(size: compact ? 18 : 20))
                         .foregroundStyle(.white.opacity(0.92))
                 }
                 .buttonStyle(.plain)
@@ -234,15 +318,16 @@ struct NowPlayingOverlayView: View {
                     }
                 } label: {
                     Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
-                        .font(.system(size: 17))
+                        .font(.system(size: compact ? 16 : 17))
                         .foregroundStyle(app.playback.isCurrentLiked ? Color.red : .white.opacity(0.75))
                 }
                 .buttonStyle(.plain)
                 .help("⌘L")
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 4)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var coverPlaceholder: some View {
@@ -543,11 +628,14 @@ private struct NowPlayingScrubberView: View {
     let accentColor: Color
     let onSeek: (Double) -> Void
     @State private var isHovered = false
+    @State private var draggingRatio: Double? = nil
 
     var body: some View {
         let dur = max(app.progress.durationSeconds, 0.0)
-        let cur = min(max(app.progress.currentSeconds, 0.0), max(dur, 0.0))
-        let ratio = dur > 0 ? cur / dur : 0.0
+        let playbackRatio = dur > 0 ? min(max(app.progress.currentSeconds / dur, 0.0), 1.0) : 0.0
+        let ratio = draggingRatio ?? playbackRatio
+        let displayedSec = dur > 0 ? dur * ratio : 0.0
+        let activeBar = isHovered || draggingRatio != nil
 
         VStack(spacing: 6) {
             GeometryReader { geo in
@@ -558,12 +646,17 @@ private struct NowPlayingScrubberView: View {
                         .fill(.white.opacity(0.92))
                         .frame(width: max(0, geo.size.width * ratio))
                 }
-                .frame(height: isHovered ? 6 : 4)
+                .frame(height: activeBar ? 6 : 4)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard dur > 0, geo.size.width > 0 else { return }
+                            draggingRatio = min(max(value.location.x / geo.size.width, 0.0), 1.0)
+                        }
                         .onEnded { value in
+                            defer { draggingRatio = nil }
                             guard dur > 0, geo.size.width > 0 else { return }
                             let target = min(max(value.location.x / geo.size.width, 0.0), 1.0)
                             onSeek(dur * target)
@@ -572,10 +665,10 @@ private struct NowPlayingScrubberView: View {
             }
             .frame(height: 16)
             .onHover { isHovered = $0 }
-            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(.easeOut(duration: 0.12), value: activeBar)
 
             HStack {
-                Text(formatPlayTime(cur))
+                Text(formatPlayTime(displayedSec))
                     .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.68))

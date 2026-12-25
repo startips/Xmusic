@@ -467,6 +467,12 @@ public final class UserApiRepository: @unchecked Sendable {
                 throw UserApiError.notReady(reason)
             case .UserApiFailed(let reason):
                 throw UserApiError.failed(reason)
+            case .SsrfBlocked(let reason):
+                throw UserApiError.failed(reason)
+            case .Network(let reason):
+                throw UserApiError.failed(reason)
+            case .InvalidInput(let reason):
+                throw UserApiError.failed(reason)
             default:
                 throw UserApiError.failed(err.localizedDescription)
             }
