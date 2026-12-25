@@ -107,13 +107,16 @@ import com.startips.xmusic.ui.components.m3e.PullUpLoadMoreFooter
 import com.startips.xmusic.ui.components.m3e.XmusicFrostedSurface
 import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
+import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
 import com.startips.xmusic.ui.components.m3e.rememberPullUpLoadMoreState
 import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalHomeBottomInset
+import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
+import com.startips.xmusic.core.util.HapticType
 import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -544,9 +547,11 @@ fun SearchScreen(
           ) { index, item ->
             val cardInteraction = remember(item.id, index) { MutableInteractionSource() }
             val cardPressed by cardInteraction.collectIsPressedAsState()
+            val cardBouncy = rememberBouncyClickState(dipScale = 0.91f, dipMs = 62, dampingRatio = 0.36f, stiffness = 430f)
+            val cardHaptics = LocalXmusicHaptics.current
             var coverLoaded by remember(item.img) { mutableStateOf(false) }
             val cardScale by animateFloatAsState(
-              targetValue = if (cardPressed) 0.965f else 1f,
+              targetValue = if (cardPressed) 0.96f else 1f,
               animationSpec = if (cardPressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
               label = "searchCardScale",
             )
@@ -559,14 +564,19 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .testTag("songlist_card_$index")
                 .graphicsLayer {
-                  scaleX = cardScale
-                  scaleY = cardScale
+                  val s = cardScale * cardBouncy.scale
+                  scaleX = s
+                  scaleY = s
                 }
                 .clip(RoundedCornerShape(XmusicRadius.md))
                 .clickable(
                   interactionSource = cardInteraction,
                   indication = null,
-                ) { vm.openPlaylistDetail(item) }
+                ) {
+                  if (cardBouncy.isPending) return@clickable
+                  cardHaptics.perform(HapticType.TICK)
+                  cardBouncy.trigger(140L) { vm.openPlaylistDetail(item) }
+                }
                 .padding(bottom = 4.dp),
             ) {
               Box(

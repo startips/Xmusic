@@ -1,5 +1,7 @@
 package com.startips.xmusic.ui.components.list
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -34,9 +36,11 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +63,7 @@ import com.startips.xmusic.data.musicsdk.common.QualityBadge
 import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
+import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
 import com.startips.xmusic.ui.components.m3e.xmusicMarquee
 import com.startips.xmusic.ui.theme.LocalCarMode
 import com.startips.xmusic.ui.theme.LocalShowAlbumName
@@ -128,6 +133,13 @@ fun TrackListItem(
   val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember(track.id) { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
+  val latestOnClick by rememberUpdatedState(onClick)
+  val rowBouncy = rememberBouncyClickState(
+    dipScale = 0.962f,
+    dipMs = 58,
+    dampingRatio = 0.40f,
+    stiffness = 450f,
+  )
   val rowScale by animateFloatAsState(
     targetValue = when {
       isDragged -> 1.02f
@@ -143,12 +155,24 @@ fun TrackListItem(
     label = "trackRowAlpha",
   )
   val dragElevation by animateDpAsState(if (isDragged) 10.dp else 0.dp, label = "trackRowDragElev")
-  // Switch playing/selected highlight cleanly in lockstep with text color/weight without
-  // interpolating through Color.Transparent (#00000000), and keep press feedback decoupled.
+  // One-way playing highlight: fade the newly playing track in smoothly on same RGB,
+  // while snapping the previously playing track to 0 instantly so it never dark-flashes.
+  val playingBgAlpha = remember(track.id) { Animatable(if (isPlayingTrack) 0.72f else 0f) }
+  LaunchedEffect(isPlayingTrack, reducedMotion) {
+    if (isPlayingTrack) {
+      if (reducedMotion) {
+        playingBgAlpha.snapTo(0.72f)
+      } else {
+        playingBgAlpha.animateTo(0.72f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+      }
+    } else {
+      playingBgAlpha.snapTo(0f)
+    }
+  }
   val stateBgColor = when {
     isDragged -> scheme.surfaceContainerHighest
     selectionMode && isSelected -> scheme.secondaryContainer.copy(alpha = 0.65f)
-    isPlayingTrack -> scheme.primaryContainer.copy(alpha = 0.72f)
+    playingBgAlpha.value > 0.001f -> scheme.primaryContainer.copy(alpha = playingBgAlpha.value)
     else -> Color.Transparent
   }
   val pressOverlayAlpha by animateFloatAsState(
@@ -160,6 +184,10 @@ fun TrackListItem(
   val subColor = if (isPlayingTrack) scheme.onPrimaryContainer.copy(alpha = 0.78f) else scheme.onSurfaceVariant
   val isTop3 = index < 3
   val rowShape = RoundedCornerShape(XmusicRadius.sm)
+  val triggerRowClick = {
+    haptics.perform(HapticType.LIGHT)
+    rowBouncy.trigger(0L) { latestOnClick() }
+  }
 
   Row(
     modifier = modifier
@@ -167,9 +195,10 @@ fun TrackListItem(
       .defaultMinSize(minHeight = if (carMode) 68.dp else 58.dp)
       .testTag("track_item_$index")
       .graphicsLayer {
+        val totalScale = rowScale * rowBouncy.scale
         translationY = if (isDragged) dragTranslationY else 0f
-        scaleX = rowScale
-        scaleY = rowScale
+        scaleX = totalScale
+        scaleY = totalScale
         alpha = rowAlpha
         shape = rowShape
         clip = false
@@ -186,7 +215,7 @@ fun TrackListItem(
             enabled = !isAnyDragged,
             interactionSource = interactionSource,
             indication = null,
-            onClick = onClick,
+            onClick = triggerRowClick,
             onLongClick = onLongClick,
           )
         } else {
@@ -194,7 +223,7 @@ fun TrackListItem(
             enabled = !isAnyDragged,
             interactionSource = interactionSource,
             indication = null,
-            onClick = onClick,
+            onClick = triggerRowClick,
           )
         },
       )

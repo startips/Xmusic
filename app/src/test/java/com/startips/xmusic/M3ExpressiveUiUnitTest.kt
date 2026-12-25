@@ -194,14 +194,14 @@ class M3ExpressiveUiUnitTest {
     assertEquals(-right1.offsetDp, left1.offsetDp, 0.0001f)
     assertEquals(right1.mainAxisScale, left1.mainAxisScale, 0.0001f)
     assertEquals(right1.crossAxisScale, left1.crossAxisScale, 0.0001f)
-    assertTrue("Expected subtle 1-tab nudge in [2.5, 4.0]dp, got ${right1.offsetDp}", right1.offsetDp in 2.5f..4.0f)
-    assertTrue(right1.mainAxisScale > 1.005f && right1.mainAxisScale < 1.03f)
-    assertTrue(right1.crossAxisScale < 0.995f && right1.crossAxisScale > 0.97f)
+    assertTrue("Expected gentle 1-tab nudge in [1.4, 2.4]dp, got ${right1.offsetDp}", right1.offsetDp in 1.4f..2.4f)
+    assertTrue(right1.mainAxisScale > 1.003f && right1.mainAxisScale < 1.015f)
+    assertTrue(right1.crossAxisScale < 0.997f && right1.crossAxisScale > 0.985f)
 
     val right3 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 3)
     val right5 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 5)
     assertTrue("Longer jump should nudge further than 1-tab jump", right3.offsetDp > right1.offsetDp)
-    assertTrue("Max nudge should stay subtle <= 5.5dp, got ${right3.offsetDp}", right3.offsetDp <= 5.5f)
+    assertTrue("Max nudge should stay subtle <= 3.5dp, got ${right3.offsetDp}", right3.offsetDp <= 3.5f)
     assertEquals("Nudge should cap at 3-tab distance", right3.offsetDp, right5.offsetDp, 0.0001f)
   }
 

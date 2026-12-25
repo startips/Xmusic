@@ -972,6 +972,7 @@ fun MyLibraryScreen(
               val hasPendingUpdate = pl.id in pendingUpdateIds
               val rowInteraction = remember(pl.id) { MutableInteractionSource() }
               val rowPressed by rowInteraction.collectIsPressedAsState()
+              val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 58, dampingRatio = 0.38f, stiffness = 430f)
               val dragScale by animateFloatAsState(
                 targetValue = when {
                   isDragged -> 1.02f
@@ -1004,9 +1005,10 @@ fun MyLibraryScreen(
                   .then(if (!isDragged) Modifier.animateItem() else Modifier)
                   .zIndex(if (isDragged) 1f else 0f)
                   .graphicsLayer {
+                    val s = dragScale * rowBouncy.scale
                     translationY = if (isDragged) dragState.dragDeltaY else 0f
-                    scaleX = dragScale
-                    scaleY = dragScale
+                    scaleX = s
+                    scaleY = s
                     alpha = rowAlpha
                     shape = itemShape
                     clip = false
@@ -1024,7 +1026,7 @@ fun MyLibraryScreen(
                     indication = null,
                   ) {
                     haptics.perform(HapticType.TICK)
-                    openPlaylistAction(pl.id)
+                    rowBouncy.trigger(0L) { openPlaylistAction(pl.id) }
                   }
                   .padding(start = 8.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1352,11 +1354,12 @@ fun MyLibraryScreen(
                 val hasPendingUpdate = pl.id in pendingUpdateIds
                 val rowInteraction = remember(pl.id) { MutableInteractionSource() }
                 val rowPressed by rowInteraction.collectIsPressedAsState()
+                val rowBouncy = rememberBouncyClickState(dipScale = 0.94f, dipMs = 60, dampingRatio = 0.38f, stiffness = 430f)
                 val dragScale by animateFloatAsState(
                   targetValue = when {
                     isDragged -> 1.02f
                     isAnyPlaylistDragged -> 0.988f
-                    rowPressed -> 0.98f
+                    rowPressed -> 0.975f
                     else -> 1f
                   },
                   animationSpec = if (rowPressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -1406,9 +1409,10 @@ fun MyLibraryScreen(
                     modifier = Modifier
                       .fillMaxWidth()
                       .graphicsLayer {
+                        val s = dragScale * rowBouncy.scale
                         translationY = if (isDragged) dragState.dragDeltaY else 0f
-                        scaleX = dragScale
-                        scaleY = dragScale
+                        scaleX = s
+                        scaleY = s
                         alpha = rowAlpha
                         shape = cardShape
                         clip = false
@@ -1426,8 +1430,9 @@ fun MyLibraryScreen(
                           interactionSource = rowInteraction,
                           indication = null,
                         ) {
+                          if (rowBouncy.isPending) return@clickable
                           haptics.perform(HapticType.LIGHT)
-                          openPlaylistAction(pl.id)
+                          rowBouncy.trigger(140L) { openPlaylistAction(pl.id) }
                         }
                         .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                       verticalAlignment = Alignment.CenterVertically,
@@ -2663,16 +2668,21 @@ private fun BuiltinPlaylistTile(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val scope = rememberCoroutineScope()
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   var motionTrigger by remember { mutableIntStateOf(0) }
+  var isClickPending by remember { mutableStateOf(false) }
+  val clickScale = remember { Animatable(1f) }
+  val iconBoxScale = remember { Animatable(1f) }
   val iconMotionMod = rememberIconMotionModifier(spec.iconMotion, motionTrigger)
 
   val tileScale by animateFloatAsState(
     targetValue = when {
       isDragged -> 1.03f
       isAnyDragged -> 0.985f
-      pressed && enabled -> 0.97f
+      pressed && enabled -> 0.96f
       else -> 1f
     },
     animationSpec = if (pressed && !isDragged) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -2718,10 +2728,11 @@ private fun BuiltinPlaylistTile(
     modifier = modifier
       .zIndex(if (isDragged) 1f else 0f)
       .graphicsLayer {
+        val totalScale = tileScale * clickScale.value
         translationX = dragOffset.x
         translationY = dragOffset.y
-        scaleX = tileScale
-        scaleY = tileScale
+        scaleX = totalScale
+        scaleY = totalScale
         alpha = tileAlpha
         shape = tileShape
         clip = false
@@ -2736,9 +2747,33 @@ private fun BuiltinPlaylistTile(
         interactionSource = interactionSource,
         indication = null,
         onClick = {
+          if (reducedMotion) {
+            haptics.perform(HapticType.LIGHT)
+            onClick()
+            return@clickable
+          }
+          if (isClickPending) return@clickable
+          isClickPending = true
           motionTrigger++
           haptics.perform(HapticType.LIGHT)
-          onClick()
+          scope.launch {
+            try {
+              launch {
+                clickScale.snapTo(1f)
+                clickScale.animateTo(0.91f, tween(durationMillis = 65, easing = FastOutSlowInEasing))
+                clickScale.animateTo(1f, spring(dampingRatio = 0.36f, stiffness = 440f))
+              }
+              launch {
+                iconBoxScale.snapTo(1f)
+                iconBoxScale.animateTo(1.14f, tween(durationMillis = 75, easing = FastOutSlowInEasing))
+                iconBoxScale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 420f))
+              }
+              delay(175L)
+              onClick()
+            } finally {
+              isClickPending = false
+            }
+          }
         },
       ),
   ) {
@@ -2753,6 +2788,10 @@ private fun BuiltinPlaylistTile(
       Box(
         modifier = Modifier
           .size(38.dp)
+          .graphicsLayer {
+            scaleX = iconBoxScale.value
+            scaleY = iconBoxScale.value
+          }
           .clip(RoundedCornerShape(12.dp))
           .background(iconBg),
         contentAlignment = Alignment.Center,
@@ -2847,9 +2886,13 @@ private fun LandscapeBuiltinRow(
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
+  val scope = rememberCoroutineScope()
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val interactionSource = remember { MutableInteractionSource() }
   val pressed by interactionSource.collectIsPressedAsState()
   var motionTrigger by remember { mutableIntStateOf(0) }
+  var isClickPending by remember { mutableStateOf(false) }
+  val clickScale = remember { Animatable(1f) }
   val iconMotionMod = rememberIconMotionModifier(spec.iconMotion, motionTrigger)
   val dragScale by animateFloatAsState(
     targetValue = when {
@@ -2892,9 +2935,10 @@ private fun LandscapeBuiltinRow(
     modifier = modifier
       .zIndex(if (isDragged) 1f else 0f)
       .graphicsLayer {
+        val totalScale = dragScale * clickScale.value
         translationY = dragDeltaY
-        scaleX = dragScale
-        scaleY = dragScale
+        scaleX = totalScale
+        scaleY = totalScale
         alpha = rowAlpha
         shape = itemShape
         clip = false
@@ -2911,9 +2955,28 @@ private fun LandscapeBuiltinRow(
         interactionSource = interactionSource,
         indication = null,
       ) {
+        if (reducedMotion) {
+          haptics.perform(HapticType.LIGHT)
+          onClick()
+          return@clickable
+        }
+        if (isClickPending) return@clickable
+        isClickPending = true
         motionTrigger++
         haptics.perform(HapticType.LIGHT)
-        onClick()
+        scope.launch {
+          try {
+            launch {
+              clickScale.snapTo(1f)
+              clickScale.animateTo(0.93f, tween(durationMillis = 60, easing = FastOutSlowInEasing))
+              clickScale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 440f))
+            }
+            delay(175L)
+            onClick()
+          } finally {
+            isClickPending = false
+          }
+        }
       }
       .padding(horizontal = 10.dp, vertical = 9.dp),
     verticalAlignment = Alignment.CenterVertically,

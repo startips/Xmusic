@@ -217,9 +217,9 @@ internal fun computeNavDockMomentumImpulse(
   if (delta == 0) return NavDockMomentumImpulse(0f, 1f, 1f)
   val direction = if (delta > 0) 1f else -1f
   val stepFactor = (abs(delta).coerceAtMost(3) - 1) / 2f
-  val offsetDp = direction * (3.2f + 1.8f * stepFactor)
-  val stretch = 0.013f + 0.005f * stepFactor
-  val squash = 0.010f + 0.004f * stepFactor
+  val offsetDp = direction * (1.8f + 1.2f * stepFactor)
+  val stretch = 0.007f + 0.004f * stepFactor
+  val squash = 0.005f + 0.003f * stepFactor
   return NavDockMomentumImpulse(
     offsetDp = offsetDp,
     mainAxisScale = 1f + stretch,
@@ -263,7 +263,7 @@ fun rememberNavDockMomentum(
     settledIndex = activeIndex
     if (fromIndex == activeIndex) {
       if (finishedScrub && (offsetAnim.value != 0f || mainScaleAnim.value != 1f || crossScaleAnim.value != 1f)) {
-        val settleSpec = spring<Float>(dampingRatio = 0.42f, stiffness = 460f)
+        val settleSpec = spring<Float>(dampingRatio = 0.54f, stiffness = 420f)
         launch { offsetAnim.animateTo(0f, settleSpec) }
         launch { mainScaleAnim.animateTo(1f, settleSpec) }
         launch { crossScaleAnim.animateTo(1f, settleSpec) }
@@ -272,8 +272,8 @@ fun rememberNavDockMomentum(
     }
     val impulse = computeNavDockMomentumImpulse(fromIndex = fromIndex, toIndex = activeIndex)
     val kickPx = with(density) { impulse.offsetDp.dp.toPx() }
-    val kickSpec = tween<Float>(durationMillis = 72, easing = FastOutSlowInEasing)
-    val reboundSpec = spring<Float>(dampingRatio = 0.42f, stiffness = 460f)
+    val kickSpec = tween<Float>(durationMillis = 68, easing = FastOutSlowInEasing)
+    val reboundSpec = spring<Float>(dampingRatio = 0.54f, stiffness = 420f)
     launch {
       offsetAnim.animateTo(kickPx, kickSpec)
       offsetAnim.animateTo(0f, reboundSpec)
