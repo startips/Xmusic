@@ -132,6 +132,10 @@
   <string name="library_added_to_playlist_toast">Added to \"%1$s\"</string>
   <string name="library_moved_to_playlist_toast">Moved to \"%1$s\"</string>
   <string name="library_my_playlists">My Playlists</string>
+  <string name="library_search_playlists">Search playlists</string>
+  <string name="library_playlist_filter_hint">Search playlists by name or source...</string>
+  <string name="library_playlists_search_empty">No matching playlists</string>
+  <string name="library_clear_search">Clear search</string>
   <string name="library_track_count">%1$d tracks</string>
   <string name="library_action_new">New</string>
   <string name="library_action_import">Import</string>

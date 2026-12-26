@@ -3,6 +3,7 @@ package com.startips.xmusic
 import androidx.compose.ui.graphics.Color
 import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
 import com.startips.xmusic.data.storage.PlaylistRepository
+import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.playback.PlaybackManager
 import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_DELAY_MS
 import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_SCALE
@@ -12,7 +13,9 @@ import com.startips.xmusic.ui.components.m3e.NAV_DOCK_TAP_SCALE
 import com.startips.xmusic.ui.components.m3e.computeNavDockHoldScale
 import com.startips.xmusic.ui.components.m3e.computeNavDockShadowDp
 import com.startips.xmusic.ui.components.m3e.computeNavDockTapScale
+import com.startips.xmusic.ui.components.m3e.computeScrubSpanBounds
 import com.startips.xmusic.ui.screen.detail.computeFadeArtworkScale
+import com.startips.xmusic.ui.screen.home.filterUserPlaylistsByQuery
 import com.startips.xmusic.ui.screen.home.shouldAnimateLibraryTrackItem
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
 import com.startips.xmusic.ui.theme.XmusicColorEngine
@@ -205,6 +208,19 @@ class M3ExpressiveUiUnitTest {
     assertEquals(NAV_DOCK_REST_SHADOW_DP, computeNavDockShadowDp(isHolding = false), 0.0001f)
     assertEquals(NAV_DOCK_HOLD_SHADOW_DP, computeNavDockShadowDp(isHolding = true), 0.0001f)
     assertTrue(NAV_DOCK_HOLD_SHADOW_DP > NAV_DOCK_REST_SHADOW_DP)
+
+    // Synchronous scrub bounds clamp cleanly to edges and center exactly on pointer in middle
+    val leftEdge = computeScrubSpanBounds(scrubCenterPx = 5f, slotSpanPx = 100f, totalSpanPx = 400f)
+    assertEquals(0f, leftEdge.first, 0.001f)
+    assertEquals(100f, leftEdge.second, 0.001f)
+
+    val mid = computeScrubSpanBounds(scrubCenterPx = 215f, slotSpanPx = 100f, totalSpanPx = 400f)
+    assertEquals(165f, mid.first, 0.001f)
+    assertEquals(265f, mid.second, 0.001f)
+
+    val rightEdge = computeScrubSpanBounds(scrubCenterPx = 395f, slotSpanPx = 100f, totalSpanPx = 400f)
+    assertEquals(300f, rightEdge.first, 0.001f)
+    assertEquals(400f, rightEdge.second, 0.001f)
   }
 
   @Test
@@ -232,6 +248,22 @@ class M3ExpressiveUiUnitTest {
     )
     assertTrue(
       shouldAnimateLibraryTrackItem(
+        selectedListId = PlaylistRepository.LIST_ID_DEFAULT,
+        isDragged = false,
+        isAnyDragged = false,
+        isFiltering = true,
+      ),
+    )
+    assertFalse(
+      shouldAnimateLibraryTrackItem(
+        selectedListId = PlaylistRepository.LIST_ID_DEFAULT,
+        isDragged = true,
+        isAnyDragged = true,
+        isFiltering = true,
+      ),
+    )
+    assertTrue(
+      shouldAnimateLibraryTrackItem(
         selectedListId = PlaylistRepository.LIST_ID_LOVE,
         isDragged = false,
         isAnyDragged = false,
@@ -244,6 +276,29 @@ class M3ExpressiveUiUnitTest {
         isAnyDragged = true,
       ),
     )
+  }
+
+  @Test
+  fun filterUserPlaylistsByQueryMatchesNameAndSourceWithMultiTokens() {
+    val playlists = listOf(
+      UserPlaylistInfo(id = "pl_1", name = "周杰伦经典现场", source = "wy", sourceListId = "101"),
+      UserPlaylistInfo(id = "pl_2", name = "Chill Lo-Fi Beats", source = "tx", sourceListId = "202"),
+      UserPlaylistInfo(id = "pl_3", name = "通勤自建歌单", source = null, sourceListId = null),
+    )
+    val labelMap = mapOf(
+      "wy" to "小芸音乐",
+      "tx" to "小秋音乐",
+    )
+    val resolver: (String) -> String = { labelMap[it] ?: it }
+
+    assertEquals(3, filterUserPlaylistsByQuery(playlists, "   ", resolver).size)
+    assertEquals(listOf("pl_1"), filterUserPlaylistsByQuery(playlists, "周杰伦", resolver).map { it.id })
+    assertEquals(listOf("pl_2"), filterUserPlaylistsByQuery(playlists, "lo-fi", resolver).map { it.id })
+    assertEquals(listOf("pl_1"), filterUserPlaylistsByQuery(playlists, "小芸", resolver).map { it.id })
+    assertEquals(listOf("pl_2"), filterUserPlaylistsByQuery(playlists, "TX", resolver).map { it.id })
+    assertEquals(listOf("pl_1"), filterUserPlaylistsByQuery(playlists, "现场 小芸", resolver).map { it.id })
+    assertTrue(filterUserPlaylistsByQuery(playlists, "现场 小秋", resolver).isEmpty())
+    assertEquals(listOf("pl_3"), filterUserPlaylistsByQuery(playlists, "通勤", resolver).map { it.id })
   }
 
   @Test

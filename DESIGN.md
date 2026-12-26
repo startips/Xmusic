@@ -232,7 +232,7 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
    - **规范**：拖拽卡片/列表行/芯片浮起时，仅通过实底容器色（`surfaceContainerHighest`，防半透明玻璃穿透投影）、软扩散阴影、轻微放大（`1.02~1.05×`）与邻居微缩降透明（`0.80~0.84f`）表达层级，**严禁叠加 `Modifier.border` / `BorderStroke` 描边细线**，且须保持原分段圆角不变形。
 5. **自动置顶型列表严禁常驻 `Modifier.animateItem()`**
    - **根因**：「试听列表（`LIST_ID_DEFAULT`）」每次点歌都会把新歌置顶到第 0 位、将上一首挤到第 1 位；若常驻 `animateItem()`，点歌会导致上一首歌跟着下移抖动。
-   - **规范**：[MyLibraryScreen.kt](app/src/main/java/com/startips/xmusic/ui/screen/home/MyLibraryScreen.kt) 通过 `shouldAnimateLibraryTrackItem()` 限定「试听列表」仅在拖拽排序期间开启 `animateItem()` 补位动画。
+   - **规范**：[MyLibraryScreen.kt](app/src/main/java/com/startips/xmusic/ui/screen/home/MyLibraryScreen.kt) 通过 `shouldAnimateLibraryTrackItem()` 限定「试听列表」仅在拖拽排序或搜索筛选（含收起过渡）期间开启 `animateItem()` 补位回弹动画，常规点歌置顶仍关闭补位动画避免上一首下移抖动。
 6. **悬浮导航底座短按微弹、按住/拖动放大 Q 弹与底层触控拦截**
    - **规范**：`BottomNavBar` / `FloatingNavRail` 外框保持不晃动，短按切 Tab 时原位轻幅 Q 弹微放大（`1.016×` 快速鼓起后回弹）；按住（`>= 110ms`）或直接沿主轴拖动切 Tab 时，整个底座原位微微放大 Q 弹浮起（`1.03×`、`dampingRatio = 0.44f`、投影 `6dp → 10dp`），果冻胶囊实时跟手滑移并触发触感震动，松手 Q 弹回位；竖屏底部悬浮区（`FloatingPlayerBar`、`BottomNavBar`、两者 8dp 缝隙及底部安全区留白）须在 `PointerEventPass.Final` 拦截未消费的触控事件，彻底防止点击缝隙穿透误触底层列表按钮。
 

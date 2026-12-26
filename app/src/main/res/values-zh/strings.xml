@@ -132,6 +132,10 @@
   <string name="library_added_to_playlist_toast">已添加到「%1$s」</string>
   <string name="library_moved_to_playlist_toast">已移动到「%1$s」</string>
   <string name="library_my_playlists">我的歌单</string>
+  <string name="library_search_playlists">搜索歌单</string>
+  <string name="library_playlist_filter_hint">按名称或来源搜索歌单...</string>
+  <string name="library_playlists_search_empty">未找到匹配的歌单</string>
+  <string name="library_clear_search">清空搜索</string>
   <string name="library_track_count">%1$d 首</string>
   <string name="library_action_new">新建</string>
   <string name="library_action_import">导入</string>

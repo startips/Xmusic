@@ -78,6 +78,25 @@ internal fun computeElasticDragOffset(
   return sign(rawDeltaPx) * damped
 }
 
+internal fun computeScrubSpanBounds(
+  scrubCenterPx: Float,
+  slotSpanPx: Float,
+  totalSpanPx: Float,
+): Pair<Float, Float> {
+  if (totalSpanPx <= 0f || slotSpanPx <= 0f || !scrubCenterPx.isFinite()) return 0f to 0f
+  val half = slotSpanPx * 0.5f
+  val clampedCenter = scrubCenterPx.coerceIn(half, (totalSpanPx - half).coerceAtLeast(half))
+  val s = (clampedCenter - half).coerceIn(0f, totalSpanPx)
+  val e = (clampedCenter + half).coerceIn(s, totalSpanPx)
+  return s to e
+}
+
+private class ScrubHandoffState {
+  var startPx: Float = 0f
+  var endPx: Float = 0f
+  var pendingHandoff: Boolean by mutableStateOf(false)
+}
+
 /**
  * Dual-endpoint asynchronous spring state for a "jelly / liquid drop" sliding indicator.
  *
@@ -85,8 +104,9 @@ internal fun computeElasticDragOffset(
  * bounce while the trailing (start) edge follows slightly behind, stretching the capsule mid-flight
  * and snapping back into place upon landing. Moving backward swaps lead and trail.
  *
- * When [scrubCenterPx] is non-null (active finger drag-to-scrub), the capsule tracks the finger
- * directly within `[0, totalSpanPx]` and settles smoothly with [XmusicMotion.jellySettle] on release.
+ * When [scrubCenterPx] is non-null (active finger hold/drag-to-scrub), the capsule tracks the
+ * finger synchronously at 0-frame latency within `[0, totalSpanPx]` and hands off seamlessly to
+ * [XmusicMotion.jellySettle] on release without any 1-frame jump.
  */
 @Composable
 fun rememberJellySpan(
@@ -105,6 +125,7 @@ fun rememberJellySpan(
 
   val startAnim = remember { Animatable(targetStart) }
   val endAnim = remember { Animatable(targetEnd) }
+  val scrubHandoff = remember { ScrubHandoffState() }
   var initialized by remember { mutableStateOf(false) }
   var lastIndex by remember { mutableIntStateOf(safeIndex) }
   var lastTotalSpan by remember { mutableStateOf(totalSpanPx) }
@@ -115,35 +136,38 @@ fun rememberJellySpan(
     if (!initialized || abs(totalSpanPx - lastTotalSpan) > 1f) {
       startAnim.snapTo(targetStart)
       endAnim.snapTo(targetEnd)
+      scrubHandoff.startPx = targetStart
+      scrubHandoff.endPx = targetEnd
+      scrubHandoff.pendingHandoff = false
       lastIndex = safeIndex
       lastTotalSpan = totalSpanPx
       initialized = true
     }
   }
 
-  // Live finger hold/drag-to-scrub tracking (fast spring catch-up if held on a far tab, 1:1 snap while dragging)
-  LaunchedEffect(scrubCenterPx, slotSpan, totalSpanPx) {
-    if (totalSpanPx <= 0f || slotSpan <= 0f || !initialized) return@LaunchedEffect
-    val center = scrubCenterPx ?: return@LaunchedEffect
-    val half = slotSpan * 0.5f
-    val clampedCenter = center.coerceIn(half, (totalSpanPx - half).coerceAtLeast(half))
-    val s = (clampedCenter - half).coerceIn(0f, totalSpanPx)
-    val e = (clampedCenter + half).coerceIn(s, totalSpanPx)
-    val dist = abs(startAnim.value - s)
-    if (reducedMotion || dist <= slotSpan * 0.35f) {
-      launch { startAnim.snapTo(s) }
-      launch { endAnim.snapTo(e) }
-    } else {
-      val catchSpec = spring<Float>(dampingRatio = 0.72f, stiffness = 750f)
-      launch { startAnim.animateTo(s, catchSpec) }
-      launch { endAnim.animateTo(e, catchSpec) }
-    }
-  }
+  val isScrubbing = scrubCenterPx != null && totalSpanPx > 0f && slotSpan > 0f
 
-  // Asynchronous leading/trailing spring on index change or scrub release
-  val isScrubbing = scrubCenterPx != null
+  // Asynchronous leading/trailing spring on tap, or seamless settle from exact release position
   LaunchedEffect(safeIndex, isScrubbing, reducedMotion, initialized) {
-    if (!initialized || totalSpanPx <= 0f || isScrubbing) return@LaunchedEffect
+    if (!initialized || totalSpanPx <= 0f) return@LaunchedEffect
+    if (isScrubbing) {
+      lastIndex = safeIndex
+      return@LaunchedEffect
+    }
+    if (scrubHandoff.pendingHandoff) {
+      startAnim.snapTo(scrubHandoff.startPx)
+      endAnim.snapTo(scrubHandoff.endPx)
+      scrubHandoff.pendingHandoff = false
+      lastIndex = safeIndex
+      if (reducedMotion) {
+        launch { startAnim.animateTo(targetStart, tween(120, easing = FastOutSlowInEasing)) }
+        launch { endAnim.animateTo(targetEnd, tween(120, easing = FastOutSlowInEasing)) }
+      } else {
+        launch { startAnim.animateTo(targetStart, XmusicMotion.jellySettle()) }
+        launch { endAnim.animateTo(targetEnd, XmusicMotion.jellySettle()) }
+      }
+      return@LaunchedEffect
+    }
     val prev = lastIndex
     lastIndex = safeIndex
     if (reducedMotion) {
@@ -163,7 +187,6 @@ fun rememberJellySpan(
         launch { endAnim.animateTo(targetEnd, XmusicMotion.jellyTrail()) }
       }
       else -> {
-        // Settling back into active slot after scrub release
         launch { startAnim.animateTo(targetStart, XmusicMotion.jellySettle()) }
         launch { endAnim.animateTo(targetEnd, XmusicMotion.jellySettle()) }
       }
@@ -174,8 +197,21 @@ fun rememberJellySpan(
     return JellySpanGeometry(startPx = 0f, lengthPx = 0f, crossAxisScale = 1f)
   }
 
-  val rawStart = startAnim.value
-  val rawEnd = endAnim.value
+  if (scrubCenterPx != null && slotSpan > 0f) {
+    val (s, e) = computeScrubSpanBounds(scrubCenterPx, slotSpan, totalSpanPx)
+    scrubHandoff.startPx = s
+    scrubHandoff.endPx = e
+    scrubHandoff.pendingHandoff = true
+    val length = (e - s).coerceAtLeast(slotSpan * 0.55f)
+    return JellySpanGeometry(
+      startPx = s.coerceAtMost((totalSpanPx - length).coerceAtLeast(0f)),
+      lengthPx = length.coerceAtMost(totalSpanPx),
+      crossAxisScale = 1f,
+    )
+  }
+
+  val rawStart = if (scrubHandoff.pendingHandoff) scrubHandoff.startPx else startAnim.value
+  val rawEnd = if (scrubHandoff.pendingHandoff) scrubHandoff.endPx else endAnim.value
   val clampedStart = minOf(rawStart, rawEnd).coerceIn(0f, totalSpanPx)
   val clampedEnd = maxOf(rawStart, rawEnd).coerceIn(clampedStart, totalSpanPx)
   val length = (clampedEnd - clampedStart).coerceAtLeast(slotSpan * 0.55f)

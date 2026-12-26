@@ -1732,9 +1732,11 @@ private fun BottomNavBar(
 
   var rowWidthPx by remember { mutableIntStateOf(0) }
   var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
+  var scrubHoverIndex by remember { mutableStateOf<Int?>(null) }
   var isHoldingDock by remember { mutableStateOf(false) }
   var dockTapPulseToken by remember { mutableIntStateOf(0) }
   val isScrubbing = scrubCenterPx != null || isHoldingDock
+  val visualActiveIndex = scrubHoverIndex ?: activeIndex
   val scrubPopScale by animateFloatAsState(
     targetValue = if (isScrubbing && !reducedMotion) 1.05f else 1f,
     animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -1752,7 +1754,7 @@ private fun BottomNavBar(
   )
 
   val jelly = rememberJellySpan(
-    activeIndex = activeIndex,
+    activeIndex = visualActiveIndex,
     count = tabs.size,
     totalSpanPx = rowWidthPx.toFloat(),
     reducedMotion = reducedMotion,
@@ -1819,32 +1821,39 @@ private fun BottomNavBar(
             }
 
             if (cancelledBeforeHold || earlyExit == true) return@awaitEachGesture
+            var trackedIdx = latestActiveIndex
             try {
               val startX = currentPos.x.coerceIn(0f, rowWidthPx.toFloat())
               isHoldingDock = true
               scrubCenterPx = startX
               haptics.perform(HapticType.LIGHT)
               val firstIdx = resolveScrubIndex(startX, rowWidthPx.toFloat(), tabs.size)
-              if (firstIdx != latestActiveIndex) {
+              scrubHoverIndex = firstIdx
+              if (firstIdx != trackedIdx) {
+                trackedIdx = firstIdx
                 haptics.perform(HapticType.TICK)
-                latestOnSelectTab(tabs[firstIdx])
               }
               while (true) {
                 val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                 change.consume()
-                if (!change.pressed) break
                 val nextX = change.position.x.coerceIn(0f, rowWidthPx.toFloat())
                 scrubCenterPx = nextX
                 val hitIdx = resolveScrubIndex(nextX, rowWidthPx.toFloat(), tabs.size)
-                if (hitIdx != latestActiveIndex) {
+                scrubHoverIndex = hitIdx
+                if (hitIdx != trackedIdx) {
+                  trackedIdx = hitIdx
                   haptics.perform(HapticType.TICK)
-                  latestOnSelectTab(tabs[hitIdx])
                 }
+                if (!change.pressed) break
+              }
+              if (trackedIdx != latestActiveIndex) {
+                latestOnSelectTab(tabs[trackedIdx])
               }
             } finally {
               isHoldingDock = false
               scrubCenterPx = null
+              scrubHoverIndex = null
             }
           }
         },
@@ -1870,8 +1879,8 @@ private fun BottomNavBar(
         modifier = Modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        tabs.forEach { tab ->
-          val active = tab == activeTab
+        tabs.forEachIndexed { idx, tab ->
+          val active = idx == visualActiveIndex
           val interactionSource = remember(tab) { MutableInteractionSource() }
           val pressed by interactionSource.collectIsPressedAsState()
           val pressScale by animateFloatAsState(
@@ -1959,9 +1968,11 @@ private fun FloatingNavRail(
 
   var colHeightPx by remember { mutableIntStateOf(0) }
   var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
+  var scrubHoverIndex by remember { mutableStateOf<Int?>(null) }
   var isHoldingRail by remember { mutableStateOf(false) }
   var railTapPulseToken by remember { mutableIntStateOf(0) }
   val isScrubbing = scrubCenterPx != null || isHoldingRail
+  val visualActiveIndex = scrubHoverIndex ?: activeIndex
   val scrubPopScale by animateFloatAsState(
     targetValue = if (isScrubbing && !reducedMotion) 1.05f else 1f,
     animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -1979,7 +1990,7 @@ private fun FloatingNavRail(
   )
 
   val jelly = rememberJellySpan(
-    activeIndex = activeIndex,
+    activeIndex = visualActiveIndex,
     count = tabs.size,
     totalSpanPx = colHeightPx.toFloat(),
     reducedMotion = reducedMotion,
@@ -2066,32 +2077,39 @@ private fun FloatingNavRail(
                 }
 
                 if (cancelledBeforeHold || earlyExit == true) return@awaitEachGesture
+                var trackedIdx = latestActiveIndex
                 try {
                   val startY = currentPos.y.coerceIn(0f, colHeightPx.toFloat())
                   isHoldingRail = true
                   scrubCenterPx = startY
                   haptics.perform(HapticType.LIGHT)
                   val firstIdx = resolveScrubIndex(startY, colHeightPx.toFloat(), tabs.size)
-                  if (firstIdx != latestActiveIndex) {
+                  scrubHoverIndex = firstIdx
+                  if (firstIdx != trackedIdx) {
+                    trackedIdx = firstIdx
                     haptics.perform(HapticType.TICK)
-                    latestOnSelectTab(tabs[firstIdx])
                   }
                   while (true) {
                     val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                     change.consume()
-                    if (!change.pressed) break
                     val nextY = change.position.y.coerceIn(0f, colHeightPx.toFloat())
                     scrubCenterPx = nextY
                     val hitIdx = resolveScrubIndex(nextY, colHeightPx.toFloat(), tabs.size)
-                    if (hitIdx != latestActiveIndex) {
+                    scrubHoverIndex = hitIdx
+                    if (hitIdx != trackedIdx) {
+                      trackedIdx = hitIdx
                       haptics.perform(HapticType.TICK)
-                      latestOnSelectTab(tabs[hitIdx])
                     }
+                    if (!change.pressed) break
+                  }
+                  if (trackedIdx != latestActiveIndex) {
+                    latestOnSelectTab(tabs[trackedIdx])
                   }
                 } finally {
                   isHoldingRail = false
                   scrubCenterPx = null
+                  scrubHoverIndex = null
                 }
               }
             },
@@ -2117,8 +2135,8 @@ private fun FloatingNavRail(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
-            tabs.forEach { tab ->
-              val active = tab == activeTab
+            tabs.forEachIndexed { idx, tab ->
+              val active = idx == visualActiveIndex
               val interactionSource = remember(tab) { MutableInteractionSource() }
               val pressed by interactionSource.collectIsPressedAsState()
               val pressScale by animateFloatAsState(

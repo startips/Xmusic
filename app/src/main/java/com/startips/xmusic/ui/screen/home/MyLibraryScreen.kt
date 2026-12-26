@@ -321,6 +321,10 @@ fun MyLibraryScreen(
   }
   var showFilterBar by remember { mutableStateOf(false) }
   var filterQuery by remember(selectedListId) { mutableStateOf("") }
+  var showPlaylistSearchBar by rememberSaveable { mutableStateOf(false) }
+  var playlistSearchQuery by rememberSaveable { mutableStateOf("") }
+  val isPlaylistFiltering = playlistSearchQuery.isNotBlank()
+  val latestIsPlaylistFiltering by rememberUpdatedState(isPlaylistFiltering)
   var selectionMode by remember(selectedListId) { mutableStateOf(false) }
   var selectedIds by remember(selectedListId) { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -347,6 +351,19 @@ fun MyLibraryScreen(
     if (dragState.draggingId == null) {
       workingPlaylists = userPlaylists
     }
+  }
+  LaunchedEffect(userPlaylists.isEmpty()) {
+    if (userPlaylists.isEmpty() && (showPlaylistSearchBar || playlistSearchQuery.isNotEmpty())) {
+      showPlaylistSearchBar = false
+      playlistSearchQuery = ""
+    }
+  }
+  val displayedPlaylists = remember(workingPlaylists, playlistSearchQuery, resources) {
+    filterUserPlaylistsByQuery(
+      playlists = workingPlaylists,
+      rawQuery = playlistSearchQuery,
+      sourceLabelResolver = { src -> resources.getString(sourceDisplayNameRes(src)) },
+    )
   }
 
   var draggingBuiltinId by remember { mutableStateOf<String?>(null) }
@@ -474,7 +491,7 @@ fun MyLibraryScreen(
     detectDragGesturesAfterLongPress(
       onDragStart = { offset ->
         val list = latestWorkingPlaylists
-        val userIds = if (list.size >= 2) list.mapTo(HashSet()) { it.id } else emptySet()
+        val userIds = if (!latestIsPlaylistFiltering && list.size >= 2) list.mapTo(HashSet()) { it.id } else emptySet()
         val builtinIds = if (isHorizontal) latestWorkingBuiltinOrder.toHashSet() else emptySet()
         if (userIds.isEmpty() && builtinIds.isEmpty()) return@detectDragGesturesAfterLongPress
         val y = offset.y.toInt()
@@ -599,6 +616,11 @@ fun MyLibraryScreen(
       }
       else -> isInDetail = false
     }
+  }
+
+  BackHandler(enabled = (isHorizontal || !isInDetail) && showPlaylistSearchBar) {
+    showPlaylistSearchBar = false
+    playlistSearchQuery = ""
   }
 
   var showAudioPermissionDialog by remember { mutableStateOf(false) }
@@ -939,17 +961,74 @@ fun MyLibraryScreen(
           }
 
           item(key = "landscape_user_header") {
-            Text(
-              text = "${stringResource(R.string.library_my_playlists)} (${userPlaylists.size})",
-              color = scheme.onSurfaceVariant,
-              fontSize = 12.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+            val playlistCountLabel = if (isPlaylistFiltering) {
+              "${displayedPlaylists.size}/${workingPlaylists.size}"
+            } else {
+              "${workingPlaylists.size}"
+            }
+            Column(
               modifier = Modifier
-                .padding(top = 10.dp, bottom = 4.dp, start = 4.dp)
-                .testTag("library_playlists_section_header"),
-            )
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 4.dp),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                if (workingPlaylists.isNotEmpty()) {
+                  ExpressiveIconButton(
+                    onClick = {
+                      showPlaylistSearchBar = !showPlaylistSearchBar
+                      if (!showPlaylistSearchBar) playlistSearchQuery = ""
+                    },
+                    active = showPlaylistSearchBar,
+                    size = 28.dp,
+                    minTouchSize = 28.dp,
+                    backgroundColor = if (showPlaylistSearchBar) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                    contentColor = if (showPlaylistSearchBar) scheme.primary else scheme.onSurfaceVariant,
+                    icon = Icons.Rounded.Search,
+                    iconSize = 15.dp,
+                    iconMotion = ExpressiveIconMotion.Pop,
+                    contentDescription = stringResource(R.string.library_search_playlists),
+                    modifier = Modifier.testTag("library_playlist_search_btn"),
+                  )
+                }
+                Text(
+                  text = "${stringResource(R.string.library_my_playlists)} ($playlistCountLabel)",
+                  color = scheme.onSurfaceVariant,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier
+                    .weight(1f)
+                    .padding(start = if (workingPlaylists.isNotEmpty()) 0.dp else 2.dp)
+                    .testTag("library_playlists_section_header"),
+                )
+              }
+              AnimatedVisibility(visible = showPlaylistSearchBar) {
+                XmusicFilledTextField(
+                  value = playlistSearchQuery,
+                  onValueChange = { playlistSearchQuery = it },
+                  singleLine = true,
+                  placeholder = { Text(stringResource(R.string.library_playlist_filter_hint), fontSize = 12.5.sp) },
+                  trailingIcon = {
+                    if (playlistSearchQuery.isNotEmpty()) {
+                      IconButton(onClick = { playlistSearchQuery = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                      }
+                    }
+                  },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .testTag("library_playlist_search_input"),
+                )
+              }
+            }
           }
 
           if (workingPlaylists.isEmpty()) {
@@ -962,8 +1041,31 @@ fun MyLibraryScreen(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
               )
             }
+          } else if (displayedPlaylists.isEmpty()) {
+            item(key = "landscape_search_empty") {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 4.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.library_playlists_search_empty),
+                  color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                  fontSize = 12.sp,
+                  lineHeight = 16.sp,
+                )
+                ExpressiveButton(
+                  text = stringResource(R.string.library_clear_search),
+                  variant = ExpressiveButtonVariant.Tonal,
+                  size = ExpressiveButtonSize.Sm,
+                  onClick = { playlistSearchQuery = "" },
+                  modifier = Modifier.testTag("library_playlist_search_clear_btn"),
+                )
+              }
+            }
           } else {
-            itemsIndexed(workingPlaylists, key = { _, pl -> pl.id }) { _, pl ->
+            itemsIndexed(displayedPlaylists, key = { _, pl -> pl.id }) { _, pl ->
               val selected = selectedListId == pl.id
               val count = playlistCounts[pl.id] ?: 0
               val isDragged = dragState.draggingId == pl.id
@@ -1259,47 +1361,93 @@ fun MyLibraryScreen(
               }
             }
 
-            // Section 2: Vertical User Playlists Header with contextual Create & Import actions
+            // Section 2: Vertical User Playlists Header with Search, Create & Import actions
             item(key = "user_playlists_header") {
-              Row(
+              val playlistCountLabel = if (isPlaylistFiltering) {
+                "${displayedPlaylists.size}/${workingPlaylists.size}"
+              } else {
+                "${workingPlaylists.size}"
+              }
+              Column(
                 modifier = Modifier
                   .fillMaxWidth()
                   .padding(top = 18.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Text(
-                  text = "${stringResource(R.string.library_my_playlists)} (${workingPlaylists.size})",
-                  color = scheme.onSurface,
-                  fontSize = 15.5.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_playlists_section_header"),
-                )
                 Row(
+                  modifier = Modifier.fillMaxWidth(),
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  LibraryActionPill(
-                    icon = Icons.Rounded.Add,
-                    label = stringResource(R.string.library_action_new),
-                    containerColor = scheme.primaryContainer,
-                    contentColor = scheme.onPrimaryContainer,
-                    testTag = "library_create_playlist_btn",
-                    iconMotion = ExpressiveIconMotion.TwistAdd,
-                    onClick = openCreateAction,
+                  if (workingPlaylists.isNotEmpty()) {
+                    ExpressiveIconButton(
+                      onClick = {
+                        showPlaylistSearchBar = !showPlaylistSearchBar
+                        if (!showPlaylistSearchBar) playlistSearchQuery = ""
+                      },
+                      active = showPlaylistSearchBar,
+                      size = 32.dp,
+                      minTouchSize = 32.dp,
+                      backgroundColor = if (showPlaylistSearchBar) scheme.primaryContainer else scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                      contentColor = if (showPlaylistSearchBar) scheme.primary else scheme.onSurfaceVariant,
+                      icon = Icons.Rounded.Search,
+                      iconSize = 17.dp,
+                      iconMotion = ExpressiveIconMotion.Pop,
+                      contentDescription = stringResource(R.string.library_search_playlists),
+                      modifier = Modifier.testTag("library_playlist_search_btn"),
+                    )
+                  }
+                  Text(
+                    text = "${stringResource(R.string.library_my_playlists)} ($playlistCountLabel)",
+                    color = scheme.onSurface,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                      .weight(1f)
+                      .testTag("library_playlists_section_header"),
                   )
-                  LibraryActionPill(
-                    icon = Icons.Rounded.Download,
-                    label = stringResource(R.string.library_action_import),
-                    containerColor = XmusicGlass.cardContainerHigh(),
-                    contentColor = scheme.onSurface,
-                    testTag = "library_import_btn",
-                    iconMotion = ExpressiveIconMotion.NudgeDown,
-                    onClick = { showImportSheet = true },
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    LibraryActionPill(
+                      icon = Icons.Rounded.Add,
+                      label = stringResource(R.string.library_action_new),
+                      containerColor = scheme.primaryContainer,
+                      contentColor = scheme.onPrimaryContainer,
+                      testTag = "library_create_playlist_btn",
+                      iconMotion = ExpressiveIconMotion.TwistAdd,
+                      onClick = openCreateAction,
+                    )
+                    LibraryActionPill(
+                      icon = Icons.Rounded.Download,
+                      label = stringResource(R.string.library_action_import),
+                      containerColor = XmusicGlass.cardContainerHigh(),
+                      contentColor = scheme.onSurface,
+                      testTag = "library_import_btn",
+                      iconMotion = ExpressiveIconMotion.NudgeDown,
+                      onClick = { showImportSheet = true },
+                    )
+                  }
+                }
+                AnimatedVisibility(visible = showPlaylistSearchBar) {
+                  XmusicFilledTextField(
+                    value = playlistSearchQuery,
+                    onValueChange = { playlistSearchQuery = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.library_playlist_filter_hint), fontSize = 13.5.sp) },
+                    trailingIcon = {
+                      if (playlistSearchQuery.isNotEmpty()) {
+                        IconButton(onClick = { playlistSearchQuery = "" }) {
+                          Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                      }
+                    },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(top = 8.dp)
+                      .testTag("library_playlist_search_input"),
                   )
                 }
               }
@@ -1334,9 +1482,47 @@ fun MyLibraryScreen(
                   }
                 }
               }
+            } else if (displayedPlaylists.isEmpty()) {
+              item(key = "empty_search_playlists") {
+                Surface(
+                  shape = RoundedCornerShape(XmusicRadius.md),
+                  color = scheme.surfaceContainerLow,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .animateItem(),
+                ) {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = XmusicSpacing.md, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Search,
+                      contentDescription = null,
+                      tint = scheme.onSurfaceVariant.copy(alpha = 0.52f),
+                      modifier = Modifier.size(32.dp),
+                    )
+                    Text(
+                      text = stringResource(R.string.library_playlists_search_empty),
+                      color = scheme.onSurfaceVariant,
+                      fontSize = 13.sp,
+                      fontWeight = XmusicSecondaryWeight,
+                    )
+                    ExpressiveButton(
+                      text = stringResource(R.string.library_clear_search),
+                      variant = ExpressiveButtonVariant.Tonal,
+                      size = ExpressiveButtonSize.Sm,
+                      onClick = { playlistSearchQuery = "" },
+                      modifier = Modifier.testTag("library_playlist_search_clear_btn"),
+                    )
+                  }
+                }
+              }
             } else {
               itemsIndexed(
-                items = workingPlaylists,
+                items = displayedPlaylists,
                 key = { _, pl -> pl.id },
               ) { idx, pl ->
                 val count = playlistCounts[pl.id] ?: 0
@@ -1377,7 +1563,7 @@ fun MyLibraryScreen(
                   label = "plTopR",
                 )
                 val botR by animateDpAsState(
-                  targetValue = if (idx == workingPlaylists.lastIndex) 20.dp else 6.dp,
+                  targetValue = if (idx == displayedPlaylists.lastIndex) 20.dp else 6.dp,
                   animationSpec = XmusicMotion.shapeMorph(),
                   label = "plBotR",
                 )
@@ -1499,7 +1685,7 @@ fun MyLibraryScreen(
                       }
                     }
                   }
-                  if (idx < workingPlaylists.lastIndex) {
+                  if (idx < displayedPlaylists.lastIndex) {
                     Spacer(Modifier.height(2.dp))
                   }
                 }
@@ -2008,6 +2194,15 @@ private fun LibraryDetailPane(
   val selectedTracks = remember(displayTracks, selectedIds) {
     displayTracks.filter { it.id in selectedIds }
   }
+  var filterTransitionActive by remember(selectedListId) { mutableStateOf(false) }
+  LaunchedEffect(showFilterBar, filterQuery) {
+    if (showFilterBar || filterQuery.isNotBlank()) {
+      filterTransitionActive = true
+    } else if (filterTransitionActive) {
+      kotlinx.coroutines.delay(420L)
+      filterTransitionActive = false
+    }
+  }
 
   val trackListState = rememberLazyListState()
   val trackDragState = remember { PlaylistDragReorderState() }
@@ -2475,7 +2670,14 @@ private fun LibraryDetailPane(
               onMoreClick = { onOpenTrackActions(track) },
               modifier = Modifier
                 .then(
-                  if (shouldAnimateLibraryTrackItem(selectedListId, isDragged, trackDragState.isDragging)) {
+                  if (
+                    shouldAnimateLibraryTrackItem(
+                      selectedListId = selectedListId,
+                      isDragged = isDragged,
+                      isAnyDragged = trackDragState.isDragging,
+                      isFiltering = showFilterBar || filterQuery.isNotBlank() || filterTransitionActive,
+                    )
+                  ) {
                     Modifier.animateItem()
                   } else {
                     Modifier
@@ -2551,16 +2753,40 @@ private fun LibraryDetailPane(
   }
 }
 
+internal fun filterUserPlaylistsByQuery(
+  playlists: List<UserPlaylistInfo>,
+  rawQuery: String,
+  sourceLabelResolver: (String) -> String,
+): List<UserPlaylistInfo> {
+  val tokens = rawQuery
+    .trim()
+    .lowercase(java.util.Locale.ROOT)
+    .split(Regex("\\s+"))
+    .filter { it.isNotEmpty() }
+  if (tokens.isEmpty()) return playlists
+  return playlists.filter { pl ->
+    val nameLower = pl.name.lowercase(java.util.Locale.ROOT)
+    val srcRaw = pl.source?.trim().orEmpty().lowercase(java.util.Locale.ROOT)
+    val srcLabel = if (srcRaw.isNotEmpty()) sourceLabelResolver(srcRaw).lowercase(java.util.Locale.ROOT) else ""
+    tokens.all { token ->
+      nameLower.contains(token) ||
+        (srcRaw.isNotEmpty() && srcRaw.contains(token)) ||
+        (srcLabel.isNotEmpty() && srcLabel.contains(token))
+    }
+  }
+}
+
 internal fun shouldAnimateLibraryTrackItem(
   selectedListId: String,
   isDragged: Boolean,
   isAnyDragged: Boolean,
+  isFiltering: Boolean = false,
 ): Boolean {
   if (isDragged) return false
-  // The Recent/Default list promotes the tapped track to index 0 on every play; only animate
-  // item placement during explicit drag-reordering so tapping a new track never shifts/flashes
-  // the previous track downward.
-  return selectedListId != PlaylistRepository.LIST_ID_DEFAULT || isAnyDragged
+  // The Recent/Default list promotes the tapped track to index 0 on every play; keep placement
+  // animation enabled during drag-reordering or active search/filtering so filtered results
+  // rebound upward smoothly like Favorites without jittering on normal play promotion.
+  return selectedListId != PlaylistRepository.LIST_ID_DEFAULT || isAnyDragged || isFiltering
 }
 
 @Composable
