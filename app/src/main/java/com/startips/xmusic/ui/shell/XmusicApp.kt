@@ -205,8 +205,9 @@ import com.startips.xmusic.ui.components.m3e.XmusicSnackbarHost
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.startips.xmusic.ui.components.m3e.computeElasticDragOffset
+import com.startips.xmusic.ui.components.m3e.dockSpecularRim
+import com.startips.xmusic.ui.components.m3e.rememberDockRimHighlight
 import com.startips.xmusic.ui.components.m3e.rememberJellySpan
-import com.startips.xmusic.ui.components.m3e.rememberNavDockMomentum
 import com.startips.xmusic.ui.components.m3e.resolveScrubIndex
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
 import com.startips.xmusic.ui.dialog.AddToPlaylistSheet
@@ -510,10 +511,26 @@ fun XmusicApp() {
                     )
                   },
                 )
-                .padding(top = 14.dp, bottom = 10.dp + navBottom),
+                .padding(top = 14.dp),
             ) {
               Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .pointerInput(Unit) {
+                    awaitEachGesture {
+                      awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = androidx.compose.ui.input.pointer.PointerEventPass.Final,
+                      )
+                      do {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                        event.changes.forEach { change ->
+                          if (!change.isConsumed) change.consume()
+                        }
+                      } while (event.changes.any { it.pressed })
+                    }
+                  }
+                  .padding(bottom = 10.dp + navBottom),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
                 FloatingPlayerBar(
@@ -1728,7 +1745,7 @@ private fun BottomNavBar(
     reducedMotion = reducedMotion,
     scrubCenterPx = scrubCenterPx,
   )
-  val dockMomentum = rememberNavDockMomentum(
+  val rimHighlight = rememberDockRimHighlight(
     activeIndex = activeIndex,
     isScrubbing = isScrubbing,
     reducedMotion = reducedMotion,
@@ -1742,12 +1759,17 @@ private fun BottomNavBar(
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = dockHorizontalPadding)
-      .graphicsLayer {
-        translationX = dockMomentum.offsetPx
-        scaleX = dockMomentum.mainAxisScale
-        scaleY = dockMomentum.crossAxisScale
-      }
-      .height(62.dp),
+      .height(62.dp)
+      .dockSpecularRim(
+        isHorizontal = true,
+        pillStartPx = jelly.startPx,
+        pillLengthPx = jelly.lengthPx,
+        innerPadding = 5.dp,
+        cornerRadius = null,
+        intensity = rimHighlight.intensity,
+        accentColor = scheme.primary,
+        isDark = extra.isDark,
+      ),
   ) {
     Box(
       modifier = Modifier
@@ -1909,13 +1931,15 @@ private fun FloatingNavRail(
     reducedMotion = reducedMotion,
     scrubCenterPx = scrubCenterPx,
   )
-  val railMomentum = rememberNavDockMomentum(
+  val railRimHighlight = rememberDockRimHighlight(
     activeIndex = activeIndex,
     isScrubbing = isScrubbing,
     reducedMotion = reducedMotion,
   )
 
-  val railShape = RoundedCornerShape(if (carMode) 30.dp else 28.dp)
+  val railCornerRadius = if (carMode) 30.dp else 28.dp
+  val railInnerPadding = if (carMode) 6.dp else 5.dp
+  val railShape = RoundedCornerShape(railCornerRadius)
   val pillShape = RoundedCornerShape(22.dp)
 
   Box(
@@ -1937,11 +1961,16 @@ private fun FloatingNavRail(
       modifier = Modifier
         .width(if (carMode) 96.dp else 78.dp)
         .fillMaxHeight()
-        .graphicsLayer {
-          translationY = railMomentum.offsetPx
-          scaleY = railMomentum.mainAxisScale
-          scaleX = railMomentum.crossAxisScale
-        },
+        .dockSpecularRim(
+          isHorizontal = false,
+          pillStartPx = jelly.startPx,
+          pillLengthPx = jelly.lengthPx,
+          innerPadding = railInnerPadding,
+          cornerRadius = railCornerRadius,
+          intensity = railRimHighlight.intensity,
+          accentColor = scheme.primary,
+          isDark = extra.isDark,
+        ),
     ) {
       Column(
         modifier = Modifier

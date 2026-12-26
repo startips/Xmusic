@@ -4,7 +4,11 @@ import androidx.compose.ui.graphics.Color
 import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.playback.PlaybackManager
-import com.startips.xmusic.ui.components.m3e.computeNavDockMomentumImpulse
+import com.startips.xmusic.ui.components.m3e.DOCK_RIM_PEAK_INTENSITY
+import com.startips.xmusic.ui.components.m3e.DOCK_RIM_REST_INTENSITY
+import com.startips.xmusic.ui.components.m3e.DOCK_RIM_SCRUB_INTENSITY
+import com.startips.xmusic.ui.components.m3e.computeDockRimFocusPx
+import com.startips.xmusic.ui.components.m3e.computeDockRimHighlightAlpha
 import com.startips.xmusic.ui.screen.detail.computeFadeArtworkScale
 import com.startips.xmusic.ui.screen.home.shouldAnimateLibraryTrackItem
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
@@ -183,26 +187,28 @@ class M3ExpressiveUiUnitTest {
   }
 
   @Test
-  fun navDockMomentumImpulseIsDirectionalSymmetricAndBounded() {
-    val stationary = computeNavDockMomentumImpulse(fromIndex = 2, toIndex = 2)
-    assertEquals(0f, stationary.offsetDp, 0.0001f)
-    assertEquals(1f, stationary.mainAxisScale, 0.0001f)
-    assertEquals(1f, stationary.crossAxisScale, 0.0001f)
+  fun dockSpecularRimHighlightTracksFocusAndScalesAlphaCleanly() {
+    assertEquals(0f, computeDockRimHighlightAlpha(0f, isDark = true), 0.0001f)
+    assertEquals(0f, computeDockRimHighlightAlpha(-0.5f, isDark = false), 0.0001f)
+    assertEquals(0f, computeDockRimHighlightAlpha(Float.NaN, isDark = true), 0.0001f)
 
-    val right1 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 1)
-    val left1 = computeNavDockMomentumImpulse(fromIndex = 1, toIndex = 0)
-    assertEquals(-right1.offsetDp, left1.offsetDp, 0.0001f)
-    assertEquals(right1.mainAxisScale, left1.mainAxisScale, 0.0001f)
-    assertEquals(right1.crossAxisScale, left1.crossAxisScale, 0.0001f)
-    assertTrue("Expected gentle 1-tab nudge in [1.4, 2.4]dp, got ${right1.offsetDp}", right1.offsetDp in 1.4f..2.4f)
-    assertTrue(right1.mainAxisScale > 1.003f && right1.mainAxisScale < 1.015f)
-    assertTrue(right1.crossAxisScale < 0.997f && right1.crossAxisScale > 0.985f)
+    val darkRest = computeDockRimHighlightAlpha(DOCK_RIM_REST_INTENSITY, isDark = true)
+    val darkScrub = computeDockRimHighlightAlpha(DOCK_RIM_SCRUB_INTENSITY, isDark = true)
+    val darkPeak = computeDockRimHighlightAlpha(DOCK_RIM_PEAK_INTENSITY, isDark = true)
+    assertTrue("Resting rim highlight should stay subtle", darkRest in 0.15f..0.28f)
+    assertTrue("Scrub rim highlight should brighten above rest", darkScrub > darkRest)
+    assertTrue("Peak transition rim highlight should be brightest", darkPeak > darkScrub && darkPeak <= 0.55f)
 
-    val right3 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 3)
-    val right5 = computeNavDockMomentumImpulse(fromIndex = 0, toIndex = 5)
-    assertTrue("Longer jump should nudge further than 1-tab jump", right3.offsetDp > right1.offsetDp)
-    assertTrue("Max nudge should stay subtle <= 3.5dp, got ${right3.offsetDp}", right3.offsetDp <= 3.5f)
-    assertEquals("Nudge should cap at 3-tab distance", right3.offsetDp, right5.offsetDp, 0.0001f)
+    val lightRest = computeDockRimHighlightAlpha(DOCK_RIM_REST_INTENSITY, isDark = false)
+    val lightPeak = computeDockRimHighlightAlpha(DOCK_RIM_PEAK_INTENSITY, isDark = false)
+    assertTrue("Light mode resting rim should remain visible yet restrained", lightRest in 0.12f..0.25f)
+    assertTrue("Light mode peak rim should stay <= 0.50f", lightPeak > lightRest && lightPeak <= 0.50f)
+
+    // Focal coordinate includes inner padding and clamps within dock bounds
+    assertEquals(65f, computeDockRimFocusPx(pillStartPx = 10f, pillLengthPx = 100f, innerPaddingPx = 5f, dockSpanPx = 400f), 0.001f)
+    assertEquals(400f, computeDockRimFocusPx(pillStartPx = 380f, pillLengthPx = 100f, innerPaddingPx = 5f, dockSpanPx = 400f), 0.001f)
+    assertEquals(0f, computeDockRimFocusPx(pillStartPx = -50f, pillLengthPx = 20f, innerPaddingPx = 0f, dockSpanPx = 400f), 0.001f)
+    assertEquals(0f, computeDockRimFocusPx(pillStartPx = 10f, pillLengthPx = 50f, innerPaddingPx = 5f, dockSpanPx = 0f), 0.001f)
   }
 
   @Test

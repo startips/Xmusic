@@ -12,7 +12,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.startips.xmusic.ui.theme.XmusicMotion
 import kotlinx.coroutines.launch
@@ -192,105 +201,173 @@ fun rememberJellySpan(
 }
 
 @Immutable
-data class NavDockMomentumImpulse(
-  val offsetDp: Float,
-  val mainAxisScale: Float,
-  val crossAxisScale: Float,
+data class DockRimHighlightState(
+  val intensity: Float,
 )
 
-@Immutable
-data class NavDockMomentumState(
-  val offsetPx: Float,
-  val mainAxisScale: Float,
-  val crossAxisScale: Float,
-)
+internal const val DOCK_RIM_REST_INTENSITY: Float = 0.45f
+internal const val DOCK_RIM_SCRUB_INTENSITY: Float = 0.85f
+internal const val DOCK_RIM_PEAK_INTENSITY: Float = 1.0f
 
 /**
- * Computes directional liquid-momentum nudge and subtle squash/stretch for a floating nav dock
- * when switching between [fromIndex] and [toIndex].
+ * Computes the peak specular rim alpha for a stationary frosted navigation dock.
+ * Keeps resting light subtle while brightening smoothly during tab transitions and scrubbing.
  */
-internal fun computeNavDockMomentumImpulse(
-  fromIndex: Int,
-  toIndex: Int,
-): NavDockMomentumImpulse {
-  val delta = toIndex - fromIndex
-  if (delta == 0) return NavDockMomentumImpulse(0f, 1f, 1f)
-  val direction = if (delta > 0) 1f else -1f
-  val stepFactor = (abs(delta).coerceAtMost(3) - 1) / 2f
-  val offsetDp = direction * (1.8f + 1.2f * stepFactor)
-  val stretch = 0.007f + 0.004f * stepFactor
-  val squash = 0.005f + 0.003f * stepFactor
-  return NavDockMomentumImpulse(
-    offsetDp = offsetDp,
-    mainAxisScale = 1f + stretch,
-    crossAxisScale = 1f - squash,
-  )
+internal fun computeDockRimHighlightAlpha(
+  intensity: Float,
+  isDark: Boolean,
+): Float {
+  if (!intensity.isFinite()) return 0f
+  val clamped = intensity.coerceIn(0f, 1f)
+  val maxAlpha = if (isDark) 0.50f else 0.42f
+  return clamped * maxAlpha
 }
 
 /**
- * GPU-only directional nudge + bouncy spring settle for the floating bottom dock / side rail.
- * Stays steady while actively finger-scrubbing and degrades cleanly under [reducedMotion].
+ * Computes the focal coordinate (in dock px) for the specular rim highlight from the
+ * active jelly pill geometry and inner dock padding.
+ */
+internal fun computeDockRimFocusPx(
+  pillStartPx: Float,
+  pillLengthPx: Float,
+  innerPaddingPx: Float,
+  dockSpanPx: Float,
+): Float {
+  if (dockSpanPx <= 0f || !dockSpanPx.isFinite()) return 0f
+  val center = innerPaddingPx + pillStartPx + pillLengthPx * 0.5f
+  if (!center.isFinite()) return dockSpanPx * 0.5f
+  return center.coerceIn(0f, dockSpanPx)
+}
+
+/**
+ * Drives the intensity envelope of the frosted-glass specular rim highlight on the
+ * stationary bottom dock / side rail: steady soft catchlight at rest, elevated while
+ * scrubbing, and a brief light swell when switching tabs.
  */
 @Composable
-fun rememberNavDockMomentum(
+fun rememberDockRimHighlight(
   activeIndex: Int,
   isScrubbing: Boolean,
   reducedMotion: Boolean,
-): NavDockMomentumState {
-  val density = LocalDensity.current
-  val offsetAnim = remember { Animatable(0f) }
-  val mainScaleAnim = remember { Animatable(1f) }
-  val crossScaleAnim = remember { Animatable(1f) }
+): DockRimHighlightState {
+  val intensityAnim = remember { Animatable(DOCK_RIM_REST_INTENSITY) }
   var settledIndex by remember { mutableIntStateOf(activeIndex) }
-  var wasScrubbing by remember { mutableStateOf(isScrubbing) }
 
   LaunchedEffect(activeIndex, isScrubbing, reducedMotion) {
     if (reducedMotion) {
       settledIndex = activeIndex
-      wasScrubbing = isScrubbing
-      offsetAnim.snapTo(0f)
-      mainScaleAnim.snapTo(1f)
-      crossScaleAnim.snapTo(1f)
+      intensityAnim.snapTo(DOCK_RIM_REST_INTENSITY)
       return@LaunchedEffect
     }
     if (isScrubbing) {
-      wasScrubbing = true
+      intensityAnim.animateTo(
+        targetValue = DOCK_RIM_SCRUB_INTENSITY,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+      )
       return@LaunchedEffect
     }
-    val fromIndex = settledIndex
-    val finishedScrub = wasScrubbing
-    wasScrubbing = false
+    val changed = settledIndex != activeIndex
     settledIndex = activeIndex
-    if (fromIndex == activeIndex) {
-      if (finishedScrub && (offsetAnim.value != 0f || mainScaleAnim.value != 1f || crossScaleAnim.value != 1f)) {
-        val settleSpec = spring<Float>(dampingRatio = 0.54f, stiffness = 420f)
-        launch { offsetAnim.animateTo(0f, settleSpec) }
-        launch { mainScaleAnim.animateTo(1f, settleSpec) }
-        launch { crossScaleAnim.animateTo(1f, settleSpec) }
-      }
-      return@LaunchedEffect
-    }
-    val impulse = computeNavDockMomentumImpulse(fromIndex = fromIndex, toIndex = activeIndex)
-    val kickPx = with(density) { impulse.offsetDp.dp.toPx() }
-    val kickSpec = tween<Float>(durationMillis = 68, easing = FastOutSlowInEasing)
-    val reboundSpec = spring<Float>(dampingRatio = 0.54f, stiffness = 420f)
-    launch {
-      offsetAnim.animateTo(kickPx, kickSpec)
-      offsetAnim.animateTo(0f, reboundSpec)
-    }
-    launch {
-      mainScaleAnim.animateTo(impulse.mainAxisScale, kickSpec)
-      mainScaleAnim.animateTo(1f, reboundSpec)
-    }
-    launch {
-      crossScaleAnim.animateTo(impulse.crossAxisScale, kickSpec)
-      crossScaleAnim.animateTo(1f, reboundSpec)
+    if (changed) {
+      intensityAnim.animateTo(
+        targetValue = DOCK_RIM_PEAK_INTENSITY,
+        animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+      )
+      intensityAnim.animateTo(
+        targetValue = DOCK_RIM_REST_INTENSITY,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+      )
+    } else if (abs(intensityAnim.value - DOCK_RIM_REST_INTENSITY) > 0.01f) {
+      intensityAnim.animateTo(
+        targetValue = DOCK_RIM_REST_INTENSITY,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+      )
     }
   }
 
-  return NavDockMomentumState(
-    offsetPx = offsetAnim.value,
-    mainAxisScale = mainScaleAnim.value,
-    crossAxisScale = crossScaleAnim.value,
+  return DockRimHighlightState(intensity = intensityAnim.value)
+}
+
+/**
+ * Draws a liquid-glass specular rim highlight along the frosted dock perimeter centered on
+ * the active pill's live position, without displacing or wobbling the dock frame.
+ */
+fun Modifier.dockSpecularRim(
+  isHorizontal: Boolean,
+  pillStartPx: Float,
+  pillLengthPx: Float,
+  innerPadding: Dp,
+  cornerRadius: Dp?,
+  intensity: Float,
+  accentColor: Color,
+  isDark: Boolean,
+): Modifier = drawWithContent {
+  drawContent()
+  if (size.width <= 0f || size.height <= 0f || pillLengthPx <= 0f) return@drawWithContent
+  val peakAlpha = computeDockRimHighlightAlpha(intensity = intensity, isDark = isDark)
+  if (peakAlpha <= 0.005f) return@drawWithContent
+
+  val strokePx = 1.25.dp.toPx()
+  val halfStroke = strokePx * 0.5f
+  val padPx = innerPadding.toPx()
+  val radiusPx = (cornerRadius?.toPx() ?: (minOf(size.width, size.height) * 0.5f))
+    .coerceAtMost(minOf(size.width, size.height) * 0.5f)
+  val insetCorner = (radiusPx - halfStroke).coerceAtLeast(0f)
+
+  val rimColor = if (isDark) {
+    lerp(Color.White, accentColor, 0.28f)
+  } else {
+    lerp(accentColor, Color.White, 0.32f)
+  }
+
+  val focusCenter: Offset
+  val glowRadius: Float
+  if (isHorizontal) {
+    val focusX = computeDockRimFocusPx(pillStartPx, pillLengthPx, padPx, size.width)
+    focusCenter = Offset(focusX, size.height * 0.16f)
+    glowRadius = maxOf(size.height * 1.95f, size.width * 0.34f)
+  } else {
+    val focusY = computeDockRimFocusPx(pillStartPx, pillLengthPx, padPx, size.height)
+    focusCenter = Offset(size.width * 0.20f, focusY)
+    glowRadius = maxOf(size.width * 1.95f, size.height * 0.34f)
+  }
+
+  val rimBrush = Brush.radialGradient(
+    colorStops = arrayOf(
+      0f to rimColor.copy(alpha = peakAlpha),
+      0.52f to rimColor.copy(alpha = peakAlpha * 0.38f),
+      1f to rimColor.copy(alpha = 0f),
+    ),
+    center = focusCenter,
+    radius = glowRadius,
+  )
+
+  drawRoundRect(
+    brush = rimBrush,
+    topLeft = Offset(halfStroke, halfStroke),
+    size = Size(
+      width = (size.width - strokePx).coerceAtLeast(0f),
+      height = (size.height - strokePx).coerceAtLeast(0f),
+    ),
+    cornerRadius = CornerRadius(insetCorner, insetCorner),
+    style = Stroke(width = strokePx),
+  )
+
+  // Soft interior edge sheen directly beneath the specular catchlight
+  val sheenAlpha = peakAlpha * (if (isDark) 0.24f else 0.18f)
+  val sheenBrush = Brush.radialGradient(
+    colorStops = arrayOf(
+      0f to rimColor.copy(alpha = sheenAlpha),
+      0.65f to rimColor.copy(alpha = sheenAlpha * 0.25f),
+      1f to rimColor.copy(alpha = 0f),
+    ),
+    center = focusCenter,
+    radius = glowRadius * 0.72f,
+  )
+  drawRoundRect(
+    brush = sheenBrush,
+    topLeft = Offset.Zero,
+    size = size,
+    cornerRadius = CornerRadius(radiusPx, radiusPx),
   )
 }
