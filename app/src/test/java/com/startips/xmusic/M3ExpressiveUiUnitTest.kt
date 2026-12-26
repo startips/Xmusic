@@ -4,11 +4,12 @@ import androidx.compose.ui.graphics.Color
 import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.playback.PlaybackManager
-import com.startips.xmusic.ui.components.m3e.DOCK_RIM_PEAK_INTENSITY
-import com.startips.xmusic.ui.components.m3e.DOCK_RIM_REST_INTENSITY
-import com.startips.xmusic.ui.components.m3e.DOCK_RIM_SCRUB_INTENSITY
-import com.startips.xmusic.ui.components.m3e.computeDockRimFocusPx
-import com.startips.xmusic.ui.components.m3e.computeDockRimHighlightAlpha
+import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_DELAY_MS
+import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_SCALE
+import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_SHADOW_DP
+import com.startips.xmusic.ui.components.m3e.NAV_DOCK_REST_SHADOW_DP
+import com.startips.xmusic.ui.components.m3e.computeNavDockHoldScale
+import com.startips.xmusic.ui.components.m3e.computeNavDockShadowDp
 import com.startips.xmusic.ui.screen.detail.computeFadeArtworkScale
 import com.startips.xmusic.ui.screen.home.shouldAnimateLibraryTrackItem
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
@@ -187,28 +188,15 @@ class M3ExpressiveUiUnitTest {
   }
 
   @Test
-  fun dockSpecularRimHighlightTracksFocusAndScalesAlphaCleanly() {
-    assertEquals(0f, computeDockRimHighlightAlpha(0f, isDark = true), 0.0001f)
-    assertEquals(0f, computeDockRimHighlightAlpha(-0.5f, isDark = false), 0.0001f)
-    assertEquals(0f, computeDockRimHighlightAlpha(Float.NaN, isDark = true), 0.0001f)
-
-    val darkRest = computeDockRimHighlightAlpha(DOCK_RIM_REST_INTENSITY, isDark = true)
-    val darkScrub = computeDockRimHighlightAlpha(DOCK_RIM_SCRUB_INTENSITY, isDark = true)
-    val darkPeak = computeDockRimHighlightAlpha(DOCK_RIM_PEAK_INTENSITY, isDark = true)
-    assertTrue("Resting rim highlight should stay subtle", darkRest in 0.15f..0.28f)
-    assertTrue("Scrub rim highlight should brighten above rest", darkScrub > darkRest)
-    assertTrue("Peak transition rim highlight should be brightest", darkPeak > darkScrub && darkPeak <= 0.55f)
-
-    val lightRest = computeDockRimHighlightAlpha(DOCK_RIM_REST_INTENSITY, isDark = false)
-    val lightPeak = computeDockRimHighlightAlpha(DOCK_RIM_PEAK_INTENSITY, isDark = false)
-    assertTrue("Light mode resting rim should remain visible yet restrained", lightRest in 0.12f..0.25f)
-    assertTrue("Light mode peak rim should stay <= 0.50f", lightPeak > lightRest && lightPeak <= 0.50f)
-
-    // Focal coordinate includes inner padding and clamps within dock bounds
-    assertEquals(65f, computeDockRimFocusPx(pillStartPx = 10f, pillLengthPx = 100f, innerPaddingPx = 5f, dockSpanPx = 400f), 0.001f)
-    assertEquals(400f, computeDockRimFocusPx(pillStartPx = 380f, pillLengthPx = 100f, innerPaddingPx = 5f, dockSpanPx = 400f), 0.001f)
-    assertEquals(0f, computeDockRimFocusPx(pillStartPx = -50f, pillLengthPx = 20f, innerPaddingPx = 0f, dockSpanPx = 400f), 0.001f)
-    assertEquals(0f, computeDockRimFocusPx(pillStartPx = 10f, pillLengthPx = 50f, innerPaddingPx = 5f, dockSpanPx = 0f), 0.001f)
+  fun navDockHoldScalePopsSubtlyOnlyWhileHoldingAndDegradesUnderReducedMotion() {
+    assertTrue("Hold threshold should feel responsive", NAV_DOCK_HOLD_DELAY_MS in 80L..160L)
+    assertEquals(1f, computeNavDockHoldScale(isHolding = false, reducedMotion = false), 0.0001f)
+    assertEquals(NAV_DOCK_HOLD_SCALE, computeNavDockHoldScale(isHolding = true, reducedMotion = false), 0.0001f)
+    assertTrue("Hold scale should stay subtle within (1.01, 1.05]", NAV_DOCK_HOLD_SCALE > 1.01f && NAV_DOCK_HOLD_SCALE <= 1.05f)
+    assertEquals(1f, computeNavDockHoldScale(isHolding = true, reducedMotion = true), 0.0001f)
+    assertEquals(NAV_DOCK_REST_SHADOW_DP, computeNavDockShadowDp(isHolding = false), 0.0001f)
+    assertEquals(NAV_DOCK_HOLD_SHADOW_DP, computeNavDockShadowDp(isHolding = true), 0.0001f)
+    assertTrue(NAV_DOCK_HOLD_SHADOW_DP > NAV_DOCK_REST_SHADOW_DP)
   }
 
   @Test

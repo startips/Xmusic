@@ -205,8 +205,9 @@ import com.startips.xmusic.ui.components.m3e.XmusicSnackbarHost
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.startips.xmusic.ui.components.m3e.computeElasticDragOffset
-import com.startips.xmusic.ui.components.m3e.dockSpecularRim
-import com.startips.xmusic.ui.components.m3e.rememberDockRimHighlight
+import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_DELAY_MS
+import com.startips.xmusic.ui.components.m3e.computeNavDockHoldScale
+import com.startips.xmusic.ui.components.m3e.computeNavDockShadowDp
 import com.startips.xmusic.ui.components.m3e.rememberJellySpan
 import com.startips.xmusic.ui.components.m3e.resolveScrubIndex
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
@@ -1731,11 +1732,28 @@ private fun BottomNavBar(
 
   var rowWidthPx by remember { mutableIntStateOf(0) }
   var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
-  val isScrubbing = scrubCenterPx != null
+  var isHoldingDock by remember { mutableStateOf(false) }
+  val isScrubbing = scrubCenterPx != null || isHoldingDock
   val scrubPopScale by animateFloatAsState(
-    targetValue = if (isScrubbing && !reducedMotion) 1.06f else 1f,
+    targetValue = if (isScrubbing && !reducedMotion) 1.05f else 1f,
     animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "navScrubPop",
+  )
+  val dockHoldScale by animateFloatAsState(
+    targetValue = computeNavDockHoldScale(isHolding = isScrubbing, reducedMotion = reducedMotion),
+    animationSpec = if (reducedMotion) {
+      tween(120, easing = FastOutSlowInEasing)
+    } else if (isScrubbing) {
+      spring(dampingRatio = 0.44f, stiffness = 460f)
+    } else {
+      spring(dampingRatio = 0.48f, stiffness = 380f)
+    },
+    label = "navDockHoldScale",
+  )
+  val dockShadowDp by animateDpAsState(
+    targetValue = computeNavDockShadowDp(isHolding = isScrubbing).dp,
+    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+    label = "navDockShadow",
   )
 
   val jelly = rememberJellySpan(
@@ -1745,31 +1763,20 @@ private fun BottomNavBar(
     reducedMotion = reducedMotion,
     scrubCenterPx = scrubCenterPx,
   )
-  val rimHighlight = rememberDockRimHighlight(
-    activeIndex = activeIndex,
-    isScrubbing = isScrubbing,
-    reducedMotion = reducedMotion,
-  )
 
   XmusicFrostedSurface(
     shape = CircleShape,
     tintColor = XmusicGlass.navDockTint(),
     fallbackColor = XmusicGlass.navDockFallback(),
-    shadowElevation = 6.dp,
+    shadowElevation = dockShadowDp,
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = dockHorizontalPadding)
       .height(62.dp)
-      .dockSpecularRim(
-        isHorizontal = true,
-        pillStartPx = jelly.startPx,
-        pillLengthPx = jelly.lengthPx,
-        innerPadding = 5.dp,
-        cornerRadius = null,
-        intensity = rimHighlight.intensity,
-        accentColor = scheme.primary,
-        isDark = extra.isDark,
-      ),
+      .graphicsLayer {
+        scaleX = dockHoldScale
+        scaleY = dockHoldScale
+      },
   ) {
     Box(
       modifier = Modifier
@@ -1777,14 +1784,44 @@ private fun BottomNavBar(
         .padding(5.dp)
         .onSizeChanged { rowWidthPx = it.width }
         .pointerInput(tabs.size) {
+          val touchSlop = viewConfiguration.touchSlop
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             if (rowWidthPx <= 0) return@awaitEachGesture
-            val slopChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
-              change.consume()
+            val pointerId = down.id
+            val downPos = down.position
+            var currentPos = downPos
+            var cancelledBeforeHold = false
+
+            val earlyExit = withTimeoutOrNull(NAV_DOCK_HOLD_DELAY_MS) {
+              while (true) {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == pointerId } ?: run {
+                  cancelledBeforeHold = true
+                  return@withTimeoutOrNull true
+                }
+                currentPos = change.position
+                if (!change.pressed) {
+                  cancelledBeforeHold = true
+                  return@withTimeoutOrNull true
+                }
+                val dx = abs(currentPos.x - downPos.x)
+                val dy = abs(currentPos.y - downPos.y)
+                if (dx > touchSlop && dx >= dy) {
+                  change.consume()
+                  return@withTimeoutOrNull false
+                }
+                if (dy > touchSlop && dy > dx) {
+                  cancelledBeforeHold = true
+                  return@withTimeoutOrNull true
+                }
+              }
             }
-            if (slopChange != null) {
-              val startX = slopChange.position.x.coerceIn(0f, rowWidthPx.toFloat())
+
+            if (cancelledBeforeHold || earlyExit == true) return@awaitEachGesture
+            try {
+              val startX = currentPos.x.coerceIn(0f, rowWidthPx.toFloat())
+              isHoldingDock = true
               scrubCenterPx = startX
               haptics.perform(HapticType.LIGHT)
               val firstIdx = resolveScrubIndex(startX, rowWidthPx.toFloat(), tabs.size)
@@ -1792,8 +1829,11 @@ private fun BottomNavBar(
                 haptics.perform(HapticType.TICK)
                 latestOnSelectTab(tabs[firstIdx])
               }
-              horizontalDrag(slopChange.id) { change ->
+              while (true) {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                 change.consume()
+                if (!change.pressed) break
                 val nextX = change.position.x.coerceIn(0f, rowWidthPx.toFloat())
                 scrubCenterPx = nextX
                 val hitIdx = resolveScrubIndex(nextX, rowWidthPx.toFloat(), tabs.size)
@@ -1802,6 +1842,8 @@ private fun BottomNavBar(
                   latestOnSelectTab(tabs[hitIdx])
                 }
               }
+            } finally {
+              isHoldingDock = false
               scrubCenterPx = null
             }
           }
@@ -1833,7 +1875,7 @@ private fun BottomNavBar(
           val interactionSource = remember(tab) { MutableInteractionSource() }
           val pressed by interactionSource.collectIsPressedAsState()
           val pressScale by animateFloatAsState(
-            targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
+            targetValue = if (pressed && !isScrubbing && !reducedMotion) 0.90f else 1f,
             animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
             label = "navTabScale",
           )
@@ -1917,11 +1959,28 @@ private fun FloatingNavRail(
 
   var colHeightPx by remember { mutableIntStateOf(0) }
   var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
-  val isScrubbing = scrubCenterPx != null
+  var isHoldingRail by remember { mutableStateOf(false) }
+  val isScrubbing = scrubCenterPx != null || isHoldingRail
   val scrubPopScale by animateFloatAsState(
     targetValue = if (isScrubbing && !reducedMotion) 1.05f else 1f,
     animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "railScrubPop",
+  )
+  val railHoldScale by animateFloatAsState(
+    targetValue = computeNavDockHoldScale(isHolding = isScrubbing, reducedMotion = reducedMotion),
+    animationSpec = if (reducedMotion) {
+      tween(120, easing = FastOutSlowInEasing)
+    } else if (isScrubbing) {
+      spring(dampingRatio = 0.44f, stiffness = 460f)
+    } else {
+      spring(dampingRatio = 0.48f, stiffness = 380f)
+    },
+    label = "railHoldScale",
+  )
+  val railShadowDp by animateDpAsState(
+    targetValue = computeNavDockShadowDp(isHolding = isScrubbing).dp,
+    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+    label = "railShadow",
   )
 
   val jelly = rememberJellySpan(
@@ -1931,14 +1990,8 @@ private fun FloatingNavRail(
     reducedMotion = reducedMotion,
     scrubCenterPx = scrubCenterPx,
   )
-  val railRimHighlight = rememberDockRimHighlight(
-    activeIndex = activeIndex,
-    isScrubbing = isScrubbing,
-    reducedMotion = reducedMotion,
-  )
 
   val railCornerRadius = if (carMode) 30.dp else 28.dp
-  val railInnerPadding = if (carMode) 6.dp else 5.dp
   val railShape = RoundedCornerShape(railCornerRadius)
   val pillShape = RoundedCornerShape(22.dp)
 
@@ -1957,20 +2010,14 @@ private fun FloatingNavRail(
       shape = railShape,
       tintColor = XmusicGlass.navDockTint(),
       fallbackColor = XmusicGlass.navDockFallback(),
-      shadowElevation = 6.dp,
+      shadowElevation = railShadowDp,
       modifier = Modifier
         .width(if (carMode) 96.dp else 78.dp)
         .fillMaxHeight()
-        .dockSpecularRim(
-          isHorizontal = false,
-          pillStartPx = jelly.startPx,
-          pillLengthPx = jelly.lengthPx,
-          innerPadding = railInnerPadding,
-          cornerRadius = railCornerRadius,
-          intensity = railRimHighlight.intensity,
-          accentColor = scheme.primary,
-          isDark = extra.isDark,
-        ),
+        .graphicsLayer {
+          scaleX = railHoldScale
+          scaleY = railHoldScale
+        },
     ) {
       Column(
         modifier = Modifier
@@ -1984,14 +2031,44 @@ private fun FloatingNavRail(
             .fillMaxWidth()
             .onSizeChanged { colHeightPx = it.height }
             .pointerInput(tabs.size) {
+              val touchSlop = viewConfiguration.touchSlop
               awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 if (colHeightPx <= 0) return@awaitEachGesture
-                val slopChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
-                  change.consume()
+                val pointerId = down.id
+                val downPos = down.position
+                var currentPos = downPos
+                var cancelledBeforeHold = false
+
+                val earlyExit = withTimeoutOrNull(NAV_DOCK_HOLD_DELAY_MS) {
+                  while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: run {
+                      cancelledBeforeHold = true
+                      return@withTimeoutOrNull true
+                    }
+                    currentPos = change.position
+                    if (!change.pressed) {
+                      cancelledBeforeHold = true
+                      return@withTimeoutOrNull true
+                    }
+                    val dx = abs(currentPos.x - downPos.x)
+                    val dy = abs(currentPos.y - downPos.y)
+                    if (dy > touchSlop && dy >= dx) {
+                      change.consume()
+                      return@withTimeoutOrNull false
+                    }
+                    if (dx > touchSlop && dx > dy) {
+                      cancelledBeforeHold = true
+                      return@withTimeoutOrNull true
+                    }
+                  }
                 }
-                if (slopChange != null) {
-                  val startY = slopChange.position.y.coerceIn(0f, colHeightPx.toFloat())
+
+                if (cancelledBeforeHold || earlyExit == true) return@awaitEachGesture
+                try {
+                  val startY = currentPos.y.coerceIn(0f, colHeightPx.toFloat())
+                  isHoldingRail = true
                   scrubCenterPx = startY
                   haptics.perform(HapticType.LIGHT)
                   val firstIdx = resolveScrubIndex(startY, colHeightPx.toFloat(), tabs.size)
@@ -1999,8 +2076,11 @@ private fun FloatingNavRail(
                     haptics.perform(HapticType.TICK)
                     latestOnSelectTab(tabs[firstIdx])
                   }
-                  verticalDrag(slopChange.id) { change ->
+                  while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                     change.consume()
+                    if (!change.pressed) break
                     val nextY = change.position.y.coerceIn(0f, colHeightPx.toFloat())
                     scrubCenterPx = nextY
                     val hitIdx = resolveScrubIndex(nextY, colHeightPx.toFloat(), tabs.size)
@@ -2009,6 +2089,8 @@ private fun FloatingNavRail(
                       latestOnSelectTab(tabs[hitIdx])
                     }
                   }
+                } finally {
+                  isHoldingRail = false
                   scrubCenterPx = null
                 }
               }
@@ -2040,7 +2122,7 @@ private fun FloatingNavRail(
               val interactionSource = remember(tab) { MutableInteractionSource() }
               val pressed by interactionSource.collectIsPressedAsState()
               val pressScale by animateFloatAsState(
-                targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
+                targetValue = if (pressed && !isScrubbing && !reducedMotion) 0.90f else 1f,
                 animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
                 label = "railTabScale",
               )
