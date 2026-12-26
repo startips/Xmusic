@@ -2,8 +2,8 @@ name: XmusicMac
 options:
   bundleIdPrefix: com.startips.xmusic
   deploymentTarget:
-    macOS: "14.0"
-  xcodeVersion: "16.0"
+    macOS: "26.0"
+  xcodeVersion: "26.0"
   developmentLanguage: en
   createIntermediateGroups: true
   generateEmptyDirectories: false

@@ -222,10 +222,10 @@ private struct DesktopLyricsOverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5))
-                .foregroundStyle(.white.opacity(0.92))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(Color.black.opacity(0.60), in: Capsule())
+                .foregroundStyle(.white.opacity(0.94))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .glassEffect(.clear.interactive(), in: .capsule)
             }
 
             if let line = activeLine {
@@ -252,12 +252,18 @@ private struct DesktopLyricsOverlayView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            // Non-zero hit alpha (0.02) when unlocked ensures macOS WindowServer delivers hover & drag events reliably.
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(locked ? Color.clear : (isHovered ? Color.black.opacity(0.42) : Color.black.opacity(0.02)))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background {
+            if !locked && isHovered {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.black.opacity(0.24))
+                    .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else {
+                // Non-zero hit alpha (0.02) when unlocked ensures macOS WindowServer delivers hover & drag events reliably.
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(locked ? Color.clear : Color.black.opacity(0.02))
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onHover { inside in
             isHovered = inside
         }

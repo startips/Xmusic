@@ -72,95 +72,111 @@ struct NowPlayingOverlayView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            Button(action: onDismiss) {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("action.close")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(.white.opacity(0.86))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.white.opacity(0.12), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .help("Esc")
-
-            Spacer()
-
-            if let track = app.playback.currentTrack {
-                HStack(spacing: 6) {
-                    if !app.playback.actualQuality.isEmpty {
-                        Text(app.playback.actualQuality.uppercased())
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                Button(action: onDismiss) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("action.close")
+                            .font(.system(size: 12, weight: .medium))
                     }
-                    Text(track.source.uppercased())
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 6.5)
+                    .contentShape(Capsule())
                 }
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.75))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.white.opacity(0.10), in: Capsule())
+                .buttonStyle(.plain)
+                .glassEffect(.clear.interactive(), in: .capsule)
+                .help("Esc")
 
-                if !track.isLocal {
-                    Button {
-                        app.switchTrackSource(track)
-                    } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .padding(6)
-                            .background(.white.opacity(0.10), in: Circle())
+                Spacer()
+
+                if let track = app.playback.currentTrack {
+                    HStack(spacing: 6) {
+                        if !app.playback.actualQuality.isEmpty {
+                            Text(app.playback.actualQuality.uppercased())
+                        }
+                        Text(track.source.uppercased())
                     }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "table.menu.switch_source"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.84))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .glassEffect(.clear, in: .capsule)
+
+                    if !track.isLocal {
+                        Button {
+                            app.switchTrackSource(track)
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .frame(width: 30, height: 30)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.clear.interactive(), in: .circle)
+                        .help(String(localized: "table.menu.switch_source"))
+                    }
                 }
-            }
 
-            Button {
-                app.settings.showLyricTranslation.toggle()
-                app.persistSettings()
-            } label: {
-                Text("lyrics.toggle.translation")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(app.settings.showLyricTranslation ? Color.white : Color.white.opacity(0.55))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(
-                        (app.settings.showLyricTranslation ? app.effectiveAccentColor.opacity(0.55) : Color.white.opacity(0.10)),
-                        in: Capsule()
-                    )
-            }
-            .buttonStyle(.plain)
+                Button {
+                    app.settings.showLyricTranslation.toggle()
+                    app.persistSettings()
+                } label: {
+                    Text("lyrics.toggle.translation")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(app.settings.showLyricTranslation ? Color.white : Color.white.opacity(0.62))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(
+                    app.settings.showLyricTranslation
+                        ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
+                        : .clear.interactive(),
+                    in: .capsule
+                )
 
-            Button {
-                app.settings.showLyricRoma.toggle()
-                app.persistSettings()
-            } label: {
-                Text("lyrics.toggle.roma")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(app.settings.showLyricRoma ? Color.white : Color.white.opacity(0.55))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(
-                        (app.settings.showLyricRoma ? app.effectiveAccentColor.opacity(0.55) : Color.white.opacity(0.10)),
-                        in: Capsule()
-                    )
-            }
-            .buttonStyle(.plain)
+                Button {
+                    app.settings.showLyricRoma.toggle()
+                    app.persistSettings()
+                } label: {
+                    Text("lyrics.toggle.roma")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(app.settings.showLyricRoma ? Color.white : Color.white.opacity(0.62))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(
+                    app.settings.showLyricRoma
+                        ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
+                        : .clear.interactive(),
+                    in: .capsule
+                )
 
-            Button {
-                app.toggleDesktopLyrics()
-            } label: {
-                Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
-                    .font(.system(size: 14))
-                    .foregroundStyle(app.settings.desktopLyricEnabled ? app.effectiveAccentColor : .white.opacity(0.8))
-                    .padding(7)
-                    .background(.white.opacity(0.10), in: Circle())
+                Button {
+                    app.toggleDesktopLyrics()
+                } label: {
+                    Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(app.settings.desktopLyricEnabled ? Color.white : Color.white.opacity(0.84))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(
+                    app.settings.desktopLyricEnabled
+                        ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
+                        : .clear.interactive(),
+                    in: .circle
+                )
+                .help("⌘⇧L")
             }
-            .buttonStyle(.plain)
-            .help("⌘⇧L")
         }
     }
 
@@ -187,6 +203,9 @@ struct NowPlayingOverlayView: View {
         let coverSide = max(120, min(340, min(maxCoverByWidth, maxCoverByHeight)))
         let contentWidth = max(230, min(availableWidth - 12, max(coverSide, 260)))
 
+        let orb0 = app.playback.fluidColors.orbs.first ?? SIMD4<Float>(0.2, 0.3, 0.4, 0.4)
+        let coverGlowColor = Color(red: Double(orb0.x), green: Double(orb0.y), blue: Double(orb0.z))
+
         return VStack(spacing: vSpacing) {
             Spacer(minLength: 4)
 
@@ -194,25 +213,22 @@ struct NowPlayingOverlayView: View {
                 coverPlaceholder
             }
             .frame(width: coverSide, height: coverSide)
-            .clipShape(RoundedRectangle(cornerRadius: compact ? 13 : 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: compact ? 13 : 16, style: .continuous)
-                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.75)
-            )
-            .shadow(color: .black.opacity(0.42), radius: compact ? 20 : 28, y: compact ? 10 : 14)
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 15 : 20, style: .continuous))
+            .shadow(color: coverGlowColor.opacity(0.32), radius: compact ? 24 : 34, y: compact ? 8 : 12)
+            .shadow(color: .black.opacity(0.42), radius: compact ? 16 : 24, y: compact ? 10 : 14)
             .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
             .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
 
             VStack(spacing: 3) {
                 Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                    .font(.system(size: compact ? 18 : 20, weight: .bold))
+                    .font(.system(size: compact ? 18 : 21, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
-                    .font(.system(size: compact ? 12.5 : 13.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.70))
+                    .font(.system(size: compact ? 13 : 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -225,7 +241,7 @@ struct NowPlayingOverlayView: View {
                         .foregroundStyle(Color.red.opacity(0.95))
                     Text(errorMsg)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(.white.opacity(0.94))
                         .lineLimit(2)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,22 +250,15 @@ struct NowPlayingOverlayView: View {
                     }
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(.white.opacity(0.18), in: Capsule())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .glassEffect(.clear.interactive(), in: .capsule)
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
                 .frame(maxWidth: contentWidth)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.red.opacity(0.22))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.red.opacity(0.45), lineWidth: 0.75)
-                        )
-                )
+                .glassEffect(.clear.tint(Color.red.opacity(0.30)), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
             if hasVisualizer {
@@ -268,61 +277,77 @@ struct NowPlayingOverlayView: View {
             }
             .frame(maxWidth: contentWidth)
 
-            HStack(spacing: compact ? 18 : 22) {
-                Button {
-                    app.cyclePlayMode()
-                } label: {
-                    Image(systemName: app.playback.playMode.symbolName)
-                        .font(.system(size: compact ? 15 : 16, weight: .medium))
-                        .foregroundStyle(app.playback.playMode == .listLoop ? .white.opacity(0.75) : app.effectiveAccentColor)
-                }
-                .buttonStyle(.plain)
-                .help(app.playModeLabel(app.playback.playMode))
+            GlassEffectContainer(spacing: compact ? 14 : 18) {
+                HStack(spacing: compact ? 14 : 18) {
+                    Button {
+                        app.cyclePlayMode()
+                    } label: {
+                        Image(systemName: app.playback.playMode.symbolName)
+                            .font(.system(size: compact ? 14 : 15, weight: .medium))
+                            .foregroundStyle(app.playback.playMode == .listLoop ? .white.opacity(0.82) : app.effectiveAccentColor)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.clear.interactive(), in: .circle)
+                    .help(app.playModeLabel(app.playback.playMode))
 
-                Button { app.playPreviousTrack() } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.system(size: compact ? 18 : 20))
-                        .foregroundStyle(.white.opacity(0.92))
-                }
-                .buttonStyle(.plain)
-                .help("⌘←")
+                    Button { app.playPreviousTrack() } label: {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: compact ? 16 : 18))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.clear.interactive(), in: .circle)
+                    .help("⌘←")
 
-                Button { app.togglePlayPause() } label: {
-                    ZStack {
-                        Circle().fill(.white)
-                        if app.playback.isLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.black)
-                        } else {
-                            Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: compact ? 18 : 20, weight: .bold))
-                                .foregroundStyle(.black)
+                    Button { app.togglePlayPause() } label: {
+                        ZStack {
+                            if app.playback.isLoading {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.black)
+                            } else {
+                                Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: compact ? 18 : 20, weight: .bold))
+                                    .foregroundStyle(.black)
+                                    .offset(x: app.playback.isPlaying ? 0 : 1.5)
+                            }
                         }
+                        .frame(width: playBtnSize, height: playBtnSize)
+                        .background(Circle().fill(.white.opacity(0.94)))
+                        .shadow(color: .white.opacity(0.22), radius: 14, y: 4)
                     }
-                    .frame(width: playBtnSize, height: playBtnSize)
-                }
-                .buttonStyle(.plain)
+                    .buttonStyle(.plain)
 
-                Button { app.playNextTrack() } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: compact ? 18 : 20))
-                        .foregroundStyle(.white.opacity(0.92))
-                }
-                .buttonStyle(.plain)
-                .help("⌘→")
-
-                Button {
-                    if let cur = app.playback.currentTrack {
-                        app.toggleFavorite(cur)
+                    Button { app.playNextTrack() } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: compact ? 16 : 18))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
                     }
-                } label: {
-                    Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
-                        .font(.system(size: compact ? 16 : 17))
-                        .foregroundStyle(app.playback.isCurrentLiked ? Color.red : .white.opacity(0.75))
+                    .buttonStyle(.plain)
+                    .glassEffect(.clear.interactive(), in: .circle)
+                    .help("⌘→")
+
+                    Button {
+                        if let cur = app.playback.currentTrack {
+                            app.toggleFavorite(cur)
+                        }
+                    } label: {
+                        Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
+                            .font(.system(size: compact ? 15 : 16))
+                            .foregroundStyle(app.playback.isCurrentLiked ? Color.red : .white.opacity(0.84))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.clear.interactive(), in: .circle)
+                    .help("⌘L")
                 }
-                .buttonStyle(.plain)
-                .help("⌘L")
             }
 
             Spacer(minLength: 4)
@@ -397,16 +422,12 @@ private struct NowPlayingLyricColumnView: View {
                         }
                         .padding(.horizontal, 12)
                     }
-                    .background(
-                        LyricScrollWheelMonitor {
+                    .scrollEdgeEffectStyle(.soft, for: .vertical)
+                    .onScrollPhaseChange { _, newPhase in
+                        if newPhase == .interacting || newPhase == .decelerating {
                             pauseAutoFollowTemporarily()
                         }
-                    )
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 8).onChanged { _ in
-                            pauseAutoFollowTemporarily()
-                        }
-                    )
+                    }
                     .onChange(of: activeIdx) { _, newIdx in
                         guard !isUserScrollingLyrics, newIdx >= 0 else { return }
                         withAnimation(.spring(response: 0.42, dampingFraction: 0.90)) {
@@ -432,11 +453,12 @@ private struct NowPlayingLyricColumnView: View {
                                 Label("lyrics.back_to_current", systemImage: "arrow.uturn.left")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .padding(.horizontal, 15)
+                                    .padding(.vertical, 8)
+                                    .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .glassEffect(.clear.interactive(), in: .capsule)
                             .padding(.bottom, 16)
                         }
                     }
@@ -468,76 +490,6 @@ private struct NowPlayingLyricColumnView: View {
                 try? await Task.sleep(nanoseconds: sleepNs)
             }
         }
-    }
-}
-
-/// macOS 14.0-compatible scroll-wheel detector scoped strictly to the lyric view bounds.
-private final class ScrollWheelMonitorNSView: NSView {
-    var onScrollWheel: (@MainActor () -> Void)?
-    private var monitor: Any?
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil {
-            removeMonitor()
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil {
-            installMonitor()
-        } else {
-            removeMonitor()
-        }
-    }
-
-    func tearDown() {
-        removeMonitor()
-    }
-
-    private func installMonitor() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self,
-                  let window = self.window,
-                  event.window === window else {
-                return event
-            }
-            let localPoint = self.convert(event.locationInWindow, from: nil)
-            if self.bounds.contains(localPoint) {
-                let callback = self.onScrollWheel
-                Task { @MainActor in
-                    callback?()
-                }
-            }
-            return event
-        }
-    }
-
-    private func removeMonitor() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-}
-
-private struct LyricScrollWheelMonitor: NSViewRepresentable {
-    let onScrollWheel: @MainActor () -> Void
-
-    func makeNSView(context: Context) -> ScrollWheelMonitorNSView {
-        let view = ScrollWheelMonitorNSView()
-        view.onScrollWheel = onScrollWheel
-        return view
-    }
-
-    func updateNSView(_ nsView: ScrollWheelMonitorNSView, context: Context) {
-        nsView.onScrollWheel = onScrollWheel
-    }
-
-    static func dismantleNSView(_ nsView: ScrollWheelMonitorNSView, coordinator: ()) {
-        nsView.tearDown()
     }
 }
 
@@ -606,20 +558,28 @@ struct ActiveWordLyricText: View {
                 .foregroundStyle(.white)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            line.words.reduce(Text("")) { acc, span in
-                let p = LyricEngine.wordProgress(
-                    for: span,
-                    lineStartMs: line.timeMs,
-                    offsetMs: offsetMs,
-                    positionMs: posMs
-                )
-                let opacity = 0.42 + 0.58 * p
-                return acc + Text(span.text)
-                    .font(.system(size: fontSize, weight: .bold))
-                    .foregroundColor(.white.opacity(opacity))
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            Text(attributedWordLyric(positionMs: posMs))
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func attributedWordLyric(positionMs: Int) -> AttributedString {
+        var result = AttributedString()
+        let baseFont = Font.system(size: fontSize, weight: .bold)
+        for span in line.words {
+            let p = LyricEngine.wordProgress(
+                for: span,
+                lineStartMs: line.timeMs,
+                offsetMs: offsetMs,
+                positionMs: positionMs
+            )
+            let opacity = 0.42 + 0.58 * p
+            var chunk = AttributedString(span.text)
+            chunk.font = baseFont
+            chunk.foregroundColor = Color.white.opacity(opacity)
+            result.append(chunk)
+        }
+        return result
     }
 }
 

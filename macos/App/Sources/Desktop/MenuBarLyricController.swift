@@ -69,11 +69,12 @@ private struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 120) {
+                CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 140) {
                     placeholderCover
                 }
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
@@ -171,7 +172,7 @@ private struct MenuBarPopoverView: View {
                 Button("menubar.show_window") {
                     onShowMainWindow()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .controlSize(.small)
 
                 Spacer()
@@ -190,7 +191,7 @@ private struct MenuBarPopoverView: View {
     }
 
     private var placeholderCover: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
             .fill(app.effectiveAccentColor.opacity(0.16))
             .overlay(Image(systemName: "music.note").foregroundStyle(app.effectiveAccentColor))
     }

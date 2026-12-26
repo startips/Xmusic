@@ -22,7 +22,7 @@ concurrency:
 jobs:
   MacRelease:
     name: Build, Sign & Publish macOS Release DMG
-    runs-on: macos-15-intel
+    runs-on: macos-26
 
     steps:
       - name: Check out git repository
@@ -146,7 +146,7 @@ jobs:
           {
             echo "## Xmusic for macOS ${TAG_NAME}"
             echo ""
-            echo "Pure native macOS (Apple Silicon, macOS 14+) release."
+            echo "Pure native macOS (Apple Silicon, macOS 26 Tahoe+) release."
             echo ""
             echo "### Checksums"
             echo '```'

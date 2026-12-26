@@ -8,15 +8,16 @@
 
 ## 1. 视觉定位与美学基调（Visual Identity & Atmosphere）
 
-- **技术基线**：纯原生 **Swift + SwiftUI + AppKit（必要桥接）+ Metal Shader (MSL)**，面向 **macOS 14 Sonoma / macOS 15 Sequoia 及以上**（兼容 macOS 26 Liquid Glass 材质演进）。
-- **核心设计配方（「通透原生 × 精工效率 × 沉浸氛围」）**：
-  1. **日常浏览态（Apple HIG 原生通透 + Linear/Raycast 精工效率）**：
-     - 窗口隐藏传统粗重标题栏，左侧边栏采用原生半透明 Vibrancy 材质，自然透出桌面壁纸色调；
-     - 主内容区保持低噪点、高信息密度与清晰结构，支持多列紧凑曲库列表、精准 Hover 悬停反馈、`⌘K` 全局命令面板与完整键盘流；
-     - 用 `0.5pt / 1pt` 发丝高光内描边与原生材质透光感区分层级，替代粗重投影与大面积纯色色块堆砌。
-  2. **沉浸播放态与桌面常驻态（Xmusic 独有浪漫与辨识度）**：
-     - 展开沉浸播放页或切出悬浮迷你播控器时，启动 **Metal 4-Orb 流体封面光晕**（延续 Android 端 4 光斑 + IGN 抗色带算法）、景深逐字歌词与音频实时频谱；
-     - 通过 **顶部菜单栏滚动歌词（`NSStatusItem`）** 与 **无边框桌面置顶悬浮歌词窗（`NSPanel`）**，在不打断办公的情况下提供克制陪伴感。
+- **技术基线**：纯原生 **Swift + SwiftUI + AppKit（必要桥接）+ Metal Shader (MSL)**，原生面向 **macOS 26 Tahoe+**（`deploymentTarget: 26.0`，CI `runs-on: macos-26` + Xcode 26 SDK），全面采用 Apple **Liquid Glass（液态玻璃）** 材质与交互体系（不保留旧版 macOS 14/15 兼容壳层）。
+- **核心设计配方（「Apple Music Tahoe 原生液态玻璃 × 精工效率 × 沉浸氛围」）**：
+  1. **日常浏览态（Pure Apple Music Tahoe Liquid Glass）**：
+     - 窗口采用 `.hiddenTitleBar` + `.windowToolbarStyle(.unified(showsTitle: false))`，左侧边栏由系统渲染为悬浮 Liquid Glass 侧栏，顶部工具栏按钮自动聚合为液态玻璃胶囊；
+     - 主内容区采用原生窗口背景搭配页面顶部的 `LiquidGlassHeroBackdrop`（柔光模糊封面氛围 + `.backgroundExtensionEffect()`），使色彩自然漫延至悬浮液态玻璃侧边栏与顶栏之下；
+     - 所有滚动视图启用 `.scrollEdgeEffectStyle(.soft, for: .all)` 并为底部预留 `104pt` 滚动尾距，让歌曲行与歌单封面**真实滚过底部悬浮液态玻璃播控岛下方**，产生实时折射通透感；
+     - 搜索框、音源切换、榜单/流派胶囊、主要操作按钮统一采用 `GlassEffectContainer` + `.glassEffect(.regular.interactive(), in: ...)` 与 `.buttonStyle(.glass / .glassProminent)`，彻底告别传统灰色分段框与生硬边框按钮。
+  2. **沉浸播放态与桌面常驻态（流体光斑 × 透明液态玻璃）**：
+     - 展开沉浸播放页时，保留 **Metal 4-Orb 流体封面光晕**（含 IGN 抗色带算法），顶栏与底部播控按钮采用 HIG 推荐的 **`.glassEffect(.clear.interactive())`** 透明液态玻璃变体，歌词流采用原生 `.onScrollPhaseChange` 与 `AttributedString` 逐字渐亮；
+     - 悬浮迷你播控窗（`MiniPlayerPanel`）、桌面悬浮歌词控制胶囊（`DesktopLyricsPanel`）、`⌘K` 命令面板与 Toast 气泡统一采用原生 Liquid Glass 容器。
 - **反“安卓移植感”核心原则**：
   - 指针优先（Pointer-first）+ 键盘优先（Keyboard-first），而不是拇指热区优先；
   - 导航用左侧边栏（`NavigationSplitView`），辅助视图用**右侧 Inspector 检视栏**与 **Popover**，设置用**独立标准 macOS 设置窗口（`⌘,`）**，绝不使用手机式 BottomSheet；
@@ -44,16 +45,16 @@
 
 > **关键纪律（与 Android M3E 的本质区别）**：在 macOS 浏览态界面中，种子色只作为 **Accent / 激活态指示 / 进度条 / 音质微徽章 / 选中态微弱底染（8%–14% alpha）**，**绝不用种子色大面积填充窗口背景或卡片容器**。
 
-### 2.2 表面材质阶梯（Material & Surface Hierarchy）
+### 2.2 Liquid Glass 材质分层（macOS 26 Tahoe Surface Hierarchy）
 
-延续“暗色模式禁用纯黑 `#000000`”的 Xmusic 铁律，建立 4 层 macOS 表面阶梯：
+遵循 Apple HIG 严格分层纪律：**底层呈现饱满内容，浮层与控制面使用 Liquid Glass**：
 
-| 层级 | 浅色模式（Light） | 深色模式（Dark） | 典型载体 |
-| :--- | :--- | :--- | :--- |
-| **L0 侧边栏通透层** | `.sidebar` 原生 Vibrancy（`NSVisualEffectView.Material.sidebar`） | 同左（自动深色通透） | 左侧主导航栏、歌单列表 |
-| **L1 主内容画布** | `#FAFAFA`（低眩光柔白） | `#151617`（深炭灰，禁止纯黑） | 搜索页、歌单广场、榜单、曲库列表主区 |
-| **L2 抬升表面 / 检视栏** | `#FFFFFF` + `0.5pt` `rgba(0,0,0,0.08)` 描边 | `#1E2022` + `0.5pt` `rgba(255,255,255,0.08)` 描边 | 歌单卡片、右侧 Inspector 队列/详情栏、独立弹窗卡片 |
-| **L3 悬浮毛玻璃浮层** | `.ultraThinMaterial` + 顶部 `0.5pt` 高光内描边 + 轻投影 | `.ultraThinMaterial` + `0.5pt` `rgba(255,255,255,0.12)` 内描边 | 底部悬浮播控胶囊（Floating Player Dock）、`⌘K` 命令面板、Mini Player、Popover |
+| 层级 | 实现方式 | 典型载体 |
+| :--- | :--- | :--- |
+| **L0 内容基底与无界漫延层** | `Color(nsColor: .windowBackgroundColor)` + `LiquidGlassHeroBackdrop`（`.backgroundExtensionEffect()`） | 搜索、歌单广场、歌单详情 Hero、排行榜、私人漫游、曲库与听歌足迹 |
+| **L1 悬浮导航与检视层** | `.listStyle(.sidebar)` + `.inspector(...)` + `.scrollEdgeEffectStyle(.soft, for: .all)` | 左侧悬浮液态玻璃侧边栏、右侧播放队列 Inspector |
+| **L2 功能控件液态玻璃层** | `GlassEffectContainer` + `.glassEffect(.regular.interactive(), in: .capsule / .circle)`、`.buttonStyle(.glass / .glassProminent)` | 底部悬浮播控岛（Floating Player Island）、悬浮搜索胶囊、音源切换胶囊、Hero 主按钮、`⌘K` 命令面板、Mini Player、Toast |
+| **L3 富媒体深色透明玻璃层** | `.glassEffect(.clear.interactive(), in: .capsule / .circle)` | 沉浸播放页顶栏/播控按钮、歌单封面悬停播放键与播放量徽章、桌面歌词悬浮控制条 |
 
 ### 2.3 语义色与音质微徽章
 
@@ -99,11 +100,11 @@
 
 | 窗口 / 场景 | SwiftUI Scene 类型 | 尺寸规范 | 职责 |
 | :--- | :--- | :--- | :--- |
-| **主窗口（Main Window）** | `Window("Xmusic", id: "main")`（真单主窗，`.hiddenTitleBar`） | 默认 `1200 × 780`，最小 `880 × 580` | 曲库、发现、搜索、悬浮播控、沉浸播放层与右侧队列/详情检视栏；默认点红灯关闭后隐藏窗口并常驻菜单栏继续播歌（点 Dock/菜单栏重开，`⌘Q` 退出；避免用允许 `⌘N` 多开的 `WindowGroup`） |
-| **设置窗口（Settings）** | `Settings`（`⌘,`） | 固定宽 `640`，高度按 Tab 自适应（上限约 `600pt`，超长页内置 `ScrollView`） | 常规与外观、播放与音频输出、均衡器与 DSP、自定义源管理、云同步与备份、缓存与日志、关于与更新 |
-| **悬浮桌面歌词窗（Desktop Lyric）** | `NSPanel`（`.nonactivatingPanel`, `.floating`） | 默认 `680 × 84`，可拖拽缩放与锁定穿透 | 全桌面置顶双行逐字歌词，支持鼠标悬停显控条、锁定后点击穿透 |
-| **菜单栏常驻项（Menu Bar）** | `NSStatusItem` + `NSPopover` | 菜单栏宽度可配（默认最大 `180pt`）+ `320 × 400` 弹窗 | 菜单栏单行实时滚动歌词 + 点击弹出极简封面播控卡片与私人电台快捷开关 |
-| **迷你播控窗（Mini Player）** | `Window`（可选浮窗，`⇧⌘M`） | `300 × 112`（收起） / `300 × 380`（展开封面+简略歌词） | 专注工作时的精致封面小卡片，带 Metal 柔和边缘光 |
+| **主窗口（Main Window）** | `Window("Xmusic", id: "main")`（真单主窗，`.hiddenTitleBar` + `.windowToolbarStyle(.unified(showsTitle: false))`） | 默认 `1240 × 800`，最小 `880 × 600` | 曲库、发现、搜索、悬浮液态玻璃播控岛、沉浸播放层与右侧队列检视栏；默认点红灯关闭后隐藏窗口并常驻菜单栏继续播歌 |
+| **设置窗口（Settings）** | `Settings`（`⌘,`） | 固定宽 `720`，高度 `420–640` | 常规与外观、音频与歌词、均衡器、自定义源、云同步、存储与备份、运行时日志、关于 |
+| **悬浮桌面歌词窗（Desktop Lyric）** | `NSPanel`（`.nonactivatingPanel`, `.floating`） | 默认 `680 × 118`，可拖拽与锁定穿透 | 全桌面置顶双行逐字歌词，悬停浮现 `.clear` 液态玻璃控条、锁定后点击穿透 |
+| **菜单栏常驻项（Menu Bar）** | `NSStatusItem` + `NSPopover` | 菜单栏单行滚动歌词 + `288pt` 弹窗 | 菜单栏实时歌词 + 点击弹出极简封面播控卡片 |
+| **迷你播控窗（Mini Player）** | `NSPanel`（`⇧⌘M`） | `332 × 98`（Liquid Glass 圆角卡片） | 专注工作时的悬浮液态玻璃封面小卡片，带同心圆角封面与内嵌胶囊进度条 |
 
 ### 4.2 主窗口三区骨架
 

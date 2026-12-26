@@ -1,6 +1,6 @@
 # Xmusic for macOS
 
-面向 macOS（Apple Silicon 优先，macOS 14+）的 **100% 纯原生 Swift / SwiftUI / Metal / CoreAudio** Xmusic 客户端，集成统一 Rust 跨平台音源底座 [startips/xmusic-sdk](https://github.com/startips/xmusic-sdk)（`wasmi` + `QuickJS-NG`），并与 Android 端共享 [Xmusic Cloud Sync](../sync-server/README.md) 云同步服务及自定义音源协议。
+面向 macOS（Apple Silicon，macOS 26 Tahoe+）的 **100% 纯原生 Swift / SwiftUI Liquid Glass / Metal / CoreAudio** Xmusic 客户端，集成统一 Rust 跨平台音源底座 [startips/xmusic-sdk](https://github.com/startips/xmusic-sdk)（`wasmi` + `QuickJS-NG`），并与 Android 端共享 [Xmusic Cloud Sync](../sync-server/README.md) 云同步服务及自定义音源协议。
 
 ---
 
@@ -26,4 +26,4 @@
 ## 开发与测试约定
 
 - **本地开发**：推荐使用本地 Mac（Xcode + `xcodegen`），通过 `macos/project.yml` 生成工程，不直接提交 `.xcodeproj`。
-- **云端 CI**：使用 GitHub Actions（`macos-15-intel`）自动执行 `swift test`、双语 Key 一致性校验、`xcodebuild build` 与 `.dmg` 打包发布（通过 `paths` 与 Android 构建严格双向隔离）。
+- **云端 CI**：使用 GitHub Actions（`macos-26` + Xcode 26 SDK）自动执行 `swift test`、双语 Key 一致性校验、`xcodebuild build` 与 `.dmg` 打包发布（通过 `paths` 与 Android 构建严格双向隔离）。
