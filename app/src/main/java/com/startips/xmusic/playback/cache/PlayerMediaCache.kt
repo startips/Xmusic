@@ -55,6 +55,23 @@ object PlayerMediaCache {
   private const val CACHE_DIR_NAME = "TrackPlayer"
   private const val DEFAULT_NEXT_PREFETCH_BYTES = 4L * 1024L * 1024L
   private const val CACHE_WRITER_BUF_BYTES = 64 * 1024
+  internal const val FULL_CACHE_TAIL_TOLERANCE_BYTES = 256L
+  internal const val FULL_CACHE_MIN_TOLERANCE_LENGTH_BYTES = 4096L
+
+  internal fun requiredPrefixLength(knownLength: Long): Long {
+    if (knownLength <= 0L) return 0L
+    return if (knownLength > FULL_CACHE_MIN_TOLERANCE_LENGTH_BYTES) {
+      knownLength - FULL_CACHE_TAIL_TOLERANCE_BYTES
+    } else {
+      knownLength
+    }
+  }
+
+  internal fun isSpanPrefixComplete(knownLength: Long, cachedPrefixBytes: Long): Boolean {
+    if (knownLength <= 0L) return false
+    val required = requiredPrefixLength(knownLength)
+    return required > 0L && cachedPrefixBytes >= required
+  }
 
   internal class XmusicLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -269,16 +286,20 @@ object PlayerMediaCache {
   }
 
   /**
-   * Returns true only when the full media payload for [keyOrUrl] is completely cached
-   * (known content length > 0 and all bytes [0, length) are present in SimpleCache).
+   * Returns true when the media payload for [keyOrUrl] is completely cached for playback
+   * (known content length > 0 and all bytes in [0, requiredPrefix) are present in SimpleCache,
+   * tolerating up to [FULL_CACHE_TAIL_TOLERANCE_BYTES] at the very tail for MP3 ID3v1 trailers
+   * that ExoPlayer stops before reading).
    */
   fun isCached(keyOrUrl: String): Boolean {
     synchronized(lock) {
+      if (maxCacheBytes <= 0L) return false
       val c = cache ?: return false
       return try {
         val knownLength = ContentMetadata.getContentLength(c.getContentMetadata(keyOrUrl))
         if (knownLength <= 0L) return false
-        c.getCachedBytes(keyOrUrl, 0L, knownLength) >= knownLength
+        val required = requiredPrefixLength(knownLength)
+        isSpanPrefixComplete(knownLength, c.getCachedBytes(keyOrUrl, 0L, required))
       } catch (_: Exception) {
         false
       }

@@ -216,6 +216,9 @@ object AppGraph {
           browseCacheRepository.clearMemory()
           radioCatalogClient.clearCache()
           privateRadioChannelCache.clearAll()
+          if (::playbackManager.isInitialized) {
+            playbackManager.clearMediaCacheIndex()
+          }
         },
         appLogRepository = appLogRepository,
       )

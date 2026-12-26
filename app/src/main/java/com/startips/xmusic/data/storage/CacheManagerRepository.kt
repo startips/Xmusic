@@ -83,7 +83,8 @@ class CacheManagerRepository(
         it.startsWith("@music_url__") ||
           it.startsWith("@lyric__") ||
           it.startsWith("@music_other_source__") ||
-          it.startsWith(BrowseCacheRepository.KEY_PREFIX)
+          it.startsWith(BrowseCacheRepository.KEY_PREFIX) ||
+          it == "@media_cache_index_v1"
       }
 
       val (dlBytes, dlCount) = TrackDownloadManager.queryDownloadsStats(appContext)
@@ -118,7 +119,8 @@ class CacheManagerRepository(
           it.startsWith("@music_url__") ||
             it.startsWith("@lyric__") ||
             it.startsWith("@music_other_source__") ||
-            it.startsWith(BrowseCacheRepository.KEY_PREFIX)
+            it.startsWith(BrowseCacheRepository.KEY_PREFIX) ||
+            it == "@media_cache_index_v1"
         }
         if (metaKeys.isNotEmpty()) {
           storageEngine.multiRemove(metaKeys)

@@ -87,6 +87,31 @@ class XmusicPlayerController(
       return null
     }
 
+    internal fun shouldEvictCacheOnError(error: PlaybackException): Boolean {
+      var cur: Throwable? = error
+      var depth = 0
+      while (cur != null && depth < 8) {
+        if (cur is HttpDataSource.HttpDataSourceException) {
+          // Expired URL (403/410) or transient network failure does not mean cached audio spans are corrupt.
+          return false
+        }
+        if (cur is UnrecognizedInputFormatException ||
+          cur is ParserException ||
+          cur is androidx.media3.datasource.cache.Cache.CacheException
+        ) {
+          return true
+        }
+        val next = cur.cause
+        if (next === cur) break
+        cur = next
+        depth++
+      }
+      return error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+        error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+    }
+
     internal fun isErrorFromQueuedNextTrack(
       failedPeriodIndex: Int,
       currentMediaItemIndex: Int,
@@ -1236,6 +1261,7 @@ class XmusicPlayerController(
       C.INDEX_UNSET
     }
     val failedHttpUrl = extractFailedHttpUrl(error)
+    val evictCache = shouldEvictCacheOnError(error)
     if (p != null && isErrorFromQueuedNextTrack(
         failedPeriodIndex = failedPeriodIndex,
         currentMediaItemIndex = p.currentMediaItemIndex,
@@ -1249,7 +1275,7 @@ class XmusicPlayerController(
       val resumePos = p.currentPosition.coerceAtLeast(0L)
       val wasPlaying = p.playWhenReady
       clearNextTrack()
-      if (!badKey.isNullOrBlank()) {
+      if (evictCache && !badKey.isNullOrBlank()) {
         PlayerMediaCache.removeResourceAsync(badKey)
       }
       if (p.playbackState == Player.STATE_IDLE) {
@@ -1290,6 +1316,7 @@ class XmusicPlayerController(
       message = cause?.message ?: error.message,
       trackId = failedTrackId,
       cacheKey = failedCacheKey,
+      evictCache = evictCache,
     )
   }
 

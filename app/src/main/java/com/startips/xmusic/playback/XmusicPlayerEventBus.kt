@@ -17,6 +17,7 @@ sealed interface XmusicPlayerEvent {
     val message: String,
     val trackId: String = "",
     val cacheKey: String? = null,
+    val evictCache: Boolean = false,
   ) : XmusicPlayerEvent
   data class RemoteSeek(val positionSec: Double) : XmusicPlayerEvent
   data class AudioFormatChanged(val format: AudioFormatSnapshot) : XmusicPlayerEvent
@@ -73,8 +74,14 @@ object XmusicPlayerEventBus {
     _events.tryEmit(XmusicPlayerEvent.StateChanged(state))
   }
 
-  fun emitError(code: String, message: String?, trackId: String = "", cacheKey: String? = null) {
-    _events.tryEmit(XmusicPlayerEvent.Error(code, message ?: "Unknown playback error", trackId, cacheKey))
+  fun emitError(
+    code: String,
+    message: String?,
+    trackId: String = "",
+    cacheKey: String? = null,
+    evictCache: Boolean = false,
+  ) {
+    _events.tryEmit(XmusicPlayerEvent.Error(code, message ?: "Unknown playback error", trackId, cacheKey, evictCache))
   }
 
   fun emitSeek(positionSec: Double) {

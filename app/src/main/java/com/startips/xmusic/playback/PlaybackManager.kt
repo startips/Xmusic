@@ -159,11 +159,106 @@ class PlaybackManager(
   companion object {
     const val KEY_PLAY_SESSION = "@play_info_v4"
     const val KEY_PLAY_PROGRESS = "@play_progress_v1"
+    const val KEY_MEDIA_CACHE_INDEX = "@media_cache_index_v1"
+    private const val MAX_MEDIA_CACHE_INDEX_ENTRIES = 500
+    internal const val CACHE_ONLY_PLACEHOLDER_PREFIX = "https://cache.xmusic.local/"
     private const val MAX_PERSISTED_QUEUE = 200
     private const val NEXT_TRACK_PREFETCH_DELAY_MS = 2_500L
     private const val AUTO_SKIP_DELAY_MS = 1_500L
     internal const val MAX_CONSECUTIVE_AUTO_SKIPS = 5
     private const val MAX_RADIO_PLAYED_HISTORY = 30
+
+    internal data class CachedTrackEntry(
+      val trackId: String,
+      val apiId: String,
+      val requestedQuality: String,
+      val actualQuality: String,
+      val effectiveTrackId: String,
+      val effectiveSource: String,
+      val effectiveImg: String? = null,
+      val cacheKey: String,
+      val lastUrl: String,
+      val updatedAtMs: Long = 0L,
+    )
+
+    internal fun mediaCacheIndexEntryKey(trackId: String, apiId: String, requestedQuality: String): String =
+      "$trackId|$apiId|$requestedQuality"
+
+    internal fun serializeMediaCacheIndex(entries: Collection<CachedTrackEntry>): String {
+      val trimmed = entries
+        .sortedByDescending { it.updatedAtMs }
+        .take(MAX_MEDIA_CACHE_INDEX_ENTRIES)
+      val arr = JSONArray()
+      for (e in trimmed) {
+        arr.put(
+          JSONObject().apply {
+            put("trackId", e.trackId)
+            put("apiId", e.apiId)
+            put("requestedQuality", e.requestedQuality)
+            put("actualQuality", e.actualQuality)
+            put("effectiveTrackId", e.effectiveTrackId)
+            put("effectiveSource", e.effectiveSource)
+            if (!e.effectiveImg.isNullOrBlank()) put("effectiveImg", e.effectiveImg)
+            put("cacheKey", e.cacheKey)
+            put("lastUrl", e.lastUrl)
+            put("updatedAtMs", e.updatedAtMs)
+          },
+        )
+      }
+      return arr.toString()
+    }
+
+    internal fun parseMediaCacheIndex(rawJson: String?): List<CachedTrackEntry> {
+      if (rawJson.isNullOrBlank()) return emptyList()
+      val arr = runCatching { JSONArray(rawJson) }.getOrNull() ?: return emptyList()
+      val out = ArrayList<CachedTrackEntry>(arr.length())
+      for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val trackId = o.optString("trackId", "").trim()
+        val apiId = o.optString("apiId", "").trim()
+        val requestedQuality = o.optString("requestedQuality", "").trim()
+        val actualQuality = o.optString("actualQuality", "").trim()
+        val effectiveTrackId = o.optString("effectiveTrackId", "").trim()
+        val effectiveSource = o.optString("effectiveSource", "").trim()
+        val cacheKey = o.optString("cacheKey", "").trim()
+        val lastUrl = o.optString("lastUrl", "").trim()
+        if (trackId.isEmpty() || apiId.isEmpty() || actualQuality.isEmpty() || cacheKey.isEmpty()) continue
+        out.add(
+          CachedTrackEntry(
+            trackId = trackId,
+            apiId = apiId,
+            requestedQuality = requestedQuality.ifEmpty { actualQuality },
+            actualQuality = actualQuality,
+            effectiveTrackId = effectiveTrackId.ifEmpty { trackId },
+            effectiveSource = effectiveSource,
+            effectiveImg = o.optString("effectiveImg", "").trim().takeIf { it.isNotEmpty() },
+            cacheKey = cacheKey,
+            lastUrl = lastUrl.ifEmpty { "$CACHE_ONLY_PLACEHOLDER_PREFIX$cacheKey" },
+            updatedAtMs = o.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
+          ),
+        )
+      }
+      return out
+    }
+
+    internal fun selectCachedTrackEntry(
+      entries: Collection<CachedTrackEntry>,
+      trackId: String,
+      activeApiId: String,
+      preferredQuality: String,
+      isKeyCached: (String) -> Boolean,
+    ): CachedTrackEntry? {
+      val matching = entries
+        .asSequence()
+        .filter { it.trackId == trackId && it.apiId == activeApiId && it.cacheKey.isNotBlank() }
+        .sortedByDescending { it.updatedAtMs }
+        .toList()
+      if (matching.isEmpty()) return null
+      // Priority 1: exact actualQuality match that is fully cached on disk
+      matching.firstOrNull { it.actualQuality == preferredQuality && isKeyCached(it.cacheKey) }?.let { return it }
+      // Priority 2: entry resolved for the same preferredQuality (e.g. flac downgraded to 320k)
+      return matching.firstOrNull { it.requestedQuality == preferredQuality && isKeyCached(it.cacheKey) }
+    }
 
     internal data class SavedPlayProgress(
       val trackId: String,
@@ -715,6 +810,18 @@ class PlaybackManager(
   private var lastPersistedPositionSec: Double = -1.0
   private var lastPersistAtMs: Long = 0L
 
+  private val mediaCacheIndexLock = Any()
+  private val mediaCacheIndex = LinkedHashMap<String, CachedTrackEntry>()
+  private val mediaCacheIndexHydrated = CompletableDeferred<Unit>()
+  private val mediaCacheIndexWriteSeq = AtomicLong(0L)
+  private var lastWrittenMediaCacheIndexSeq: Long = 0L
+
+  private data class CachedPlaybackHit(
+    val resolved: ResolvedMusicUrl,
+    val effectiveTrack: MusicTrack,
+    val cacheKey: String,
+  )
+
   private data class PreparedNextTrack(
     val index: Int,
     val track: MusicTrack,
@@ -722,6 +829,8 @@ class PlaybackManager(
     val resolved: ResolvedMusicUrl,
     val isLocal: Boolean,
     val fromPlayLater: Boolean = false,
+    val cacheKey: String? = null,
+    val requestedQuality: String = "",
   )
 
   private enum class ShuffleSyncMode {
@@ -815,6 +924,9 @@ class PlaybackManager(
         val cacheMb = s.cacheMaxSizeMb.coerceIn(0, 65_536)
         if (lastAppliedCacheMb != null && lastAppliedCacheMb != cacheMb) {
           PlaybackRecoveryStore.saveCacheSizeKb(appContext, cacheMb.toLong() * 1024L)
+          if (cacheMb <= 0) {
+            clearMediaCacheIndex()
+          }
           scope.launch(Dispatchers.IO) {
             PlayerMediaCache.updateMaxCacheSize(appContext, cacheMb.toLong() * 1024L * 1024L)
           }
@@ -860,12 +972,165 @@ class PlaybackManager(
         }
       }
     }
+    hydrateMediaCacheIndex()
     restoreLastPlaybackSession()
   }
 
+  private fun currentEffectiveApiId(): String {
+    return userApiRepository.currentActiveApiId.takeIf { it.isNotBlank() }
+      ?: settingsRepository.settings.value.apiSource.takeIf { it.isNotBlank() }
+      ?: "default"
+  }
+
   private fun buildMediaCacheKey(effectiveTrack: MusicTrack, actualQuality: String): String {
-    val apiId = userApiRepository.currentActiveApiId.takeIf { it.isNotBlank() } ?: "default"
+    val apiId = currentEffectiveApiId()
     return "${apiId}_${effectiveTrack.id}_${actualQuality}"
+  }
+
+  private fun hydrateMediaCacheIndex() {
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      try {
+        val parsed = parseMediaCacheIndex(runCatching { storageEngine.getItem(KEY_MEDIA_CACHE_INDEX) }.getOrNull())
+        if (parsed.isEmpty()) return@launch
+        synchronized(mediaCacheIndexLock) {
+          for (entry in parsed) {
+            val mapKey = mediaCacheIndexEntryKey(entry.trackId, entry.apiId, entry.requestedQuality)
+            if (!mediaCacheIndex.containsKey(mapKey)) {
+              mediaCacheIndex[mapKey] = entry
+            }
+          }
+        }
+      } finally {
+        mediaCacheIndexHydrated.complete(Unit)
+      }
+    }
+  }
+
+  private fun persistMediaCacheIndexAsync() {
+    val seq = mediaCacheIndexWriteSeq.incrementAndGet()
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      val payload = synchronized(mediaCacheIndexLock) {
+        if (seq < lastWrittenMediaCacheIndexSeq) return@launch
+        lastWrittenMediaCacheIndexSeq = seq
+        serializeMediaCacheIndex(mediaCacheIndex.values)
+      }
+      runCatching { storageEngine.setItem(KEY_MEDIA_CACHE_INDEX, payload) }
+    }
+  }
+
+  private fun recordMediaCacheEntry(
+    track: MusicTrack,
+    requestedQuality: String,
+    resolved: ResolvedMusicUrl,
+    effectiveTrack: MusicTrack,
+    cacheKey: String?,
+  ) {
+    if (cacheKey.isNullOrBlank()) return
+    if (settingsRepository.settings.value.cacheMaxSizeMb <= 0) return
+    val apiId = currentEffectiveApiId()
+    val entry = CachedTrackEntry(
+      trackId = track.id,
+      apiId = apiId,
+      requestedQuality = requestedQuality,
+      actualQuality = resolved.actualQuality,
+      effectiveTrackId = effectiveTrack.id,
+      effectiveSource = effectiveTrack.source,
+      effectiveImg = effectiveTrack.img?.takeIf { it.isNotBlank() },
+      cacheKey = cacheKey,
+      lastUrl = resolved.url,
+      updatedAtMs = System.currentTimeMillis(),
+    )
+    synchronized(mediaCacheIndexLock) {
+      val mapKey = mediaCacheIndexEntryKey(entry.trackId, entry.apiId, entry.requestedQuality)
+      mediaCacheIndex.remove(mapKey)
+      mediaCacheIndex[mapKey] = entry
+      while (mediaCacheIndex.size > MAX_MEDIA_CACHE_INDEX_ENTRIES) {
+        val oldestKey = mediaCacheIndex.entries.firstOrNull()?.key ?: break
+        mediaCacheIndex.remove(oldestKey)
+      }
+    }
+    persistMediaCacheIndexAsync()
+  }
+
+  private fun removeMediaCacheIndexByCacheKey(cacheKey: String?) {
+    if (cacheKey.isNullOrBlank()) return
+    var removed = false
+    synchronized(mediaCacheIndexLock) {
+      val it = mediaCacheIndex.entries.iterator()
+      while (it.hasNext()) {
+        if (it.next().value.cacheKey == cacheKey) {
+          it.remove()
+          removed = true
+        }
+      }
+    }
+    if (removed) {
+      persistMediaCacheIndexAsync()
+    }
+  }
+
+  fun clearMediaCacheIndex() {
+    synchronized(mediaCacheIndexLock) {
+      mediaCacheIndex.clear()
+      mediaCacheIndexWriteSeq.incrementAndGet()
+    }
+    scope.launch(storageEngine.ioWriteDispatcher) {
+      runCatching { storageEngine.removeItem(KEY_MEDIA_CACHE_INDEX) }
+    }
+  }
+
+  private suspend fun findCachedPlaybackHit(
+    track: MusicTrack,
+    preferredQuality: String,
+  ): CachedPlaybackHit? {
+    if (settingsRepository.settings.value.cacheMaxSizeMb <= 0) return null
+    if (!mediaCacheIndexHydrated.isCompleted) {
+      withTimeoutOrNull(300L) { mediaCacheIndexHydrated.await() }
+    }
+    val activeApiId = currentEffectiveApiId()
+    val snapshot = synchronized(mediaCacheIndexLock) { mediaCacheIndex.values.toList() }
+    val matched = selectCachedTrackEntry(
+      entries = snapshot,
+      trackId = track.id,
+      activeApiId = activeApiId,
+      preferredQuality = preferredQuality,
+      isKeyCached = { PlayerMediaCache.isCached(it) },
+    )
+    if (matched != null) {
+      val effectiveTrack = if (matched.effectiveTrackId == track.id && matched.effectiveSource == track.source) {
+        if (track.img.isNullOrBlank() && !matched.effectiveImg.isNullOrBlank()) {
+          track.copy(img = matched.effectiveImg)
+        } else {
+          track
+        }
+      } else {
+        track.copy(
+          id = matched.effectiveTrackId,
+          source = matched.effectiveSource.ifBlank { track.source },
+          img = track.img?.takeIf { it.isNotBlank() } ?: matched.effectiveImg,
+        )
+      }
+      val url = matched.lastUrl.ifBlank { "$CACHE_ONLY_PLACEHOLDER_PREFIX${matched.cacheKey}" }
+      return CachedPlaybackHit(
+        resolved = ResolvedMusicUrl(url = url, actualQuality = matched.actualQuality),
+        effectiveTrack = effectiveTrack,
+        cacheKey = matched.cacheKey,
+      )
+    }
+
+    // Fallback probe for tracks cached before the persistent index existed.
+    val directKey = buildMediaCacheKey(track, preferredQuality)
+    if (PlayerMediaCache.isCached(directKey)) {
+      return CachedPlaybackHit(
+        resolved = ResolvedMusicUrl(
+          url = "$CACHE_ONLY_PLACEHOLDER_PREFIX$directKey",
+          actualQuality = preferredQuality,
+        ),
+        effectiveTrack = track,
+        cacheKey = directKey,
+      )
+    }
+    return null
   }
 
   private fun restoreLastPlaybackSession() {
@@ -1487,6 +1752,7 @@ class PlaybackManager(
         }
         val cacheKey = buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
         PlayerMediaCache.removeResourceSuspending(cacheKey)
+        recordMediaCacheEntry(track, targetQuality, resolved, effectiveTrack, cacheKey)
         withContext(Dispatchers.Main) {
           if (playRequestSeq.get() != mySeq || _state.value.currentTrack?.id != track.id) return@withContext
           pendingRestoreTrackId = null
@@ -1803,6 +2069,7 @@ class PlaybackManager(
     forceRefreshUrl: Boolean,
     startTimeSec: Double = 0.0,
     resetAutoSkipStreak: Boolean = true,
+    evictMediaCache: Boolean = forceRefreshUrl,
   ) {
     val st = _state.value
     val track = st.currentTrack ?: return
@@ -1817,6 +2084,7 @@ class PlaybackManager(
         startTimeSec = startTimeSec,
         resetAutoSkipStreak = resetAutoSkipStreak,
         shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
+        evictMediaCache = evictMediaCache,
       )
     } else {
       playAtIndex(
@@ -1826,6 +2094,7 @@ class PlaybackManager(
         startTimeSec = startTimeSec,
         resetAutoSkipStreak = resetAutoSkipStreak,
         shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
+        evictMediaCache = evictMediaCache,
       )
     }
   }
@@ -1837,6 +2106,7 @@ class PlaybackManager(
     startTimeSec: Double = 0.0,
     resetAutoSkipStreak: Boolean = true,
     shuffleSyncMode: ShuffleSyncMode = ShuffleSyncMode.USER_SELECT,
+    evictMediaCache: Boolean = forceRefreshUrl,
   ) {
     val track = queue.getOrNull(index) ?: return
     playTrackInternal(
@@ -1849,6 +2119,7 @@ class PlaybackManager(
       startTimeSec = startTimeSec,
       resetAutoSkipStreak = resetAutoSkipStreak,
       shuffleSyncMode = shuffleSyncMode,
+      evictMediaCache = evictMediaCache,
     )
   }
 
@@ -1862,6 +2133,7 @@ class PlaybackManager(
     startTimeSec: Double = 0.0,
     resetAutoSkipStreak: Boolean = true,
     shuffleSyncMode: ShuffleSyncMode = ShuffleSyncMode.USER_SELECT,
+    evictMediaCache: Boolean = forceRefreshUrl,
   ) {
     val initialPos = startTimeSec.coerceAtLeast(0.0)
     pendingRestoreTrackId = null
@@ -1900,7 +2172,7 @@ class PlaybackManager(
         playLaterQueue = playLaterQueue,
         isPlayingPlayLater = isPlayingPlayLater,
         currentTrack = track,
-        isLoadingUrl = true,
+        isLoadingUrl = false,
         isSwitchingQuality = false,
         isAutoSkipping = false,
         activeQuality = null,
@@ -1935,30 +2207,50 @@ class PlaybackManager(
         val ctrl = awaitController()
         val preferredQuality = settingsRepository.settings.value.playQuality
         val localPlayable = resolveLocalPlayableUri(track)
-        var recoveryCacheKeyOverride: String? = null
-        val (resolved, effectiveTrack) = if (localPlayable != null) {
-          ResolvedMusicUrl(
-            url = localPlayable,
-            actualQuality = track.localExt?.uppercase(Locale.ROOT)?.ifBlank { null } ?: "LOCAL",
-          ) to track.copy(source = if (track.source == "local") "local" else track.source)
+        val cachedHit = if (localPlayable == null && !forceRefreshUrl) {
+          findCachedPlaybackHit(track, preferredQuality)
         } else {
-          try {
-            resolveWithCrossSourceFallback(
-              track = track,
-              preferredQuality = preferredQuality,
-              forceRefresh = forceRefreshUrl,
-            )
-          } catch (resolveErr: Exception) {
-            if (resolveErr is CancellationException && resolveErr !is TimeoutCancellationException) throw resolveErr
-            val rec = if (!forceRefreshUrl) PlaybackRecoveryStore.load(appContext) else null
-            if (rec != null && rec.trackId == track.id && PlaybackRecoveryStore.canResumeNatively(appContext, rec)) {
-              recoveryCacheKeyOverride = rec.cacheKey
-              ResolvedMusicUrl(
-                url = rec.url,
-                actualQuality = _state.value.activeQuality ?: preferredQuality,
-              ) to track
-            } else {
-              throw resolveErr
+          null
+        }
+        var recoveryCacheKeyOverride: String? = null
+        val fromMediaCache = cachedHit != null
+        val (resolved, effectiveTrack) = when {
+          localPlayable != null -> {
+            ResolvedMusicUrl(
+              url = localPlayable,
+              actualQuality = track.localExt?.uppercase(Locale.ROOT)?.ifBlank { null } ?: "LOCAL",
+            ) to track.copy(source = if (track.source == "local") "local" else track.source)
+          }
+          cachedHit != null -> {
+            recoveryCacheKeyOverride = cachedHit.cacheKey
+            cachedHit.resolved to cachedHit.effectiveTrack
+          }
+          else -> {
+            _state.update { cur ->
+              if (playRequestSeq.get() == mySeq && cur.currentTrack?.id == track.id) {
+                cur.copy(isLoadingUrl = true)
+              } else {
+                cur
+              }
+            }
+            try {
+              resolveWithCrossSourceFallback(
+                track = track,
+                preferredQuality = preferredQuality,
+                forceRefresh = forceRefreshUrl,
+              )
+            } catch (resolveErr: Exception) {
+              if (resolveErr is CancellationException && resolveErr !is TimeoutCancellationException) throw resolveErr
+              val rec = if (!forceRefreshUrl) PlaybackRecoveryStore.load(appContext) else null
+              if (rec != null && rec.trackId == track.id && PlaybackRecoveryStore.canResumeNatively(appContext, rec)) {
+                recoveryCacheKeyOverride = rec.cacheKey
+                ResolvedMusicUrl(
+                  url = rec.url,
+                  actualQuality = _state.value.activeQuality ?: preferredQuality,
+                ) to track
+              } else {
+                throw resolveErr
+              }
             }
           }
         }
@@ -1970,8 +2262,12 @@ class PlaybackManager(
           recoveryCacheKeyOverride != null -> recoveryCacheKeyOverride
           else -> buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
         }
-        if (forceRefreshUrl && !mediaCacheKey.isNullOrBlank()) {
+        if (evictMediaCache && !mediaCacheKey.isNullOrBlank()) {
           PlayerMediaCache.removeResourceSuspending(mediaCacheKey)
+          removeMediaCacheIndexByCacheKey(mediaCacheKey)
+        }
+        if (localPlayable == null && !fromMediaCache && !mediaCacheKey.isNullOrBlank()) {
+          recordMediaCacheEntry(track, preferredQuality, resolved, effectiveTrack, mediaCacheKey)
         }
 
         withContext(Dispatchers.Main) {
@@ -2017,10 +2313,13 @@ class PlaybackManager(
           val elapsedMs = (System.nanoTime() - loadStartNs) / 1_000_000L
           val srcDesc = if (localPlayable != null) {
             if (track.isLocal) "local" else "${track.source}/offline"
-          } else if (effectiveTrack.source != track.source) {
-            "${track.source}->${effectiveTrack.source}"
           } else {
-            effectiveTrack.source
+            val baseSrc = if (effectiveTrack.source != track.source) {
+              "${track.source}->${effectiveTrack.source}"
+            } else {
+              effectiveTrack.source
+            }
+            if (fromMediaCache) "$baseSrc/cache" else baseSrc
           }
           appLogRepository?.log(
             LogLevel.INFO,
@@ -2558,20 +2857,36 @@ class PlaybackManager(
         if (_state.value.currentTrack?.id != anchorTrackId) return@launch
         val preferredQuality = settingsRepository.settings.value.playQuality
         val localPlayable = resolveLocalPlayableUri(nextTrack)
-        val (resolved, effectiveTrack) = if (localPlayable != null) {
-          ResolvedMusicUrl(
-            url = localPlayable,
-            actualQuality = nextTrack.localExt?.uppercase(Locale.ROOT)?.ifBlank { null } ?: "LOCAL",
-          ) to nextTrack.copy(source = if (nextTrack.source == "local") "local" else nextTrack.source)
+        val cachedHit = if (localPlayable == null) {
+          findCachedPlaybackHit(nextTrack, preferredQuality)
         } else {
-          resolveWithCrossSourceFallback(
-            track = nextTrack,
-            preferredQuality = preferredQuality,
-            forceRefresh = false,
-          )
+          null
+        }
+        val (resolved, effectiveTrack) = when {
+          localPlayable != null -> {
+            ResolvedMusicUrl(
+              url = localPlayable,
+              actualQuality = nextTrack.localExt?.uppercase(Locale.ROOT)?.ifBlank { null } ?: "LOCAL",
+            ) to nextTrack.copy(source = if (nextTrack.source == "local") "local" else nextTrack.source)
+          }
+          cachedHit != null -> cachedHit.resolved to cachedHit.effectiveTrack
+          else -> {
+            resolveWithCrossSourceFallback(
+              track = nextTrack,
+              preferredQuality = preferredQuality,
+              forceRefresh = false,
+            )
+          }
         }
         if (_state.value.currentTrack?.id != anchorTrackId) return@launch
-        val cacheKey = if (localPlayable != null) null else buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
+        val cacheKey = when {
+          localPlayable != null -> null
+          cachedHit != null -> cachedHit.cacheKey
+          else -> buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
+        }
+        if (localPlayable == null && cachedHit == null && !cacheKey.isNullOrBlank()) {
+          recordMediaCacheEntry(nextTrack, preferredQuality, resolved, effectiveTrack, cacheKey)
+        }
         preparedNextTrack = PreparedNextTrack(
           index = nextIdx,
           track = nextTrack,
@@ -2579,6 +2894,8 @@ class PlaybackManager(
           resolved = resolved,
           isLocal = localPlayable != null,
           fromPlayLater = isFromPlayLater,
+          cacheKey = cacheKey,
+          requestedQuality = preferredQuality,
         )
         // Let ExoPlayer's setNextTrack (CacheDataSource + DefaultLoadControl) be the sole
         // downloader into SimpleCache so a concurrent CacheWriter never steals the span lock
@@ -2665,6 +2982,15 @@ class PlaybackManager(
 
     playlistRepository.recordPlayedTrack(track)
     statsSessionTracker.onTrackSessionStarted(track.id, preserveIfSameTrack = false)
+    if (prepared != null && !prepared.isLocal && !prepared.cacheKey.isNullOrBlank()) {
+      recordMediaCacheEntry(
+        track = track,
+        requestedQuality = prepared.requestedQuality.ifBlank { prepared.resolved.actualQuality },
+        resolved = prepared.resolved,
+        effectiveTrack = prepared.effectiveTrack,
+        cacheKey = prepared.cacheKey,
+      )
+    }
 
     val effectiveSource = when {
       prepared == null -> track.source
@@ -2888,8 +3214,9 @@ class PlaybackManager(
         if (event.trackId.isNotBlank() && track?.id != event.trackId) {
           return
         }
-        if (!event.cacheKey.isNullOrBlank()) {
+        if (event.evictCache && !event.cacheKey.isNullOrBlank()) {
           PlayerMediaCache.removeResourceAsync(event.cacheKey)
+          removeMediaCacheIndexByCacheKey(event.cacheKey)
         }
         val canAutoRefresh = event.code == "playback-source" &&
           track != null &&
@@ -2910,12 +3237,13 @@ class PlaybackManager(
             LogLevel.WARN,
             LogCategory.PLAYBACK,
             "Player",
-            "Source error (${event.code}) on ${track.name} at ${"%.1f".format(Locale.ROOT, resumeSec)}s, refreshing URL: ${event.message}",
+            "Source error (${event.code}, evictCache=${event.evictCache}) on ${track.name} at ${"%.1f".format(Locale.ROOT, resumeSec)}s, refreshing URL: ${event.message}",
           )
           replayCurrentTrack(
             forceRefreshUrl = true,
             startTimeSec = resumeSec,
             resetAutoSkipStreak = false,
+            evictMediaCache = event.evictCache,
           )
         } else {
           appLogRepository?.log(
