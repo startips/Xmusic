@@ -206,9 +206,9 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.startips.xmusic.ui.components.m3e.computeElasticDragOffset
 import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_DELAY_MS
-import com.startips.xmusic.ui.components.m3e.computeNavDockHoldScale
 import com.startips.xmusic.ui.components.m3e.computeNavDockShadowDp
 import com.startips.xmusic.ui.components.m3e.rememberJellySpan
+import com.startips.xmusic.ui.components.m3e.rememberNavDockScale
 import com.startips.xmusic.ui.components.m3e.resolveScrubIndex
 import com.startips.xmusic.ui.components.player.MiniWavyProgressBar
 import com.startips.xmusic.ui.dialog.AddToPlaylistSheet
@@ -1733,22 +1733,17 @@ private fun BottomNavBar(
   var rowWidthPx by remember { mutableIntStateOf(0) }
   var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
   var isHoldingDock by remember { mutableStateOf(false) }
+  var dockTapPulseToken by remember { mutableIntStateOf(0) }
   val isScrubbing = scrubCenterPx != null || isHoldingDock
   val scrubPopScale by animateFloatAsState(
     targetValue = if (isScrubbing && !reducedMotion) 1.05f else 1f,
     animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "navScrubPop",
   )
-  val dockHoldScale by animateFloatAsState(
-    targetValue = computeNavDockHoldScale(isHolding = isScrubbing, reducedMotion = reducedMotion),
-    animationSpec = if (reducedMotion) {
-      tween(120, easing = FastOutSlowInEasing)
-    } else if (isScrubbing) {
-      spring(dampingRatio = 0.44f, stiffness = 460f)
-    } else {
-      spring(dampingRatio = 0.48f, stiffness = 380f)
-    },
-    label = "navDockHoldScale",
+  val dockHoldScale = rememberNavDockScale(
+    isHolding = isScrubbing,
+    tapPulseToken = dockTapPulseToken,
+    reducedMotion = reducedMotion,
   )
   val dockShadowDp by animateDpAsState(
     targetValue = computeNavDockShadowDp(isHolding = isScrubbing).dp,
@@ -1802,6 +1797,11 @@ private fun BottomNavBar(
                 }
                 currentPos = change.position
                 if (!change.pressed) {
+                  val liftDx = abs(currentPos.x - downPos.x)
+                  val liftDy = abs(currentPos.y - downPos.y)
+                  if (liftDx <= touchSlop && liftDy <= touchSlop) {
+                    dockTapPulseToken += 1
+                  }
                   cancelledBeforeHold = true
                   return@withTimeoutOrNull true
                 }
@@ -1960,22 +1960,17 @@ private fun FloatingNavRail(
   var colHeightPx by remember { mutableIntStateOf(0) }
   var scrubCenterPx by remember { mutableStateOf<Float?>(null) }
   var isHoldingRail by remember { mutableStateOf(false) }
+  var railTapPulseToken by remember { mutableIntStateOf(0) }
   val isScrubbing = scrubCenterPx != null || isHoldingRail
   val scrubPopScale by animateFloatAsState(
     targetValue = if (isScrubbing && !reducedMotion) 1.05f else 1f,
     animationSpec = if (isScrubbing) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
     label = "railScrubPop",
   )
-  val railHoldScale by animateFloatAsState(
-    targetValue = computeNavDockHoldScale(isHolding = isScrubbing, reducedMotion = reducedMotion),
-    animationSpec = if (reducedMotion) {
-      tween(120, easing = FastOutSlowInEasing)
-    } else if (isScrubbing) {
-      spring(dampingRatio = 0.44f, stiffness = 460f)
-    } else {
-      spring(dampingRatio = 0.48f, stiffness = 380f)
-    },
-    label = "railHoldScale",
+  val railHoldScale = rememberNavDockScale(
+    isHolding = isScrubbing,
+    tapPulseToken = railTapPulseToken,
+    reducedMotion = reducedMotion,
   )
   val railShadowDp by animateDpAsState(
     targetValue = computeNavDockShadowDp(isHolding = isScrubbing).dp,
@@ -2049,6 +2044,11 @@ private fun FloatingNavRail(
                     }
                     currentPos = change.position
                     if (!change.pressed) {
+                      val liftDx = abs(currentPos.x - downPos.x)
+                      val liftDy = abs(currentPos.y - downPos.y)
+                      if (liftDx <= touchSlop && liftDy <= touchSlop) {
+                        railTapPulseToken += 1
+                      }
                       cancelledBeforeHold = true
                       return@withTimeoutOrNull true
                     }

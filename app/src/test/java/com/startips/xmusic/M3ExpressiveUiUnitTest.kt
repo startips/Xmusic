@@ -8,8 +8,10 @@ import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_DELAY_MS
 import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_SCALE
 import com.startips.xmusic.ui.components.m3e.NAV_DOCK_HOLD_SHADOW_DP
 import com.startips.xmusic.ui.components.m3e.NAV_DOCK_REST_SHADOW_DP
+import com.startips.xmusic.ui.components.m3e.NAV_DOCK_TAP_SCALE
 import com.startips.xmusic.ui.components.m3e.computeNavDockHoldScale
 import com.startips.xmusic.ui.components.m3e.computeNavDockShadowDp
+import com.startips.xmusic.ui.components.m3e.computeNavDockTapScale
 import com.startips.xmusic.ui.screen.detail.computeFadeArtworkScale
 import com.startips.xmusic.ui.screen.home.shouldAnimateLibraryTrackItem
 import com.startips.xmusic.ui.splash.SplashTimingPolicy
@@ -194,6 +196,12 @@ class M3ExpressiveUiUnitTest {
     assertEquals(NAV_DOCK_HOLD_SCALE, computeNavDockHoldScale(isHolding = true, reducedMotion = false), 0.0001f)
     assertTrue("Hold scale should stay subtle within (1.01, 1.05]", NAV_DOCK_HOLD_SCALE > 1.01f && NAV_DOCK_HOLD_SCALE <= 1.05f)
     assertEquals(1f, computeNavDockHoldScale(isHolding = true, reducedMotion = true), 0.0001f)
+
+    val tapScale = computeNavDockTapScale(reducedMotion = false)
+    assertEquals(NAV_DOCK_TAP_SCALE, tapScale, 0.0001f)
+    assertTrue("Short-tap scale should be gentler than hold scale", tapScale > 1.005f && tapScale < NAV_DOCK_HOLD_SCALE)
+    assertEquals(1f, computeNavDockTapScale(reducedMotion = true), 0.0001f)
+
     assertEquals(NAV_DOCK_REST_SHADOW_DP, computeNavDockShadowDp(isHolding = false), 0.0001f)
     assertEquals(NAV_DOCK_HOLD_SHADOW_DP, computeNavDockShadowDp(isHolding = true), 0.0001f)
     assertTrue(NAV_DOCK_HOLD_SHADOW_DP > NAV_DOCK_REST_SHADOW_DP)

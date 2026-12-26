@@ -192,13 +192,14 @@ fun rememberJellySpan(
 }
 
 internal const val NAV_DOCK_HOLD_DELAY_MS: Long = 110L
+internal const val NAV_DOCK_TAP_SCALE: Float = 1.016f
 internal const val NAV_DOCK_HOLD_SCALE: Float = 1.03f
 internal const val NAV_DOCK_REST_SHADOW_DP: Float = 6f
 internal const val NAV_DOCK_HOLD_SHADOW_DP: Float = 10f
 
 /**
  * Computes the in-place scale factor for the floating navigation dock / rail when pressed-and-held
- * or actively dragged to scrub tabs. Stays steady at 1f on quick taps and under [reducedMotion].
+ * or actively dragged to scrub tabs. Stays steady at 1f at rest and under [reducedMotion].
  */
 internal fun computeNavDockHoldScale(
   isHolding: Boolean,
@@ -206,7 +207,65 @@ internal fun computeNavDockHoldScale(
 ): Float = if (isHolding && !reducedMotion) NAV_DOCK_HOLD_SCALE else 1f
 
 /**
+ * Computes the gentler short-tap pop scale factor for the floating navigation dock / rail.
+ */
+internal fun computeNavDockTapScale(reducedMotion: Boolean): Float =
+  if (reducedMotion) 1f else NAV_DOCK_TAP_SCALE
+
+/**
  * Computes the floating elevation shadow (in dp) for the navigation dock / rail.
  */
 internal fun computeNavDockShadowDp(isHolding: Boolean): Float =
   if (isHolding) NAV_DOCK_HOLD_SHADOW_DP else NAV_DOCK_REST_SHADOW_DP
+
+/**
+ * Unified Q-bouncy scale driver for the floating navigation dock / side rail:
+ * - Short tap ([tapPulseToken] increments): quick subtle swell to [NAV_DOCK_TAP_SCALE] then bouncy settle.
+ * - Hold / drag ([isHolding] = true): larger bouncy lift to [NAV_DOCK_HOLD_SCALE], settling on release.
+ * - Under [reducedMotion]: stays locked at 1f.
+ */
+@Composable
+fun rememberNavDockScale(
+  isHolding: Boolean,
+  tapPulseToken: Int,
+  reducedMotion: Boolean,
+): Float {
+  val scaleAnim = remember { Animatable(1f) }
+  var lastTapToken by remember { mutableIntStateOf(tapPulseToken) }
+
+  LaunchedEffect(isHolding, tapPulseToken, reducedMotion) {
+    if (reducedMotion) {
+      lastTapToken = tapPulseToken
+      scaleAnim.snapTo(1f)
+      return@LaunchedEffect
+    }
+    if (isHolding) {
+      lastTapToken = tapPulseToken
+      scaleAnim.animateTo(
+        targetValue = NAV_DOCK_HOLD_SCALE,
+        animationSpec = spring(dampingRatio = 0.44f, stiffness = 460f),
+      )
+      return@LaunchedEffect
+    }
+    if (tapPulseToken != lastTapToken) {
+      lastTapToken = tapPulseToken
+      scaleAnim.animateTo(
+        targetValue = NAV_DOCK_TAP_SCALE,
+        animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+      )
+      scaleAnim.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(dampingRatio = 0.46f, stiffness = 420f),
+      )
+      return@LaunchedEffect
+    }
+    if (abs(scaleAnim.value - 1f) > 0.0005f) {
+      scaleAnim.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 380f),
+      )
+    }
+  }
+
+  return scaleAnim.value
+}
