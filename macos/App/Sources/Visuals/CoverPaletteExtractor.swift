@@ -4,27 +4,42 @@ import Foundation
 import simd
 import XmusicCore
 
-/// Extracts 4 balanced fluid orb colors + deep dark base color from album artwork `NSImage`
-/// so the Metal 4-Orb background smoothly adapts to the playing cover.
+/// Extracts balanced fluid orb colors, deep dark base color, and a calibrated WCAG-friendly
+/// dynamic UI accent color from album artwork `NSImage` so both the Metal 4-Orb background
+/// and the app-wide accent color seamlessly adapt to the playing track.
 enum CoverPaletteExtractor {
+    struct ExtractionResult: Sendable {
+        let fluidColors: FluidPaletteColors
+        let accentColor: XmusicCore.RGBColor?
+    }
+
     static func extract(from urlString: String?, fallbackSeed: XmusicCore.RGBColor) async -> FluidPaletteColors {
         await extractWithImage(from: urlString, fallbackSeed: fallbackSeed).0
     }
 
     static func extractWithImage(from urlString: String?, fallbackSeed: XmusicCore.RGBColor) async -> (FluidPaletteColors, NSImage?) {
+        let (res, img) = await extractFull(from: urlString, fallbackSeed: fallbackSeed)
+        return (res.fluidColors, img)
+    }
+
+    static func extractFull(from urlString: String?, fallbackSeed: XmusicCore.RGBColor) async -> (ExtractionResult, NSImage?) {
         guard let urlString, !urlString.isEmpty else {
-            return (.defaultForSeed(fallbackSeed), nil)
+            return (ExtractionResult(fluidColors: .defaultForSeed(fallbackSeed), accentColor: nil), nil)
         }
         guard let image = await ArtworkImageCache.shared.loadImage(urlString: urlString, maxPixelSize: 512) else {
-            return (.defaultForSeed(fallbackSeed), nil)
+            return (ExtractionResult(fluidColors: .defaultForSeed(fallbackSeed), accentColor: nil), nil)
         }
-        return (extract(from: image, fallbackSeed: fallbackSeed), image)
+        return (extractResult(from: image, fallbackSeed: fallbackSeed), image)
     }
 
     static func extract(from image: NSImage, fallbackSeed: XmusicCore.RGBColor) -> FluidPaletteColors {
+        extractResult(from: image, fallbackSeed: fallbackSeed).fluidColors
+    }
+
+    static func extractResult(from image: NSImage, fallbackSeed: XmusicCore.RGBColor) -> ExtractionResult {
         var rect = CGRect(origin: .zero, size: image.size)
         guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
-            return .defaultForSeed(fallbackSeed)
+            return ExtractionResult(fluidColors: .defaultForSeed(fallbackSeed), accentColor: nil)
         }
 
         let size = 32
@@ -41,7 +56,7 @@ enum CoverPaletteExtractor {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ) else {
-            return .defaultForSeed(fallbackSeed)
+            return ExtractionResult(fluidColors: .defaultForSeed(fallbackSeed), accentColor: nil)
         }
         ctx.interpolationQuality = .low
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
@@ -73,8 +88,7 @@ enum CoverPaletteExtractor {
             let sat = maxC > 0.001 ? delta / maxC : 0.0
             let lum = 0.299 * r + 0.587 * g + 0.114 * b
 
-            // Skip near-black, near-white, or washed grey pixels when building vibrant orb buckets
-            guard sat >= 0.16, lum >= 0.10, lum <= 0.90 else { continue }
+            guard sat >= 0.14, lum >= 0.08, lum <= 0.92 else { continue }
 
             var hue = 0.0
             if delta > 0.001 {
@@ -89,7 +103,7 @@ enum CoverPaletteExtractor {
                 if hue < 0 { hue += 360.0 }
             }
             let bIdx = min(11, max(0, Int(hue / 30.0)))
-            let w = 0.5 + sat * 1.5
+            let w = 0.5 + sat * 1.8
             buckets[bIdx].rSum += r * w
             buckets[bIdx].gSum += g * w
             buckets[bIdx].bSum += b * w
@@ -97,29 +111,61 @@ enum CoverPaletteExtractor {
         }
 
         let ranked = buckets
-            .filter { $0.weight > 2.0 }
+            .filter { $0.weight > 1.5 }
             .sorted { $0.weight > $1.weight }
 
         guard !ranked.isEmpty else {
-            return .defaultForSeed(fallbackSeed)
+            return ExtractionResult(fluidColors: .defaultForSeed(fallbackSeed), accentColor: nil)
         }
 
-        let alphas: [Float] = [0.46, 0.36, 0.30, 0.24]
+        // Rich, clearly perceptible 4-orb colors so dynamicBg ON vs OFF is unmistakable
+        let alphas: [Float] = [0.68, 0.54, 0.44, 0.36]
         var orbs: [SIMD4<Float>] = []
         for i in 0..<4 {
             let b = ranked[i % ranked.count]
-            let r = Float(b.rSum / b.weight)
-            let g = Float(b.gSum / b.weight)
-            let bl = Float(b.bSum / b.weight)
-            // Keep orbs rich yet non-blinding for legibility behind white lyrics
-            let factor: Float = (i >= ranked.count) ? 0.72 : 0.92
-            orbs.append(SIMD4<Float>(min(1, r * factor), min(1, g * factor), min(1, bl * factor), alphas[i]))
+            let rawR = b.rSum / b.weight
+            let rawG = b.gSum / b.weight
+            let rawB = b.bSum / b.weight
+            let boosted = boostColor(r: rawR, g: rawG, b: rawB, minSat: 0.42, targetBrightness: i == 0 ? 0.72 : 0.60)
+            orbs.append(SIMD4<Float>(Float(boosted.r), Float(boosted.g), Float(boosted.b), alphas[i]))
         }
 
         let normCount = max(1.0, count)
-        let baseR = Float(0.065 + (avgR / normCount) * 0.09)
-        let baseG = Float(0.068 + (avgG / normCount) * 0.09)
-        let baseB = Float(0.075 + (avgB / normCount) * 0.11)
-        return FluidPaletteColors(base: SIMD4<Float>(baseR, baseG, baseB, 1.0), orbs: orbs)
+        let baseR = Float(0.055 + (avgR / normCount) * 0.11)
+        let baseG = Float(0.058 + (avgG / normCount) * 0.11)
+        let baseB = Float(0.068 + (avgB / normCount) * 0.13)
+        let fluid = FluidPaletteColors(base: SIMD4<Float>(baseR, baseG, baseB, 1.0), orbs: orbs)
+
+        // Calibrated dynamic UI accent color (vibrant, crisp on both dark & light macOS surfaces)
+        let primary = ranked[0]
+        let accent = boostColor(
+            r: primary.rSum / primary.weight,
+            g: primary.gSum / primary.weight,
+            b: primary.bSum / primary.weight,
+            minSat: 0.48,
+            targetBrightness: 0.78
+        )
+        return ExtractionResult(fluidColors: fluid, accentColor: accent)
+    }
+
+    private static func boostColor(
+        r: Double,
+        g: Double,
+        b: Double,
+        minSat: Double,
+        targetBrightness: Double
+    ) -> XmusicCore.RGBColor {
+        let color = NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+        var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 0
+        color.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+        let newS = min(0.86, max(CGFloat(minSat), s * 1.18))
+        let newV = min(0.88, max(CGFloat(targetBrightness) * 0.82, min(CGFloat(targetBrightness), v * 1.15)))
+        let adjusted = NSColor(calibratedHue: h, saturation: newS, brightness: newV, alpha: 1.0)
+            .usingColorSpace(.sRGB) ?? color
+        return XmusicCore.RGBColor(
+            r: Double(adjusted.redComponent),
+            g: Double(adjusted.greenComponent),
+            b: Double(adjusted.blueComponent)
+        )
     }
 }

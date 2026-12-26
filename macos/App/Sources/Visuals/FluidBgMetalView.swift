@@ -332,27 +332,27 @@ final class FluidMetalCoordinator: NSObject, MTKViewDelegate {
         let t = accumulatedPhaseSec
 
         let orb0 = SIMD4<Float>(
-            w * (0.20 + 0.16 * Float(sin(t * 0.27 + 0.4))),
-            h * (0.18 + 0.13 * Float(cos(t * 0.21 + 0.2))),
-            maxDim * (0.78 + 0.05 * Float(sin(t * 0.33))),
+            w * (0.20 + 0.22 * Float(sin(t * 0.48 + 0.4))),
+            h * (0.20 + 0.18 * Float(cos(t * 0.39 + 0.2))),
+            maxDim * (0.70 + 0.08 * Float(sin(t * 0.52))),
             1.0
         )
         let orb1 = SIMD4<Float>(
-            w * (0.82 + 0.14 * Float(cos(t * 0.23 + 1.7))),
-            h * (0.30 + 0.15 * Float(sin(t * 0.19 + 1.1))),
-            maxDim * (0.74 + 0.05 * Float(cos(t * 0.29 + 0.8))),
+            w * (0.80 + 0.20 * Float(cos(t * 0.42 + 1.7))),
+            h * (0.30 + 0.20 * Float(sin(t * 0.36 + 1.1))),
+            maxDim * (0.66 + 0.08 * Float(cos(t * 0.46 + 0.8))),
             1.0
         )
         let orb2 = SIMD4<Float>(
-            w * (0.26 + 0.18 * Float(cos(t * 0.18 + 3.1))),
-            h * (0.68 + 0.14 * Float(sin(t * 0.24 + 2.4))),
-            maxDim * (0.72 + 0.04 * Float(sin(t * 0.25 + 2.0))),
+            w * (0.28 + 0.22 * Float(cos(t * 0.35 + 3.1))),
+            h * (0.72 + 0.18 * Float(sin(t * 0.44 + 2.4))),
+            maxDim * (0.64 + 0.07 * Float(sin(t * 0.40 + 2.0))),
             1.0
         )
         let orb3 = SIMD4<Float>(
-            w * (0.78 + 0.15 * Float(sin(t * 0.20 + 4.5))),
-            h * (0.82 + 0.12 * Float(cos(t * 0.16 + 3.8))),
-            maxDim * (0.80 + 0.05 * Float(cos(t * 0.22 + 3.1))),
+            w * (0.76 + 0.20 * Float(sin(t * 0.38 + 4.5))),
+            h * (0.80 + 0.16 * Float(cos(t * 0.32 + 3.8))),
+            maxDim * (0.72 + 0.08 * Float(cos(t * 0.39 + 3.1))),
             1.0
         )
 

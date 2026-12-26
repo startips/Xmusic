@@ -7,6 +7,7 @@ struct MainWindowView: View {
     @Environment(AppStateModel.self) private var app
     @FocusState private var isSearchFieldFocused: Bool
 
+    @State private var hoverOcclusion = HoverOcclusionModel()
     @State private var isDropTargeted = false
     @State private var showNewPlaylistPopover = false
     @State private var newPlaylistName = ""
@@ -23,7 +24,7 @@ struct MainWindowView: View {
         ZStack {
             NavigationSplitView {
                 sidebar
-                    .navigationSplitViewColumnWidth(min: 204, ideal: 232, max: 280)
+                    .navigationSplitViewColumnWidth(min: 212, ideal: 232, max: 280)
             } detail: {
                 ZStack(alignment: .bottom) {
                     Color(nsColor: .windowBackgroundColor)
@@ -81,9 +82,19 @@ struct MainWindowView: View {
                 .zIndex(10)
             }
         }
+        .environment(hoverOcclusion)
         .tint(app.effectiveAccentColor)
+        .animation(.easeInOut(duration: 0.45), value: app.dynamicCoverAccent)
         .task {
             FluidBgMetalView.prewarm()
+        }
+        .onChange(of: app.isNowPlayingPresented) { _, presented in
+            hoverOcclusion.isOverModal = presented || app.isCommandPalettePresented
+            if presented { hoverOcclusion.isOverDock = false }
+        }
+        .onChange(of: app.isCommandPalettePresented) { _, presented in
+            hoverOcclusion.isOverModal = presented || app.isNowPlayingPresented
+            if presented { hoverOcclusion.isOverDock = false }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleFileDrop(providers)
@@ -255,19 +266,29 @@ private struct QueueInspectorContainerView: View {
     }
 }
 
-/// Custom macOS 26 Tahoe capsule-pill sidebar providing tactile hover capsules
-/// on every item across Discover, Library, and User Playlists without AppKit outline jank.
+/// Custom macOS 26 Tahoe sidebar with:
+/// - Magnetic sliding hover capsule (`@Namespace` + `.matchedGeometryEffect`) that glides smoothly
+///   between menu items as the cursor moves across Discover, Library, and User Playlists
+/// - Smooth sliding selection capsule
+/// - Rigid inner minimum width (`minWidth: 212`) clipped inside the split pane so sidebar expand/collapse
+///   glides smoothly like a solid drawer instead of squishing and snapping halfway.
 private struct MainSidebarView: View {
     @Environment(AppStateModel.self) private var app
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @Binding var showNewPlaylistPopover: Bool
     @Binding var newPlaylistName: String
     @Binding var renamingPlaylist: UserPlaylistInfo?
     @Binding var renameDraft: String
     let onCommitNewPlaylist: () -> Void
 
+    @State private var hoveredSelection: SidebarSelection? = nil
+    @Namespace private var hoverNS
+    @Namespace private var selectedNS
+
     var body: some View {
         let accent = app.effectiveAccentColor
         let currentSelection = app.selectedSidebar ?? .search
+        let activeHover: SidebarSelection? = hoverOcclusion.isOverModal ? nil : hoveredSelection
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
@@ -275,10 +296,9 @@ private struct MainSidebarView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     sectionHeader("nav.section.discover")
                     ForEach(NavigationSection.discover) { item in
-                        let selected = currentSelection == item.selection
-                        Button {
-                            app.selectedSidebar = item.selection
-                        } label: {
+                        let sel = item.selection
+                        let selected = currentSelection == sel
+                        sidebarRowButton(selection: sel, isSelected: selected, isHovered: activeHover == sel, accent: accent) {
                             HStack(spacing: 9) {
                                 Image(systemName: item.systemImage)
                                     .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
@@ -291,9 +311,9 @@ private struct MainSidebarView: View {
                                     .truncationMode(.tail)
                                 Spacer(minLength: 0)
                             }
-                            .hoverCapsule(isSelected: selected, accentColor: accent, horizontalPadding: 11, verticalPadding: 7)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
@@ -301,11 +321,10 @@ private struct MainSidebarView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     sectionHeader("nav.section.library")
                     ForEach(NavigationSection.library) { item in
-                        let selected = currentSelection == item.selection
+                        let sel = item.selection
+                        let selected = currentSelection == sel
                         let count = sidebarCount(for: item)
-                        Button {
-                            app.selectedSidebar = item.selection
-                        } label: {
+                        sidebarRowButton(selection: sel, isSelected: selected, isHovered: activeHover == sel, accent: accent) {
                             HStack(spacing: 9) {
                                 Image(systemName: item.systemImage)
                                     .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
@@ -324,9 +343,9 @@ private struct MainSidebarView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .hoverCapsule(isSelected: selected, accentColor: accent, horizontalPadding: 11, verticalPadding: 7)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
@@ -369,12 +388,10 @@ private struct MainSidebarView: View {
                     }
 
                     ForEach(app.userPlaylists) { list in
-                        let selection = SidebarSelection.userPlaylist(list.id)
-                        let selected = currentSelection == selection
+                        let sel = SidebarSelection.userPlaylist(list.id)
+                        let selected = currentSelection == sel
                         let cover = app.tracksForPlaylist(list.id).first?.img
-                        Button {
-                            app.selectedSidebar = selection
-                        } label: {
+                        sidebarRowButton(selection: sel, isSelected: selected, isHovered: activeHover == sel, accent: accent) {
                             HStack(spacing: 8) {
                                 CachedAsyncImage(urlString: cover, maxPixelSize: 48) {
                                     RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -397,8 +414,7 @@ private struct MainSidebarView: View {
                                 Spacer(minLength: 4)
 
                                 if app.refreshingPlaylistId == list.id || app.autoRefreshingPlaylistId == list.id {
-                                    ProgressView()
-                                        .controlSize(.mini)
+                                    LiquidLoadingSpinner(color: accent, size: 12, lineWidth: 1.8)
                                 } else {
                                     HStack(spacing: 5) {
                                         if app.pendingAutoRefreshPlaylistIds.contains(list.id) {
@@ -417,9 +433,9 @@ private struct MainSidebarView: View {
                                     }
                                 }
                             }
-                            .hoverCapsule(isSelected: selected, accentColor: accent, horizontalPadding: 10, verticalPadding: 6.5)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6.5)
                         }
-                        .buttonStyle(.plain)
                         .contextMenu {
                             if app.canRefreshUserPlaylist(list) {
                                 Button("playlist.menu.refresh") {
@@ -441,8 +457,57 @@ private struct MainSidebarView: View {
             .padding(.horizontal, 10)
             .padding(.top, 8)
             .padding(.bottom, 20)
+            .frame(minWidth: 212, alignment: .leading)
         }
+        .clipped()
         .scrollEdgeEffectStyle(.soft, for: .all)
+        .onHover { inside in
+            if !inside {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                    hoveredSelection = nil
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sidebarRowButton<Content: View>(
+        selection: SidebarSelection,
+        isSelected: Bool,
+        isHovered: Bool,
+        accent: Color,
+        @ViewBuilder label: () -> Content
+    ) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                app.selectedSidebar = selection
+            }
+        } label: {
+            label()
+                .background {
+                    ZStack {
+                        if isHovered && !isSelected {
+                            SlidingCapsuleHighlight(kind: .hover)
+                                .matchedGeometryEffect(id: "sidebarHoverPill", in: hoverNS)
+                        }
+                        if isSelected {
+                            SlidingCapsuleHighlight(kind: .selected(accent))
+                                .matchedGeometryEffect(id: "sidebarSelectedPill", in: selectedNS)
+                        }
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
+                if inside {
+                    hoveredSelection = selection
+                } else if hoveredSelection == selection {
+                    hoveredSelection = nil
+                }
+            }
+        }
     }
 
     private func sectionHeader(_ key: LocalizedStringKey) -> some View {
@@ -468,6 +533,9 @@ private struct CommandPaletteOverlayView: View {
     @FocusState private var isCommandInputFocused: Bool
     let primaryText: Color
     let secondaryText: Color
+
+    @State private var hoveredRowId: String? = nil
+    @Namespace private var cmdHoverNS
 
     var body: some View {
         @Bindable var app = app
@@ -512,7 +580,8 @@ private struct CommandPaletteOverlayView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.top, 4)
                             ForEach(matches.playlists) { pl in
-                                Button {
+                                let rowId = "pl:\(pl.id)"
+                                paletteRowButton(id: rowId) {
                                     app.selectedSidebar = .userPlaylist(pl.id)
                                     app.isNowPlayingPresented = false
                                     app.isCommandPalettePresented = false
@@ -524,9 +593,9 @@ private struct CommandPaletteOverlayView: View {
                                             .foregroundStyle(primaryText)
                                         Spacer()
                                     }
-                                    .hoverCapsule(accentColor: app.effectiveAccentColor, horizontalPadding: 12, verticalPadding: 7)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
 
@@ -537,7 +606,8 @@ private struct CommandPaletteOverlayView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.top, 4)
                             ForEach(matches.tracks) { track in
-                                Button {
+                                let rowId = "tr:\(track.id)"
+                                paletteRowButton(id: rowId) {
                                     app.playTrack(track)
                                     app.isCommandPalettePresented = false
                                     app.commandQuery = ""
@@ -553,33 +623,33 @@ private struct CommandPaletteOverlayView: View {
                                             .foregroundStyle(secondaryText)
                                             .lineLimit(1)
                                     }
-                                    .hoverCapsule(accentColor: app.effectiveAccentColor, horizontalPadding: 12, verticalPadding: 7)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
 
-                        commandRow("command.palette.now_playing", systemImage: "sparkles.tv", shortcut: "") {
+                        commandRow(id: "cmd:np", "command.palette.now_playing", systemImage: "sparkles.tv", shortcut: "") {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
                                 app.isNowPlayingPresented.toggle()
                             }
                         }
-                        commandRow("play_mode.cycle", systemImage: app.playback.playMode.symbolName, shortcut: "⌘⇧P") {
+                        commandRow(id: "cmd:mode", "play_mode.cycle", systemImage: app.playback.playMode.symbolName, shortcut: "⌘⇧P") {
                             app.cyclePlayMode()
                         }
-                        commandRow("menu.toggle_lyrics", systemImage: "captions.bubble", shortcut: "⌘⇧L") {
+                        commandRow(id: "cmd:lrc", "menu.toggle_lyrics", systemImage: "captions.bubble", shortcut: "⌘⇧L") {
                             app.toggleDesktopLyrics()
                         }
-                        commandRow("menu.toggle_mini_player", systemImage: "rectangle.inset.bottomright.filled", shortcut: "⌘⇧M") {
+                        commandRow(id: "cmd:mini", "menu.toggle_mini_player", systemImage: "rectangle.inset.bottomright.filled", shortcut: "⌘⇧M") {
                             app.toggleMiniPlayer()
                         }
-                        commandRow("command.palette.toggle_inspector", systemImage: "sidebar.right", shortcut: "⌥⌘U") {
+                        commandRow(id: "cmd:queue", "command.palette.toggle_inspector", systemImage: "sidebar.right", shortcut: "⌥⌘U") {
                             app.isInspectorPresented.toggle()
                         }
-                        commandRow("command.palette.toggle_theme", systemImage: "circle.lefthalf.filled", shortcut: "") {
+                        commandRow(id: "cmd:theme", "command.palette.toggle_theme", systemImage: "circle.lefthalf.filled", shortcut: "") {
                             app.cycleThemeMode()
                         }
-                        commandRow("command.palette.sync_now", systemImage: "arrow.triangle.2.circlepath", shortcut: "⌘R") {
+                        commandRow(id: "cmd:sync", "command.palette.sync_now", systemImage: "arrow.triangle.2.circlepath", shortcut: "⌘R") {
                             app.syncNow()
                         }
                     }
@@ -587,6 +657,13 @@ private struct CommandPaletteOverlayView: View {
                     .padding(.bottom, 10)
                 }
                 .frame(maxHeight: 360)
+                .onHover { inside in
+                    if !inside {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                            hoveredRowId = nil
+                        }
+                    }
+                }
             }
             .frame(width: 560)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -595,13 +672,42 @@ private struct CommandPaletteOverlayView: View {
         }
     }
 
+    @ViewBuilder
+    private func paletteRowButton<Content: View>(
+        id: String,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Content
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .background {
+                    if hoveredRowId == id {
+                        SlidingCapsuleHighlight(kind: .hover)
+                            .matchedGeometryEffect(id: "cmdHoverPill", in: cmdHoverNS)
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                if inside {
+                    hoveredRowId = id
+                } else if hoveredRowId == id {
+                    hoveredRowId = nil
+                }
+            }
+        }
+    }
+
     private func commandRow(
+        id: String,
         _ titleKey: LocalizedStringKey,
         systemImage: String,
         shortcut: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button {
+        paletteRowButton(id: id) {
             action()
             app.isCommandPalettePresented = false
         } label: {
@@ -616,9 +722,9 @@ private struct CommandPaletteOverlayView: View {
                         .foregroundStyle(secondaryText)
                 }
             }
-            .hoverCapsule(accentColor: app.effectiveAccentColor, horizontalPadding: 12, verticalPadding: 7.5)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7.5)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -628,9 +734,9 @@ private enum DockSizeClass: Equatable {
     case ultraCompact
 
     init(width: CGFloat) {
-        if width < 450 {
+        if width < 440 {
             self = .ultraCompact
-        } else if width < 580 {
+        } else if width < 560 {
             self = .compact
         } else {
             self = .regular
@@ -639,10 +745,12 @@ private enum DockSizeClass: Equatable {
 }
 
 /// Apple Music Tahoe-inspired Floating Liquid Glass Player Island.
-/// Uses quantized size-class geometry observation (zero per-pixel relayout during sidebar resize)
-/// and our unified `LiquidProgressScrubber`.
+/// - Sets `hoverOcclusion.isOverDock` while hovered so underlying rows/cards never bleed hover highlights
+/// - Removed redundant desktop-lyrics icon (managed in Settings & ⌘⇧L)
+/// - Crisp vector loading arc on Play button (never blank)
 private struct FloatingPlayerDockView: View {
     @Environment(AppStateModel.self) private var app
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
@@ -694,7 +802,7 @@ private struct FloatingPlayerDockView: View {
                             .truncationMode(.tail)
                         DockSubtitleText(secondaryText: secondaryText)
                     }
-                    .frame(minWidth: 64, maxWidth: isCompact ? 164 : 236, alignment: .leading)
+                    .frame(minWidth: 64, maxWidth: isCompact ? 170 : 250, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
@@ -736,9 +844,7 @@ private struct FloatingPlayerDockView: View {
                                     .fill(accentColor)
                                     .shadow(color: accentColor.opacity(0.32), radius: 8, y: 2)
                                 if app.playback.isLoading {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .tint(.white)
+                                    LiquidLoadingSpinner(color: .white, size: 15, lineWidth: 2.2)
                                 } else {
                                     Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
                                         .font(.system(size: 14, weight: .bold))
@@ -766,7 +872,7 @@ private struct FloatingPlayerDockView: View {
 
                     Spacer(minLength: 4)
 
-                    // Right utility cluster
+                    // Right utility cluster (streamlined — desktop lyrics managed in Settings & ⌘⇧L)
                     HStack(spacing: isUltraCompact ? 4 : (isCompact ? 5 : 6)) {
                         if !isCompact {
                             DockTimeLabel(secondaryText: secondaryText)
@@ -827,19 +933,6 @@ private struct FloatingPlayerDockView: View {
                         }
                         .help(String(localized: "dock.like"))
 
-                        if !isUltraCompact {
-                            HoverCapsuleIconButton(
-                                systemImage: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble",
-                                fontSize: 13.5,
-                                size: 28,
-                                foreground: app.settings.desktopLyricEnabled ? accentColor : secondaryText,
-                                hoverForeground: app.settings.desktopLyricEnabled ? accentColor : primaryText
-                            ) {
-                                app.toggleDesktopLyrics()
-                            }
-                            .help("⌘⇧L")
-                        }
-
                         HoverCapsuleIconButton(
                             systemImage: "list.bullet",
                             fontSize: 13.5,
@@ -871,6 +964,10 @@ private struct FloatingPlayerDockView: View {
             .frame(height: LiquidGlassMetrics.dockHeight)
             .glassEffect(.regular.interactive(), in: .capsule)
             .shadow(color: .black.opacity(0.14), radius: 22, y: 10)
+            .contentShape(Capsule(style: .continuous))
+            .onHover { inside in
+                hoverOcclusion.isOverDock = inside
+            }
             .onGeometryChange(for: DockSizeClass.self) { proxy in
                 DockSizeClass(width: proxy.size.width)
             } action: { newClass in

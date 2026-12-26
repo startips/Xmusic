@@ -3,28 +3,43 @@ import SwiftUI
 import XmusicCore
 
 /// Minimalist immersive full-window Now Playing overlay with cached Metal 4-Orb fluid background,
-/// fused cover + SD/HQ/SQ/HR metadata + single elastic luminous scrubber, and unobstructed
-/// word-by-word lyric stream with hover-revealed bottom lyric utility capsule.
+/// audio-reactive ambient cover aura / bottom-edge spectrum, fused cover + SD/HQ/SQ/HR metadata,
+/// single elastic luminous scrubber, and unobstructed word-by-word lyric stream.
 struct NowPlayingOverlayView: View {
     @Environment(AppStateModel.self) private var app
     let onDismiss: () -> Void
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             if app.settings.dynamicBg {
                 FluidBgMetalView(
                     colors: app.playback.fluidColors,
                     isPlaying: app.playback.isPlaying
                 )
                 .ignoresSafeArea()
+
+                // Light scrim preserving vivid fluid motion while ensuring lyric WCAG AA+ contrast
+                Color.black.opacity(0.14)
+                    .ignoresSafeArea()
             } else {
                 staticBackdrop
                     .ignoresSafeArea()
             }
 
-            // Subtle dark scrim for WCAG AA+ contrast on lyrics
-            Color.black.opacity(0.24)
-                .ignoresSafeArea()
+            // Bottom-edge ambient visualizer layer for `ribbon` and `bars` modes
+            // (completely separated from the single progress scrubber)
+            if app.settings.visualizerMode == "ribbon" || app.settings.visualizerMode == "bars" {
+                SpectrumVisualizerView(
+                    analyzer: app.spectrumAnalyzer,
+                    mode: app.settings.visualizerMode,
+                    isPlaying: app.playback.isPlaying,
+                    tint: .white
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: app.settings.visualizerMode == "ribbon" ? 64 : 44)
+                .padding(.horizontal, 28)
+                .ignoresSafeArea(edges: .bottom)
+            }
 
             VStack(spacing: 0) {
                 topBar
@@ -56,20 +71,16 @@ struct NowPlayingOverlayView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// Clean calm static backdrop when `dynamicBg` is disabled so ON vs OFF is unmistakable.
     private var staticBackdrop: some View {
-        let base = app.playback.fluidColors.base
-        let orb0 = app.playback.fluidColors.orbs.first ?? SIMD4<Float>(0.2, 0.25, 0.35, 0.4)
-        let baseColor = Color(red: Double(base.x), green: Double(base.y), blue: Double(base.z))
-        let glowColor = Color(red: Double(orb0.x), green: Double(orb0.y), blue: Double(orb0.z)).opacity(0.45)
-        return ZStack {
-            baseColor
-            RadialGradient(
-                colors: [glowColor, Color.clear],
-                center: .topLeading,
-                startRadius: 40,
-                endRadius: 640
-            )
-        }
+        LinearGradient(
+            colors: [
+                Color(red: 0.08, green: 0.085, blue: 0.095),
+                Color(red: 0.045, green: 0.048, blue: 0.055),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 
     /// Ultra-clean top bar: only the subtle left dismiss capsule (also bound to Esc).
@@ -124,15 +135,28 @@ struct NowPlayingOverlayView: View {
         return VStack(spacing: vSpacing) {
             Spacer(minLength: 4)
 
-            CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 720) {
-                coverPlaceholder
+            ZStack {
+                if app.settings.visualizerMode == "ambient" {
+                    CoverBeatAuraView(
+                        analyzer: app.spectrumAnalyzer,
+                        color: coverGlowColor,
+                        isPlaying: app.playback.isPlaying,
+                        enabled: true
+                    )
+                    .frame(width: coverSide * 1.18, height: coverSide * 1.18)
+                }
+
+                CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 720) {
+                    coverPlaceholder
+                }
+                .frame(width: coverSide, height: coverSide)
+                .clipShape(RoundedRectangle(cornerRadius: compact ? 16 : 22, style: .continuous))
+                .shadow(color: coverGlowColor.opacity(0.36), radius: compact ? 26 : 38, y: compact ? 8 : 14)
+                .shadow(color: .black.opacity(0.42), radius: compact ? 16 : 24, y: compact ? 10 : 14)
+                .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
+                .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
             }
             .frame(width: coverSide, height: coverSide)
-            .clipShape(RoundedRectangle(cornerRadius: compact ? 16 : 22, style: .continuous))
-            .shadow(color: coverGlowColor.opacity(0.36), radius: compact ? 26 : 38, y: compact ? 8 : 14)
-            .shadow(color: .black.opacity(0.42), radius: compact ? 16 : 24, y: compact ? 10 : 14)
-            .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
-            .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
 
             // Fused title + artist + SD/HQ/SQ/HR quality & source inline metadata
             VStack(spacing: 6) {
@@ -258,9 +282,11 @@ struct NowPlayingOverlayView: View {
                     Button { app.togglePlayPause() } label: {
                         ZStack {
                             if app.playback.isLoading {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.black)
+                                LiquidLoadingSpinner(
+                                    color: Color.black.opacity(0.86),
+                                    size: compact ? 19 : 22,
+                                    lineWidth: 2.5
+                                )
                             } else {
                                 Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: compact ? 19 : 21, weight: .bold))
@@ -333,8 +359,7 @@ private struct NowPlayingLyricColumnView: View {
 
         ZStack(alignment: .bottom) {
             if app.playback.isLoadingLyrics {
-                ProgressView()
-                    .tint(.white)
+                LiquidLoadingSpinner(color: .white.opacity(0.82), size: 22, lineWidth: 2.2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if lyrics.lines.isEmpty {
                 VStack(spacing: 10) {

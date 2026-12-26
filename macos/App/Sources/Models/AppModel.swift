@@ -584,12 +584,17 @@ final class AppStateModel {
     }
 
     var effectiveAccentColor: Color {
+        if settings.dynamicCoverColor, let coverRGB = dynamicCoverAccent {
+            return Color(red: coverRGB.r, green: coverRGB.g, blue: coverRGB.b)
+        }
         if settings.macUseSystemAccent {
             return .accentColor
         }
         let seed = XmusicThemeSeeds.find(id: settings.themeSeedId).color
         return Color(red: seed.r, green: seed.g, blue: seed.b)
     }
+
+    var dynamicCoverAccent: XmusicCore.RGBColor? = nil
 
     var preferredColorScheme: ColorScheme? {
         switch settings.themeMode {
@@ -756,6 +761,7 @@ final class AppStateModel {
         if !next.dynamicCoverColor || playback.currentTrack?.img == nil {
             paletteTask?.cancel()
             paletteTask = nil
+            dynamicCoverAccent = nil
             playback.fluidColors = .defaultForSeed(XmusicThemeSeeds.find(id: next.themeSeedId).color)
         } else if !prev.dynamicCoverColor, let cur = playback.currentTrack {
             loadCoverPalette(for: cur)
@@ -2280,16 +2286,18 @@ final class AppStateModel {
         paletteTask?.cancel()
         let seed = XmusicThemeSeeds.find(id: settings.themeSeedId).color
         guard let img = track.img, !img.isEmpty else {
+            dynamicCoverAccent = nil
             playback.fluidColors = .defaultForSeed(seed)
             return
         }
         let trackId = track.id
         let extractColors = settings.dynamicCoverColor
         if !extractColors {
+            dynamicCoverAccent = nil
             playback.fluidColors = .defaultForSeed(seed)
         }
         paletteTask = Task { [weak self] in
-            let (extracted, image) = await CoverPaletteExtractor.extractWithImage(from: img, fallbackSeed: seed)
+            let (result, image) = await CoverPaletteExtractor.extractFull(from: img, fallbackSeed: seed)
             guard !Task.isCancelled,
                   let self,
                   self.playback.currentTrack?.id == trackId else { return }
@@ -2297,9 +2305,51 @@ final class AppStateModel {
                 self.audioBackend.updateArtwork(image)
             }
             if self.settings.dynamicCoverColor {
-                self.playback.fluidColors = extracted
+                self.playback.fluidColors = result.fluidColors
+                self.dynamicCoverAccent = result.accentColor
+            } else {
+                self.dynamicCoverAccent = nil
             }
         }
+    }
+
+    // MARK: - Listening Stats Helpers (Android ListeningStatsSheet Parity)
+
+    func statsTopTracks(forArtist artist: String?) -> [StatTrackEntry] {
+        guard let statsRepo else { return statsSnapshot.topTracks }
+        return statsRepo.topTracksForArtist(artist, limit: 20)
+    }
+
+    func resolveRecentTrack(_ entry: RecentPlayEntry) -> MusicTrack? {
+        statsRepo?.resolveRecentTrack(entry)
+    }
+
+    @discardableResult
+    func syncStatsTopPlaylist(artist: String?) -> Int {
+        guard let statsRepo, let playlistRepo else { return 0 }
+        let trimmedArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isArtistFiltered = !(trimmedArtist?.isEmpty ?? true)
+        let sourceListId = isArtistFiltered
+            ? "\(ListeningStatsRepository.sourceListIdArtistPrefix)\(trimmedArtist!)"
+            : ListeningStatsRepository.sourceListIdTop20
+        let playlistName: String = isArtistFiltered
+            ? String(format: String(localized: "stats.artist_playlist_name"), trimmedArtist!)
+            : String(localized: "stats.smart_playlist_name")
+        let tracks = statsRepo.resolveTracksForStatsPlaylist(sourceListId: sourceListId)
+        guard !tracks.isEmpty else { return 0 }
+
+        let target = playlistRepo.createUserPlaylist(
+            name: playlistName,
+            source: ListeningStatsRepository.sourceStats,
+            sourceListId: sourceListId
+        )
+        playlistRepo.updateOnlinePlaylistTracks(id: target.id, tracks: tracks)
+        refreshPlaylistSnapshots()
+        let msg: String = isArtistFiltered
+            ? String(format: String(localized: "stats.artist_synced_toast"), playlistName, tracks.count)
+            : String(format: String(localized: "stats.synced_toast"), tracks.count)
+        showToast(msg)
+        return tracks.count
     }
 
     private func handleListeningStatsTick() {

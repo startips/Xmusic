@@ -16,6 +16,78 @@ enum LiquidGlassMetrics {
     static let dockMaxWidth: CGFloat = 780
 }
 
+/// Tracks whether the pointer is currently inside a top-layer floating island/overlay
+/// (e.g. Floating Player Dock, Command Palette, Now Playing) so underlying ScrollView
+/// rows and cards suppress their hover highlight and never bleed through.
+@Observable
+@MainActor
+final class HoverOcclusionModel {
+    var isOverDock: Bool = false
+    var isOverModal: Bool = false
+
+    var isBackgroundOccluded: Bool {
+        isOverDock || isOverModal
+    }
+}
+
+/// Crisp SwiftUI vector rotating arc spinner that respects exact foreground color regardless
+/// of macOS dark/light appearance (avoids AppKit NSProgressIndicator white-on-white bug).
+struct LiquidLoadingSpinner: View {
+    var color: Color = .primary
+    var size: CGFloat = 18
+    var lineWidth: CGFloat = 2.4
+
+    @State private var isSpinning = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(color.opacity(0.18), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0.06, to: 0.72)
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(isSpinning ? 360 : 0))
+                .animation(.linear(duration: 0.85).repeatForever(autoreverses: false), value: isSpinning)
+        }
+        .frame(width: size, height: size)
+        .onAppear { isSpinning = true }
+    }
+}
+
+/// Shared sliding capsule background used with `@Namespace` + `.matchedGeometryEffect`
+/// so hover & selection pills glide fluidly from one menu item to another.
+struct SlidingCapsuleHighlight: View {
+    enum Kind {
+        case hover
+        case selected(Color)
+    }
+
+    let kind: Kind
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        switch kind {
+        case .hover:
+            Capsule(style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.055))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07),
+                            lineWidth: 0.6
+                        )
+                )
+        case .selected(let accent):
+            Capsule(style: .continuous)
+                .fill(accent.opacity(colorScheme == .dark ? 0.22 : 0.14))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(accent.opacity(colorScheme == .dark ? 0.34 : 0.24), lineWidth: 0.7)
+                )
+        }
+    }
+}
+
 /// Atmospheric Apple Music Tahoe top hero wash that softly extends artwork color
 /// underneath the floating macOS 26 Liquid Glass sidebar and toolbar via `.backgroundExtensionEffect()`.
 ///
@@ -25,11 +97,12 @@ struct LiquidGlassHeroBackdrop: View {
     let artworkURL: String?
     let accentColor: Color
     var height: CGFloat = 320
+    var useCoverArtwork: Bool = true
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
-            if let artworkURL, !artworkURL.isEmpty {
+            if useCoverArtwork, let artworkURL, !artworkURL.isEmpty {
                 CachedAsyncImage(urlString: artworkURL, maxPixelSize: 64) {
                     accentGradient
                 }

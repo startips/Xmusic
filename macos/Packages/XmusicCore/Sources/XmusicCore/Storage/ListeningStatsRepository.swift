@@ -69,6 +69,19 @@ public struct ArtistStat: Equatable, Identifiable, Sendable {
     public let totalSeconds: Int64
 }
 
+public struct TrendPoint: Equatable, Identifiable, Sendable {
+    public var id: String { dateKey }
+    public let dateKey: String
+    public let label: String
+    public let seconds: Int64
+
+    public init(dateKey: String, label: String, seconds: Int64) {
+        self.dateKey = dateKey
+        self.label = label
+        self.seconds = seconds
+    }
+}
+
 public struct ListeningStatsSnapshot: Equatable, Sendable {
     public var totalSeconds: Int64
     public var totalPlays: Int
@@ -80,6 +93,22 @@ public struct ListeningStatsSnapshot: Equatable, Sendable {
     public var topArtists: [ArtistStat]
     public var topTracks: [StatTrackEntry]
     public var recentHistory: [RecentPlayEntry]
+
+    /// 4 listening periods aligned with Android `ListeningStatsSheet`:
+    /// 0: Morning (05–11), 1: Afternoon (12–17), 2: Evening (18–22), 3: Night (23, 00–04).
+    public var periodSeconds: [Int64] {
+        var buckets: [Int64] = [0, 0, 0, 0]
+        for hour in 0..<min(24, hourlySeconds.count) {
+            let val = max(0, hourlySeconds[hour])
+            switch hour {
+            case 5...11: buckets[0] += val
+            case 12...17: buckets[1] += val
+            case 18...22: buckets[2] += val
+            default: buckets[3] += val
+            }
+        }
+        return buckets
+    }
 
     public init(
         totalSeconds: Int64 = 0,
@@ -313,6 +342,48 @@ public final class ListeningStatsRepository: @unchecked Sendable {
         let entries = lock.withLock { Array(displayRaw.tracks.values) }
         return Self.filterTopTracksForArtist(entries, artistFilter: artistFilter, limit: Self.maxTopTracks)
             .compactMap { $0.toMusicTrack() }
+    }
+
+    public func topTracksForArtist(_ artist: String?, limit: Int = 20) -> [StatTrackEntry] {
+        let entries = lock.withLock { Array(displayRaw.tracks.values) }
+        return Self.filterTopTracksForArtist(entries, artistFilter: artist, limit: limit)
+    }
+
+    public func resolveRecentTrack(_ entry: RecentPlayEntry) -> MusicTrack? {
+        if let stored = lock.withLock({ displayRaw.tracks[entry.id] }),
+           let track = stored.toMusicTrack() {
+            return track
+        }
+        guard !entry.id.isEmpty, !entry.source.isEmpty else { return nil }
+        let prefix = "\(entry.source)_"
+        let songId = entry.id.hasPrefix(prefix) ? String(entry.id.dropFirst(prefix.count)) : entry.id
+        return MusicTrack(
+            id: entry.id,
+            source: entry.source,
+            songId: songId,
+            name: entry.name,
+            singer: entry.singer,
+            albumName: "",
+            img: entry.img
+        )
+    }
+
+    public static func buildTrendPoints(
+        dailySeconds: [String: Int64],
+        days: Int,
+        today: Date = Date()
+    ) -> [TrendPoint] {
+        let count = max(1, days)
+        let cal = Calendar.current
+        var points: [TrendPoint] = []
+        points.reserveCapacity(count)
+        for offset in stride(from: count - 1, through: 0, by: -1) {
+            guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
+            let key = formatISODate(date)
+            let label = String(key.suffix(5)) // MM-dd
+            points.append(TrendPoint(dateKey: key, label: label, seconds: max(0, dailySeconds[key] ?? 0)))
+        }
+        return points
     }
 
     public static func isValidStatsSourceListId(_ sourceListId: String?) -> Bool {

@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 import XmusicCore
 
-/// Real-time 1024-pt FFT visualizer supporting `bars` and `ribbon` modes.
-/// Automatically registers/unregisters as a spectrum consumer and pauses `TimelineView`
-/// when not playing, occluded, miniaturized, closed, or when the app is hidden.
+/// Real-time 1024-pt FFT visualizer supporting `bars`, `ribbon`, and `ambient` modes.
+/// Positioned cleanly as a full-width ambient layer along the bottom edge of Now Playing
+/// (never stacked above the progress scrubber!) so it never mimics a second progress bar.
 struct SpectrumVisualizerView: View {
     let analyzer: AudioSpectrumAnalyzer
     let mode: String
@@ -17,7 +17,7 @@ struct SpectrumVisualizerView: View {
 
     var body: some View {
         let active = isPlaying && mode != "off" && !reduceMotion && isWindowVisible
-        if mode == "off" {
+        if mode == "off" || mode == "ambient" {
             EmptyView()
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !active)) { _ in
@@ -27,54 +27,66 @@ struct SpectrumVisualizerView: View {
                     guard !bars.isEmpty, size.width > 0, size.height > 0 else { return }
 
                     if mode == "ribbon" {
-                        var path = Path()
-                        let midY = size.height * 0.5
-                        for i in 0..<bars.count {
-                            let x = size.width * CGFloat(i) / CGFloat(max(1, bars.count - 1))
-                            let amp = CGFloat(bars[i]) * (size.height * 0.44)
-                            let y = midY - ((i % 2 == 0 ? 1 : -1) * amp)
+                        // Smooth full-width dual silk ribbons along bottom edge
+                        let points = bars.count
+                        var upper = Path()
+                        var fillPath = Path()
+                        let baseline = size.height
+                        fillPath.move(to: CGPoint(x: 0, y: baseline))
+                        for i in 0..<points {
+                            let x = size.width * CGFloat(i) / CGFloat(max(1, points - 1))
+                            let prev = bars[max(0, i - 1)]
+                            let curr = bars[i]
+                            let next = bars[min(points - 1, i + 1)]
+                            let smooth = CGFloat((prev + curr * 2 + next) * 0.25)
+                            let y = max(4, baseline - (6 + smooth * (size.height - 10)))
                             if i == 0 {
-                                path.move(to: CGPoint(x: x, y: y))
+                                upper.move(to: CGPoint(x: x, y: y))
                             } else {
-                                path.addLine(to: CGPoint(x: x, y: y))
+                                let prevX = size.width * CGFloat(i - 1) / CGFloat(max(1, points - 1))
+                                let midX = (prevX + x) * 0.5
+                                upper.addQuadCurve(to: CGPoint(x: x, y: y), control: CGPoint(x: midX, y: y))
                             }
+                            fillPath.addLine(to: CGPoint(x: x, y: y))
                         }
-                        context.stroke(
-                            path,
-                            with: .color(tint.opacity(0.85)),
-                            style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
-                        )
-                    } else if mode == "ambient" {
-                        let energy = bars.reduce(Float(0), +) / Float(max(1, bars.count))
-                        let midY = size.height * 0.55
-                        var wave = Path()
-                        wave.move(to: CGPoint(x: 0, y: size.height))
-                        for i in 0..<bars.count {
-                            let x = size.width * CGFloat(i) / CGFloat(max(1, bars.count - 1))
-                            let smoothed = CGFloat(bars[i] * 0.65 + energy * 0.35)
-                            let y = max(2, midY - smoothed * size.height * 0.45)
-                            wave.addLine(to: CGPoint(x: x, y: y))
-                        }
-                        wave.addLine(to: CGPoint(x: size.width, y: size.height))
-                        wave.closeSubpath()
+                        fillPath.addLine(to: CGPoint(x: size.width, y: baseline))
+                        fillPath.closeSubpath()
+
                         context.fill(
-                            wave,
+                            fillPath,
                             with: .linearGradient(
-                                Gradient(colors: [tint.opacity(0.45), tint.opacity(0.05)]),
+                                Gradient(colors: [tint.opacity(0.22), tint.opacity(0.02)]),
                                 startPoint: CGPoint(x: size.width * 0.5, y: 0),
                                 endPoint: CGPoint(x: size.width * 0.5, y: size.height)
                             )
                         )
+                        context.stroke(
+                            upper,
+                            with: .color(tint.opacity(0.42)),
+                            style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+                        )
                     } else {
+                        // Subtle glass bottom-edge frequency bars (low-contrast ambient rhythm)
                         let count = bars.count
-                        let gap: CGFloat = 3
-                        let barW = max(2, (size.width - CGFloat(count - 1) * gap) / CGFloat(count))
+                        let gap: CGFloat = 5
+                        let barW = max(2.5, (size.width - CGFloat(count - 1) * gap) / CGFloat(count))
                         for i in 0..<count {
-                            let h = max(3, CGFloat(bars[i]) * size.height)
+                            let norm = CGFloat(bars[i])
+                            let h = max(2.5, norm * (size.height - 4))
                             let x = CGFloat(i) * (barW + gap)
                             let rect = CGRect(x: x, y: size.height - h, width: barW, height: h)
                             let rounded = Path(roundedRect: rect, cornerRadius: barW * 0.5)
-                            context.fill(rounded, with: .color(tint.opacity(0.38 + 0.62 * Double(bars[i]))))
+                            context.fill(
+                                rounded,
+                                with: .linearGradient(
+                                    Gradient(colors: [
+                                        tint.opacity(0.18 + 0.36 * Double(norm)),
+                                        tint.opacity(0.04)
+                                    ]),
+                                    startPoint: CGPoint(x: x, y: size.height - h),
+                                    endPoint: CGPoint(x: x, y: size.height)
+                                )
+                            )
                         }
                     }
                 }
@@ -88,7 +100,71 @@ struct SpectrumVisualizerView: View {
             .onAppear { syncConsumer(shouldRegister: active) }
             .onChange(of: active) { _, next in syncConsumer(shouldRegister: next) }
             .onDisappear { syncConsumer(shouldRegister: false) }
+            .allowsHitTesting(false)
         }
+    }
+
+    private func syncConsumer(shouldRegister: Bool) {
+        if shouldRegister && !isConsumerRegistered {
+            isConsumerRegistered = true
+            analyzer.registerConsumer()
+        } else if !shouldRegister && isConsumerRegistered {
+            isConsumerRegistered = false
+            analyzer.unregisterConsumer()
+        }
+    }
+}
+
+/// Real-time FFT bass-energy breathing aura rendered directly behind the Now Playing
+/// album artwork when `visualizerMode == "ambient"` (zero extra UI chrome).
+struct CoverBeatAuraView: View {
+    let analyzer: AudioSpectrumAnalyzer
+    let color: Color
+    let isPlaying: Bool
+    let enabled: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isWindowVisible = true
+    @State private var isConsumerRegistered = false
+
+    var body: some View {
+        let active = enabled && isPlaying && !reduceMotion && isWindowVisible
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { _ in
+            let energy: Double = {
+                guard active else { return 0.0 }
+                let bars = analyzer.sampleSpectrum().bars
+                guard !bars.isEmpty else { return 0.0 }
+                let lowSlice = bars.prefix(6)
+                let avg = lowSlice.reduce(Float(0), +) / Float(lowSlice.count)
+                return min(1.0, max(0.0, Double(avg)))
+            }()
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            color.opacity(0.32 + 0.34 * energy),
+                            color.opacity(0.10 + 0.14 * energy),
+                            Color.clear
+                        ],
+                        center: .center,
+                        startRadius: 20,
+                        endRadius: 220
+                    )
+                )
+                .scaleEffect(1.0 + 0.18 * energy)
+                .blur(radius: 24)
+        }
+        .background(
+            WindowVisibilityObserverView { visible in
+                isWindowVisible = visible
+                syncConsumer(shouldRegister: enabled && isPlaying && !reduceMotion && visible)
+            }
+        )
+        .onAppear { syncConsumer(shouldRegister: active) }
+        .onChange(of: active) { _, next in syncConsumer(shouldRegister: next) }
+        .onDisappear { syncConsumer(shouldRegister: false) }
+        .allowsHitTesting(false)
     }
 
     private func syncConsumer(shouldRegister: Bool) {

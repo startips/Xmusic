@@ -79,7 +79,8 @@ struct MainDetailContentView: View {
             LiquidGlassHeroBackdrop(
                 artworkURL: app.searchResults.first?.img,
                 accentColor: app.effectiveAccentColor,
-                height: 220
+                height: 220,
+                useCoverArtwork: app.settings.dynamicCoverColor
             )
 
             ScrollView {
@@ -151,7 +152,8 @@ struct MainDetailContentView: View {
                 LiquidGlassHeroBackdrop(
                     artworkURL: detail.info.img,
                     accentColor: app.effectiveAccentColor,
-                    height: 320
+                    height: 320,
+                    useCoverArtwork: app.settings.dynamicCoverColor
                 )
 
                 ScrollView {
@@ -267,7 +269,8 @@ struct MainDetailContentView: View {
                 LiquidGlassHeroBackdrop(
                     artworkURL: app.songLists.first?.img,
                     accentColor: app.effectiveAccentColor,
-                    height: 210
+                    height: 210,
+                    useCoverArtwork: app.settings.dynamicCoverColor
                 )
 
                 ScrollView {
@@ -343,7 +346,8 @@ struct MainDetailContentView: View {
             LiquidGlassHeroBackdrop(
                 artworkURL: app.leaderboardTracks.first?.img,
                 accentColor: app.effectiveAccentColor,
-                height: 260
+                height: 260,
+                useCoverArtwork: app.settings.dynamicCoverColor
             )
 
             ScrollView {
@@ -474,7 +478,8 @@ struct MainDetailContentView: View {
             LiquidGlassHeroBackdrop(
                 artworkURL: heroCover,
                 accentColor: app.effectiveAccentColor,
-                height: 310
+                height: 310,
+                useCoverArtwork: app.settings.dynamicCoverColor
             )
 
             ScrollView {
@@ -642,7 +647,8 @@ struct MainDetailContentView: View {
             LiquidGlassHeroBackdrop(
                 artworkURL: heroArtwork,
                 accentColor: fallbackTint,
-                height: 290
+                height: 290,
+                useCoverArtwork: app.settings.dynamicCoverColor
             )
 
             ScrollView {
@@ -782,131 +788,13 @@ struct MainDetailContentView: View {
         }
     }
 
-    // MARK: - Listening Stats Screen
+    // MARK: - Listening Stats Screen (Android ListeningStatsSheet Parity)
 
     private var statsScreen: some View {
-        let snap = app.statsSnapshot
-        return ZStack(alignment: .top) {
-            LiquidGlassHeroBackdrop(
-                artworkURL: snap.topTracks.first?.img,
-                accentColor: app.effectiveAccentColor,
-                height: 220
-            )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text("nav.stats")
-                        .font(.system(size: 28, weight: .bold))
-                        .tracking(-0.4)
-                        .foregroundStyle(primaryText)
-
-                    GlassEffectContainer(spacing: 14) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 156), spacing: 14)], spacing: 14) {
-                            statMetricCard(title: "stats.total_time", value: formatStatsDuration(snap.totalSeconds), symbol: "clock.fill")
-                            statMetricCard(title: "stats.total_plays", value: "\(snap.totalPlays)", symbol: "play.circle.fill")
-                            statMetricCard(title: "stats.today", value: formatStatsDuration(snap.todaySeconds), symbol: "sun.max.fill")
-                            statMetricCard(title: "stats.streak", value: "\(snap.streakDays)", symbol: "flame.fill")
-                        }
-                    }
-
-                    // 24-Hour Listening Activity Distribution Chart
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("stats.hourly_chart")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(primaryText)
-
-                        let maxHour = max(1, snap.hourlySeconds.max() ?? 1)
-                        HStack(alignment: .bottom, spacing: 5) {
-                            ForEach(0..<24, id: \.self) { hour in
-                                let val = hour < snap.hourlySeconds.count ? snap.hourlySeconds[hour] : 0
-                                let ratio = CGFloat(val) / CGFloat(maxHour)
-                                VStack(spacing: 5) {
-                                    Capsule(style: .continuous)
-                                        .fill(
-                                            val > 0
-                                                ? app.effectiveAccentColor.opacity(0.38 + 0.62 * Double(ratio))
-                                                : Color.primary.opacity(0.08)
-                                        )
-                                        .frame(height: max(5, ratio * 74))
-                                    if hour % 6 == 0 {
-                                        Text(String(format: "%02d", hour))
-                                            .font(.system(size: 9.5, weight: .medium))
-                                            .monospacedDigit()
-                                            .foregroundStyle(secondaryText)
-                                    } else {
-                                        Text(" ")
-                                            .font(.system(size: 9.5))
-                                    }
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                        }
-                        .frame(height: 94)
-                        .padding(16)
-                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-
-                    if !snap.topArtists.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("stats.top_artists")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(primaryText)
-
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(snap.topArtists.prefix(10)) { artist in
-                                        HStack(spacing: 6) {
-                                            Text(artist.singer)
-                                                .font(.system(size: 12.5, weight: .medium))
-                                                .foregroundStyle(primaryText)
-                                            Text("\(artist.playCount)")
-                                                .font(.system(size: 11, weight: .semibold))
-                                                .monospacedDigit()
-                                                .foregroundStyle(app.effectiveAccentColor)
-                                        }
-                                        .padding(.horizontal, 13)
-                                        .padding(.vertical, 7)
-                                        .glassEffect(.regular, in: .capsule)
-                                    }
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                    }
-
-                    if !snap.topTracks.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("stats.top_tracks")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(primaryText)
-
-                            VStack(spacing: 4) {
-                                ForEach(Array(snap.topTracks.prefix(15).enumerated()), id: \.element.id) { idx, entry in
-                                    StatsTopTrackRowView(
-                                        rank: idx + 1,
-                                        entry: entry,
-                                        accentColor: app.effectiveAccentColor,
-                                        primaryText: primaryText,
-                                        secondaryText: secondaryText,
-                                        onPlay: {
-                                            if let t = entry.toMusicTrack() {
-                                                app.playTrack(t)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        emptyStateView(systemImage: "clock.arrow.circlepath", message: String(localized: "stats.empty"))
-                    }
-                }
-                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
-                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
-            }
-            .scrollEdgeEffectStyle(.soft, for: .all)
-        }
+        ListeningStatsScreenView(
+            primaryText: primaryText,
+            secondaryText: secondaryText
+        )
     }
 
     // MARK: - Helpers
@@ -1000,14 +888,6 @@ struct MainDetailContentView: View {
         }
     }
 
-    private func formatStatsDuration(_ seconds: Int64) -> String {
-        let mins = seconds / 60
-        if mins < 60 { return "\(mins)m" }
-        let hrs = mins / 60
-        let rem = mins % 60
-        return "\(hrs)h \(rem)m"
-    }
-
     private func makeTrackTable(tracks: [MusicTrack], removableListId: String?) -> some View {
         TrackListTableView(
             tracks: tracks,
@@ -1038,9 +918,11 @@ private struct SongListCardView: View {
     let primaryText: Color
     let secondaryText: Color
     let onOpen: () -> Void
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @State private var isHovered = false
 
     var body: some View {
+        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         VStack(alignment: .leading, spacing: 9) {
             ZStack {
                 CachedAsyncImage(urlString: item.img, maxPixelSize: 380) {
@@ -1086,18 +968,18 @@ private struct SongListCardView: View {
                             .frame(width: 34, height: 34)
                             .glassEffect(.clear.interactive(), in: .circle)
                             .padding(10)
-                            .opacity(isHovered ? 1 : 0)
-                            .scaleEffect(isHovered ? 1 : 0.85)
+                            .opacity(effectiveHovered ? 1 : 0)
+                            .scaleEffect(effectiveHovered ? 1 : 0.85)
                     }
                 }
             }
             .shadow(
-                color: .black.opacity(isHovered ? 0.24 : 0.12),
-                radius: isHovered ? 18 : 10,
-                y: isHovered ? 8 : 4
+                color: .black.opacity(effectiveHovered ? 0.24 : 0.12),
+                radius: effectiveHovered ? 18 : 10,
+                y: effectiveHovered ? 8 : 4
             )
-            .scaleEffect(isHovered ? 1.025 : 1.0)
-            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isHovered)
+            .scaleEffect(effectiveHovered ? 1.025 : 1.0)
+            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: effectiveHovered)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)
@@ -1124,34 +1006,18 @@ private struct SongListCardView: View {
 // MARK: - Inline Responsive Track Table (Apple Music Tahoe Rhythm)
 
 private enum TrackTableLayoutBucket: Equatable {
-    case wide
-    case medium
-    case compact
+    case regular
     case narrow
 
+    /// Keep regular columns stable across normal sidebar expand/collapse widths (680pt..1400pt+)
+    /// so toggling the sidebar never triggers a mid-animation structural layout snap.
     init(width: CGFloat) {
-        if width >= 820 {
-            self = .wide
-        } else if width >= 760 {
-            self = .medium
-        } else if width >= 620 {
-            self = .compact
-        } else {
-            self = .narrow
-        }
+        self = width < 540 ? .narrow : .regular
     }
 
-    var showAlbum: Bool { self != .narrow }
-    var artistWidth: CGFloat {
-        switch self {
-        case .wide, .medium: return 160
-        case .compact: return 124
-        case .narrow: return 110
-        }
-    }
-    var albumWidth: CGFloat {
-        self == .wide ? 160 : 124
-    }
+    var showAlbum: Bool { self == .regular }
+    var artistWidth: CGFloat { self == .regular ? 148 : 112 }
+    var albumWidth: CGFloat { 148 }
 }
 
 private struct TrackListTableView: View {
@@ -1170,7 +1036,7 @@ private struct TrackListTableView: View {
     let onSwitchSource: (MusicTrack) -> Void
     let onRemoveFromList: ((MusicTrack) -> Void)?
 
-    @State private var layoutBucket: TrackTableLayoutBucket = .wide
+    @State private var layoutBucket: TrackTableLayoutBucket = .regular
 
     var body: some View {
         let showAlbum = layoutBucket.showAlbum
@@ -1277,9 +1143,11 @@ private struct TrackRowView: View {
     let onEnqueueNext: () -> Void
     let onToggleLike: () -> Void
 
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @State private var isHovered = false
 
     var body: some View {
+        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         HStack(spacing: 12) {
             HStack(spacing: 10) {
                 Group {
@@ -1305,7 +1173,7 @@ private struct TrackRowView: View {
                                         .foregroundStyle(accentColor.opacity(0.8))
                                 )
                         }
-                        if isHovered || isCurrent {
+                        if effectiveHovered || isCurrent {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(Color.black.opacity(0.36))
                             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -1351,7 +1219,7 @@ private struct TrackRowView: View {
             }
 
             HStack(spacing: 4) {
-                if isHovered {
+                if effectiveHovered {
                     HoverCapsuleIconButton(
                         systemImage: isLiked ? "heart.fill" : "heart",
                         fontSize: 12,
@@ -1385,7 +1253,7 @@ private struct TrackRowView: View {
                 .fill(
                     isCurrent
                         ? accentColor.opacity(0.11)
-                        : (isHovered ? Color.primary.opacity(0.055) : Color.clear)
+                        : (effectiveHovered ? Color.primary.opacity(0.055) : Color.clear)
                 )
         )
         .contentShape(Rectangle())
@@ -1419,9 +1287,11 @@ private struct RadioCandidateRowView: View {
     let onToggleLike: () -> Void
     let onDislike: () -> Void
 
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @State private var isHovered = false
 
     var body: some View {
+        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         let track = candidate.track
         HStack(spacing: 12) {
             Button(action: onPlay) {
@@ -1435,7 +1305,7 @@ private struct RadioCandidateRowView: View {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.black.opacity(0.38))
                         LiquidGlassPlayingBars(isPlaying: isPlaying, tint: .white)
-                    } else if isHovered {
+                    } else if effectiveHovered {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.black.opacity(0.36))
                         Image(systemName: "play.fill")
@@ -1496,11 +1366,592 @@ private struct RadioCandidateRowView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isCurrent ? accentColor.opacity(0.11) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
+                .fill(isCurrent ? accentColor.opacity(0.11) : (effectiveHovered ? Color.primary.opacity(0.05) : Color.clear))
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture(count: 2, perform: onPlay)
+    }
+}
+
+private func formatStatsDuration(_ seconds: Int64) -> String {
+    let mins = max(0, seconds / 60)
+    if mins < 60 { return "\(mins)m" }
+    let hrs = mins / 60
+    let rem = mins % 60
+    return "\(hrs)h \(rem)m"
+}
+
+private enum StatsTabOption: String, CaseIterable, Identifiable, Hashable {
+    case overview
+    case recent
+
+    var id: String { rawValue }
+    var labelKey: LocalizedStringKey {
+        switch self {
+        case .overview: return "stats.tab.overview"
+        case .recent: return "stats.tab.recent"
+        }
+    }
+}
+
+private enum StatsTrendRange: Int, CaseIterable, Identifiable, Hashable {
+    case days7 = 7
+    case days30 = 30
+
+    var id: Int { rawValue }
+    var labelKey: LocalizedStringKey {
+        switch self {
+        case .days7: return "stats.trend.7d"
+        case .days30: return "stats.trend.30d"
+        }
+    }
+}
+
+/// Full Android `ListeningStatsSheet` parity implemented in native macOS 26 Tahoe Liquid Glass:
+/// - Header + Streak fire capsule + Overview / Recent Plays segmented switcher
+/// - Hero Summary card (Total Listening Time + Today / This Week / Total Plays)
+/// - 7D / 30D Listening Trend chart with peak label & hover date tooltip
+/// - 4-Period Active Hours distribution (Morning / Afternoon / Evening / Late Night)
+/// - Interactive Top Artists filter pills filtering Top Tracks live
+/// - Top Tracks header with Play All & Sync to Smart Playlist actions
+/// - Reverse-chronological Recent Plays timeline
+private struct ListeningStatsScreenView: View {
+    @Environment(AppStateModel.self) private var app
+    let primaryText: Color
+    let secondaryText: Color
+
+    @State private var selectedTab: StatsTabOption = .overview
+    @State private var trendRange: StatsTrendRange = .days7
+    @State private var selectedArtist: String? = nil
+    @State private var hoveredTrendPointId: String? = nil
+
+    var body: some View {
+        let snap = app.statsSnapshot
+        let filteredTracks = app.statsTopTracks(forArtist: selectedArtist)
+
+        ZStack(alignment: .top) {
+            LiquidGlassHeroBackdrop(
+                artworkURL: snap.topTracks.first?.img,
+                accentColor: app.effectiveAccentColor,
+                height: 220,
+                useCoverArtwork: app.settings.dynamicCoverColor
+            )
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text("nav.stats")
+                            .font(.system(size: 28, weight: .bold))
+                            .tracking(-0.4)
+                            .foregroundStyle(primaryText)
+
+                        if snap.streakDays > 0 {
+                            HStack(spacing: 4) {
+                                Image(systemName: "flame.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(app.effectiveAccentColor)
+                                Text(String(format: String(localized: "stats.streak_badge"), Int64(snap.streakDays)))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(app.effectiveAccentColor)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(app.effectiveAccentColor.opacity(0.14), in: Capsule())
+                            .overlay(
+                                Capsule().strokeBorder(app.effectiveAccentColor.opacity(0.24), lineWidth: 0.6)
+                            )
+                        }
+
+                        Spacer(minLength: 12)
+
+                        LiquidGlassSegmentPicker(
+                            options: StatsTabOption.allCases,
+                            selection: $selectedTab,
+                            title: { $0.labelKey },
+                            accentColor: app.effectiveAccentColor
+                        )
+                    }
+
+                    if selectedTab == .overview {
+                        heroSummaryCard(snap: snap)
+
+                        HStack(alignment: .top, spacing: 16) {
+                            trendChartCard(dailySeconds: snap.dailySeconds)
+                                .frame(maxWidth: .infinity)
+                            periodDistributionCard(periodSeconds: snap.periodSeconds)
+                                .frame(width: 286)
+                        }
+
+                        if !snap.topArtists.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("stats.top_artists")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    GlassEffectContainer(spacing: 8) {
+                                        HStack(spacing: 8) {
+                                            artistFilterPill(label: String(localized: "stats.filter.all"), count: nil, isSelected: selectedArtist == nil) {
+                                                selectedArtist = nil
+                                            }
+                                            ForEach(snap.topArtists.prefix(16)) { artist in
+                                                let active = selectedArtist == artist.singer
+                                                artistFilterPill(label: artist.singer, count: artist.playCount, isSelected: active) {
+                                                    selectedArtist = active ? nil : artist.singer
+                                                }
+                                            }
+                                        }
+                                        .padding(.vertical, 3)
+                                    }
+                                }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(alignment: .center, spacing: 10) {
+                                let titleText: String = {
+                                    if let artist = selectedArtist, !artist.isEmpty {
+                                        return String(format: String(localized: "stats.artist_tracks_count"), artist, Int64(filteredTracks.count))
+                                    }
+                                    return String(format: String(localized: "stats.top_tracks_count"), Int64(filteredTracks.count))
+                                }()
+                                Text(titleText)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+                                    .lineLimit(1)
+
+                                Spacer()
+
+                                if !filteredTracks.isEmpty {
+                                    GlassEffectContainer(spacing: 8) {
+                                        HStack(spacing: 8) {
+                                            Button {
+                                                let tracks = filteredTracks.compactMap { $0.toMusicTrack() }
+                                                if let first = tracks.first {
+                                                    app.playTrack(first, fromList: tracks)
+                                                }
+                                            } label: {
+                                                Label("stats.play_top", systemImage: "play.fill")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                            }
+                                            .buttonStyle(.glassProminent)
+                                            .controlSize(.regular)
+
+                                            Button {
+                                                app.syncStatsTopPlaylist(artist: selectedArtist)
+                                            } label: {
+                                                let btnLabel: String = {
+                                                    if let artist = selectedArtist, !artist.isEmpty {
+                                                        return String(format: String(localized: "stats.sync_artist_playlist"), artist)
+                                                    }
+                                                    return String(localized: "stats.sync_playlist")
+                                                }()
+                                                Label(btnLabel, systemImage: "text.badge.plus")
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .foregroundStyle(primaryText)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 6)
+                                                    .contentShape(Capsule())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .glassEffect(.regular.interactive(), in: .capsule)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if filteredTracks.isEmpty {
+                                statsEmptyCard(symbol: "clock.arrow.circlepath", message: String(localized: "stats.empty"))
+                            } else {
+                                VStack(spacing: 4) {
+                                    ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { idx, entry in
+                                        StatsTopTrackRowView(
+                                            rank: idx + 1,
+                                            entry: entry,
+                                            accentColor: app.effectiveAccentColor,
+                                            primaryText: primaryText,
+                                            secondaryText: secondaryText,
+                                            onPlay: {
+                                                let all = filteredTracks.compactMap { $0.toMusicTrack() }
+                                                if let t = entry.toMusicTrack() {
+                                                    app.playTrack(t, fromList: all.isEmpty ? [t] : all)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if snap.recentHistory.isEmpty {
+                            statsEmptyCard(symbol: "music.note.list", message: String(localized: "stats.recent.empty"))
+                        } else {
+                            LazyVStack(spacing: 4) {
+                                ForEach(Array(snap.recentHistory.enumerated()), id: \.offset) { _, entry in
+                                    StatsRecentPlayRowView(
+                                        entry: entry,
+                                        timeText: formatRecentTime(entry.playedAt),
+                                        accentColor: app.effectiveAccentColor,
+                                        primaryText: primaryText,
+                                        secondaryText: secondaryText,
+                                        onPlay: {
+                                            if let track = app.resolveRecentTrack(entry) {
+                                                app.playTrack(track)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                .padding(.top, 20)
+                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .all)
+        }
+        .onChange(of: snap.topArtists) { _, newArtists in
+            if let cur = selectedArtist,
+               !newArtists.contains(where: { $0.singer.caseInsensitiveCompare(cur) == .orderedSame }) {
+                selectedArtist = nil
+            }
+        }
+    }
+
+    private func heroSummaryCard(snap: ListeningStatsSnapshot) -> some View {
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "headphones")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(app.effectiveAccentColor)
+                    Text("stats.total_time")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(secondaryText)
+                }
+                Text(formatStatsDuration(snap.totalSeconds))
+                    .font(.system(size: 32, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(primaryText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Divider().frame(height: 44).opacity(0.4)
+
+            HStack(spacing: 24) {
+                summarySubMetric(title: "stats.today", value: formatStatsDuration(snap.todaySeconds), symbol: "sun.max.fill")
+                summarySubMetric(title: "stats.week", value: formatStatsDuration(snap.weekSeconds), symbol: "calendar")
+                summarySubMetric(title: "stats.total_plays", value: "\(snap.totalPlays)", symbol: "play.circle.fill")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 18)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func summarySubMetric(title: LocalizedStringKey, value: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(app.effectiveAccentColor)
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(secondaryText)
+            }
+            Text(value)
+                .font(.system(size: 18, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(primaryText)
+        }
+        .frame(minWidth: 88, alignment: .leading)
+    }
+
+    private func trendChartCard(dailySeconds: [String: Int64]) -> some View {
+        let points = ListeningStatsRepository.buildTrendPoints(dailySeconds: dailySeconds, days: trendRange.rawValue)
+        let maxSec = points.map(\.seconds).max() ?? 0
+        let safeMax = max(1, maxSec)
+        let hoveredPt = points.first(where: { $0.id == hoveredTrendPointId })
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("stats.trend.title")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(primaryText)
+                    if let hoveredPt {
+                        Text("\(hoveredPt.label) · \(formatStatsDuration(hoveredPt.seconds))")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(app.effectiveAccentColor)
+                    } else if maxSec > 0 {
+                        Text(String(format: String(localized: "stats.trend.peak"), formatStatsDuration(maxSec)))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(secondaryText)
+                    } else {
+                        Text(" ")
+                            .font(.system(size: 11.5))
+                    }
+                }
+                Spacer()
+                LiquidGlassSegmentPicker(
+                    options: StatsTrendRange.allCases,
+                    selection: $trendRange,
+                    title: { $0.labelKey },
+                    accentColor: app.effectiveAccentColor
+                )
+            }
+
+            HStack(alignment: .bottom, spacing: trendRange == .days7 ? 12 : 4) {
+                ForEach(points) { pt in
+                    let ratio = CGFloat(pt.seconds) / CGFloat(safeMax)
+                    let isPeak = maxSec > 0 && pt.seconds == maxSec
+                    let isHovered = hoveredTrendPointId == pt.id
+                    VStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        Capsule(style: .continuous)
+                            .fill(
+                                pt.seconds > 0
+                                    ? (isPeak || isHovered ? app.effectiveAccentColor : app.effectiveAccentColor.opacity(0.62))
+                                    : Color.primary.opacity(0.10)
+                            )
+                            .frame(
+                                maxWidth: trendRange == .days7 ? 24 : .infinity,
+                                minHeight: pt.seconds > 0 ? max(7, ratio * 92) : 4,
+                                maxHeight: pt.seconds > 0 ? max(7, ratio * 92) : 4
+                            )
+                        if trendRange == .days7 {
+                            Text(pt.label)
+                                .font(.system(size: 10, weight: isHovered ? .semibold : .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(isHovered ? primaryText : secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside {
+                            hoveredTrendPointId = pt.id
+                        } else if hoveredTrendPointId == pt.id {
+                            hoveredTrendPointId = nil
+                        }
+                    }
+                }
+            }
+            .frame(height: 116)
+
+            if trendRange == .days30, let first = points.first, let last = points.last {
+                let mid = points[points.count / 2]
+                HStack {
+                    Text(first.label)
+                    Spacer()
+                    Text(mid.label)
+                    Spacer()
+                    Text(last.label)
+                }
+                .font(.system(size: 10, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(secondaryText)
+            }
+        }
+        .padding(18)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func periodDistributionCard(periodSeconds: [Int64]) -> some View {
+        let periods: [(symbol: String, key: LocalizedStringKey)] = [
+            ("sunrise.fill", "stats.period.morning"),
+            ("sun.max.fill", "stats.period.afternoon"),
+            ("sunset.fill", "stats.period.evening"),
+            ("moon.stars.fill", "stats.period.night"),
+        ]
+        let total = max(1, periodSeconds.reduce(0, +))
+        let maxP = periodSeconds.max() ?? 0
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("stats.period.title")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(primaryText)
+
+            VStack(spacing: 11) {
+                ForEach(0..<4, id: \.self) { idx in
+                    let sec = idx < periodSeconds.count ? periodSeconds[idx] : 0
+                    let frac = Double(sec) / Double(total)
+                    let pct = Int((frac * 100.0).rounded())
+                    let isTop = maxP > 0 && sec == maxP
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: periods[idx].symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isTop ? app.effectiveAccentColor : secondaryText)
+                                .frame(width: 15)
+                            Text(periods[idx].key)
+                                .font(.system(size: 12, weight: isTop ? .semibold : .medium))
+                                .foregroundStyle(isTop ? primaryText : secondaryText)
+                            Spacer()
+                            Text("\(pct)%")
+                                .font(.system(size: 11.5, weight: isTop ? .bold : .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(isTop ? app.effectiveAccentColor : secondaryText)
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.08))
+                                Capsule()
+                                    .fill(isTop ? app.effectiveAccentColor : app.effectiveAccentColor.opacity(0.45))
+                                    .frame(width: max(sec > 0 ? 6 : 0, geo.size.width * frac))
+                            }
+                        }
+                        .frame(height: 6)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func artistFilterPill(
+        label: String,
+        count: Int?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(label)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? app.effectiveAccentColor : primaryText)
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? app.effectiveAccentColor : secondaryText)
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(
+            isSelected
+                ? .regular.tint(app.effectiveAccentColor.opacity(0.22)).interactive()
+                : .regular.interactive(),
+            in: .capsule
+        )
+    }
+
+    private func statsEmptyCard(symbol: String, message: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(secondaryText)
+            Text(message)
+                .font(.system(size: 13))
+                .foregroundStyle(secondaryText)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private static let recentDayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyyMMdd"
+        return fmt
+    }()
+
+    private static let recentTodayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        return fmt
+    }()
+
+    private static let recentFullFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MM-dd HH:mm"
+        return fmt
+    }()
+
+    private func formatRecentTime(_ playedAtMs: Int64) -> String {
+        guard playedAtMs > 0 else { return "" }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if nowMs >= playedAtMs && nowMs - playedAtMs <= 60_000 {
+            return String(localized: "stats.recent.just_now")
+        }
+        let date = Date(timeIntervalSince1970: Double(playedAtMs) / 1000.0)
+        if Self.recentDayFormatter.string(from: date) == Self.recentDayFormatter.string(from: Date()) {
+            return Self.recentTodayFormatter.string(from: date)
+        }
+        return Self.recentFullFormatter.string(from: date)
+    }
+}
+
+private struct StatsRecentPlayRowView: View {
+    let entry: RecentPlayEntry
+    let timeText: String
+    let accentColor: Color
+    let primaryText: Color
+    let secondaryText: Color
+    let onPlay: () -> Void
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @State private var isHovered = false
+
+    var body: some View {
+        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
+        HStack(spacing: 12) {
+            ZStack {
+                CachedAsyncImage(urlString: entry.img, maxPixelSize: 80) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(accentColor.opacity(0.12))
+                        .overlay(Image(systemName: "music.note").font(.system(size: 12)).foregroundStyle(accentColor))
+                }
+                if effectiveHovered {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.black.opacity(0.36))
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: 38, height: 38)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(primaryText)
+                    .lineLimit(1)
+                Text(entry.singer)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if !timeText.isEmpty {
+                Text(timeText)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(secondaryText)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(effectiveHovered ? Color.primary.opacity(0.055) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(perform: onPlay)
     }
 }
 
@@ -1511,9 +1962,11 @@ private struct StatsTopTrackRowView: View {
     let primaryText: Color
     let secondaryText: Color
     let onPlay: () -> Void
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @State private var isHovered = false
 
     var body: some View {
+        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         HStack(spacing: 12) {
             Text("\(rank)")
                 .font(.system(size: 12, weight: rank <= 3 ? .bold : .medium))
@@ -1521,12 +1974,21 @@ private struct StatsTopTrackRowView: View {
                 .foregroundStyle(rank <= 3 ? accentColor : secondaryText)
                 .frame(width: 24, alignment: .trailing)
 
-            CachedAsyncImage(urlString: entry.img, maxPixelSize: 80) {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(accentColor.opacity(0.12))
-                    .overlay(Image(systemName: "music.note").font(.system(size: 11)).foregroundStyle(accentColor))
+            ZStack {
+                CachedAsyncImage(urlString: entry.img, maxPixelSize: 80) {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(accentColor.opacity(0.12))
+                        .overlay(Image(systemName: "music.note").font(.system(size: 11)).foregroundStyle(accentColor))
+                }
+                if effectiveHovered {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.black.opacity(0.36))
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 36, height: 36)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1540,22 +2002,22 @@ private struct StatsTopTrackRowView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Text("\(entry.playCount)")
+            Text("\(entry.playCount)×")
                 .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(accentColor)
-                .padding(.horizontal, 8)
+                .foregroundStyle(rank <= 3 ? accentColor : secondaryText)
+                .padding(.horizontal, 8.5)
                 .padding(.vertical, 3)
-                .background(accentColor.opacity(0.12), in: Capsule())
+                .background((rank <= 3 ? accentColor : Color.primary).opacity(0.12), in: Capsule())
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(isHovered ? Color.primary.opacity(0.055) : Color.clear)
+                .fill(effectiveHovered ? Color.primary.opacity(0.055) : Color.clear)
         )
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .onTapGesture(count: 2, perform: onPlay)
+        .onTapGesture(perform: onPlay)
     }
 }
