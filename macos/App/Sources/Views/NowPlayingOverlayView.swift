@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 import XmusicCore
 
-/// Immersive full-window Now Playing overlay with Metal 4-Orb fluid background
-/// and 42% / 58% two-column cover + Apple Music-grade word-by-word lyric stream.
+/// Minimalist immersive full-window Now Playing overlay with cached Metal 4-Orb fluid background,
+/// fused cover + SD/HQ/SQ/HR metadata + single elastic luminous scrubber, and unobstructed
+/// word-by-word lyric stream with hover-revealed bottom lyric utility capsule.
 struct NowPlayingOverlayView: View {
     @Environment(AppStateModel.self) private var app
     let onDismiss: () -> Void
@@ -28,15 +29,15 @@ struct NowPlayingOverlayView: View {
             VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 24)
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
 
                 GeometryReader { geo in
-                    let hPad: CGFloat = geo.size.width < 960 ? 24 : 32
-                    let colSpacing: CGFloat = geo.size.width < 960 ? 24 : 32
-                    let bottomPad: CGFloat = geo.size.height < 540 ? 16 : 24
+                    let hPad: CGFloat = geo.size.width < 960 ? 28 : 40
+                    let colSpacing: CGFloat = geo.size.width < 960 ? 28 : 40
+                    let bottomPad: CGFloat = geo.size.height < 540 ? 18 : 28
                     let innerWidth = max(400, geo.size.width - hPad * 2 - colSpacing)
-                    let leftWidth = max(250, min(440, innerWidth * 0.42))
+                    let leftWidth = max(260, min(430, innerWidth * 0.43))
                     let contentHeight = max(240, geo.size.height - bottomPad)
 
                     HStack(spacing: colSpacing) {
@@ -71,140 +72,54 @@ struct NowPlayingOverlayView: View {
         }
     }
 
+    /// Ultra-clean top bar: only the subtle left dismiss capsule (also bound to Esc).
     private var topBar: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                Button(action: onDismiss) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Text("action.close")
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 6.5)
-                    .contentShape(Capsule())
+        HStack {
+            Button(action: onDismiss) {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("action.close")
+                        .font(.system(size: 12, weight: .medium))
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.clear.interactive(), in: .capsule)
-                .help("Esc")
-
-                Spacer()
-
-                if let track = app.playback.currentTrack {
-                    HStack(spacing: 6) {
-                        if !app.playback.actualQuality.isEmpty {
-                            Text(app.playback.actualQuality.uppercased())
-                        }
-                        Text(track.source.uppercased())
-                    }
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.84))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .glassEffect(.clear, in: .capsule)
-
-                    if !track.isLocal {
-                        Button {
-                            app.switchTrackSource(track)
-                        } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.88))
-                                .frame(width: 30, height: 30)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.clear.interactive(), in: .circle)
-                        .help(String(localized: "table.menu.switch_source"))
-                    }
-                }
-
-                Button {
-                    app.settings.showLyricTranslation.toggle()
-                    app.persistSettings()
-                } label: {
-                    Text("lyrics.toggle.translation")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(app.settings.showLyricTranslation ? Color.white : Color.white.opacity(0.62))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5.5)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(
-                    app.settings.showLyricTranslation
-                        ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
-                        : .clear.interactive(),
-                    in: .capsule
-                )
-
-                Button {
-                    app.settings.showLyricRoma.toggle()
-                    app.persistSettings()
-                } label: {
-                    Text("lyrics.toggle.roma")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(app.settings.showLyricRoma ? Color.white : Color.white.opacity(0.62))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5.5)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(
-                    app.settings.showLyricRoma
-                        ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
-                        : .clear.interactive(),
-                    in: .capsule
-                )
-
-                Button {
-                    app.toggleDesktopLyrics()
-                } label: {
-                    Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(app.settings.desktopLyricEnabled ? Color.white : Color.white.opacity(0.84))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(
-                    app.settings.desktopLyricEnabled
-                        ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
-                        : .clear.interactive(),
-                    in: .circle
-                )
-                .help("⌘⇧L")
+                .foregroundStyle(.white.opacity(0.88))
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6)
+                .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .glassEffect(.clear.interactive(), in: .capsule)
+            .keyboardShortcut(.cancelAction)
+            .help("Esc")
+
+            Spacer()
         }
     }
 
     private func leftColumn(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
-        let hasVisualizer = app.settings.visualizerMode != "off"
         let hasError = app.playback.errorMessage != nil
-        let compact = availableHeight < 540
-        let vSpacing: CGFloat = compact ? 12 : 16
-        let playBtnSize: CGFloat = compact ? 44 : 52
-        let vizHeight: CGFloat = compact ? 24 : 32
-        let titleBlockHeight: CGFloat = compact ? 42 : 48
-        let scrubberHeight: CGFloat = 38
+        let compact = availableHeight < 520
+        let vSpacing: CGFloat = compact ? 14 : 18
+        let playBtnSize: CGFloat = compact ? 46 : 54
+        let titleBlockHeight: CGFloat = compact ? 48 : 54
+        let scrubberHeight: CGFloat = 42
         let errorBannerHeight: CGFloat = 52
-        let itemCount = 4 + (hasVisualizer ? 1 : 0) + (hasError ? 1 : 0)
+        let itemCount = 4 + (hasError ? 1 : 0)
         let nonCoverBudget = titleBlockHeight
             + scrubberHeight
             + playBtnSize
-            + (hasVisualizer ? vizHeight : 0)
             + (hasError ? errorBannerHeight : 0)
             + CGFloat(itemCount + 1) * vSpacing
-            + 12
+            + 16
         let maxCoverByHeight = availableHeight - nonCoverBudget
-        let maxCoverByWidth = availableWidth - 24
-        let coverSide = max(120, min(340, min(maxCoverByWidth, maxCoverByHeight)))
-        let contentWidth = max(230, min(availableWidth - 12, max(coverSide, 260)))
+        let maxCoverByWidth = availableWidth - 16
+        let coverSide = max(140, min(360, min(maxCoverByWidth, maxCoverByHeight)))
+        let contentWidth = max(240, min(availableWidth - 8, max(coverSide, 280)))
 
         let orb0 = app.playback.fluidColors.orbs.first ?? SIMD4<Float>(0.2, 0.3, 0.4, 0.4)
         let coverGlowColor = Color(red: Double(orb0.x), green: Double(orb0.y), blue: Double(orb0.z))
+        let qualityBadge = QualityBadge.from(rawType: app.playback.actualQuality)
+            ?? app.playback.currentTrack?.bestQualityBadge()
 
         return VStack(spacing: vSpacing) {
             Spacer(minLength: 4)
@@ -213,24 +128,68 @@ struct NowPlayingOverlayView: View {
                 coverPlaceholder
             }
             .frame(width: coverSide, height: coverSide)
-            .clipShape(RoundedRectangle(cornerRadius: compact ? 15 : 20, style: .continuous))
-            .shadow(color: coverGlowColor.opacity(0.32), radius: compact ? 24 : 34, y: compact ? 8 : 12)
+            .clipShape(RoundedRectangle(cornerRadius: compact ? 16 : 22, style: .continuous))
+            .shadow(color: coverGlowColor.opacity(0.36), radius: compact ? 26 : 38, y: compact ? 8 : 14)
             .shadow(color: .black.opacity(0.42), radius: compact ? 16 : 24, y: compact ? 10 : 14)
             .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
             .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
 
-            VStack(spacing: 3) {
+            // Fused title + artist + SD/HQ/SQ/HR quality & source inline metadata
+            VStack(spacing: 6) {
                 Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                    .font(.system(size: compact ? 18 : 21, weight: .bold))
+                    .font(.system(size: compact ? 19 : 22, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
-                    .font(.system(size: compact ? 13 : 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: 7) {
+                    Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+                        .font(.system(size: compact ? 13 : 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let badge = qualityBadge {
+                        Text(badge.text)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(.white.opacity(0.16), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
+                            )
+                            .fixedSize()
+                    }
+
+                    if let track = app.playback.currentTrack {
+                        if !track.isLocal {
+                            Button {
+                                app.switchTrackSource(track)
+                            } label: {
+                                Text(track.source.uppercased())
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.76))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(.white.opacity(0.10), in: Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help(String(localized: "table.menu.switch_source"))
+                            .fixedSize()
+                        } else {
+                            Text(track.source.uppercased())
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.70))
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(.white.opacity(0.10), in: Capsule())
+                                .fixedSize()
+                        }
+                    }
+                }
             }
             .frame(maxWidth: contentWidth)
 
@@ -261,18 +220,11 @@ struct NowPlayingOverlayView: View {
                 .glassEffect(.clear.tint(Color.red.opacity(0.30)), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            if hasVisualizer {
-                SpectrumVisualizerView(
-                    analyzer: app.spectrumAnalyzer,
-                    mode: app.settings.visualizerMode,
-                    isPlaying: app.playback.isPlaying,
-                    tint: .white
-                )
-                .frame(maxWidth: contentWidth)
-                .frame(height: vizHeight)
-            }
-
-            NowPlayingScrubberView(accentColor: app.effectiveAccentColor) { target in
+            // Single unified elastic luminous progress bar
+            LiquidProgressScrubber(
+                style: .immersive,
+                accentColor: app.effectiveAccentColor
+            ) { target in
                 app.seek(to: target)
             }
             .frame(maxWidth: contentWidth)
@@ -285,7 +237,7 @@ struct NowPlayingOverlayView: View {
                         Image(systemName: app.playback.playMode.symbolName)
                             .font(.system(size: compact ? 14 : 15, weight: .medium))
                             .foregroundStyle(app.playback.playMode == .listLoop ? .white.opacity(0.82) : app.effectiveAccentColor)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 38, height: 38)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -296,7 +248,7 @@ struct NowPlayingOverlayView: View {
                         Image(systemName: "backward.fill")
                             .font(.system(size: compact ? 16 : 18))
                             .foregroundStyle(.white.opacity(0.94))
-                            .frame(width: 40, height: 40)
+                            .frame(width: 42, height: 42)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -311,14 +263,14 @@ struct NowPlayingOverlayView: View {
                                     .tint(.black)
                             } else {
                                 Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: compact ? 18 : 20, weight: .bold))
+                                    .font(.system(size: compact ? 19 : 21, weight: .bold))
                                     .foregroundStyle(.black)
                                     .offset(x: app.playback.isPlaying ? 0 : 1.5)
                             }
                         }
                         .frame(width: playBtnSize, height: playBtnSize)
-                        .background(Circle().fill(.white.opacity(0.94)))
-                        .shadow(color: .white.opacity(0.22), radius: 14, y: 4)
+                        .background(Circle().fill(.white.opacity(0.95)))
+                        .shadow(color: .white.opacity(0.24), radius: 14, y: 4)
                     }
                     .buttonStyle(.plain)
 
@@ -326,7 +278,7 @@ struct NowPlayingOverlayView: View {
                         Image(systemName: "forward.fill")
                             .font(.system(size: compact ? 16 : 18))
                             .foregroundStyle(.white.opacity(0.94))
-                            .frame(width: 40, height: 40)
+                            .frame(width: 42, height: 42)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -341,7 +293,7 @@ struct NowPlayingOverlayView: View {
                         Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
                             .font(.system(size: compact ? 15 : 16))
                             .foregroundStyle(app.playback.isCurrentLiked ? Color.red : .white.opacity(0.84))
-                            .frame(width: 36, height: 36)
+                            .frame(width: 38, height: 38)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -356,7 +308,7 @@ struct NowPlayingOverlayView: View {
     }
 
     private var coverPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
             .fill(.white.opacity(0.08))
             .overlay(
                 Image(systemName: "music.note")
@@ -366,11 +318,12 @@ struct NowPlayingOverlayView: View {
     }
 }
 
-/// Isolated lyric column subscribing to `activeLyricIndex` & scroll state so Metal backdrop,
-/// album art, and spectrum visualizer are never invalidated on every lyric line advance.
+/// Isolated lyric column subscribing to `activeLyricIndex` & scroll state so Metal backdrop
+/// and album art are never invalidated on every lyric line advance.
 private struct NowPlayingLyricColumnView: View {
     @Environment(AppStateModel.self) private var app
     @State private var isUserScrollingLyrics = false
+    @State private var isLyricAreaHovered = false
     @State private var resumeFollowDeadline: Date?
     @State private var resumeFollowTask: Task<Void, Never>?
 
@@ -464,7 +417,76 @@ private struct NowPlayingLyricColumnView: View {
                     }
                 }
             }
+
+            // Subtle hover-revealed lyric toggles at bottom-right (keeps top bar 100% clean)
+            HStack {
+                Spacer()
+                GlassEffectContainer(spacing: 6) {
+                    HStack(spacing: 6) {
+                        Button {
+                            app.settings.showLyricTranslation.toggle()
+                            app.persistSettings()
+                        } label: {
+                            Text("lyrics.toggle.translation")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(app.settings.showLyricTranslation ? Color.white : Color.white.opacity(0.62))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            app.settings.showLyricTranslation
+                                ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
+                                : .clear.interactive(),
+                            in: .capsule
+                        )
+
+                        Button {
+                            app.settings.showLyricRoma.toggle()
+                            app.persistSettings()
+                        } label: {
+                            Text("lyrics.toggle.roma")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(app.settings.showLyricRoma ? Color.white : Color.white.opacity(0.62))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            app.settings.showLyricRoma
+                                ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
+                                : .clear.interactive(),
+                            in: .capsule
+                        )
+
+                        Button {
+                            app.toggleDesktopLyrics()
+                        } label: {
+                            Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(app.settings.desktopLyricEnabled ? Color.white : Color.white.opacity(0.78))
+                                .frame(width: 28, height: 26)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(
+                            app.settings.desktopLyricEnabled
+                                ? .clear.tint(app.effectiveAccentColor.opacity(0.45)).interactive()
+                                : .clear.interactive(),
+                            in: .circle
+                        )
+                        .help("⌘⇧L")
+                    }
+                }
+                .opacity(isLyricAreaHovered ? 0.96 : 0.0)
+                .animation(.easeInOut(duration: 0.22), value: isLyricAreaHovered)
+            }
+            .padding(.trailing, 8)
+            .padding(.bottom, 8)
         }
+        .onHover { isLyricAreaHovered = $0 }
         .onDisappear {
             resumeFollowTask?.cancel()
             resumeFollowTask = nil
@@ -580,64 +602,5 @@ struct ActiveWordLyricText: View {
             result.append(chunk)
         }
         return result
-    }
-}
-
-private struct NowPlayingScrubberView: View {
-    @Environment(AppStateModel.self) private var app
-    let accentColor: Color
-    let onSeek: (Double) -> Void
-    @State private var isHovered = false
-    @State private var draggingRatio: Double? = nil
-
-    var body: some View {
-        let dur = max(app.progress.durationSeconds, 0.0)
-        let playbackRatio = dur > 0 ? min(max(app.progress.currentSeconds / dur, 0.0), 1.0) : 0.0
-        let ratio = draggingRatio ?? playbackRatio
-        let displayedSec = dur > 0 ? dur * ratio : 0.0
-        let activeBar = isHovered || draggingRatio != nil
-
-        VStack(spacing: 6) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(.white.opacity(0.18))
-                    Capsule()
-                        .fill(.white.opacity(0.92))
-                        .frame(width: max(0, geo.size.width * ratio))
-                }
-                .frame(height: activeBar ? 6 : 4)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            guard dur > 0, geo.size.width > 0 else { return }
-                            draggingRatio = min(max(value.location.x / geo.size.width, 0.0), 1.0)
-                        }
-                        .onEnded { value in
-                            defer { draggingRatio = nil }
-                            guard dur > 0, geo.size.width > 0 else { return }
-                            let target = min(max(value.location.x / geo.size.width, 0.0), 1.0)
-                            onSeek(dur * target)
-                        }
-                )
-            }
-            .frame(height: 16)
-            .onHover { isHovered = $0 }
-            .animation(.easeOut(duration: 0.12), value: activeBar)
-
-            HStack {
-                Text(formatPlayTime(displayedSec))
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.68))
-                Spacer()
-                Text(formatPlayTime(dur))
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.68))
-            }
-        }
     }
 }

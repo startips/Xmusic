@@ -25,6 +25,37 @@ public struct QualityBadge: Equatable, Sendable {
         self.text = text
         self.tier = tier
     }
+
+    /// Unified quality badge mapping across all macOS UI surfaces:
+    /// `128k` -> `SD`, `320k` -> `HQ`, `flac`/`ape`/`wav`/`alac` -> `SQ`, `flac24bit`/`flac32bit` -> `HR`.
+    public static func from(rawType: String) -> QualityBadge? {
+        let key = rawType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return nil }
+        switch key {
+        case "flac24bit", "flac32bit", "hires", "hi-res", "hr", "master", "atmos", "dolby":
+            return QualityBadge(text: "HR", tier: .secondary)
+        case "flac", "ape", "wav", "alac", "aiff", "aif", "sq", "lossless":
+            return QualityBadge(text: "SQ", tier: .secondary)
+        case "320k", "aac", "hq", "high":
+            return QualityBadge(text: "HQ", tier: .tertiary)
+        case "128k", "mp3", "ogg", "opus", "m4a", "caf", "sd", "standard":
+            return QualityBadge(text: "SD", tier: .tertiary)
+        default:
+            if key.contains("24bit") || key.contains("32bit") || key.contains("hires") {
+                return QualityBadge(text: "HR", tier: .secondary)
+            }
+            if key.contains("flac") || key.contains("ape") || key.contains("wav") || key.contains("alac") {
+                return QualityBadge(text: "SQ", tier: .secondary)
+            }
+            if key.contains("320") {
+                return QualityBadge(text: "HQ", tier: .tertiary)
+            }
+            if key.contains("128") {
+                return QualityBadge(text: "SD", tier: .tertiary)
+            }
+            return nil
+        }
+    }
 }
 
 public struct MusicTrack: Identifiable, Hashable, Sendable {
@@ -104,13 +135,15 @@ public struct MusicTrack: Identifiable, Hashable, Sendable {
     }
 
     public func bestQualityBadge() -> QualityBadge? {
-        let types = Set(qualities.map(\.type))
-        if types.contains("flac24bit") {
+        let types = Set(qualities.map { $0.type.lowercased() })
+        if types.contains("flac24bit") || types.contains("flac32bit") {
             return QualityBadge(text: "HR", tier: .secondary)
-        } else if types.contains("flac") || types.contains("ape") {
+        } else if types.contains("flac") || types.contains("ape") || types.contains("wav") || types.contains("alac") {
             return QualityBadge(text: "SQ", tier: .secondary)
-        } else if types.contains("320k") {
+        } else if types.contains("320k") || types.contains("aac") {
             return QualityBadge(text: "HQ", tier: .tertiary)
+        } else if types.contains("128k") || types.contains("mp3") || !types.isEmpty {
+            return QualityBadge(text: "SD", tier: .tertiary)
         }
         return nil
     }

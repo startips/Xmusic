@@ -141,45 +141,76 @@ private struct MiniPlayerContentView: View {
                             }
                         }
 
-                        Text(app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+                        let idleFallback = app.userApis.isEmpty
+                            ? String(localized: "dock.no_artist")
+                            : String(localized: "dock.ready_hint")
+                        Text(app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? idleFallback)
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
 
-                        HStack(spacing: 13) {
-                            Button { app.cyclePlayMode() } label: {
-                                Image(systemName: app.playback.playMode.symbolName)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor)
+                        HStack(spacing: 4) {
+                            HoverCapsuleIconButton(
+                                systemImage: app.playback.playMode.symbolName,
+                                fontSize: 11,
+                                size: 24,
+                                foreground: app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor,
+                                hoverForeground: app.playback.playMode == .listLoop ? Color.primary : app.effectiveAccentColor
+                            ) {
+                                app.cyclePlayMode()
                             }
                             .help(app.playModeLabel(app.playback.playMode))
-                            Button { app.playPreviousTrack() } label: {
-                                Image(systemName: "backward.fill")
+
+                            HoverCapsuleIconButton(
+                                systemImage: "backward.fill",
+                                fontSize: 12,
+                                size: 24,
+                                foreground: .primary
+                            ) {
+                                app.playPreviousTrack()
                             }
-                            Button { app.togglePlayPause() } label: {
-                                Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
-                                    .foregroundStyle(app.effectiveAccentColor)
+
+                            HoverCapsuleIconButton(
+                                systemImage: app.playback.isPlaying ? "pause.fill" : "play.fill",
+                                fontSize: 13,
+                                size: 26,
+                                foreground: app.effectiveAccentColor
+                            ) {
+                                app.togglePlayPause()
                             }
-                            Button { app.playNextTrack() } label: {
-                                Image(systemName: "forward.fill")
+
+                            HoverCapsuleIconButton(
+                                systemImage: "forward.fill",
+                                fontSize: 12,
+                                size: 24,
+                                foreground: .primary
+                            ) {
+                                app.playNextTrack()
                             }
+
                             Spacer()
-                            Button {
+
+                            HoverCapsuleIconButton(
+                                systemImage: app.playback.isCurrentLiked ? "heart.fill" : "heart",
+                                fontSize: 12,
+                                size: 24,
+                                foreground: app.playback.isCurrentLiked ? Color.red : Color.secondary,
+                                hoverForeground: app.playback.isCurrentLiked ? Color.red : Color.primary
+                            ) {
                                 if let cur = app.playback.currentTrack {
                                     app.toggleFavorite(cur)
                                 }
-                            } label: {
-                                Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
-                                    .foregroundStyle(app.playback.isCurrentLiked ? Color.red : Color.secondary)
                             }
-                            Button(action: onExpandMain) {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(.secondary)
-                            }
+
+                            HoverCapsuleIconButton(
+                                systemImage: "arrow.up.left.and.arrow.down.right",
+                                fontSize: 10.5,
+                                size: 24,
+                                foreground: .secondary,
+                                hoverForeground: .primary,
+                                action: onExpandMain
+                            )
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12.5))
                     }
                 }
                 .padding(.horizontal, 14)

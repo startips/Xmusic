@@ -50,6 +50,14 @@ struct FluidPaletteColors: Equatable, Sendable {
 struct FluidBgMetalView: View {
     @MainActor private static let sharedMetalDevice: (any MTLDevice)? = MTLCreateSystemDefaultDevice()
 
+    /// Pre-compiles the Metal shader library & render pipeline asynchronously off the main thread
+    /// so opening Now Playing has zero first-frame hitch.
+    @MainActor
+    static func prewarm() {
+        guard let device = sharedMetalDevice else { return }
+        FluidMetalPipelineCache.shared.prewarm(device: device, pixelFormat: .bgra8Unorm)
+    }
+
     let colors: FluidPaletteColors
     let isPlaying: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -186,17 +194,13 @@ final class FluidMetalCoordinator: NSObject, MTKViewDelegate {
         view.delegate = self
 
         if let device = view.device {
-            commandQueue = device.makeCommandQueue()
-            let library = device.makeDefaultLibrary() ?? (try? device.makeLibrary(source: Self.fallbackShaderSource, options: nil))
-            if let library,
-               let vfn = library.makeFunction(name: "fluidBgVertex"),
-               let ffn = library.makeFunction(name: "fluidBgFragment") {
-                let desc = MTLRenderPipelineDescriptor()
-                desc.vertexFunction = vfn
-                desc.fragmentFunction = ffn
-                desc.colorAttachments[0].pixelFormat = view.colorPixelFormat
-                pipelineState = try? device.makeRenderPipelineState(descriptor: desc)
-            }
+            let cached = FluidMetalPipelineCache.shared.resources(
+                for: device,
+                pixelFormat: view.colorPixelFormat,
+                fallbackSource: Self.fallbackShaderSource
+            )
+            commandQueue = cached.commandQueue
+            pipelineState = cached.pipelineState
         }
 
         let nc = NotificationCenter.default
@@ -394,5 +398,79 @@ final class FluidMetalCoordinator: NSObject, MTKViewDelegate {
             base: a.base + (b.base - a.base) * t,
             orbs: (0..<4).map { i in a.orbs[i] + (b.orbs[i] - a.orbs[i]) * t }
         )
+    }
+
+    static var sharedFallbackSource: String { fallbackShaderSource }
+}
+
+/// Process-wide Metal command queue & pipeline cache eliminating main-thread shader compilation
+/// hitches every time the immersive Now Playing overlay opens.
+@MainActor
+private final class FluidMetalPipelineCache {
+    static let shared = FluidMetalPipelineCache()
+
+    struct CachedResources {
+        let commandQueue: MTLCommandQueue?
+        let pipelineState: MTLRenderPipelineState?
+    }
+
+    private var commandQueue: MTLCommandQueue?
+    private var pipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
+    private var isPrewarming = false
+
+    func prewarm(device: any MTLDevice, pixelFormat: MTLPixelFormat) {
+        guard pipelines[pixelFormat] == nil, !isPrewarming else { return }
+        isPrewarming = true
+        if commandQueue == nil {
+            commandQueue = device.makeCommandQueue()
+        }
+        let fallbackSource = FluidMetalCoordinator.sharedFallbackSource
+        DispatchQueue.global(qos: .utility).async {
+            let library = device.makeDefaultLibrary() ?? (try? device.makeLibrary(source: fallbackSource, options: nil))
+            var builtPipeline: MTLRenderPipelineState?
+            if let library,
+               let vfn = library.makeFunction(name: "fluidBgVertex"),
+               let ffn = library.makeFunction(name: "fluidBgFragment") {
+                let desc = MTLRenderPipelineDescriptor()
+                desc.vertexFunction = vfn
+                desc.fragmentFunction = ffn
+                desc.colorAttachments[0].pixelFormat = pixelFormat
+                builtPipeline = try? device.makeRenderPipelineState(descriptor: desc)
+            }
+            Task { @MainActor in
+                self.isPrewarming = false
+                if let builtPipeline, self.pipelines[pixelFormat] == nil {
+                    self.pipelines[pixelFormat] = builtPipeline
+                }
+            }
+        }
+    }
+
+    func resources(
+        for device: any MTLDevice,
+        pixelFormat: MTLPixelFormat,
+        fallbackSource: String
+    ) -> CachedResources {
+        if commandQueue == nil {
+            commandQueue = device.makeCommandQueue()
+        }
+        if let existing = pipelines[pixelFormat] {
+            return CachedResources(commandQueue: commandQueue, pipelineState: existing)
+        }
+        let library = device.makeDefaultLibrary() ?? (try? device.makeLibrary(source: fallbackSource, options: nil))
+        var builtPipeline: MTLRenderPipelineState?
+        if let library,
+           let vfn = library.makeFunction(name: "fluidBgVertex"),
+           let ffn = library.makeFunction(name: "fluidBgFragment") {
+            let desc = MTLRenderPipelineDescriptor()
+            desc.vertexFunction = vfn
+            desc.fragmentFunction = ffn
+            desc.colorAttachments[0].pixelFormat = pixelFormat
+            builtPipeline = try? device.makeRenderPipelineState(descriptor: desc)
+        }
+        if let builtPipeline {
+            pipelines[pixelFormat] = builtPipeline
+        }
+        return CachedResources(commandQueue: commandQueue, pipelineState: builtPipeline)
     }
 }

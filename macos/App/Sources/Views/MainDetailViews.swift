@@ -1055,7 +1055,7 @@ private struct SongListCardView: View {
                 .aspectRatio(1, contentMode: .fill)
                 .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous))
 
-                // Top-right play count capsule
+                // Top-right play count capsule with subtle scrim for bright cover readability
                 if let playCount = item.playCount, !playCount.isEmpty {
                     VStack {
                         HStack {
@@ -1066,6 +1066,7 @@ private struct SongListCardView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
+                                .background(Color.black.opacity(0.28), in: Capsule())
                                 .glassEffect(.clear, in: .capsule)
                                 .padding(8)
                         }
@@ -1122,6 +1123,37 @@ private struct SongListCardView: View {
 
 // MARK: - Inline Responsive Track Table (Apple Music Tahoe Rhythm)
 
+private enum TrackTableLayoutBucket: Equatable {
+    case wide
+    case medium
+    case compact
+    case narrow
+
+    init(width: CGFloat) {
+        if width >= 820 {
+            self = .wide
+        } else if width >= 760 {
+            self = .medium
+        } else if width >= 620 {
+            self = .compact
+        } else {
+            self = .narrow
+        }
+    }
+
+    var showAlbum: Bool { self != .narrow }
+    var artistWidth: CGFloat {
+        switch self {
+        case .wide, .medium: return 160
+        case .compact: return 124
+        case .narrow: return 110
+        }
+    }
+    var albumWidth: CGFloat {
+        self == .wide ? 160 : 124
+    }
+}
+
 private struct TrackListTableView: View {
     let tracks: [MusicTrack]
     let currentTrackId: String?
@@ -1138,12 +1170,12 @@ private struct TrackListTableView: View {
     let onSwitchSource: (MusicTrack) -> Void
     let onRemoveFromList: ((MusicTrack) -> Void)?
 
-    @State private var measuredWidth: CGFloat = 800
+    @State private var layoutBucket: TrackTableLayoutBucket = .wide
 
     var body: some View {
-        let showAlbum = measuredWidth >= 620
-        let artistWidth: CGFloat = measuredWidth >= 760 ? 160 : (measuredWidth >= 500 ? 124 : 96)
-        let albumWidth: CGFloat = measuredWidth >= 820 ? 160 : 124
+        let showAlbum = layoutBucket.showAlbum
+        let artistWidth = layoutBucket.artistWidth
+        let albumWidth = layoutBucket.albumWidth
 
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -1219,11 +1251,11 @@ private struct TrackListTableView: View {
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { newWidth in
-            if abs(newWidth - measuredWidth) > 1 {
-                measuredWidth = newWidth
+        .onGeometryChange(for: TrackTableLayoutBucket.self) { proxy in
+            TrackTableLayoutBucket(width: proxy.size.width)
+        } action: { newBucket in
+            if newBucket != layoutBucket {
+                layoutBucket = newBucket
             }
         }
     }
@@ -1318,21 +1350,25 @@ private struct TrackRowView: View {
                     .frame(width: albumWidth, alignment: .leading)
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 4) {
                 if isHovered {
-                    Button(action: onToggleLike) {
-                        Image(systemName: isLiked ? "heart.fill" : "heart")
-                            .font(.system(size: 12))
-                            .foregroundStyle(isLiked ? Color.red : secondaryText)
-                    }
-                    .buttonStyle(.plain)
+                    HoverCapsuleIconButton(
+                        systemImage: isLiked ? "heart.fill" : "heart",
+                        fontSize: 12,
+                        size: 26,
+                        foreground: isLiked ? Color.red : secondaryText,
+                        hoverForeground: isLiked ? Color.red : primaryText,
+                        action: onToggleLike
+                    )
 
-                    Button(action: onEnqueueNext) {
-                        Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                            .font(.system(size: 12))
-                            .foregroundStyle(secondaryText)
-                    }
-                    .buttonStyle(.plain)
+                    HoverCapsuleIconButton(
+                        systemImage: "text.line.first.and.arrowtriangle.forward",
+                        fontSize: 12,
+                        size: 26,
+                        foreground: secondaryText,
+                        hoverForeground: primaryText,
+                        action: onEnqueueNext
+                    )
                 } else {
                     Text(track.interval)
                         .font(.system(size: 11.5))
@@ -1340,7 +1376,7 @@ private struct TrackRowView: View {
                         .foregroundStyle(secondaryText)
                 }
             }
-            .frame(width: 58, alignment: .trailing)
+            .frame(width: 60, alignment: .trailing)
         }
         .padding(.horizontal, 12)
         .frame(height: 48)

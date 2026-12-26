@@ -96,10 +96,10 @@ struct SettingsView: View {
             Form {
                 Section("settings.audio.section") {
                     Picker("settings.audio.quality", selection: settingBinding(\.playQuality)) {
-                        Text("128k").tag("128k")
-                        Text("320k").tag("320k")
-                        Text("FLAC").tag("flac")
-                        Text("Hi-Res 24-bit").tag("flac24bit")
+                        Text("SD (128k)").tag("128k")
+                        Text("HQ (320k)").tag("320k")
+                        Text("SQ (FLAC)").tag("flac")
+                        Text("HR (Hi-Res 24-bit)").tag("flac24bit")
                     }
 
                     HStack {
@@ -805,38 +805,38 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button {
-                    app.refreshLogsFromDisk()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
-                .help(Text("action.refresh"))
+                GlassEffectContainer(spacing: 6) {
+                    HStack(spacing: 6) {
+                        Button {
+                            app.refreshLogsFromDisk()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 28, height: 24)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .help(Text("action.refresh"))
 
-                Button("settings.logs.copy") {
-                    app.copyLogsToClipboard(entries: Array(displayed.reversed()))
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
+                        logToolbarGlassButton("settings.logs.copy") {
+                            app.copyLogsToClipboard(entries: Array(displayed.reversed()))
+                        }
 
-                Button("settings.logs.export") {
-                    exportLogsWithPanel()
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
+                        logToolbarGlassButton("settings.logs.export") {
+                            exportLogsWithPanel()
+                        }
 
-                Button("settings.logs.reveal") {
-                    app.revealLogFileInFinder()
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
+                        logToolbarGlassButton("settings.logs.reveal") {
+                            app.revealLogFileInFinder()
+                        }
 
-                Button("settings.logs.clear", role: .destructive) {
-                    app.clearLogs()
+                        logToolbarGlassButton("settings.logs.clear", destructive: true) {
+                            app.clearLogs()
+                        }
+                    }
                 }
-                .buttonStyle(.glass)
-                .controlSize(.small)
             }
 
             HStack(spacing: 18) {
@@ -902,6 +902,23 @@ struct SettingsView: View {
         .onAppear {
             app.refreshLogsFromDisk()
         }
+    }
+
+    private func logToolbarGlassButton(
+        _ titleKey: LocalizedStringKey,
+        destructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(titleKey)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(destructive ? Color.red.opacity(0.92) : Color.primary)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private func logCategoryPill(title: String, category: LogCategory?) -> some View {

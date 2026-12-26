@@ -51,39 +51,8 @@ struct MainWindowView: View {
                     )
                     .inspectorColumnWidth(min: 256, ideal: 292, max: 360)
                 }
-                .toolbar {
-                    if !app.isNowPlayingPresented {
-                        ToolbarItem(placement: .navigation) {
-                            Button {
-                                app.isCommandPalettePresented = true
-                            } label: {
-                                Label("command.palette.open", systemImage: "command")
-                            }
-                            .help("⌘K")
-                        }
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                    app.isNowPlayingPresented = true
-                                }
-                            } label: {
-                                Label("command.palette.now_playing", systemImage: "sparkles.tv")
-                            }
-                            .help(String(localized: "command.palette.now_playing"))
-                        }
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                                    app.isInspectorPresented.toggle()
-                                }
-                            } label: {
-                                Label("dock.queue", systemImage: "sidebar.right")
-                            }
-                            .help("⌥⌘U")
-                        }
-                    }
-                }
             }
+            .toolbar(app.isNowPlayingPresented ? .hidden : .visible, for: .windowToolbar)
 
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -95,11 +64,11 @@ struct MainWindowView: View {
 
             if app.isNowPlayingPresented {
                 NowPlayingOverlayView {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
                         app.isNowPlayingPresented = false
                     }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 .zIndex(5)
             }
 
@@ -108,10 +77,14 @@ struct MainWindowView: View {
                     primaryText: primaryText,
                     secondaryText: secondaryText
                 )
+                .transition(.opacity)
                 .zIndex(10)
             }
         }
         .tint(app.effectiveAccentColor)
+        .task {
+            FluidBgMetalView.prewarm()
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleFileDrop(providers)
         }
@@ -119,7 +92,7 @@ struct MainWindowView: View {
             if app.isCommandPalettePresented {
                 app.isCommandPalettePresented = false
             } else if app.isNowPlayingPresented {
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
                     app.isNowPlayingPresented = false
                 }
             } else if app.activeSongListDetail != nil {
@@ -282,6 +255,8 @@ private struct QueueInspectorContainerView: View {
     }
 }
 
+/// Custom macOS 26 Tahoe capsule-pill sidebar providing tactile hover capsules
+/// on every item across Discover, Library, and User Playlists without AppKit outline jank.
 private struct MainSidebarView: View {
     @Environment(AppStateModel.self) private var app
     @Binding var showNewPlaylistPopover: Bool
@@ -291,70 +266,57 @@ private struct MainSidebarView: View {
     let onCommitNewPlaylist: () -> Void
 
     var body: some View {
-        @Bindable var app = app
-        List(selection: $app.selectedSidebar) {
-            Section("nav.section.discover") {
-                ForEach(NavigationSection.discover) { item in
-                    Label(item.titleKey, systemImage: item.systemImage)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .tag(item.selection)
-                }
-            }
-            Section("nav.section.library") {
-                ForEach(NavigationSection.library) { item in
-                    HStack(spacing: 8) {
-                        Label(item.titleKey, systemImage: item.systemImage)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer()
-                        let count = sidebarCount(for: item)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: 11, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
+        let accent = app.effectiveAccentColor
+        let currentSelection = app.selectedSidebar ?? .search
+
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                // Discover
+                VStack(alignment: .leading, spacing: 3) {
+                    sectionHeader("nav.section.discover")
+                    ForEach(NavigationSection.discover) { item in
+                        let selected = currentSelection == item.selection
+                        Button {
+                            app.selectedSidebar = item.selection
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: item.systemImage)
+                                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 18, alignment: .center)
+                                Text(item.titleKey)
+                                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 0)
+                            }
+                            .hoverCapsule(isSelected: selected, accentColor: accent, horizontalPadding: 11, verticalPadding: 7)
                         }
+                        .buttonStyle(.plain)
                     }
-                    .tag(item.selection)
                 }
-            }
-            Section {
-                ForEach(app.userPlaylists) { list in
-                    let cover = app.tracksForPlaylist(list.id).first?.img
-                    HStack(spacing: 8) {
-                        CachedAsyncImage(urlString: cover, maxPixelSize: 48) {
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(app.effectiveAccentColor.opacity(0.14))
-                                .overlay(
-                                    Image(systemName: "music.note.list")
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(app.effectiveAccentColor)
-                                )
-                        }
-                        .frame(width: 20, height: 20)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
 
-                        Text(list.name)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        Spacer()
-                        if app.refreshingPlaylistId == list.id || app.autoRefreshingPlaylistId == list.id {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            HStack(spacing: 5) {
-                                if app.pendingAutoRefreshPlaylistIds.contains(list.id) {
-                                    Circle()
-                                        .fill(app.effectiveAccentColor)
-                                        .frame(width: 6, height: 6)
-                                        .help(String(localized: "playlist.refresh.update_available"))
-                                }
-                                let count = app.playlistTrackCount(list.id)
+                // My Library
+                VStack(alignment: .leading, spacing: 3) {
+                    sectionHeader("nav.section.library")
+                    ForEach(NavigationSection.library) { item in
+                        let selected = currentSelection == item.selection
+                        let count = sidebarCount(for: item)
+                        Button {
+                            app.selectedSidebar = item.selection
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: item.systemImage)
+                                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 18, alignment: .center)
+                                Text(item.titleKey)
+                                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 4)
                                 if count > 0 {
                                     Text("\(count)")
                                         .font(.system(size: 11, weight: .medium))
@@ -362,60 +324,133 @@ private struct MainSidebarView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .hoverCapsule(isSelected: selected, accentColor: accent, horizontalPadding: 11, verticalPadding: 7)
                         }
-                    }
-                    .tag(SidebarSelection.userPlaylist(list.id))
-                    .contextMenu {
-                        if app.canRefreshUserPlaylist(list) {
-                            Button("playlist.menu.refresh") {
-                                app.refreshUserPlaylist(list)
-                            }
-                            .disabled(app.refreshingPlaylistId != nil || app.autoRefreshingPlaylistId != nil)
-                        }
-                        Button("playlist.menu.rename") {
-                            renameDraft = list.name
-                            renamingPlaylist = list
-                        }
-                        Button("playlist.menu.delete", role: .destructive) {
-                            app.deleteUserPlaylist(id: list.id)
-                        }
+                        .buttonStyle(.plain)
                     }
                 }
-            } header: {
-                HStack {
-                    Text("nav.section.playlists")
-                    Spacer()
-                    Button {
-                        newPlaylistName = ""
-                        showNewPlaylistPopover = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
+
+                // User Playlists
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        sectionHeader("nav.section.playlists")
+                        Spacer()
+                        HoverCapsuleIconButton(
+                            systemImage: "plus",
+                            fontSize: 11,
+                            fontWeight: .semibold,
+                            size: 22,
+                            foreground: .secondary,
+                            hoverForeground: .primary
+                        ) {
+                            newPlaylistName = ""
+                            showNewPlaylistPopover = true
+                        }
+                        .help(String(localized: "playlist.create.title"))
+                        .popover(isPresented: $showNewPlaylistPopover, arrowEdge: .trailing) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("playlist.create.title")
+                                    .font(.system(size: 13, weight: .semibold))
+                                TextField("playlist.name.placeholder", text: $newPlaylistName)
+                                    .textFieldStyle(.roundedBorder)
+                                    .onSubmit(onCommitNewPlaylist)
+                                HStack {
+                                    Spacer()
+                                    Button("action.create", action: onCommitNewPlaylist)
+                                        .buttonStyle(.glassProminent)
+                                        .controlSize(.small)
+                                        .disabled(newPlaylistName.trimmingCharacters(in: .whitespaces).isEmpty)
+                                }
+                            }
+                            .padding(14)
+                            .frame(width: 240)
+                        }
+                        .padding(.trailing, 4)
                     }
-                    .buttonStyle(.plain)
-                    .help(String(localized: "playlist.create.title"))
-                    .popover(isPresented: $showNewPlaylistPopover, arrowEdge: .trailing) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("playlist.create.title")
-                                .font(.system(size: 13, weight: .semibold))
-                            TextField("playlist.name.placeholder", text: $newPlaylistName)
-                                .textFieldStyle(.roundedBorder)
-                                .onSubmit(onCommitNewPlaylist)
-                            HStack {
-                                Spacer()
-                                Button("action.create", action: onCommitNewPlaylist)
-                                    .buttonStyle(.glassProminent)
-                                    .controlSize(.small)
-                                    .disabled(newPlaylistName.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                    ForEach(app.userPlaylists) { list in
+                        let selection = SidebarSelection.userPlaylist(list.id)
+                        let selected = currentSelection == selection
+                        let cover = app.tracksForPlaylist(list.id).first?.img
+                        Button {
+                            app.selectedSidebar = selection
+                        } label: {
+                            HStack(spacing: 8) {
+                                CachedAsyncImage(urlString: cover, maxPixelSize: 48) {
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(accent.opacity(0.14))
+                                        .overlay(
+                                            Image(systemName: "music.note.list")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(accent)
+                                        )
+                                }
+                                .frame(width: 20, height: 20)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+                                Text(list.name)
+                                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+
+                                Spacer(minLength: 4)
+
+                                if app.refreshingPlaylistId == list.id || app.autoRefreshingPlaylistId == list.id {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                } else {
+                                    HStack(spacing: 5) {
+                                        if app.pendingAutoRefreshPlaylistIds.contains(list.id) {
+                                            Circle()
+                                                .fill(accent)
+                                                .frame(width: 6, height: 6)
+                                                .help(String(localized: "playlist.refresh.update_available"))
+                                        }
+                                        let count = app.playlistTrackCount(list.id)
+                                        if count > 0 {
+                                            Text("\(count)")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .monospacedDigit()
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }
+                            .hoverCapsule(isSelected: selected, accentColor: accent, horizontalPadding: 10, verticalPadding: 6.5)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if app.canRefreshUserPlaylist(list) {
+                                Button("playlist.menu.refresh") {
+                                    app.refreshUserPlaylist(list)
+                                }
+                                .disabled(app.refreshingPlaylistId != nil || app.autoRefreshingPlaylistId != nil)
+                            }
+                            Button("playlist.menu.rename") {
+                                renameDraft = list.name
+                                renamingPlaylist = list
+                            }
+                            Button("playlist.menu.delete", role: .destructive) {
+                                app.deleteUserPlaylist(id: list.id)
                             }
                         }
-                        .padding(14)
-                        .frame(width: 240)
                     }
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
         }
-        .listStyle(.sidebar)
+        .scrollEdgeEffectStyle(.soft, for: .all)
+    }
+
+    private func sectionHeader(_ key: LocalizedStringKey) -> some View {
+        Text(key)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary.opacity(0.85))
+            .padding(.horizontal, 11)
+            .padding(.bottom, 2)
     }
 
     private func sidebarCount(for section: NavigationSection) -> Int {
@@ -469,12 +504,12 @@ private struct CommandPaletteOverlayView: View {
 
                 let matches = app.commandPaletteMatches(for: app.commandQuery)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         if !matches.playlists.isEmpty {
                             Text("nav.section.playlists")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(secondaryText)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 12)
                                 .padding(.top, 4)
                             ForEach(matches.playlists) { pl in
                                 Button {
@@ -489,9 +524,7 @@ private struct CommandPaletteOverlayView: View {
                                             .foregroundStyle(primaryText)
                                         Spacer()
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
+                                    .hoverCapsule(accentColor: app.effectiveAccentColor, horizontalPadding: 12, verticalPadding: 7)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -501,7 +534,7 @@ private struct CommandPaletteOverlayView: View {
                             Text("nav.section.library")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(secondaryText)
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 12)
                                 .padding(.top, 4)
                             ForEach(matches.tracks) { track in
                                 Button {
@@ -520,16 +553,14 @@ private struct CommandPaletteOverlayView: View {
                                             .foregroundStyle(secondaryText)
                                             .lineLimit(1)
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .contentShape(Rectangle())
+                                    .hoverCapsule(accentColor: app.effectiveAccentColor, horizontalPadding: 12, verticalPadding: 7)
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
 
                         commandRow("command.palette.now_playing", systemImage: "sparkles.tv", shortcut: "") {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
                                 app.isNowPlayingPresented.toggle()
                             }
                         }
@@ -585,16 +616,31 @@ private struct CommandPaletteOverlayView: View {
                         .foregroundStyle(secondaryText)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .contentShape(Rectangle())
+            .hoverCapsule(accentColor: app.effectiveAccentColor, horizontalPadding: 12, verticalPadding: 7.5)
         }
         .buttonStyle(.plain)
     }
 }
 
+private enum DockSizeClass: Equatable {
+    case regular
+    case compact
+    case ultraCompact
+
+    init(width: CGFloat) {
+        if width < 450 {
+            self = .ultraCompact
+        } else if width < 580 {
+            self = .compact
+        } else {
+            self = .regular
+        }
+    }
+}
+
 /// Apple Music Tahoe-inspired Floating Liquid Glass Player Island.
-/// Scrollable content glides directly underneath the translucent glass capsule for live refraction.
+/// Uses quantized size-class geometry observation (zero per-pixel relayout during sidebar resize)
+/// and our unified `LiquidProgressScrubber`.
 private struct FloatingPlayerDockView: View {
     @Environment(AppStateModel.self) private var app
     let accentColor: Color
@@ -603,211 +649,243 @@ private struct FloatingPlayerDockView: View {
 
     @State private var showVolumePopover = false
     @State private var isCoverHovered = false
+    @State private var sizeClass: DockSizeClass = .regular
 
     var body: some View {
+        let isCompact = sizeClass != .regular
+        let isUltraCompact = sizeClass == .ultraCompact
+        let coverSize: CGFloat = isUltraCompact ? 40 : 44
+
         GlassEffectContainer(spacing: 10) {
             VStack(spacing: 0) {
-                GeometryReader { geo in
-                    let w = geo.size.width
-                    let isCompact = w < 580
-                    let isUltraCompact = w < 450
-                    let coverSize: CGFloat = isUltraCompact ? 40 : 44
+                HStack(spacing: isUltraCompact ? 8 : (isCompact ? 10 : 12)) {
+                    // Concentric artwork + expand to immersive Now Playing
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
+                            app.isNowPlayingPresented = true
+                        }
+                    } label: {
+                        ZStack {
+                            CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 128) {
+                                artworkPlaceholder
+                            }
+                            if isCoverHovered {
+                                Color.black.opacity(0.32)
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(width: coverSize, height: coverSize)
+                        .clipShape(Circle())
+                        .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                        .scaleEffect(isCoverHovered ? 1.05 : 1.0)
+                        .animation(.easeOut(duration: 0.16), value: isCoverHovered)
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isCoverHovered = $0 }
+                    .help(String(localized: "command.palette.now_playing"))
 
-                    HStack(spacing: isUltraCompact ? 8 : (isCompact ? 11 : 14)) {
-                        // Concentric artwork + expand to immersive Now Playing
-                        Button {
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                app.isNowPlayingPresented = true
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        DockSubtitleText(secondaryText: secondaryText)
+                    }
+                    .frame(minWidth: 64, maxWidth: isCompact ? 164 : 236, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
+                            app.isNowPlayingPresented = true
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    // Centered playback controls with tactile hover capsules
+                    HStack(spacing: isUltraCompact ? 4 : (isCompact ? 6 : 8)) {
+                        if !isUltraCompact {
+                            HoverCapsuleIconButton(
+                                systemImage: app.playback.playMode.symbolName,
+                                fontSize: 12.5,
+                                size: 28,
+                                foreground: app.playback.playMode == .listLoop ? secondaryText : accentColor,
+                                hoverForeground: app.playback.playMode == .listLoop ? primaryText : accentColor
+                            ) {
+                                app.cyclePlayMode()
                             }
-                        } label: {
+                            .help(app.playModeLabel(app.playback.playMode))
+                        }
+
+                        HoverCapsuleIconButton(
+                            systemImage: "backward.fill",
+                            fontSize: 13.5,
+                            size: 30,
+                            foreground: primaryText.opacity(0.88),
+                            hoverForeground: primaryText
+                        ) {
+                            app.playPreviousTrack()
+                        }
+                        .help(String(localized: "dock.previous"))
+
+                        Button { app.togglePlayPause() } label: {
                             ZStack {
-                                CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 128) {
-                                    artworkPlaceholder
-                                }
-                                if isCoverHovered {
-                                    Color.black.opacity(0.32)
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .font(.system(size: 12, weight: .semibold))
+                                Circle()
+                                    .fill(accentColor)
+                                    .shadow(color: accentColor.opacity(0.32), radius: 8, y: 2)
+                                if app.playback.isLoading {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 14, weight: .bold))
                                         .foregroundStyle(.white)
+                                        .offset(x: app.playback.isPlaying ? 0 : 1)
                                 }
                             }
-                            .frame(width: coverSize, height: coverSize)
-                            .clipShape(Circle())
-                            .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
-                            .scaleEffect(isCoverHovered ? 1.05 : 1.0)
-                            .animation(.easeOut(duration: 0.16), value: isCoverHovered)
+                            .frame(width: isUltraCompact ? 34 : 36, height: isUltraCompact ? 34 : 36)
                         }
                         .buttonStyle(.plain)
-                        .onHover { isCoverHovered = $0 }
-                        .help(String(localized: "command.palette.now_playing"))
+                        .help(String(localized: "dock.play_pause"))
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(primaryText)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            DockSubtitleText(secondaryText: secondaryText)
+                        HoverCapsuleIconButton(
+                            systemImage: "forward.fill",
+                            fontSize: 13.5,
+                            size: 30,
+                            foreground: primaryText.opacity(0.88),
+                            hoverForeground: primaryText
+                        ) {
+                            app.playNextTrack()
                         }
-                        .frame(minWidth: 64, maxWidth: isCompact ? 164 : 236, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                                app.isNowPlayingPresented = true
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        // Centered playback controls
-                        HStack(spacing: isUltraCompact ? 9 : (isCompact ? 11 : 14)) {
-                            if !isUltraCompact {
-                                Button { app.cyclePlayMode() } label: {
-                                    Image(systemName: app.playback.playMode.symbolName)
-                                        .font(.system(size: 12.5, weight: .medium))
-                                        .foregroundStyle(app.playback.playMode == .listLoop ? secondaryText : accentColor)
-                                }
-                                .buttonStyle(.plain)
-                                .help(app.playModeLabel(app.playback.playMode))
-                            }
-
-                            Button { app.playPreviousTrack() } label: {
-                                Image(systemName: "backward.fill")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(primaryText.opacity(0.88))
-                            }
-                            .buttonStyle(.plain)
-                            .help(String(localized: "dock.previous"))
-
-                            Button { app.togglePlayPause() } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(accentColor)
-                                        .shadow(color: accentColor.opacity(0.32), radius: 8, y: 2)
-                                    if app.playback.isLoading {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                            .tint(.white)
-                                    } else {
-                                        Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
-                                            .font(.system(size: 14, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .offset(x: app.playback.isPlaying ? 0 : 1)
-                                    }
-                                }
-                                .frame(width: isUltraCompact ? 34 : 36, height: isUltraCompact ? 34 : 36)
-                            }
-                            .buttonStyle(.plain)
-                            .help(String(localized: "dock.play_pause"))
-
-                            Button { app.playNextTrack() } label: {
-                                Image(systemName: "forward.fill")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(primaryText.opacity(0.88))
-                            }
-                            .buttonStyle(.plain)
-                            .help(String(localized: "dock.next"))
-                        }
-                        .fixedSize()
-
-                        Spacer(minLength: 4)
-
-                        // Right utility cluster
-                        HStack(spacing: isUltraCompact ? 9 : (isCompact ? 10 : 12)) {
-                            if !isCompact {
-                                DockTimeLabel(secondaryText: secondaryText)
-
-                                if !app.playback.actualQuality.isEmpty {
-                                    Text(app.playback.actualQuality.uppercased())
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(accentColor)
-                                        .padding(.horizontal, 6)
-                                        .frame(height: 17)
-                                        .background(accentColor.opacity(0.14), in: Capsule())
-                                        .fixedSize()
-                                }
-                            }
-
-                            Button { showVolumePopover.toggle() } label: {
-                                Image(systemName: app.playback.volume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(secondaryText)
-                            }
-                            .buttonStyle(.plain)
-                            .popover(isPresented: $showVolumePopover, arrowEdge: .top) {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "speaker.fill")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.secondary)
-                                    Slider(
-                                        value: Binding(
-                                            get: { app.playback.volume },
-                                            set: { app.setVolume($0) }
-                                        ),
-                                        in: 0...1
-                                    )
-                                    .frame(width: 120)
-                                    Image(systemName: "speaker.wave.3.fill")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                            }
-
-                            Button {
-                                if let cur = app.playback.currentTrack {
-                                    app.toggleFavorite(cur)
-                                }
-                            } label: {
-                                Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
-                                    .font(.system(size: 13.5))
-                                    .foregroundStyle(app.playback.isCurrentLiked ? Color.red : secondaryText)
-                            }
-                            .buttonStyle(.plain)
-                            .help(String(localized: "dock.like"))
-
-                            if !isUltraCompact {
-                                Button {
-                                    app.toggleDesktopLyrics()
-                                } label: {
-                                    Image(systemName: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble")
-                                        .font(.system(size: 13.5))
-                                        .foregroundStyle(app.settings.desktopLyricEnabled ? accentColor : secondaryText)
-                                }
-                                .buttonStyle(.plain)
-                                .help("⌘⇧L")
-                            }
-
-                            Button {
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                                    app.isInspectorPresented.toggle()
-                                }
-                            } label: {
-                                Image(systemName: "list.bullet")
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(app.isInspectorPresented ? accentColor : secondaryText)
-                            }
-                            .buttonStyle(.plain)
-                            .help(String(localized: "dock.queue"))
-                        }
-                        .fixedSize()
+                        .help(String(localized: "dock.next"))
                     }
-                    .padding(.leading, 11)
-                    .padding(.trailing, isUltraCompact ? 14 : 18)
-                    .frame(width: w, height: 59)
-                }
-                .frame(height: 59)
+                    .fixedSize()
 
-                DockProgressBar(accentColor: accentColor, onSeek: { app.seek(to: $0) })
-                    .padding(.horizontal, 30)
-                    .padding(.bottom, 3)
+                    Spacer(minLength: 4)
+
+                    // Right utility cluster
+                    HStack(spacing: isUltraCompact ? 4 : (isCompact ? 5 : 6)) {
+                        if !isCompact {
+                            DockTimeLabel(secondaryText: secondaryText)
+                                .padding(.trailing, 2)
+
+                            if let badge = resolvedQualityBadge {
+                                Text(badge.text)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(accentColor)
+                                    .padding(.horizontal, 6.5)
+                                    .frame(height: 17)
+                                    .background(accentColor.opacity(0.14), in: Capsule())
+                                    .fixedSize()
+                                    .padding(.trailing, 2)
+                            }
+                        }
+
+                        HoverCapsuleIconButton(
+                            systemImage: app.playback.volume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                            fontSize: 13,
+                            size: 28,
+                            foreground: secondaryText,
+                            hoverForeground: primaryText
+                        ) {
+                            showVolumePopover.toggle()
+                        }
+                        .popover(isPresented: $showVolumePopover, arrowEdge: .top) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "speaker.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                Slider(
+                                    value: Binding(
+                                        get: { app.playback.volume },
+                                        set: { app.setVolume($0) }
+                                    ),
+                                    in: 0...1
+                                )
+                                .frame(width: 120)
+                                Image(systemName: "speaker.wave.3.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                        }
+
+                        HoverCapsuleIconButton(
+                            systemImage: app.playback.isCurrentLiked ? "heart.fill" : "heart",
+                            fontSize: 13.5,
+                            size: 28,
+                            foreground: app.playback.isCurrentLiked ? Color.red : secondaryText,
+                            hoverForeground: app.playback.isCurrentLiked ? Color.red : primaryText
+                        ) {
+                            if let cur = app.playback.currentTrack {
+                                app.toggleFavorite(cur)
+                            }
+                        }
+                        .help(String(localized: "dock.like"))
+
+                        if !isUltraCompact {
+                            HoverCapsuleIconButton(
+                                systemImage: app.settings.desktopLyricEnabled ? "captions.bubble.fill" : "captions.bubble",
+                                fontSize: 13.5,
+                                size: 28,
+                                foreground: app.settings.desktopLyricEnabled ? accentColor : secondaryText,
+                                hoverForeground: app.settings.desktopLyricEnabled ? accentColor : primaryText
+                            ) {
+                                app.toggleDesktopLyrics()
+                            }
+                            .help("⌘⇧L")
+                        }
+
+                        HoverCapsuleIconButton(
+                            systemImage: "list.bullet",
+                            fontSize: 13.5,
+                            size: 28,
+                            foreground: app.isInspectorPresented ? accentColor : secondaryText,
+                            hoverForeground: app.isInspectorPresented ? accentColor : primaryText
+                        ) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+                                app.isInspectorPresented.toggle()
+                            }
+                        }
+                        .help(String(localized: "dock.queue"))
+                    }
+                    .fixedSize()
+                }
+                .padding(.leading, 11)
+                .padding(.trailing, isUltraCompact ? 12 : 16)
+                .frame(height: 56)
+
+                LiquidProgressScrubber(
+                    style: .dock,
+                    accentColor: accentColor,
+                    onSeek: { app.seek(to: $0) }
+                )
+                .padding(.horizontal, 34)
+                .padding(.bottom, 1)
             }
             .frame(maxWidth: LiquidGlassMetrics.dockMaxWidth)
             .frame(height: LiquidGlassMetrics.dockHeight)
             .glassEffect(.regular.interactive(), in: .capsule)
             .shadow(color: .black.opacity(0.14), radius: 22, y: 10)
+            .onGeometryChange(for: DockSizeClass.self) { proxy in
+                DockSizeClass(width: proxy.size.width)
+            } action: { newClass in
+                if newClass != sizeClass {
+                    sizeClass = newClass
+                }
+            }
         }
+    }
+
+    private var resolvedQualityBadge: QualityBadge? {
+        if let actual = QualityBadge.from(rawType: app.playback.actualQuality) {
+            return actual
+        }
+        return app.playback.currentTrack?.bestQualityBadge()
     }
 
     private var artworkPlaceholder: some View {
@@ -823,7 +901,10 @@ private struct DockSubtitleText: View {
     let secondaryText: Color
 
     var body: some View {
-        Text(app.playback.errorMessage ?? app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+        let idleFallback = app.userApis.isEmpty
+            ? String(localized: "dock.no_artist")
+            : String(localized: "dock.ready_hint")
+        Text(app.playback.errorMessage ?? app.playback.activeLyricText ?? app.playback.currentTrack?.singer ?? idleFallback)
             .font(.system(size: 11))
             .foregroundStyle(app.playback.errorMessage == nil ? secondaryText : Color.red)
             .lineLimit(1)
@@ -841,49 +922,6 @@ private struct DockTimeLabel: View {
             .font(.system(size: 11))
             .monospacedDigit()
             .foregroundStyle(secondaryText)
-    }
-}
-
-private struct DockProgressBar: View {
-    @Environment(AppStateModel.self) private var app
-    let accentColor: Color
-    let onSeek: (Double) -> Void
-    @State private var isHovered = false
-    @State private var draggingRatio: Double? = nil
-
-    var body: some View {
-        let activeBar = isHovered || draggingRatio != nil
-        GeometryReader { geo in
-            let dur = max(app.progress.durationSeconds, 0.0)
-            let playbackRatio = dur > 0 ? min(max(app.progress.currentSeconds / dur, 0.0), 1.0) : 0.0
-            let ratio = draggingRatio ?? playbackRatio
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(Color.primary.opacity(0.10))
-                Capsule(style: .continuous)
-                    .fill(accentColor)
-                    .frame(width: max(0, geo.size.width * ratio))
-            }
-            .frame(height: activeBar ? 4.5 : 2.5)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard dur > 0, geo.size.width > 0 else { return }
-                        draggingRatio = min(max(value.location.x / geo.size.width, 0.0), 1.0)
-                    }
-                    .onEnded { value in
-                        defer { draggingRatio = nil }
-                        guard dur > 0, geo.size.width > 0 else { return }
-                        let targetRatio = min(max(value.location.x / geo.size.width, 0.0), 1.0)
-                        onSeek(dur * targetRatio)
-                    }
-            )
-        }
-        .frame(height: 6)
-        .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.14), value: activeBar)
     }
 }
 

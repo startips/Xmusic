@@ -353,6 +353,22 @@
         }
       }
     },
+    "dock.ready_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a track or press ⌘K to listen"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选一首歌或按 ⌘K 即刻开听"
+          }
+        }
+      }
+    },
     "dock.play_pause": {
       "localizations": {
         "en": {
@@ -2710,13 +2726,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Storage"
+            "value": "Storage & Cache"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "缓存与日志"
+            "value": "存储与缓存"
           }
         }
       }
