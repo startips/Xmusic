@@ -570,16 +570,16 @@ private struct MainSidebarView: View {
                                     .frame(width: 20, height: 20)
                                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
 
-                                    Text(list.name)
-                                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-
-                                    Spacer(minLength: 4)
+                                    HoverMarqueeText(
+                                        text: list.name,
+                                        font: .system(size: 13, weight: selected ? .semibold : .medium),
+                                        color: selected ? Color.primary : Color.primary.opacity(0.88),
+                                        isHovered: activeHover == sel && !isDragged
+                                    )
 
                                     if app.refreshingPlaylistId == list.id || app.autoRefreshingPlaylistId == list.id {
                                         LiquidLoadingSpinner(color: accent, size: 12, lineWidth: 1.8)
+                                            .fixedSize()
                                     } else {
                                         HStack(spacing: 5) {
                                             if app.pendingAutoRefreshPlaylistIds.contains(list.id) {
@@ -596,6 +596,7 @@ private struct MainSidebarView: View {
                                                     .foregroundStyle(.secondary)
                                             }
                                         }
+                                        .fixedSize()
                                     }
                                 }
                                 .padding(.horizontal, 10)

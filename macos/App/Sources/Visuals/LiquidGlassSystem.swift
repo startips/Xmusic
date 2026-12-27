@@ -748,3 +748,107 @@ struct LiquidProgressScrubber: View {
         }
     }
 }
+
+/// Single-line text that truncates cleanly with ellipsis at rest, and glides smoothly
+/// right-to-left as a continuous marquee on hover when (and only when) the text overflows.
+struct HoverMarqueeText: View {
+    let text: String
+    let font: Font
+    let color: Color
+    let isHovered: Bool
+    var speed: CGFloat = 38
+    var initialDelay: TimeInterval = 0.30
+    var loopGap: CGFloat = 36
+
+    @State private var containerWidth: CGFloat = 0
+    @State private var textWidth: CGFloat = 0
+    @State private var hoverStartDate: Date? = nil
+
+    private var isOverflowing: Bool {
+        containerWidth > 4 && textWidth > containerWidth + 1.5
+    }
+
+    private var isActive: Bool {
+        isHovered && isOverflowing
+    }
+
+    var body: some View {
+        // Layout-defining single-line base keeps exact height & flexible container width
+        Text(text)
+            .font(font)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .opacity(isActive ? 0 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+                if abs(w - containerWidth) > 0.5 {
+                    containerWidth = w
+                }
+            }
+            .background(alignment: .leading) {
+                // Hidden intrinsic-width measurement text (never influences parent layout)
+                Text(text)
+                    .font(font)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .hidden()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+                        if abs(w - textWidth) > 0.5 {
+                            textWidth = w
+                        }
+                    }
+            }
+            .overlay(alignment: .leading) {
+                if isActive {
+                    TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { timeline in
+                        let elapsed = hoverStartDate.map { max(0, timeline.date.timeIntervalSince($0)) } ?? 0
+                        let movingTime = max(0, elapsed - initialDelay)
+                        let loopDistance = max(1, textWidth + loopGap)
+                        let offset = -((CGFloat(movingTime) * speed).truncatingRemainder(dividingBy: loopDistance))
+                        let hasStartedMoving = offset < -0.5
+
+                        HStack(spacing: loopGap) {
+                            Text(text)
+                                .font(font)
+                                .foregroundStyle(color)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Text(text)
+                                .font(font)
+                                .foregroundStyle(color)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .offset(x: offset)
+                        .frame(width: containerWidth, alignment: .leading)
+                        .clipped()
+                        .mask(
+                            HStack(spacing: 0) {
+                                if hasStartedMoving {
+                                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                        .frame(width: 12)
+                                }
+                                Rectangle().fill(.black)
+                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 14)
+                            }
+                        )
+                    }
+                }
+            }
+            .onChange(of: isActive) { _, active in
+                hoverStartDate = active ? Date() : nil
+            }
+            .onChange(of: text) { _, _ in
+                if isActive {
+                    hoverStartDate = Date()
+                }
+            }
+            .onAppear {
+                if isActive && hoverStartDate == nil {
+                    hoverStartDate = Date()
+                }
+            }
+    }
+}

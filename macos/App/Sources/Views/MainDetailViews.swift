@@ -86,8 +86,8 @@ struct MainDetailContentView: View {
                 useCoverArtwork: app.settings.dynamicCoverColor
             )
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center, spacing: 14) {
                         Text("nav.search")
                             .font(.system(size: 28, weight: .bold))
@@ -206,30 +206,40 @@ struct MainDetailContentView: View {
                         .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
                         .disabled(app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .zIndex(20)
+                }
+                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
+                .zIndex(20)
 
+                Group {
                     if app.searchSubmittedKeyword.isEmpty {
-                        searchDiscoverySection
+                        ScrollView {
+                            searchDiscoverySection
+                                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                                .padding(.top, 6)
+                                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                        }
+                        .scrollEdgeEffectStyle(.soft, for: .all)
                     } else if app.isSearching && app.searchResults.isEmpty {
                         VStack(spacing: 12) {
                             LiquidLoadingSpinner(color: app.effectiveAccentColor, size: 22, lineWidth: 2.4)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 56)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .padding(.top, 56)
                     } else if let err = app.searchError, app.searchResults.isEmpty {
                         emptyStateView(systemImage: "magnifyingglass", message: err)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else if app.searchResults.isEmpty {
                         emptyStateView(systemImage: "music.note", message: String(localized: "search.empty"))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else {
                         makeTrackTable(tracks: app.searchResults, removableListId: nil)
                     }
                 }
-                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                    .padding(.top, 20)
-                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
-                    .frame(minHeight: 520, alignment: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .zIndex(1)
             }
-            .scrollEdgeEffectStyle(.soft, for: .all)
         }
         .onAppear {
             if app.hotSearchWords.isEmpty {
@@ -332,8 +342,8 @@ struct MainDetailContentView: View {
                     useCoverArtwork: app.settings.dynamicCoverColor
                 )
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 16) {
                         Button {
                             app.closeSongListDetail()
                         } label: {
@@ -342,15 +352,15 @@ struct MainDetailContentView: View {
                         }
                         .buttonStyle(SoftGlassPillButtonStyle(compact: true))
 
-                        HStack(alignment: .bottom, spacing: 24) {
+                        HStack(alignment: .bottom, spacing: 22) {
                             CachedAsyncImage(urlString: detail.info.img, maxPixelSize: 360) {
                                 heroArtworkPlaceholder(symbol: "square.grid.2x2.fill", tint: app.effectiveAccentColor)
                             }
-                            .frame(width: LiquidGlassMetrics.heroCoverSize, height: LiquidGlassMetrics.heroCoverSize)
+                            .frame(width: 148, height: 148)
                             .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.heroCornerRadius, style: .continuous))
-                            .shadow(color: .black.opacity(0.24), radius: 22, y: 12)
+                            .shadow(color: .black.opacity(0.24), radius: 20, y: 10)
 
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 7) {
                                 Text(detail.source.uppercased())
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(app.effectiveAccentColor)
@@ -359,7 +369,7 @@ struct MainDetailContentView: View {
                                     .background(app.effectiveAccentColor.opacity(0.14), in: Capsule())
 
                                 Text(detail.info.name)
-                                    .font(.system(size: 26, weight: .bold))
+                                    .font(.system(size: 25, weight: .bold))
                                     .tracking(-0.3)
                                     .foregroundStyle(primaryText)
                                     .lineLimit(2)
@@ -422,14 +432,14 @@ struct MainDetailContentView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-
-                        makeTrackTable(tracks: detail.list, removableListId: nil)
                     }
                     .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
                     .padding(.top, 16)
-                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                    .padding(.bottom, 12)
+
+                    makeTrackTable(tracks: detail.list, removableListId: nil)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .all)
             }
         } else {
             ZStack(alignment: .top) {
@@ -440,8 +450,8 @@ struct MainDetailContentView: View {
                     useCoverArtwork: app.settings.dynamicCoverColor
                 )
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 12) {
                             Text("nav.song_lists")
                                 .font(.system(size: 28, weight: .bold))
@@ -485,18 +495,24 @@ struct MainDetailContentView: View {
                                 }
                             )
                         }
+                    }
+                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                    .padding(.top, 20)
+                    .padding(.bottom, 10)
 
-                        if let err = app.songListError, app.songLists.isEmpty {
-                            VStack(spacing: 12) {
-                                emptyStateView(systemImage: "square.grid.2x2", message: err)
-                                Button("action.retry") { app.loadSongLists(force: true) }
-                                    .buttonStyle(SoftGlassPillButtonStyle(compact: true))
-                            }
-                            .frame(maxWidth: .infinity)
-                        } else {
+                    if let err = app.songListError, app.songLists.isEmpty {
+                        VStack(spacing: 12) {
+                            emptyStateView(systemImage: "square.grid.2x2", message: err)
+                            Button("action.retry") { app.loadSongLists(force: true) }
+                                .buttonStyle(SoftGlassPillButtonStyle(compact: true))
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    } else {
+                        ScrollView {
                             LazyVGrid(
                                 columns: [GridItem(.adaptive(minimum: 164, maximum: 204), spacing: 20)],
-                                spacing: 24
+                                alignment: .leading,
+                                spacing: 22
                             ) {
                                 ForEach(app.songLists) { item in
                                     SongListCardView(
@@ -508,13 +524,13 @@ struct MainDetailContentView: View {
                                     )
                                 }
                             }
+                            .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                            .padding(.top, 10)
+                            .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
                         }
+                        .scrollEdgeEffectStyle(.soft, for: .all)
                     }
-                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                    .padding(.top, 20)
-                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .all)
             }
         }
     }
@@ -532,8 +548,8 @@ struct MainDetailContentView: View {
                 useCoverArtwork: app.settings.dynamicCoverColor
             )
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         Text("nav.leaderboards")
                             .font(.system(size: 28, weight: .bold))
@@ -574,17 +590,17 @@ struct MainDetailContentView: View {
                     }
 
                     if let board = activeBoard, !app.leaderboardTracks.isEmpty {
-                        HStack(alignment: .center, spacing: 18) {
+                        HStack(alignment: .center, spacing: 16) {
                             CachedAsyncImage(urlString: app.leaderboardTracks.first?.img, maxPixelSize: 220) {
                                 heroArtworkPlaceholder(symbol: "chart.bar.fill", tint: app.effectiveAccentColor)
                             }
-                            .frame(width: 96, height: 96)
+                            .frame(width: 84, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .shadow(color: .black.opacity(0.20), radius: 14, y: 6)
 
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 Text(board.name)
-                                    .font(.system(size: 22, weight: .bold))
+                                    .font(.system(size: 21, weight: .bold))
                                     .tracking(-0.3)
                                     .foregroundStyle(primaryText)
                                     .lineLimit(1)
@@ -609,25 +625,26 @@ struct MainDetailContentView: View {
                         }
                         .padding(.top, 2)
                     }
-
-                    if let err = app.leaderboardError, app.leaderboardTracks.isEmpty {
-                        VStack(spacing: 12) {
-                            emptyStateView(systemImage: "chart.bar", message: err)
-                            Button("action.retry") { app.loadLeaderboards(force: true) }
-                                .buttonStyle(SoftGlassPillButtonStyle(compact: true))
-                        }
-                        .frame(maxWidth: .infinity)
-                    } else if app.leaderboardTracks.isEmpty && !app.isLoadingLeaderboardTracks && !app.isLoadingLeaderboards {
-                        emptyStateView(systemImage: "chart.bar", message: String(localized: "leaderboards.empty"))
-                    } else {
-                        makeTrackTable(tracks: app.leaderboardTracks, removableListId: nil)
-                    }
                 }
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
                 .padding(.top, 20)
-                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                .padding(.bottom, 12)
+
+                if let err = app.leaderboardError, app.leaderboardTracks.isEmpty {
+                    VStack(spacing: 12) {
+                        emptyStateView(systemImage: "chart.bar", message: err)
+                        Button("action.retry") { app.loadLeaderboards(force: true) }
+                            .buttonStyle(SoftGlassPillButtonStyle(compact: true))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else if app.leaderboardTracks.isEmpty && !app.isLoadingLeaderboardTracks && !app.isLoadingLeaderboards {
+                    emptyStateView(systemImage: "chart.bar", message: String(localized: "leaderboards.empty"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    makeTrackTable(tracks: app.leaderboardTracks, removableListId: nil)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
             }
-            .scrollEdgeEffectStyle(.soft, for: .all)
         }
     }
 
@@ -643,138 +660,143 @@ struct MainDetailContentView: View {
                 useCoverArtwork: app.settings.dynamicCoverColor
             )
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    // Station Hero Header
-                    HStack(alignment: .bottom, spacing: 24) {
-                        ZStack {
-                            if let heroCover, !heroCover.isEmpty {
-                                CachedAsyncImage(urlString: heroCover, maxPixelSize: 360) {
-                                    heroArtworkPlaceholder(symbol: "dot.radiowaves.left.and.right", tint: app.effectiveAccentColor)
-                                }
-                            } else {
+            VStack(alignment: .leading, spacing: 0) {
+                // Fixed Station Hero Header
+                HStack(alignment: .bottom, spacing: 22) {
+                    ZStack {
+                        if let heroCover, !heroCover.isEmpty {
+                            CachedAsyncImage(urlString: heroCover, maxPixelSize: 360) {
                                 heroArtworkPlaceholder(symbol: "dot.radiowaves.left.and.right", tint: app.effectiveAccentColor)
                             }
+                        } else {
+                            heroArtworkPlaceholder(symbol: "dot.radiowaves.left.and.right", tint: app.effectiveAccentColor)
                         }
-                        .frame(width: 152, height: 152)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .shadow(color: app.effectiveAccentColor.opacity(0.28), radius: 22, y: 10)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("nav.private_radio")
-                                .font(.system(size: 28, weight: .bold))
-                                .tracking(-0.4)
-                                .foregroundStyle(primaryText)
-
-                            Text("radio.subtitle")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(secondaryText)
-                                .lineLimit(2)
-
-                            HStack(spacing: 10) {
-                                Button {
-                                    app.startPrivateRadio(autoPlay: true)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        if app.isLoadingRadio {
-                                            LiquidLoadingSpinner(color: .white, size: 13, lineWidth: 1.8)
-                                        } else {
-                                            Image(systemName: app.radioCandidates.isEmpty ? "play.fill" : "arrow.clockwise")
-                                        }
-                                        Text(app.radioCandidates.isEmpty ? "radio.start" : "radio.refresh")
-                                            .font(.system(size: 13, weight: .semibold))
-                                    }
-                                }
-                                .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
-                                .disabled(app.isLoadingRadio)
-                            }
-                            .padding(.top, 4)
-                        }
-                        Spacer()
                     }
+                    .frame(width: 144, height: 144)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .shadow(color: app.effectiveAccentColor.opacity(0.28), radius: 20, y: 10)
 
-                    // Genre Seeds
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("radio.genres.title")
-                            .font(.system(size: 14, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("nav.private_radio")
+                            .font(.system(size: 28, weight: .bold))
+                            .tracking(-0.4)
                             .foregroundStyle(primaryText)
 
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88, maximum: 132), spacing: 8)], spacing: 8) {
-                            ForEach(RadioGenreCatalog.all) { genre in
-                                let selected = app.tasteSummary.seedGenreIds.contains(genre.id)
-                                Button {
-                                    app.toggleRadioSeedGenre(genre.id)
-                                } label: {
-                                    Text(radioGenreLabel(genre.id))
-                                        .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                                        .foregroundStyle(selected ? app.effectiveAccentColor : primaryText)
-                                        .lineLimit(1)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 7)
-                                        .softGlass(
-                                            .control,
-                                            in: Capsule(style: .continuous),
-                                            tint: selected ? app.effectiveAccentColor.opacity(0.20) : nil
-                                        )
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                        Text("radio.subtitle")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(secondaryText)
+                            .lineLimit(2)
 
-                    if !app.tasteSummary.topArtists.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("radio.taste.artists")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(primaryText)
-
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(app.tasteSummary.topArtists.prefix(10)) { artist in
-                                        Text(artist.displayName)
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(primaryText)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 6)
-                                            .softGlass(.control, in: Capsule(style: .continuous))
+                        HStack(spacing: 10) {
+                            Button {
+                                app.startPrivateRadio(autoPlay: true)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if app.isLoadingRadio {
+                                        LiquidLoadingSpinner(color: .white, size: 13, lineWidth: 1.8)
+                                    } else {
+                                        Image(systemName: app.radioCandidates.isEmpty ? "play.fill" : "arrow.clockwise")
                                     }
+                                    Text(app.radioCandidates.isEmpty ? "radio.start" : "radio.refresh")
+                                        .font(.system(size: 13, weight: .semibold))
                                 }
-                                .padding(.vertical, 2)
                             }
+                            .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
+                            .disabled(app.isLoadingRadio)
                         }
+                        .padding(.top, 4)
                     }
-
-                    if app.radioCandidates.isEmpty {
-                        emptyStateView(
-                            systemImage: "dot.radiowaves.left.and.right",
-                            message: String(localized: "radio.empty_hint")
-                        )
-                    } else {
-                        VStack(spacing: 4) {
-                            ForEach(app.radioCandidates) { candidate in
-                                RadioCandidateRowView(
-                                    candidate: candidate,
-                                    reasonText: radioReasonText(candidate.reason),
-                                    isCurrent: app.playback.currentTrack?.id == candidate.track.id,
-                                    isPlaying: app.playback.isPlaying && app.playback.currentTrack?.id == candidate.track.id,
-                                    isLiked: app.playback.likedIds.contains(candidate.track.id),
-                                    accentColor: app.effectiveAccentColor,
-                                    primaryText: primaryText,
-                                    secondaryText: secondaryText,
-                                    onPlay: { app.playTrack(candidate.track, fromList: app.radioCandidates.map(\.track)) },
-                                    onToggleLike: { app.toggleFavorite(candidate.track) },
-                                    onDislike: { app.dislikeRadioTrack(candidate) }
-                                )
-                            }
-                        }
-                    }
+                    Spacer()
                 }
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
                 .padding(.top, 20)
-                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                .padding(.bottom, 16)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        // Genre Seeds
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("radio.genres.title")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(primaryText)
+
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88, maximum: 132), spacing: 8)], spacing: 8) {
+                                ForEach(RadioGenreCatalog.all) { genre in
+                                    let selected = app.tasteSummary.seedGenreIds.contains(genre.id)
+                                    Button {
+                                        app.toggleRadioSeedGenre(genre.id)
+                                    } label: {
+                                        Text(radioGenreLabel(genre.id))
+                                            .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                                            .foregroundStyle(selected ? app.effectiveAccentColor : primaryText)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 7)
+                                            .softGlass(
+                                                .control,
+                                                in: Capsule(style: .continuous),
+                                                tint: selected ? app.effectiveAccentColor.opacity(0.20) : nil
+                                            )
+                                            .contentShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        if !app.tasteSummary.topArtists.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("radio.taste.artists")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(primaryText)
+
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(app.tasteSummary.topArtists.prefix(10)) { artist in
+                                            Text(artist.displayName)
+                                                .font(.system(size: 12, weight: .medium))
+                                                .foregroundStyle(primaryText)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .softGlass(.control, in: Capsule(style: .continuous))
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+
+                        if app.radioCandidates.isEmpty {
+                            emptyStateView(
+                                systemImage: "dot.radiowaves.left.and.right",
+                                message: String(localized: "radio.empty_hint")
+                            )
+                        } else {
+                            VStack(spacing: 4) {
+                                ForEach(app.radioCandidates) { candidate in
+                                    RadioCandidateRowView(
+                                        candidate: candidate,
+                                        reasonText: radioReasonText(candidate.reason),
+                                        isCurrent: app.playback.currentTrack?.id == candidate.track.id,
+                                        isPlaying: app.playback.isPlaying && app.playback.currentTrack?.id == candidate.track.id,
+                                        isLiked: app.playback.likedIds.contains(candidate.track.id),
+                                        accentColor: app.effectiveAccentColor,
+                                        primaryText: primaryText,
+                                        secondaryText: secondaryText,
+                                        onPlay: { app.playTrack(candidate.track, fromList: app.radioCandidates.map(\.track)) },
+                                        onToggleLike: { app.toggleFavorite(candidate.track) },
+                                        onDislike: { app.dislikeRadioTrack(candidate) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                    .padding(.top, 6)
+                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                }
+                .scrollEdgeEffectStyle(.soft, for: .all)
             }
-            .scrollEdgeEffectStyle(.soft, for: .all)
         }
         .onAppear {
             app.refreshRadioTasteSummary()
@@ -808,9 +830,9 @@ struct MainDetailContentView: View {
                 useCoverArtwork: app.settings.dynamicCoverColor
             )
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // Apple Music Playlist Hero Header
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Fixed Apple Music Playlist Hero Header (Plan A)
                     HStack(alignment: .bottom, spacing: 22) {
                         ZStack {
                             if let heroArtwork {
@@ -821,11 +843,11 @@ struct MainDetailContentView: View {
                                 heroArtworkPlaceholder(symbol: fallbackSymbol, tint: fallbackTint)
                             }
                         }
-                        .frame(width: 156, height: 156)
+                        .frame(width: 148, height: 148)
                         .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.heroCornerRadius, style: .continuous))
-                        .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
+                        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
 
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 7) {
                             if let src = userPlaylist?.source, !src.isEmpty {
                                 Text(src.uppercased())
                                     .font(.system(size: 10.5, weight: .semibold))
@@ -836,7 +858,7 @@ struct MainDetailContentView: View {
                             }
 
                             Text(title)
-                                .font(.system(size: 28, weight: .bold))
+                                .font(.system(size: 27, weight: .bold))
                                 .tracking(-0.4)
                                 .foregroundStyle(primaryText)
                                 .lineLimit(2)
@@ -921,21 +943,22 @@ struct MainDetailContentView: View {
                         )
                         .frame(maxWidth: 340)
                     }
-
-                    if filtered.isEmpty {
-                        emptyStateView(
-                            systemImage: showImportLocalButton ? "tray.and.arrow.down" : "music.note.list",
-                            message: String(localized: showImportLocalButton ? "local.drop_hint" : "inspector.empty")
-                        )
-                    } else {
-                        makeTrackTable(tracks: filtered, removableListId: listId)
-                    }
                 }
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
                 .padding(.top, 20)
-                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                .padding(.bottom, 12)
+
+                if filtered.isEmpty {
+                    emptyStateView(
+                        systemImage: showImportLocalButton ? "tray.and.arrow.down" : "music.note.list",
+                        message: String(localized: showImportLocalButton ? "local.drop_hint" : "inspector.empty")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    makeTrackTable(tracks: filtered, removableListId: listId)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
             }
-            .scrollEdgeEffectStyle(.soft, for: .all)
         }
     }
 
@@ -1075,76 +1098,66 @@ private struct SongListCardView: View {
     var body: some View {
         let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         VStack(alignment: .leading, spacing: 9) {
-            ZStack {
-                CachedAsyncImage(urlString: item.img, maxPixelSize: 380) {
-                    RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous)
-                        .fill(accentColor.opacity(0.14))
-                        .overlay(
-                            Image(systemName: "music.note.list")
-                                .font(.system(size: 28, weight: .light))
-                                .foregroundStyle(accentColor.opacity(0.75))
-                        )
+            // Strictly locked 1:1 square container so covers across the row have identical pixel size
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    CachedAsyncImage(urlString: item.img, maxPixelSize: 380) {
+                        RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous)
+                            .fill(accentColor.opacity(0.14))
+                            .overlay(
+                                Image(systemName: "music.note.list")
+                                    .font(.system(size: 28, weight: .light))
+                                    .foregroundStyle(accentColor.opacity(0.75))
+                            )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .aspectRatio(1, contentMode: .fill)
                 .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous))
-
-                // Top-right play count capsule with subtle scrim for bright cover readability
-                if let playCount = item.playCount, !playCount.isEmpty {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Text(playCount)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(Color.black.opacity(0.46), in: Capsule())
-                                .padding(8)
-                        }
-                        Spacer()
-                    }
-                }
-
-                // Bottom-right hover play indicator (borderless translucent)
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 13, weight: .bold))
+                .overlay(alignment: .topTrailing) {
+                    if let playCount = item.playCount, !playCount.isEmpty {
+                        Text(playCount)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .monospacedDigit()
                             .foregroundStyle(.white)
-                            .offset(x: 1)
-                            .frame(width: 34, height: 34)
-                            .background(Color.black.opacity(0.48), in: Circle())
-                            .padding(10)
-                            .opacity(effectiveHovered ? 1 : 0)
-                            .scaleEffect(effectiveHovered ? 1 : 0.85)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color.black.opacity(0.46), in: Capsule())
+                            .padding(8)
                     }
                 }
-            }
-            .shadow(
-                color: .black.opacity(effectiveHovered ? 0.24 : 0.12),
-                radius: effectiveHovered ? 18 : 10,
-                y: effectiveHovered ? 8 : 4
-            )
-            .scaleEffect(effectiveHovered ? 1.025 : 1.0)
-            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: effectiveHovered)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(primaryText)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-
-                if !item.author.isEmpty {
-                    Text(item.author)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .offset(x: 1)
+                        .frame(width: 34, height: 34)
+                        .background(Color.black.opacity(0.48), in: Circle())
+                        .padding(10)
+                        .opacity(effectiveHovered ? 1 : 0)
+                        .scaleEffect(effectiveHovered ? 1 : 0.85)
                 }
+                .shadow(
+                    color: .black.opacity(effectiveHovered ? 0.24 : 0.12),
+                    radius: effectiveHovered ? 18 : 10,
+                    y: effectiveHovered ? 8 : 4
+                )
+                .scaleEffect(effectiveHovered ? 1.025 : 1.0)
+                .animation(.spring(response: 0.28, dampingFraction: 0.82), value: effectiveHovered)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HoverMarqueeText(
+                    text: item.name,
+                    font: .system(size: 13, weight: .semibold),
+                    color: primaryText,
+                    isHovered: effectiveHovered
+                )
+
+                Text(item.author.isEmpty ? " " : item.author)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
         .contentShape(Rectangle())
@@ -1194,81 +1207,90 @@ private struct TrackListTableView: View {
         let albumWidth = layoutBucket.albumWidth
 
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("#")
-                    .frame(width: 66, alignment: .leading)
-                Text("table.col.title")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("table.col.artist")
-                    .frame(width: artistWidth, alignment: .leading)
-                if showAlbum {
-                    Text("table.col.album")
-                        .frame(width: albumWidth, alignment: .leading)
+            // Fixed pinned column header
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("#")
+                        .frame(width: 66, alignment: .leading)
+                    Text("table.col.title")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("table.col.artist")
+                        .frame(width: artistWidth, alignment: .leading)
+                    if showAlbum {
+                        Text("table.col.album")
+                            .frame(width: albumWidth, alignment: .leading)
+                    }
+                    Text("table.col.duration")
+                        .frame(width: 58, alignment: .trailing)
                 }
-                Text("table.col.duration")
-                    .frame(width: 58, alignment: .trailing)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(secondaryText.opacity(0.82))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+
+                Divider()
+                    .opacity(0.6)
             }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(secondaryText.opacity(0.82))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
 
-            Divider()
-                .opacity(0.6)
-                .padding(.bottom, 4)
-
-            LazyVStack(spacing: 2) {
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                    let isCur = track.id == currentTrackId
-                    TrackRowView(
-                        index: index + 1,
-                        track: track,
-                        isCurrent: isCur,
-                        isPlaying: isCur && isPlaying,
-                        isLiked: likedIds.contains(track.id),
-                        artistWidth: artistWidth,
-                        albumWidth: albumWidth,
-                        showAlbum: showAlbum,
-                        accentColor: accentColor,
-                        primaryText: primaryText,
-                        secondaryText: secondaryText,
-                        onPlay: { onPlay(track) },
-                        onEnqueueNext: { onEnqueueNext(track) },
-                        onToggleLike: { onToggleLike(track) }
-                    )
-                    .contextMenu {
-                        Button("table.menu.play") { onPlay(track) }
-                        Button("table.menu.play_next") { onEnqueueNext(track) }
-                        Button(likedIds.contains(track.id) ? "table.menu.unlike" : "table.menu.like") {
-                            onToggleLike(track)
-                        }
-                        if !userPlaylists.isEmpty {
-                            Menu("table.menu.add_to_playlist") {
-                                ForEach(userPlaylists) { pl in
-                                    Button(pl.name) {
-                                        onAddToPlaylist(track, pl.id)
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                        let isCur = track.id == currentTrackId
+                        TrackRowView(
+                            index: index + 1,
+                            track: track,
+                            isCurrent: isCur,
+                            isPlaying: isCur && isPlaying,
+                            isLiked: likedIds.contains(track.id),
+                            artistWidth: artistWidth,
+                            albumWidth: albumWidth,
+                            showAlbum: showAlbum,
+                            accentColor: accentColor,
+                            primaryText: primaryText,
+                            secondaryText: secondaryText,
+                            onPlay: { onPlay(track) },
+                            onEnqueueNext: { onEnqueueNext(track) },
+                            onToggleLike: { onToggleLike(track) }
+                        )
+                        .contextMenu {
+                            Button("table.menu.play") { onPlay(track) }
+                            Button("table.menu.play_next") { onEnqueueNext(track) }
+                            Button(likedIds.contains(track.id) ? "table.menu.unlike" : "table.menu.like") {
+                                onToggleLike(track)
+                            }
+                            if !userPlaylists.isEmpty {
+                                Menu("table.menu.add_to_playlist") {
+                                    ForEach(userPlaylists) { pl in
+                                        Button(pl.name) {
+                                            onAddToPlaylist(track, pl.id)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if !track.isLocal {
-                            Divider()
-                            Button("table.menu.switch_source") {
-                                onSwitchSource(track)
+                            if !track.isLocal {
+                                Divider()
+                                Button("table.menu.switch_source") {
+                                    onSwitchSource(track)
+                                }
                             }
-                        }
-                        if let onRemoveFromList {
-                            Divider()
-                            Button("table.menu.remove", role: .destructive) {
-                                onRemoveFromList(track)
+                            if let onRemoveFromList {
+                                Divider()
+                                Button("table.menu.remove", role: .destructive) {
+                                    onRemoveFromList(track)
+                                }
                             }
                         }
                     }
                 }
+                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                .padding(.top, 4)
+                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
             }
+            .scrollEdgeEffectStyle(.soft, for: .all)
         }
         .onGeometryChange(for: TrackTableLayoutBucket.self) { proxy in
-            TrackTableLayoutBucket(width: proxy.size.width)
+            TrackTableLayoutBucket(width: proxy.size.width - LiquidGlassMetrics.pageHorizontalPadding * 2)
         } action: { newBucket in
             if newBucket != layoutBucket {
                 layoutBucket = newBucket
@@ -1588,125 +1610,151 @@ private struct ListeningStatsScreenView: View {
                 useCoverArtwork: app.settings.dynamicCoverColor
             )
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .center, spacing: 12) {
-                        Text("nav.stats")
-                            .font(.system(size: 28, weight: .bold))
-                            .tracking(-0.4)
-                            .foregroundStyle(primaryText)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    Text("nav.stats")
+                        .font(.system(size: 28, weight: .bold))
+                        .tracking(-0.4)
+                        .foregroundStyle(primaryText)
 
-                        if snap.streakDays > 0 {
-                            HStack(spacing: 4) {
-                                Image(systemName: "flame.fill")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(app.effectiveAccentColor)
-                                Text(String(format: String(localized: "stats.streak_badge"), Int64(snap.streakDays)))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(app.effectiveAccentColor)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(app.effectiveAccentColor.opacity(0.16), in: Capsule())
+                    if snap.streakDays > 0 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(app.effectiveAccentColor)
+                            Text(String(format: String(localized: "stats.streak_badge"), Int64(snap.streakDays)))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(app.effectiveAccentColor)
                         }
-
-                        Spacer(minLength: 12)
-
-                        LiquidGlassSegmentPicker(
-                            options: StatsTabOption.allCases,
-                            selection: $selectedTab,
-                            title: { $0.labelKey },
-                            accentColor: app.effectiveAccentColor
-                        )
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(app.effectiveAccentColor.opacity(0.16), in: Capsule())
                     }
 
-                    if selectedTab == .overview {
-                        heroSummaryCard(snap: snap)
+                    Spacer(minLength: 12)
 
-                        HStack(alignment: .top, spacing: 16) {
-                            trendChartCard(dailySeconds: snap.dailySeconds)
-                                .frame(maxWidth: .infinity)
-                            periodDistributionCard(periodSeconds: snap.periodSeconds)
-                                .frame(width: 286)
-                        }
+                    LiquidGlassSegmentPicker(
+                        options: StatsTabOption.allCases,
+                        selection: $selectedTab,
+                        title: { $0.labelKey },
+                        accentColor: app.effectiveAccentColor
+                    )
+                }
+                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                .padding(.top, 20)
+                .padding(.bottom, 14)
 
-                        if !snap.topArtists.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("stats.top_artists")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(primaryText)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        if selectedTab == .overview {
+                            heroSummaryCard(snap: snap)
 
-                                StatsArtistFilterBarView(
-                                    artists: Array(snap.topArtists.prefix(16)),
-                                    selectedArtist: $selectedArtist,
-                                    accentColor: app.effectiveAccentColor,
-                                    primaryText: primaryText,
-                                    secondaryText: secondaryText
-                                )
+                            HStack(alignment: .top, spacing: 16) {
+                                trendChartCard(dailySeconds: snap.dailySeconds)
+                                    .frame(maxWidth: .infinity)
+                                periodDistributionCard(periodSeconds: snap.periodSeconds)
+                                    .frame(width: 286)
                             }
-                        }
 
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(alignment: .center, spacing: 10) {
-                                let titleText: String = {
-                                    if let artist = selectedArtist, !artist.isEmpty {
-                                        return String(format: String(localized: "stats.artist_tracks_count"), artist, Int64(filteredTracks.count))
-                                    }
-                                    return String(format: String(localized: "stats.top_tracks_count"), Int64(filteredTracks.count))
-                                }()
-                                Text(titleText)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(primaryText)
-                                    .lineLimit(1)
+                            if !snap.topArtists.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("stats.top_artists")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(primaryText)
 
-                                Spacer()
-
-                                if !filteredTracks.isEmpty {
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            let tracks = filteredTracks.compactMap { $0.toMusicTrack() }
-                                            if let first = tracks.first {
-                                                app.playTrack(first, fromList: tracks)
-                                            }
-                                        } label: {
-                                            Label("stats.play_top", systemImage: "play.fill")
-                                                .font(.system(size: 12, weight: .semibold))
-                                        }
-                                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
-
-                                        Button {
-                                            app.syncStatsTopPlaylist(artist: selectedArtist)
-                                        } label: {
-                                            let btnLabel: String = {
-                                                if let artist = selectedArtist, !artist.isEmpty {
-                                                    return String(format: String(localized: "stats.sync_artist_playlist"), artist)
-                                                }
-                                                return String(localized: "stats.sync_playlist")
-                                            }()
-                                            Label(btnLabel, systemImage: "text.badge.plus")
-                                                .font(.system(size: 12, weight: .medium))
-                                        }
-                                        .buttonStyle(SoftGlassPillButtonStyle(compact: true))
-                                    }
+                                    StatsArtistFilterBarView(
+                                        artists: Array(snap.topArtists.prefix(16)),
+                                        selectedArtist: $selectedArtist,
+                                        accentColor: app.effectiveAccentColor,
+                                        primaryText: primaryText,
+                                        secondaryText: secondaryText
+                                    )
                                 }
                             }
 
-                            if filteredTracks.isEmpty {
-                                statsEmptyCard(symbol: "clock.arrow.circlepath", message: String(localized: "stats.empty"))
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack(alignment: .center, spacing: 10) {
+                                    let titleText: String = {
+                                        if let artist = selectedArtist, !artist.isEmpty {
+                                            return String(format: String(localized: "stats.artist_tracks_count"), artist, Int64(filteredTracks.count))
+                                        }
+                                        return String(format: String(localized: "stats.top_tracks_count"), Int64(filteredTracks.count))
+                                    }()
+                                    Text(titleText)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(primaryText)
+                                        .lineLimit(1)
+
+                                    Spacer()
+
+                                    if !filteredTracks.isEmpty {
+                                        HStack(spacing: 8) {
+                                            Button {
+                                                let tracks = filteredTracks.compactMap { $0.toMusicTrack() }
+                                                if let first = tracks.first {
+                                                    app.playTrack(first, fromList: tracks)
+                                                }
+                                            } label: {
+                                                Label("stats.play_top", systemImage: "play.fill")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                            }
+                                            .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
+
+                                            Button {
+                                                app.syncStatsTopPlaylist(artist: selectedArtist)
+                                            } label: {
+                                                let btnLabel: String = {
+                                                    if let artist = selectedArtist, !artist.isEmpty {
+                                                        return String(format: String(localized: "stats.sync_artist_playlist"), artist)
+                                                    }
+                                                    return String(localized: "stats.sync_playlist")
+                                                }()
+                                                Label(btnLabel, systemImage: "text.badge.plus")
+                                                    .font(.system(size: 12, weight: .medium))
+                                            }
+                                            .buttonStyle(SoftGlassPillButtonStyle(compact: true))
+                                        }
+                                    }
+                                }
+
+                                if filteredTracks.isEmpty {
+                                    statsEmptyCard(symbol: "clock.arrow.circlepath", message: String(localized: "stats.empty"))
+                                } else {
+                                    VStack(spacing: 4) {
+                                        ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { idx, entry in
+                                            StatsTopTrackRowView(
+                                                rank: idx + 1,
+                                                entry: entry,
+                                                accentColor: app.effectiveAccentColor,
+                                                primaryText: primaryText,
+                                                secondaryText: secondaryText,
+                                                onPlay: {
+                                                    let all = filteredTracks.compactMap { $0.toMusicTrack() }
+                                                    if let t = entry.toMusicTrack() {
+                                                        app.playTrack(t, fromList: all.isEmpty ? [t] : all)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if snap.recentHistory.isEmpty {
+                                statsEmptyCard(symbol: "music.note.list", message: String(localized: "stats.recent.empty"))
                             } else {
-                                VStack(spacing: 4) {
-                                    ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { idx, entry in
-                                        StatsTopTrackRowView(
-                                            rank: idx + 1,
+                                LazyVStack(spacing: 4) {
+                                    ForEach(Array(snap.recentHistory.enumerated()), id: \.offset) { _, entry in
+                                        StatsRecentPlayRowView(
                                             entry: entry,
+                                            timeText: formatRecentTime(entry.playedAt),
                                             accentColor: app.effectiveAccentColor,
                                             primaryText: primaryText,
                                             secondaryText: secondaryText,
                                             onPlay: {
-                                                let all = filteredTracks.compactMap { $0.toMusicTrack() }
-                                                if let t = entry.toMusicTrack() {
-                                                    app.playTrack(t, fromList: all.isEmpty ? [t] : all)
+                                                if let track = app.resolveRecentTrack(entry) {
+                                                    app.playTrack(track)
                                                 }
                                             }
                                         )
@@ -1714,34 +1762,13 @@ private struct ListeningStatsScreenView: View {
                                 }
                             }
                         }
-                    } else {
-                        if snap.recentHistory.isEmpty {
-                            statsEmptyCard(symbol: "music.note.list", message: String(localized: "stats.recent.empty"))
-                        } else {
-                            LazyVStack(spacing: 4) {
-                                ForEach(Array(snap.recentHistory.enumerated()), id: \.offset) { _, entry in
-                                    StatsRecentPlayRowView(
-                                        entry: entry,
-                                        timeText: formatRecentTime(entry.playedAt),
-                                        accentColor: app.effectiveAccentColor,
-                                        primaryText: primaryText,
-                                        secondaryText: secondaryText,
-                                        onPlay: {
-                                            if let track = app.resolveRecentTrack(entry) {
-                                                app.playTrack(track)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
                     }
+                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                    .padding(.top, 6)
+                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
                 }
-                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
-                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                .scrollEdgeEffectStyle(.soft, for: .all)
             }
-            .scrollEdgeEffectStyle(.soft, for: .all)
         }
         .onChange(of: snap.topArtists) { _, newArtists in
             if let cur = selectedArtist,
