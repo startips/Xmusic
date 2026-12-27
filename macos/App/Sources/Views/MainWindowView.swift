@@ -70,7 +70,7 @@ struct MainWindowView: View {
             }
             .animation(.spring(response: 0.28, dampingFraction: 0.90), value: app.isSidebarVisible)
 
-            // Borderless sidebar toggle anchored cleanly beside the traffic lights (no NSToolbar overlap)
+            // Borderless sidebar toggle anchored cleanly inside clickable content area below the 28pt titlebar drag strip
             if !app.isNowPlayingPresented {
                 HoverCapsuleIconButton(
                     systemImage: "sidebar.left",
@@ -85,9 +85,8 @@ struct MainWindowView: View {
                     }
                 }
                 .help("⌥⌘S")
-                .padding(.leading, 82)
-                .padding(.top, 9)
-                .ignoresSafeArea(edges: .top)
+                .padding(.leading, 14)
+                .padding(.top, 4)
                 .zIndex(4)
             }
 
@@ -500,7 +499,7 @@ private struct MainSidebarView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.top, 46)
+            .padding(.top, 64)
             .padding(.bottom, 20)
             .frame(minWidth: 212, alignment: .leading)
         }
