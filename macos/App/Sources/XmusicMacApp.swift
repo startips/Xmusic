@@ -187,7 +187,6 @@ struct XmusicMacApp: App {
             }
         }
         .windowStyle(.hiddenTitleBar)
-        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1240, height: 800)
         .commands {
             CommandGroup(after: .newItem) {

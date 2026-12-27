@@ -22,7 +22,7 @@ struct MainWindowView: View {
 
     var body: some View {
         @Bindable var app = app
-        ZStack {
+        ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 if app.isSidebarVisible {
                     sidebar
@@ -68,21 +68,28 @@ struct MainWindowView: View {
                     .inspectorColumnWidth(min: 256, ideal: 292, max: 360)
                 }
             }
-            .clipped()
             .animation(.spring(response: 0.28, dampingFraction: 0.90), value: app.isSidebarVisible)
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
-                            app.isSidebarVisible.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "sidebar.left")
+
+            // Borderless sidebar toggle anchored cleanly beside the traffic lights (no NSToolbar overlap)
+            if !app.isNowPlayingPresented {
+                HoverCapsuleIconButton(
+                    systemImage: "sidebar.left",
+                    fontSize: 13.5,
+                    fontWeight: .medium,
+                    size: 28,
+                    foreground: .secondary,
+                    hoverForeground: .primary
+                ) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+                        app.isSidebarVisible.toggle()
                     }
-                    .help("⌥⌘S")
                 }
+                .help("⌥⌘S")
+                .padding(.leading, 82)
+                .padding(.top, 9)
+                .ignoresSafeArea(edges: .top)
+                .zIndex(4)
             }
-            .toolbar(app.isNowPlayingPresented ? .hidden : .visible, for: .windowToolbar)
 
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -493,10 +500,11 @@ private struct MainSidebarView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.top, 8)
+            .padding(.top, 46)
             .padding(.bottom, 20)
             .frame(minWidth: 212, alignment: .leading)
         }
+        .ignoresSafeArea(edges: .top)
         .clipped()
         .scrollEdgeEffectStyle(.soft, for: .all)
         .onHover { inside in

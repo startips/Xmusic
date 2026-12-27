@@ -224,10 +224,10 @@ struct MainDetailContentView: View {
                         makeTrackTable(tracks: app.searchResults, removableListId: nil)
                     }
                 }
-                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
-                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
-                .frame(minHeight: 520, alignment: .top)
+                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                    .padding(.top, app.isSidebarVisible ? 20 : 44)
+                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                    .frame(minHeight: 520, alignment: .top)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
         }
@@ -426,7 +426,7 @@ struct MainDetailContentView: View {
                         makeTrackTable(tracks: detail.list, removableListId: nil)
                     }
                     .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                    .padding(.top, 16)
+                    .padding(.top, app.isSidebarVisible ? 16 : 44)
                     .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
                 }
                 .scrollEdgeEffectStyle(.soft, for: .all)
@@ -511,7 +511,7 @@ struct MainDetailContentView: View {
                         }
                     }
                     .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                    .padding(.top, 20)
+                    .padding(.top, app.isSidebarVisible ? 20 : 44)
                     .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
                 }
                 .scrollEdgeEffectStyle(.soft, for: .all)
@@ -624,7 +624,7 @@ struct MainDetailContentView: View {
                     }
                 }
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
+                .padding(.top, app.isSidebarVisible ? 20 : 44)
                 .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -771,7 +771,7 @@ struct MainDetailContentView: View {
                     }
                 }
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
+                .padding(.top, app.isSidebarVisible ? 20 : 44)
                 .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -932,7 +932,7 @@ struct MainDetailContentView: View {
                     }
                 }
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
+                .padding(.top, app.isSidebarVisible ? 20 : 44)
                 .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -1738,7 +1738,7 @@ private struct ListeningStatsScreenView: View {
                     }
                 }
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
+                .padding(.top, app.isSidebarVisible ? 20 : 44)
                 .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -2222,7 +2222,7 @@ private struct SearchTipsDropdownView: View {
                 .fill(.ultraThinMaterial)
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.84 : 0.90))
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.94 : 0.97))
                 )
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
