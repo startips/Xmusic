@@ -78,6 +78,26 @@ struct SlidingCapsuleHighlight: View {
     }
 }
 
+/// Magnetic sliding hover highlight for song rows (matches sidebar menu glide physics
+/// using concentric rounded geometry instead of full semicircle caps).
+struct SlidingRowHighlight: View {
+    var cornerRadius: CGFloat = 12
+    var subtle: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let opacity: Double = {
+            if colorScheme == .dark {
+                return subtle ? 0.055 : 0.095
+            } else {
+                return subtle ? 0.035 : 0.055
+            }
+        }()
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(colorScheme == .dark ? Color.white.opacity(opacity) : Color.black.opacity(opacity))
+    }
+}
+
 /// Borderless soft translucent glass surface styles (replaces macOS 26 `.glassEffect`
 /// harsh specular edge rims with clean, diffused translucent layers).
 enum SoftGlassStyle {

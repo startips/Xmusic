@@ -10,6 +10,7 @@ import XmusicCore
 ///   and categorized songlist tags.
 struct MainDetailContentView: View {
     @Environment(AppStateModel.self) private var app
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     let primaryText: Color
     let secondaryText: Color
     let borderColor: Color
@@ -17,6 +18,8 @@ struct MainDetailContentView: View {
     var isSearchFieldFocused: FocusState<Bool>.Binding
     @State private var selectedSearchTipIndex: Int? = nil
     @State private var showAllSongListTagsPopover: Bool = false
+    @State private var hoveredRadioCandidateId: String? = nil
+    @Namespace private var radioHoverNS
 
     @ViewBuilder
     var body: some View {
@@ -772,6 +775,7 @@ struct MainDetailContentView: View {
                                 message: String(localized: "radio.empty_hint")
                             )
                         } else {
+                            let activeRadioHoverId: String? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredRadioCandidateId
                             VStack(spacing: 4) {
                                 ForEach(app.radioCandidates) { candidate in
                                     RadioCandidateRowView(
@@ -780,13 +784,31 @@ struct MainDetailContentView: View {
                                         isCurrent: app.playback.currentTrack?.id == candidate.track.id,
                                         isPlaying: app.playback.isPlaying && app.playback.currentTrack?.id == candidate.track.id,
                                         isLiked: app.playback.likedIds.contains(candidate.track.id),
+                                        isHovered: activeRadioHoverId == candidate.id,
+                                        hoverNamespace: radioHoverNS,
                                         accentColor: app.effectiveAccentColor,
                                         primaryText: primaryText,
                                         secondaryText: secondaryText,
                                         onPlay: { app.playTrack(candidate.track, fromList: app.radioCandidates.map(\.track)) },
                                         onToggleLike: { app.toggleFavorite(candidate.track) },
-                                        onDislike: { app.dislikeRadioTrack(candidate) }
+                                        onDislike: { app.dislikeRadioTrack(candidate) },
+                                        onHoverChanged: { inside in
+                                            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                                if inside {
+                                                    hoveredRadioCandidateId = candidate.id
+                                                } else if hoveredRadioCandidateId == candidate.id {
+                                                    hoveredRadioCandidateId = nil
+                                                }
+                                            }
+                                        }
                                     )
+                                }
+                            }
+                            .onHover { inside in
+                                if !inside {
+                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                        hoveredRadioCandidateId = nil
+                                    }
                                 }
                             }
                         }
@@ -1199,12 +1221,16 @@ private struct TrackListTableView: View {
     let onSwitchSource: (MusicTrack) -> Void
     let onRemoveFromList: ((MusicTrack) -> Void)?
 
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @State private var layoutBucket: TrackTableLayoutBucket = .regular
+    @State private var hoveredTrackId: String? = nil
+    @Namespace private var trackHoverNS
 
     var body: some View {
         let showAlbum = layoutBucket.showAlbum
         let artistWidth = layoutBucket.artistWidth
         let albumWidth = layoutBucket.albumWidth
+        let activeHoverId: String? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredTrackId
 
         VStack(spacing: 0) {
             // Fixed pinned column header
@@ -1243,6 +1269,8 @@ private struct TrackListTableView: View {
                             isCurrent: isCur,
                             isPlaying: isCur && isPlaying,
                             isLiked: likedIds.contains(track.id),
+                            isHovered: activeHoverId == track.id,
+                            hoverNamespace: trackHoverNS,
                             artistWidth: artistWidth,
                             albumWidth: albumWidth,
                             showAlbum: showAlbum,
@@ -1251,7 +1279,16 @@ private struct TrackListTableView: View {
                             secondaryText: secondaryText,
                             onPlay: { onPlay(track) },
                             onEnqueueNext: { onEnqueueNext(track) },
-                            onToggleLike: { onToggleLike(track) }
+                            onToggleLike: { onToggleLike(track) },
+                            onHoverChanged: { inside in
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                    if inside {
+                                        hoveredTrackId = track.id
+                                    } else if hoveredTrackId == track.id {
+                                        hoveredTrackId = nil
+                                    }
+                                }
+                            }
                         )
                         .contextMenu {
                             Button("table.menu.play") { onPlay(track) }
@@ -1288,6 +1325,13 @@ private struct TrackListTableView: View {
                 .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
+            .onHover { inside in
+                if !inside {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                        hoveredTrackId = nil
+                    }
+                }
+            }
         }
         .onGeometryChange(for: TrackTableLayoutBucket.self) { proxy in
             TrackTableLayoutBucket(width: proxy.size.width - LiquidGlassMetrics.pageHorizontalPadding * 2)
@@ -1305,6 +1349,8 @@ private struct TrackRowView: View {
     let isCurrent: Bool
     let isPlaying: Bool
     let isLiked: Bool
+    let isHovered: Bool
+    let hoverNamespace: Namespace.ID
     let artistWidth: CGFloat
     let albumWidth: CGFloat
     let showAlbum: Bool
@@ -1314,12 +1360,9 @@ private struct TrackRowView: View {
     let onPlay: () -> Void
     let onEnqueueNext: () -> Void
     let onToggleLike: () -> Void
-
-    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
-    @State private var isHovered = false
+    let onHoverChanged: (Bool) -> Void
 
     var body: some View {
-        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         HStack(spacing: 12) {
             HStack(spacing: 10) {
                 Group {
@@ -1345,7 +1388,7 @@ private struct TrackRowView: View {
                                         .foregroundStyle(accentColor.opacity(0.8))
                                 )
                         }
-                        if effectiveHovered || isCurrent {
+                        if isHovered || isCurrent {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(Color.black.opacity(0.36))
                             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -1391,7 +1434,7 @@ private struct TrackRowView: View {
             }
 
             HStack(spacing: 4) {
-                if effectiveHovered {
+                if isHovered {
                     HoverCapsuleIconButton(
                         systemImage: isLiked ? "heart.fill" : "heart",
                         fontSize: 12,
@@ -1420,16 +1463,20 @@ private struct TrackRowView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 48)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(
-                    isCurrent
-                        ? accentColor.opacity(0.11)
-                        : (effectiveHovered ? Color.primary.opacity(0.055) : Color.clear)
-                )
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .background {
+            ZStack {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(accentColor.opacity(0.13))
+                }
+                if isHovered {
+                    SlidingRowHighlight(cornerRadius: 12, subtle: isCurrent)
+                        .matchedGeometryEffect(id: "trackHoverPill", in: hoverNamespace)
+                }
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onHover(perform: onHoverChanged)
         .onTapGesture(count: 2) {
             onPlay()
         }
@@ -1452,18 +1499,17 @@ private struct RadioCandidateRowView: View {
     let isCurrent: Bool
     let isPlaying: Bool
     let isLiked: Bool
+    let isHovered: Bool
+    let hoverNamespace: Namespace.ID
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
     let onPlay: () -> Void
     let onToggleLike: () -> Void
     let onDislike: () -> Void
-
-    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
-    @State private var isHovered = false
+    let onHoverChanged: (Bool) -> Void
 
     var body: some View {
-        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         let track = candidate.track
         HStack(spacing: 12) {
             Button(action: onPlay) {
@@ -1477,7 +1523,7 @@ private struct RadioCandidateRowView: View {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.black.opacity(0.38))
                         LiquidGlassPlayingBars(isPlaying: isPlaying, tint: .white)
-                    } else if effectiveHovered {
+                    } else if isHovered {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(Color.black.opacity(0.36))
                         Image(systemName: "play.fill")
@@ -1536,12 +1582,20 @@ private struct RadioCandidateRowView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isCurrent ? accentColor.opacity(0.11) : (effectiveHovered ? Color.primary.opacity(0.05) : Color.clear))
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .background {
+            ZStack {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(accentColor.opacity(0.13))
+                }
+                if isHovered {
+                    SlidingRowHighlight(cornerRadius: 12, subtle: isCurrent)
+                        .matchedGeometryEffect(id: "radioHoverPill", in: hoverNamespace)
+                }
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onHover(perform: onHoverChanged)
         .onTapGesture(count: 2, perform: onPlay)
     }
 }
@@ -1590,6 +1644,7 @@ private enum StatsTrendRange: Int, CaseIterable, Identifiable, Hashable {
 /// - Reverse-chronological Recent Plays timeline
 private struct ListeningStatsScreenView: View {
     @Environment(AppStateModel.self) private var app
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     let primaryText: Color
     let secondaryText: Color
 
@@ -1597,6 +1652,10 @@ private struct ListeningStatsScreenView: View {
     @State private var trendRange: StatsTrendRange = .days7
     @State private var selectedArtist: String? = nil
     @State private var hoveredTrendPointId: String? = nil
+    @State private var hoveredTopTrackId: String? = nil
+    @State private var hoveredRecentIndex: Int? = nil
+    @Namespace private var statsTopHoverNS
+    @Namespace private var statsRecentHoverNS
 
     var body: some View {
         let snap = app.statsSnapshot
@@ -1721,11 +1780,14 @@ private struct ListeningStatsScreenView: View {
                                 if filteredTracks.isEmpty {
                                     statsEmptyCard(symbol: "clock.arrow.circlepath", message: String(localized: "stats.empty"))
                                 } else {
+                                    let activeTopHoverId: String? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredTopTrackId
                                     VStack(spacing: 4) {
                                         ForEach(Array(filteredTracks.enumerated()), id: \.element.id) { idx, entry in
                                             StatsTopTrackRowView(
                                                 rank: idx + 1,
                                                 entry: entry,
+                                                isHovered: activeTopHoverId == entry.id,
+                                                hoverNamespace: statsTopHoverNS,
                                                 accentColor: app.effectiveAccentColor,
                                                 primaryText: primaryText,
                                                 secondaryText: secondaryText,
@@ -1734,8 +1796,24 @@ private struct ListeningStatsScreenView: View {
                                                     if let t = entry.toMusicTrack() {
                                                         app.playTrack(t, fromList: all.isEmpty ? [t] : all)
                                                     }
+                                                },
+                                                onHoverChanged: { inside in
+                                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                                        if inside {
+                                                            hoveredTopTrackId = entry.id
+                                                        } else if hoveredTopTrackId == entry.id {
+                                                            hoveredTopTrackId = nil
+                                                        }
+                                                    }
                                                 }
                                             )
+                                        }
+                                    }
+                                    .onHover { inside in
+                                        if !inside {
+                                            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                                hoveredTopTrackId = nil
+                                            }
                                         }
                                     }
                                 }
@@ -1744,11 +1822,14 @@ private struct ListeningStatsScreenView: View {
                             if snap.recentHistory.isEmpty {
                                 statsEmptyCard(symbol: "music.note.list", message: String(localized: "stats.recent.empty"))
                             } else {
+                                let activeRecentHoverIdx: Int? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredRecentIndex
                                 LazyVStack(spacing: 4) {
-                                    ForEach(Array(snap.recentHistory.enumerated()), id: \.offset) { _, entry in
+                                    ForEach(Array(snap.recentHistory.enumerated()), id: \.offset) { idx, entry in
                                         StatsRecentPlayRowView(
                                             entry: entry,
                                             timeText: formatRecentTime(entry.playedAt),
+                                            isHovered: activeRecentHoverIdx == idx,
+                                            hoverNamespace: statsRecentHoverNS,
                                             accentColor: app.effectiveAccentColor,
                                             primaryText: primaryText,
                                             secondaryText: secondaryText,
@@ -1756,8 +1837,24 @@ private struct ListeningStatsScreenView: View {
                                                 if let track = app.resolveRecentTrack(entry) {
                                                     app.playTrack(track)
                                                 }
+                                            },
+                                            onHoverChanged: { inside in
+                                                withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                                    if inside {
+                                                        hoveredRecentIndex = idx
+                                                    } else if hoveredRecentIndex == idx {
+                                                        hoveredRecentIndex = nil
+                                                    }
+                                                }
                                             }
                                         )
+                                    }
+                                }
+                                .onHover { inside in
+                                    if !inside {
+                                        withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                            hoveredRecentIndex = nil
+                                        }
                                     }
                                 }
                             }
@@ -2024,15 +2121,15 @@ private struct ListeningStatsScreenView: View {
 private struct StatsRecentPlayRowView: View {
     let entry: RecentPlayEntry
     let timeText: String
+    let isHovered: Bool
+    let hoverNamespace: Namespace.ID
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
     let onPlay: () -> Void
-    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
-    @State private var isHovered = false
+    let onHoverChanged: (Bool) -> Void
 
     var body: some View {
-        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         HStack(spacing: 12) {
             ZStack {
                 CachedAsyncImage(urlString: entry.img, maxPixelSize: 80) {
@@ -2040,7 +2137,7 @@ private struct StatsRecentPlayRowView: View {
                         .fill(accentColor.opacity(0.12))
                         .overlay(Image(systemName: "music.note").font(.system(size: 12)).foregroundStyle(accentColor))
                 }
-                if effectiveHovered {
+                if isHovered {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.black.opacity(0.36))
                     Image(systemName: "play.fill")
@@ -2071,12 +2168,14 @@ private struct StatsRecentPlayRowView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(effectiveHovered ? Color.primary.opacity(0.055) : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .background {
+            if isHovered {
+                SlidingRowHighlight(cornerRadius: 11)
+                    .matchedGeometryEffect(id: "statsRecentHoverPill", in: hoverNamespace)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .onHover(perform: onHoverChanged)
         .onTapGesture(perform: onPlay)
     }
 }
@@ -2084,15 +2183,15 @@ private struct StatsRecentPlayRowView: View {
 private struct StatsTopTrackRowView: View {
     let rank: Int
     let entry: StatTrackEntry
+    let isHovered: Bool
+    let hoverNamespace: Namespace.ID
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
     let onPlay: () -> Void
-    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
-    @State private var isHovered = false
+    let onHoverChanged: (Bool) -> Void
 
     var body: some View {
-        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
         HStack(spacing: 12) {
             Text("\(rank)")
                 .font(.system(size: 12, weight: rank <= 3 ? .bold : .medium))
@@ -2106,7 +2205,7 @@ private struct StatsTopTrackRowView: View {
                         .fill(accentColor.opacity(0.12))
                         .overlay(Image(systemName: "music.note").font(.system(size: 11)).foregroundStyle(accentColor))
                 }
-                if effectiveHovered {
+                if isHovered {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Color.black.opacity(0.36))
                     Image(systemName: "play.fill")
@@ -2138,12 +2237,14 @@ private struct StatsTopTrackRowView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(effectiveHovered ? Color.primary.opacity(0.055) : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .background {
+            if isHovered {
+                SlidingRowHighlight(cornerRadius: 11)
+                    .matchedGeometryEffect(id: "statsTopHoverPill", in: hoverNamespace)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .onHover(perform: onHoverChanged)
         .onTapGesture(perform: onPlay)
     }
 }

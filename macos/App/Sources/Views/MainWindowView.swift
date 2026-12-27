@@ -1521,6 +1521,9 @@ private struct QueueInspectorView: View {
     let onPlay: (MusicTrack) -> Void
     let onCyclePlayMode: () -> Void
 
+    @State private var hoveredTrackId: String? = nil
+    @Namespace private var queueHoverNS
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
@@ -1566,9 +1569,20 @@ private struct QueueInspectorView: View {
                                 isCurrent: isCur,
                                 isPlaying: isCur && isPlaying,
                                 isPrefetched: track.id == prefetchedTrackId,
+                                isHovered: hoveredTrackId == track.id,
+                                hoverNamespace: queueHoverNS,
                                 accentColor: accentColor,
                                 secondaryText: secondaryText,
-                                onPlay: { onPlay(track) }
+                                onPlay: { onPlay(track) },
+                                onHoverChanged: { inside in
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                        if inside {
+                                            hoveredTrackId = track.id
+                                        } else if hoveredTrackId == track.id {
+                                            hoveredTrackId = nil
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
@@ -1576,6 +1590,13 @@ private struct QueueInspectorView: View {
                     .padding(.bottom, 16)
                 }
                 .scrollEdgeEffectStyle(.soft, for: .all)
+                .onHover { inside in
+                    if !inside {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                            hoveredTrackId = nil
+                        }
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1587,10 +1608,12 @@ private struct QueueInspectorRowView: View {
     let isCurrent: Bool
     let isPlaying: Bool
     let isPrefetched: Bool
+    let isHovered: Bool
+    let hoverNamespace: Namespace.ID
     let accentColor: Color
     let secondaryText: Color
     let onPlay: () -> Void
-    @State private var isHovered = false
+    let onHoverChanged: (Bool) -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1643,12 +1666,20 @@ private struct QueueInspectorRowView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isCurrent ? accentColor.opacity(0.12) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .background {
+            ZStack {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(accentColor.opacity(0.13))
+                }
+                if isHovered {
+                    SlidingRowHighlight(cornerRadius: 10, subtle: isCurrent)
+                        .matchedGeometryEffect(id: "queueHoverPill", in: hoverNamespace)
+                }
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover(perform: onHoverChanged)
         .onTapGesture(count: 2) { onPlay() }
     }
 }
