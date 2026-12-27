@@ -52,6 +52,7 @@ public final class BrowseCacheRepository: @unchecked Sendable {
     private var songListDetailMem: [String: BrowseCacheEntry<SongListDetailResult>] = [:]
     private var leaderboardDetailMem: [String: BrowseCacheEntry<LeaderboardDetailResult>] = [:]
     private var hotSearchMem: [String: BrowseCacheEntry<[String]>] = [:]
+    private var commentsMem: [String: BrowseCacheEntry<CommentPageResult>] = [:]
     private var searchMem: [String: BrowseCacheEntry<[MusicTrack]>] = [:]
     private var lastLeaderboardIdBySource: [String: String] = [:]
     private var lastSongListTagBySource: [String: String] = [:]
@@ -169,6 +170,14 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         }
     }
 
+    public func peekComments(source: String, trackId: String, tab: String, page: Int = 1) -> BrowseCacheLookup<CommentPageResult>? {
+        let key = Self.commentsMemKey(source: source, trackId: trackId, tab: tab, page: page)
+        return lock.withLock {
+            guard let entry = commentsMem[key] else { return nil }
+            return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
+        }
+    }
+
     // MARK: - Disk-Fallback Readers (Run off Main Thread)
 
     public func loadSongListsFromDisk(source: String, sortId: String = "hot", tagId: String = "", page: Int = 1) -> BrowseCacheLookup<SongListPageResult>? {
@@ -234,6 +243,19 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
     }
 
+    public func loadCommentsFromDisk(source: String, trackId: String, tab: String, page: Int = 1) -> BrowseCacheLookup<CommentPageResult>? {
+        if let mem = peekComments(source: source, trackId: trackId, tab: tab, page: page) {
+            return mem
+        }
+        guard let raw = try? storage?.getItem(Self.commentsDiskKey(source: source, trackId: trackId, tab: tab, page: page)),
+              let entry = Self.parseCommentPage(raw) else {
+            return nil
+        }
+        let mKey = Self.commentsMemKey(source: source, trackId: trackId, tab: tab, page: page)
+        lock.withLock { Self.putBounded(&commentsMem, key: mKey, value: entry, maxCount: Self.maxMemEntries) }
+        return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
+    }
+
     // MARK: - Write-Through Memory + Disk Persistence
 
     public func saveSongLists(_ result: SongListPageResult, sortId: String = "hot", tagId: String = "") {
@@ -296,6 +318,17 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         }
     }
 
+    public func saveComments(_ result: CommentPageResult, trackId: String, tab: String) {
+        guard !result.comments.isEmpty else { return }
+        let entry = BrowseCacheEntry(value: result)
+        let mKey = Self.commentsMemKey(source: result.source, trackId: trackId, tab: tab, page: result.page)
+        lock.withLock { Self.putBounded(&commentsMem, key: mKey, value: entry, maxCount: Self.maxMemEntries) }
+        if let storage, let json = Self.serializeCommentPage(entry) {
+            let diskKey = Self.commentsDiskKey(source: result.source, trackId: trackId, tab: tab, page: result.page)
+            writeDiskEntry(storage: storage, key: diskKey, json: json, cachedAtMs: entry.cachedAtMs)
+        }
+    }
+
     /// Clears all in-memory and SQLite disk browse cache entries.
     public func clearAll() {
         lock.withLock {
@@ -304,6 +337,7 @@ public final class BrowseCacheRepository: @unchecked Sendable {
             songListDetailMem.removeAll()
             leaderboardDetailMem.removeAll()
             hotSearchMem.removeAll()
+            commentsMem.removeAll()
             searchMem.removeAll()
             diskIndex = nil
         }
@@ -404,6 +438,15 @@ public final class BrowseCacheRepository: @unchecked Sendable {
 
     private static func songListTagsDiskKey(source: String) -> String {
         "\(keyPrefix)songlist_tags_\(source)"
+    }
+
+    private static func commentsMemKey(source: String, trackId: String, tab: String, page: Int) -> String {
+        "\(source)|\(trackId)|\(tab)|\(page)"
+    }
+
+    private static func commentsDiskKey(source: String, trackId: String, tab: String, page: Int) -> String {
+        let hash = SdkCryptoUtils.md5Hex("\(source)|\(trackId)|\(tab)|\(page)")
+        return "\(keyPrefix)comments_\(source)_\(hash)"
     }
 
     private static func putBounded<T>(_ map: inout [String: BrowseCacheEntry<T>], key: String, value: BrowseCacheEntry<T>, maxCount: Int) {
@@ -637,5 +680,68 @@ public final class BrowseCacheRepository: @unchecked Sendable {
             value: SongListTagsResult(tags: groups, hotTags: hotTags, source: source),
             cachedAtMs: ts
         )
+    }
+
+    static func serializeCommentPage(_ entry: BrowseCacheEntry<CommentPageResult>) -> String? {
+        func encodeItem(_ item: CommentItem) -> [String: Any] {
+            [
+                "id": item.id,
+                "text": item.text,
+                "timeMs": item.timeMs,
+                "timeStr": item.timeStr,
+                "location": item.location ?? NSNull(),
+                "userName": item.userName,
+                "avatar": item.avatar ?? NSNull(),
+                "likedCount": item.likedCount ?? NSNull(),
+                "reply": item.reply.map(encodeItem),
+            ]
+        }
+        let root: [String: Any] = [
+            "ts": entry.cachedAtMs,
+            "source": entry.value.source,
+            "total": entry.value.total,
+            "page": entry.value.page,
+            "limit": entry.value.limit,
+            "maxPage": entry.value.maxPage,
+            "comments": entry.value.comments.map(encodeItem),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: root) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func parseCommentPage(_ raw: String?) -> BrowseCacheEntry<CommentPageResult>? {
+        guard let raw, let data = raw.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = root["comments"] as? [[String: Any]] else {
+            return nil
+        }
+        let ts = (root["ts"] as? NSNumber)?.int64Value ?? 0
+        func decodeItem(_ obj: [String: Any]) -> CommentItem? {
+            guard let id = obj["id"] as? String, !id.isEmpty,
+                  let text = obj["text"] as? String else { return nil }
+            let replies = ((obj["reply"] as? [[String: Any]]) ?? []).compactMap(decodeItem)
+            return CommentItem(
+                id: id,
+                text: text,
+                timeMs: (obj["timeMs"] as? NSNumber)?.int64Value ?? 0,
+                timeStr: (obj["timeStr"] as? String) ?? "",
+                location: (obj["location"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                userName: (obj["userName"] as? String) ?? "",
+                avatar: (obj["avatar"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                likedCount: (obj["likedCount"] as? NSNumber)?.intValue,
+                reply: replies
+            )
+        }
+        let comments = arr.compactMap(decodeItem)
+        guard !comments.isEmpty else { return nil }
+        let res = CommentPageResult(
+            source: (root["source"] as? String) ?? "",
+            comments: comments,
+            total: (root["total"] as? NSNumber)?.intValue ?? comments.count,
+            page: (root["page"] as? NSNumber)?.intValue ?? 1,
+            limit: (root["limit"] as? NSNumber)?.intValue ?? comments.count,
+            maxPage: (root["maxPage"] as? NSNumber)?.intValue ?? 1
+        )
+        return BrowseCacheEntry(value: res, cachedAtMs: ts)
     }
 }

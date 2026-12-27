@@ -6,14 +6,14 @@ import XmusicCore
 /// concentric geometry, Hero artwork with `.backgroundExtensionEffect()`, and floating glass islands).
 enum LiquidGlassMetrics {
     /// Bottom clearance added inside scrollable content so rows glide seamlessly beneath
-    /// the floating Liquid Glass Player Island and never get trapped at the end of a scroll.
-    static let floatingDockScrollClearance: CGFloat = 104
+    /// the floating Player Island and never get trapped at the end of a scroll.
+    static let floatingDockScrollClearance: CGFloat = 94
     static let pageHorizontalPadding: CGFloat = 28
     static let heroCoverSize: CGFloat = 164
     static let heroCornerRadius: CGFloat = 18
     static let cardCornerRadius: CGFloat = 16
-    static let dockHeight: CGFloat = 68
-    static let dockMaxWidth: CGFloat = 780
+    static let dockHeight: CGFloat = 60
+    static let dockMaxWidth: CGFloat = 580
 }
 
 /// Tracks whether the pointer is currently inside a top-layer floating island/overlay
@@ -603,10 +603,10 @@ struct LiquidProgressScrubber: View {
         let previewRatio = draggingRatio ?? hoverRatio
         let activeBar = isHovered || draggingRatio != nil
 
-        let restHeight: CGFloat = style == .dock ? 3.0 : 4.5
-        let activeHeight: CGFloat = style == .dock ? 5.5 : 8.0
-        let thumbSize: CGFloat = style == .dock ? 10.5 : 13.0
-        let hitHeight: CGFloat = style == .dock ? 12.0 : 20.0
+        let restHeight: CGFloat = style == .dock ? 2.5 : 4.5
+        let activeHeight: CGFloat = style == .dock ? 5.0 : 8.0
+        let thumbSize: CGFloat = style == .dock ? 9.5 : 13.0
+        let hitHeight: CGFloat = style == .dock ? 10.0 : 20.0
 
         VStack(spacing: style == .immersive ? 7 : 0) {
             GeometryReader { geo in

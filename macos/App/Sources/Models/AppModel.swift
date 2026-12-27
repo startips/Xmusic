@@ -113,6 +113,20 @@ enum SearchSourceFilter: String, CaseIterable, Identifiable {
     }
 }
 
+enum CommentTabOption: String, CaseIterable, Identifiable {
+    case hot
+    case latest
+
+    var id: String { rawValue }
+
+    var labelKey: LocalizedStringKey {
+        switch self {
+        case .hot: return "comments.tab.hot"
+        case .latest: return "comments.tab.latest"
+        }
+    }
+}
+
 /// Low-frequency playback state (isolated from frame-by-frame progress ticks).
 @Observable
 @MainActor
@@ -162,8 +176,8 @@ final class PlaybackProgressModel {
 @MainActor
 final class AppStateModel {
     var selectedSidebar: SidebarSelection? = .search
-    var isSidebarVisible: Bool = true
     var isInspectorPresented: Bool = false
+    var isCommentsPresented: Bool = false
     var isCommandPalettePresented: Bool = false
     var isNowPlayingPresented: Bool = false
     var isMiniPlayerPresented: Bool = false {
@@ -260,6 +274,21 @@ final class AppStateModel {
     var logEntries: [LogEntry] = []
     var logFileSizeBytes: Int64 = 0
 
+    // Comments Drawer state (two-tier BrowseCacheRepository cached)
+    var commentsTab: CommentTabOption = .hot
+    var comments: [CommentItem] = []
+    var commentsTotal: Int = 0
+    var commentsPage: Int = 1
+    var commentsHasMore: Bool = false
+    var isLoadingComments: Bool = false
+    var isLoadingMoreComments: Bool = false
+    var commentsError: String?
+    var commentsTrackId: String?
+
+    // Online Playlist URL/ID Import state
+    var isImportingOnlinePlaylist: Bool = false
+    var onlinePlaylistImportError: String?
+
     let playback = PlaybackStateModel()
     let progress = PlaybackProgressModel()
 
@@ -317,6 +346,8 @@ final class AppStateModel {
     private var songListDetailTask: Task<Void, Never>?
     private var leaderboardTask: Task<Void, Never>?
     private var leaderboardDetailTask: Task<Void, Never>?
+    private var commentsTask: Task<Void, Never>?
+    private var onlineImportTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var startupAutoRefreshTask: Task<Void, Never>?
     private var statsAutoRefreshTask: Task<Void, Never>?
@@ -1160,6 +1191,258 @@ final class AppStateModel {
         pendingAutoRefreshPlaylistIds.remove(id)
         autoRefreshFailureBackoffMs.removeValue(forKey: id)
         playlistRepo?.deleteUserPlaylist(id: id)
+    }
+
+    func reorderUserPlaylists(orderedIds: [String]) {
+        guard orderedIds.count > 1 else { return }
+        let byId = Dictionary(uniqueKeysWithValues: userPlaylists.map { ($0.id, $0) })
+        var reordered: [UserPlaylistInfo] = []
+        var seen = Set<String>()
+        for id in orderedIds {
+            if let info = byId[id], seen.insert(id).inserted {
+                reordered.append(info)
+            }
+        }
+        for info in userPlaylists where seen.insert(info.id).inserted {
+            reordered.append(info)
+        }
+        if reordered.map(\.id) != userPlaylists.map(\.id) {
+            userPlaylists = reordered
+        }
+        playlistRepo?.reorderUserPlaylists(orderedIds: orderedIds)
+    }
+
+    func importOnlinePlaylist(
+        rawInput: String,
+        source: String,
+        onSuccess: @escaping @MainActor () -> Void
+    ) {
+        let clean = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !isImportingOnlinePlaylist else { return }
+        let resolvedSource = BackupCodec.detectSourceFromPlaylistInput(clean, fallbackSource: source)
+        guard let sdk = sdkRegistry.get(resolvedSource) ?? sdkRegistry.get("wy"),
+              let playlistRepo else {
+            onlinePlaylistImportError = String(localized: "playlist.import_url.failed")
+            return
+        }
+        onlinePlaylistImportError = nil
+        isImportingOnlinePlaylist = true
+        onlineImportTask?.cancel()
+        onlineImportTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let normalizedId = PlaylistRepository.normalizePlaylistSourceListId(
+                    source: resolvedSource,
+                    rawInput: clean,
+                    miguExtractor: { self.sdkRegistry.extractMiguPlaylistId($0) }
+                )
+                let fetched = try await PlaylistRepository.fetchOnlinePlaylistFull(
+                    fetchPage: { page in try await sdk.getSongListDetail(id: clean, page: page) }
+                )
+                guard !Task.isCancelled else { return }
+                guard !fetched.tracks.isEmpty else {
+                    self.isImportingOnlinePlaylist = false
+                    self.onlinePlaylistImportError = String(localized: "playlist.import_url.failed")
+                    return
+                }
+                let rawName = fetched.info?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let title = rawName.isEmpty ? normalizedId : rawName
+                let created = playlistRepo.createUserPlaylist(
+                    name: title,
+                    source: resolvedSource,
+                    sourceListId: normalizedId,
+                    initialTracks: fetched.tracks
+                )
+                self.isImportingOnlinePlaylist = false
+                self.selectedSidebar = .userPlaylist(created.id)
+                self.showToast("\(created.name) (\(fetched.tracks.count))")
+                onSuccess()
+            } catch is CancellationError {
+                self.isImportingOnlinePlaylist = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isImportingOnlinePlaylist = false
+                self.onlinePlaylistImportError = error.localizedDescription.isEmpty
+                    ? String(localized: "playlist.import_url.failed")
+                    : error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Track Comments (Two-Tier BrowseCacheRepository Cache + SWR)
+
+    var canShowCommentsForCurrentTrack: Bool {
+        guard let track = playback.currentTrack else { return false }
+        return !track.isLocal && sdkRegistry.get(track.source) != nil
+    }
+
+    func toggleComments() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+            if isCommentsPresented {
+                isCommentsPresented = false
+            } else {
+                isInspectorPresented = false
+                isCommentsPresented = true
+            }
+        }
+        if isCommentsPresented, let track = playback.currentTrack {
+            loadComments(for: track, tab: commentsTab, page: 1, force: false)
+        }
+    }
+
+    func toggleQueueInspector() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+            if isInspectorPresented {
+                isInspectorPresented = false
+            } else {
+                isCommentsPresented = false
+                isInspectorPresented = true
+            }
+        }
+    }
+
+    func selectCommentsTab(_ tab: CommentTabOption) {
+        guard commentsTab != tab else { return }
+        commentsTab = tab
+        if let track = playback.currentTrack {
+            loadComments(for: track, tab: tab, page: 1, force: false)
+        }
+    }
+
+    func refreshComments() {
+        guard let track = playback.currentTrack else { return }
+        loadComments(for: track, tab: commentsTab, page: 1, force: true)
+    }
+
+    func loadMoreComments() {
+        guard commentsHasMore, !isLoadingComments, !isLoadingMoreComments,
+              let track = playback.currentTrack else { return }
+        loadComments(for: track, tab: commentsTab, page: commentsPage + 1, force: false)
+    }
+
+    func loadComments(
+        for track: MusicTrack,
+        tab: CommentTabOption,
+        page: Int = 1,
+        force: Bool = false
+    ) {
+        guard !track.isLocal, let sdk = sdkRegistry.get(track.source) else {
+            commentsTask?.cancel()
+            commentsTrackId = track.id
+            comments = []
+            commentsTotal = 0
+            commentsPage = 1
+            commentsHasMore = false
+            isLoadingComments = false
+            isLoadingMoreComments = false
+            commentsError = String(localized: "comments.unsupported")
+            return
+        }
+
+        let tabKey = tab.rawValue
+        let targetTrackId = track.id
+        let isFirstPage = (page == 1)
+
+        if isFirstPage {
+            commentsTask?.cancel()
+            commentsTrackId = targetTrackId
+            commentsError = nil
+            commentsPage = 1
+            commentsHasMore = false
+        } else {
+            isLoadingMoreComments = true
+            commentsError = nil
+        }
+
+        var displayedCached = false
+        if !force, let mem = browseCache.peekComments(source: track.source, trackId: targetTrackId, tab: tabKey, page: page) {
+            applyCommentsPage(mem.data, isFirstPage: isFirstPage)
+            displayedCached = !mem.data.comments.isEmpty
+            if !mem.isStale {
+                isLoadingComments = false
+                isLoadingMoreComments = false
+                return
+            }
+        } else if isFirstPage && !force {
+            comments = []
+            commentsTotal = 0
+        }
+
+        if isFirstPage {
+            isLoadingComments = !displayedCached
+        }
+
+        let cache = self.browseCache
+        let queue = self.ioQueue
+        let limit = (tab == .hot) ? 25 : 20
+
+        commentsTask = Task { [weak self] in
+            guard let self else { return }
+            var hasFallbackData = displayedCached
+            if !force && !displayedCached {
+                let diskLookup = await Self.runOnQueue(queue) {
+                    cache.loadCommentsFromDisk(source: track.source, trackId: targetTrackId, tab: tabKey, page: page)
+                }
+                guard !Task.isCancelled,
+                      self.commentsTrackId == targetTrackId,
+                      self.commentsTab == tab else { return }
+                if let diskLookup {
+                    self.applyCommentsPage(diskLookup.data, isFirstPage: isFirstPage)
+                    hasFallbackData = !diskLookup.data.comments.isEmpty
+                    if !diskLookup.isStale {
+                        self.isLoadingComments = false
+                        self.isLoadingMoreComments = false
+                        return
+                    }
+                }
+            }
+
+            do {
+                let res = (tab == .hot)
+                    ? try await sdk.getHotComments(track: track, page: page, limit: limit)
+                    : try await sdk.getComments(track: track, page: page, limit: limit)
+                guard !Task.isCancelled,
+                      self.commentsTrackId == targetTrackId,
+                      self.commentsTab == tab else { return }
+                self.applyCommentsPage(res, isFirstPage: isFirstPage)
+                self.isLoadingComments = false
+                self.isLoadingMoreComments = false
+                if !res.comments.isEmpty {
+                    queue.async { cache.saveComments(res, trackId: targetTrackId, tab: tabKey) }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled,
+                      self.commentsTrackId == targetTrackId,
+                      self.commentsTab == tab else { return }
+                self.isLoadingComments = false
+                self.isLoadingMoreComments = false
+                if hasFallbackData {
+                    self.showToast(error.localizedDescription)
+                } else {
+                    self.commentsError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func applyCommentsPage(_ res: CommentPageResult, isFirstPage: Bool) {
+        if isFirstPage {
+            var seen = Set<String>()
+            let unique = res.comments.filter { seen.insert($0.id).inserted }
+            comments = unique
+            commentsTotal = res.total
+            commentsPage = res.page
+            commentsHasMore = res.page < res.maxPage && !unique.isEmpty
+        } else {
+            var seen = Set(comments.map(\.id))
+            let added = res.comments.filter { seen.insert($0.id).inserted }
+            comments.append(contentsOf: added)
+            if res.total > 0 { commentsTotal = res.total }
+            commentsPage = res.page
+            commentsHasMore = res.page < res.maxPage && !added.isEmpty
+        }
     }
 
     func addTracks(_ tracks: [MusicTrack], toPlaylist listId: String) {
@@ -2173,6 +2456,9 @@ final class AppStateModel {
         cancelNextTrackPrefetch(keepCacheKey: matchingPrepared?.cacheKey)
 
         playback.currentTrack = track
+        if isCommentsPresented {
+            loadComments(for: track, tab: commentsTab, page: 1, force: false)
+        }
         playback.errorMessage = nil
         playback.actualQuality = ""
         playback.isLoading = true

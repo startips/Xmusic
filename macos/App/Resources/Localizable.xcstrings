@@ -241,6 +241,102 @@
         }
       }
     },
+    "comments.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No comments yet"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无评论"
+          }
+        }
+      }
+    },
+    "comments.load_more": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load More"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载更多"
+          }
+        }
+      }
+    },
+    "comments.tab.hot": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "热门评论"
+          }
+        }
+      }
+    },
+    "comments.tab.latest": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新评论"
+          }
+        }
+      }
+    },
+    "comments.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌曲评论"
+          }
+        }
+      }
+    },
+    "comments.unsupported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments are not available for local tracks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地歌曲暂不支持查看评论"
+          }
+        }
+      }
+    },
     "desktop_lyrics.idle": {
       "localizations": {
         "en": {
@@ -285,6 +381,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "解锁悬浮歌词"
+          }
+        }
+      }
+    },
+    "dock.comments": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌曲评论"
           }
         }
       }
@@ -993,22 +1105,6 @@
         }
       }
     },
-    "menu.toggle_sidebar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toggle Sidebar"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示/隐藏边栏"
-          }
-        }
-      }
-    },
     "menu.volume_down": {
       "localizations": {
         "en": {
@@ -1206,13 +1302,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Playlists"
+            "value": "My Playlists"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自建歌单"
+            "value": "我的歌单"
           }
         }
       }
@@ -1389,6 +1485,102 @@
           "stringUnit": {
             "state": "translated",
             "value": "筛选当前列表歌曲…"
+          }
+        }
+      }
+    },
+    "playlist.import_url.action": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Link / ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入歌单链接"
+          }
+        }
+      }
+    },
+    "playlist.import_url.confirm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入"
+          }
+        }
+      }
+    },
+    "playlist.import_url.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to import playlist. Check the URL or selected platform."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌单导入失败，请检查链接、歌单 ID 或所选平台是否正确。"
+          }
+        }
+      }
+    },
+    "playlist.import_url.placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste playlist share URL or ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴歌单分享链接或歌单 ID"
+          }
+        }
+      }
+    },
+    "playlist.import_url.tip": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supports share URLs or playlist IDs from WY, KW, TX, KG, and MG. Source platform is detected automatically."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持粘贴各平台歌单分享链接或纯歌单 ID，将自动识别所属平台并完整导入曲目。"
+          }
+        }
+      }
+    },
+    "playlist.import_url.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Online Playlist"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入在线歌单"
           }
         }
       }

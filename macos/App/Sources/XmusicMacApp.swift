@@ -265,17 +265,9 @@ struct XmusicMacApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
-            CommandGroup(replacing: .sidebar) {
-                Button("menu.toggle_sidebar") {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
-                        appModel.isSidebarVisible.toggle()
-                    }
-                }
-                .keyboardShortcut("s", modifiers: [.option, .command])
-            }
             CommandGroup(after: .sidebar) {
                 Button("command.palette.now_playing") {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.94)) {
                         appModel.isNowPlayingPresented.toggle()
                     }
                 }
@@ -291,9 +283,7 @@ struct XmusicMacApp: App {
                 .keyboardShortcut("m", modifiers: [.shift, .command])
 
                 Button("command.palette.toggle_inspector") {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
-                        appModel.isInspectorPresented.toggle()
-                    }
+                    appModel.toggleQueueInspector()
                 }
                 // Matches Apple Music macOS Up Next shortcut; avoids system ⌘⇧Q / ⌥⌘Q / ⌃⌘Q.
                 .keyboardShortcut("u", modifiers: [.option, .command])

@@ -3,18 +3,29 @@ import SwiftUI
 import XmusicCore
 
 /// Minimalist immersive full-window Now Playing overlay with cached Metal 4-Orb fluid background,
-/// fused cover + SD/HQ/SQ/HR metadata, single elastic luminous scrubber, and unobstructed word-by-word lyric stream.
+/// fused cover + SD/HQ/SQ/HR metadata, single elastic luminous scrubber, and vertically-aligned
+/// horizontally-centered word-by-word lyric stream.
 struct NowPlayingOverlayView: View {
     @Environment(AppStateModel.self) private var app
+    let isPresented: Bool
     let onDismiss: () -> Void
     @State private var isDismissHovered = false
 
     var body: some View {
+        let baseRGB = app.playback.fluidColors.base
         ZStack(alignment: .bottom) {
+            // Instant full-bleed base fill guarantees zero flash even on very first frame
+            Color(
+                red: Double(baseRGB.x),
+                green: Double(baseRGB.y),
+                blue: Double(baseRGB.z)
+            )
+            .ignoresSafeArea()
+
             if app.settings.dynamicBg {
                 FluidBgMetalView(
                     colors: app.playback.fluidColors,
-                    isPlaying: app.playback.isPlaying
+                    isPlaying: isPresented && app.playback.isPlaying
                 )
                 .ignoresSafeArea()
 
@@ -29,30 +40,65 @@ struct NowPlayingOverlayView: View {
             VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 24)
-                    .padding(.top, 14)
+                    .padding(.top, 34)
                     .padding(.bottom, 4)
 
                 GeometryReader { geo in
-                    let hPad: CGFloat = geo.size.width < 960 ? 28 : 40
-                    let colSpacing: CGFloat = geo.size.width < 960 ? 28 : 40
-                    let bottomPad: CGFloat = geo.size.height < 540 ? 18 : 28
+                    let hPad: CGFloat = geo.size.width < 960 ? 28 : 44
+                    let colSpacing: CGFloat = geo.size.width < 960 ? 28 : 44
+                    let bottomPad: CGFloat = geo.size.height < 540 ? 20 : 32
                     let innerWidth = max(400, geo.size.width - hPad * 2 - colSpacing)
-                    let leftWidth = max(260, min(430, innerWidth * 0.43))
+                    let leftWidth = max(260, min(420, innerWidth * 0.43))
                     let contentHeight = max(240, geo.size.height - bottomPad)
 
-                    HStack(spacing: colSpacing) {
-                        leftColumn(availableWidth: leftWidth, availableHeight: contentHeight)
-                            .frame(width: leftWidth, height: contentHeight)
-                        NowPlayingLyricColumnView()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    let hasError = app.playback.errorMessage != nil
+                    let compact = contentHeight < 520
+                    let vSpacing: CGFloat = compact ? 14 : 18
+                    let playBtnSize: CGFloat = compact ? 46 : 54
+                    let titleBlockHeight: CGFloat = compact ? 48 : 54
+                    let scrubberHeight: CGFloat = 42
+                    let errorBannerHeight: CGFloat = 52
+                    let gapCount = hasError ? 4 : 3
+                    let nonCoverHeight = titleBlockHeight
+                        + scrubberHeight
+                        + playBtnSize
+                        + (hasError ? errorBannerHeight : 0)
+                        + CGFloat(gapCount) * vSpacing
+                    let maxCoverByHeight = contentHeight - nonCoverHeight - 36
+                    let maxCoverByWidth = leftWidth - 16
+                    let coverSide = max(140, min(350, min(maxCoverByWidth, maxCoverByHeight)))
+                    let leftBlockHeight = coverSide + nonCoverHeight
+
+                    HStack(alignment: .center, spacing: colSpacing) {
+                        leftColumn(
+                            availableWidth: leftWidth,
+                            coverSide: coverSide,
+                            compact: compact,
+                            vSpacing: vSpacing,
+                            playBtnSize: playBtnSize
+                        )
+                        .frame(width: leftWidth, height: leftBlockHeight)
+
+                        if isPresented {
+                            NowPlayingLyricColumnView()
+                                .frame(maxWidth: .infinity)
+                                .frame(height: leftBlockHeight)
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: leftBlockHeight)
+                        }
                     }
                     .padding(.horizontal, hPad)
                     .padding(.bottom, bottomPad)
-                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                     .clipped()
                 }
             }
+            .offset(y: isPresented ? 0 : 18)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .preferredColorScheme(.dark)
     }
 
@@ -94,34 +140,20 @@ struct NowPlayingOverlayView: View {
         }
     }
 
-    private func leftColumn(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
-        let hasError = app.playback.errorMessage != nil
-        let compact = availableHeight < 520
-        let vSpacing: CGFloat = compact ? 14 : 18
-        let playBtnSize: CGFloat = compact ? 46 : 54
-        let titleBlockHeight: CGFloat = compact ? 48 : 54
-        let scrubberHeight: CGFloat = 42
-        let errorBannerHeight: CGFloat = 52
-        let itemCount = 4 + (hasError ? 1 : 0)
-        let nonCoverBudget = titleBlockHeight
-            + scrubberHeight
-            + playBtnSize
-            + (hasError ? errorBannerHeight : 0)
-            + CGFloat(itemCount + 1) * vSpacing
-            + 16
-        let maxCoverByHeight = availableHeight - nonCoverBudget
-        let maxCoverByWidth = availableWidth - 16
-        let coverSide = max(140, min(360, min(maxCoverByWidth, maxCoverByHeight)))
+    private func leftColumn(
+        availableWidth: CGFloat,
+        coverSide: CGFloat,
+        compact: Bool,
+        vSpacing: CGFloat,
+        playBtnSize: CGFloat
+    ) -> some View {
         let contentWidth = max(240, min(availableWidth - 8, max(coverSide, 280)))
-
         let orb0 = app.playback.fluidColors.orbs.first ?? SIMD4<Float>(0.2, 0.3, 0.4, 0.4)
         let coverGlowColor = Color(red: Double(orb0.x), green: Double(orb0.y), blue: Double(orb0.z))
         let qualityBadge = QualityBadge.from(rawType: app.playback.actualQuality)
             ?? app.playback.currentTrack?.bestQualityBadge()
 
         return VStack(spacing: vSpacing) {
-            Spacer(minLength: 4)
-
             CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 720) {
                 coverPlaceholder
             }
@@ -291,8 +323,6 @@ struct NowPlayingOverlayView: View {
                 }
                 .help("⌘L")
             }
-
-            Spacer(minLength: 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -338,8 +368,8 @@ private struct NowPlayingLyricColumnView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 20) {
-                            Spacer().frame(height: 80)
+                        LazyVStack(alignment: .center, spacing: 18) {
+                            Spacer().frame(height: 110)
 
                             ForEach(lyrics.lines) { line in
                                 let isActive = line.id == activeIdx
@@ -360,11 +390,22 @@ private struct NowPlayingLyricColumnView: View {
                                 .id(line.id)
                             }
 
-                            Spacer().frame(height: 180)
+                            Spacer().frame(height: 140)
                         }
                         .padding(.horizontal, 12)
                     }
-                    .scrollEdgeEffectStyle(.soft, for: .vertical)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black, location: 0.12),
+                                .init(color: .black, location: 0.86),
+                                .init(color: .clear, location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                     .onScrollPhaseChange { _, newPhase in
                         if newPhase == .interacting || newPhase == .decelerating {
                             pauseAutoFollowTemporarily()
@@ -463,6 +504,25 @@ private struct NowPlayingLyricColumnView: View {
                     }
                     .buttonStyle(.plain)
                     .help("⌘⇧L")
+
+                    if app.canShowCommentsForCurrentTrack {
+                        Button {
+                            app.toggleComments()
+                        } label: {
+                            Image(systemName: app.isCommentsPresented ? "text.bubble.fill" : "text.bubble")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(app.isCommentsPresented ? Color.white : Color.white.opacity(0.78))
+                                .frame(width: 28, height: 26)
+                                .softGlass(
+                                    .immersive,
+                                    in: Circle(),
+                                    tint: app.isCommentsPresented ? app.effectiveAccentColor.opacity(0.36) : nil
+                                )
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "dock.comments"))
+                    }
                 }
                 .opacity(isLyricAreaHovered ? 0.96 : 0.0)
                 .animation(.easeInOut(duration: 0.22), value: isLyricAreaHovered)
@@ -509,13 +569,15 @@ private struct LyricLineRowView: View {
     @State private var isHovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .center, spacing: 5) {
             if isActive {
-                ActiveWordLyricText(line: line, offsetMs: offsetMs, fontSize: 25)
+                ActiveWordLyricText(line: line, offsetMs: offsetMs, fontSize: 24)
+                    .multilineTextAlignment(.center)
             } else {
                 Text(line.text)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white.opacity(isHovered ? 0.72 : 0.36))
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(.white.opacity(isHovered ? 0.74 : 0.36))
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -523,24 +585,26 @@ private struct LyricLineRowView: View {
                 Text(roma)
                     .font(.system(size: isActive ? 13 : 12, weight: .regular))
                     .foregroundStyle(.white.opacity(isActive ? 0.68 : 0.28))
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if showTranslation, let trans = line.translation, !trans.isEmpty {
                 Text(trans)
-                    .font(.system(size: isActive ? 16 : 14, weight: .medium))
+                    .font(.system(size: isActive ? 15.5 : 13.5, weight: .medium))
                     .foregroundStyle(.white.opacity(isActive ? 0.80 : 0.32))
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.vertical, 6)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(.white.opacity(isHovered ? 0.08 : 0.0))
         )
-        .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
+        .scaleEffect(isActive ? 1.0 : 0.95, anchor: .center)
         .animation(.spring(response: 0.42, dampingFraction: 0.90), value: isActive)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }

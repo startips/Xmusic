@@ -354,6 +354,62 @@ public final class PlaylistRepository: @unchecked Sendable {
         onLocalPlaylistMutated?()
     }
 
+    public func reorderUserPlaylists(orderedIds: [String]) {
+        guard orderedIds.count > 1 else { return }
+        let didReorder: Bool = lock.withLock {
+            let current = userPlaylistsCache
+            guard current.count > 1 else { return false }
+            let byId = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+            var reordered: [UserPlaylistInfo] = []
+            var seen = Set<String>()
+            for id in orderedIds {
+                if let info = byId[id], seen.insert(id).inserted {
+                    reordered.append(info)
+                }
+            }
+            for info in current where seen.insert(info.id).inserted {
+                reordered.append(info)
+            }
+            guard reordered.map(\.id) != current.map(\.id) else { return false }
+            userPlaylistsCache = reordered
+            enqueueUserListMetaWriteLocked(reordered)
+            return true
+        }
+        guard didReorder else { return }
+        onPlaylistsChanged?()
+        onLocalPlaylistMutated?()
+    }
+
+    public static func normalizePlaylistSourceListId(
+        source: String,
+        rawInput: String,
+        miguExtractor: (String) -> String? = { _ in nil }
+    ) -> String {
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if source == "mg" {
+            if let extracted = miguExtractor(trimmed),
+               !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return extracted.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return trimmed
+        }
+        let patterns = [
+            #"(?:id|disstid|playlistId)=(\d+)"#,
+            #"/playlist/(\d+)"#,
+        ]
+        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: trimmed, range: nsRange),
+               match.numberOfRanges >= 2,
+               let range = Range(match.range(at: 1), in: trimmed) {
+                return String(trimmed[range])
+            }
+        }
+        return trimmed
+    }
+
     @discardableResult
     public func addTracks(_ incoming: [MusicTrack], to listId: String, prepend: Bool = false) -> Int {
         guard !incoming.isEmpty else { return 0 }
