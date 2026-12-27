@@ -34,22 +34,27 @@ public struct BrowseCacheLookup<Value: Sendable>: Sendable {
 public final class BrowseCacheRepository: @unchecked Sendable {
     public static let keyPrefix = "@browse_cache__"
     public static let diskIndexKey = "@browse_cache__index_v1"
+    public static let searchHistoryKey = "@search_history_v1"
     public static let listTTLSec: TimeInterval = 30.0 * 60.0
     public static let searchTTLSec: TimeInterval = 10.0 * 60.0
     public static let defaultMaxDiskEntries = 80
     public static let diskMaxAgeSec: TimeInterval = 7.0 * 24.0 * 3600.0
     private static let maxMemEntries = 60
     private static let maxSearchEntries = 30
+    private static let maxSearchHistoryEntries = 20
 
     private let storage: XmusicStorageEngine?
     private let maxDiskEntries: Int
     private let lock = NSLock()
 
     private var songListsMem: [String: BrowseCacheEntry<SongListPageResult>] = [:]
+    private var songListTagsMem: [String: BrowseCacheEntry<SongListTagsResult>] = [:]
     private var songListDetailMem: [String: BrowseCacheEntry<SongListDetailResult>] = [:]
     private var leaderboardDetailMem: [String: BrowseCacheEntry<LeaderboardDetailResult>] = [:]
+    private var hotSearchMem: [String: BrowseCacheEntry<[String]>] = [:]
     private var searchMem: [String: BrowseCacheEntry<[MusicTrack]>] = [:]
     private var lastLeaderboardIdBySource: [String: String] = [:]
+    private var lastSongListTagBySource: [String: String] = [:]
     private var diskIndex: [String: Int64]?
 
     public init(storage: XmusicStorageEngine? = nil, maxDiskEntries: Int = defaultMaxDiskEntries) {
@@ -65,6 +70,55 @@ public final class BrowseCacheRepository: @unchecked Sendable {
 
     public func setLastLeaderboardId(_ boardId: String, forSource source: String) {
         lock.withLock { lastLeaderboardIdBySource[source] = boardId }
+    }
+
+    public func lastSongListTag(forSource source: String) -> String {
+        lock.withLock { lastSongListTagBySource[source] ?? "" }
+    }
+
+    public func setLastSongListTag(_ tagId: String, forSource source: String) {
+        lock.withLock { lastSongListTagBySource[source] = tagId }
+    }
+
+    // MARK: - Persistent Search History
+
+    public func loadSearchHistory() -> [String] {
+        guard let raw = try? storage?.getItem(Self.searchHistoryKey),
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {
+            return []
+        }
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in arr {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                out.append(trimmed)
+                if out.count >= Self.maxSearchHistoryEntries { break }
+            }
+        }
+        return out
+    }
+
+    @discardableResult
+    public func recordSearchHistory(_ keyword: String) -> [String] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return loadSearchHistory() }
+        var list = loadSearchHistory().filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
+        list.insert(trimmed, at: 0)
+        if list.count > Self.maxSearchHistoryEntries {
+            list = Array(list.prefix(Self.maxSearchHistoryEntries))
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: list) {
+            try? storage?.setItem(Self.searchHistoryKey, value: String(decoding: data, as: UTF8.self))
+        }
+        return list
+    }
+
+    public func clearSearchHistory() {
+        try? storage?.removeItem(Self.searchHistoryKey)
     }
 
     // MARK: - Synchronous Memory Peekers (0ms Tab Switch Restoration)
@@ -98,6 +152,20 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         return lock.withLock {
             guard let entry = searchMem[key] else { return nil }
             return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.searchTTLSec))
+        }
+    }
+
+    public func peekHotSearch(source: String) -> BrowseCacheLookup<[String]>? {
+        return lock.withLock {
+            guard let entry = hotSearchMem[source] else { return nil }
+            return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
+        }
+    }
+
+    public func peekSongListTags(source: String) -> BrowseCacheLookup<SongListTagsResult>? {
+        return lock.withLock {
+            guard let entry = songListTagsMem[source] else { return nil }
+            return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
         }
     }
 
@@ -139,6 +207,30 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         }
         let mKey = Self.detailMemKey(source: source, id: bangId)
         lock.withLock { Self.putBounded(&leaderboardDetailMem, key: mKey, value: entry, maxCount: Self.maxMemEntries) }
+        return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
+    }
+
+    public func loadHotSearchFromDisk(source: String) -> BrowseCacheLookup<[String]>? {
+        if let mem = peekHotSearch(source: source) {
+            return mem
+        }
+        guard let raw = try? storage?.getItem(Self.hotSearchDiskKey(source: source)),
+              let entry = Self.parseHotSearch(raw) else {
+            return nil
+        }
+        lock.withLock { Self.putBounded(&hotSearchMem, key: source, value: entry, maxCount: Self.maxMemEntries) }
+        return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
+    }
+
+    public func loadSongListTagsFromDisk(source: String) -> BrowseCacheLookup<SongListTagsResult>? {
+        if let mem = peekSongListTags(source: source) {
+            return mem
+        }
+        guard let raw = try? storage?.getItem(Self.songListTagsDiskKey(source: source)),
+              let entry = Self.parseSongListTags(raw) else {
+            return nil
+        }
+        lock.withLock { Self.putBounded(&songListTagsMem, key: source, value: entry, maxCount: Self.maxMemEntries) }
         return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.listTTLSec))
     }
 
@@ -184,12 +276,34 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         lock.withLock { Self.putBounded(&searchMem, key: mKey, value: entry, maxCount: Self.maxSearchEntries) }
     }
 
+    public func saveHotSearch(source: String, words: [String]) {
+        guard !words.isEmpty else { return }
+        let entry = BrowseCacheEntry(value: words)
+        lock.withLock { Self.putBounded(&hotSearchMem, key: source, value: entry, maxCount: Self.maxMemEntries) }
+        if let storage, let json = Self.serializeHotSearch(entry) {
+            let diskKey = Self.hotSearchDiskKey(source: source)
+            writeDiskEntry(storage: storage, key: diskKey, json: json, cachedAtMs: entry.cachedAtMs)
+        }
+    }
+
+    public func saveSongListTags(source: String, result: SongListTagsResult) {
+        guard !result.hotTags.isEmpty || !result.tags.isEmpty else { return }
+        let entry = BrowseCacheEntry(value: result)
+        lock.withLock { Self.putBounded(&songListTagsMem, key: source, value: entry, maxCount: Self.maxMemEntries) }
+        if let storage, let json = Self.serializeSongListTags(entry) {
+            let diskKey = Self.songListTagsDiskKey(source: source)
+            writeDiskEntry(storage: storage, key: diskKey, json: json, cachedAtMs: entry.cachedAtMs)
+        }
+    }
+
     /// Clears all in-memory and SQLite disk browse cache entries.
     public func clearAll() {
         lock.withLock {
             songListsMem.removeAll()
+            songListTagsMem.removeAll()
             songListDetailMem.removeAll()
             leaderboardDetailMem.removeAll()
+            hotSearchMem.removeAll()
             searchMem.removeAll()
             diskIndex = nil
         }
@@ -282,6 +396,14 @@ public final class BrowseCacheRepository: @unchecked Sendable {
     private static func leaderboardDetailDiskKey(source: String, bangId: String) -> String {
         let hash = SdkCryptoUtils.md5Hex("\(source)|\(bangId)")
         return "\(keyPrefix)board_detail_\(source)_\(hash)"
+    }
+
+    private static func hotSearchDiskKey(source: String) -> String {
+        "\(keyPrefix)hot_search_\(source)"
+    }
+
+    private static func songListTagsDiskKey(source: String) -> String {
+        "\(keyPrefix)songlist_tags_\(source)"
     }
 
     private static func putBounded<T>(_ map: inout [String: BrowseCacheEntry<T>], key: String, value: BrowseCacheEntry<T>, maxCount: Int) {
@@ -436,5 +558,84 @@ public final class BrowseCacheRepository: @unchecked Sendable {
             limit: (root["limit"] as? NSNumber)?.intValue ?? tracks.count
         )
         return BrowseCacheEntry(value: detail, cachedAtMs: ts)
+    }
+
+    static func serializeHotSearch(_ entry: BrowseCacheEntry<[String]>) -> String? {
+        let root: [String: Any] = [
+            "ts": entry.cachedAtMs,
+            "words": entry.value,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: root) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func parseHotSearch(_ raw: String?) -> BrowseCacheEntry<[String]>? {
+        guard let raw, let data = raw.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let words = root["words"] as? [String],
+              !words.isEmpty else {
+            return nil
+        }
+        let ts = (root["ts"] as? NSNumber)?.int64Value ?? 0
+        return BrowseCacheEntry(value: words, cachedAtMs: ts)
+    }
+
+    static func serializeSongListTags(_ entry: BrowseCacheEntry<SongListTagsResult>) -> String? {
+        func encodeTag(_ tag: SongListTag) -> [String: Any] {
+            [
+                "id": tag.id,
+                "name": tag.name,
+                "parentId": tag.parentId,
+                "parentName": tag.parentName,
+                "source": tag.source,
+            ]
+        }
+        let groups: [[String: Any]] = entry.value.tags.map { g in
+            [
+                "name": g.name,
+                "source": g.source,
+                "list": g.list.map(encodeTag),
+            ]
+        }
+        let root: [String: Any] = [
+            "ts": entry.cachedAtMs,
+            "source": entry.value.source,
+            "hotTags": entry.value.hotTags.map(encodeTag),
+            "tags": groups,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: root) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func parseSongListTags(_ raw: String?) -> BrowseCacheEntry<SongListTagsResult>? {
+        guard let raw, let data = raw.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let ts = (root["ts"] as? NSNumber)?.int64Value ?? 0
+        let source = (root["source"] as? String) ?? ""
+        func decodeTag(_ obj: [String: Any]) -> SongListTag? {
+            guard let id = obj["id"] as? String, !id.isEmpty,
+                  let name = obj["name"] as? String, !name.isEmpty else { return nil }
+            return SongListTag(
+                id: id,
+                name: name,
+                parentId: (obj["parentId"] as? String) ?? "",
+                parentName: (obj["parentName"] as? String) ?? "",
+                source: (obj["source"] as? String) ?? source
+            )
+        }
+        let hotTags = ((root["hotTags"] as? [[String: Any]]) ?? []).compactMap(decodeTag)
+        let groups: [SongListTagGroup] = ((root["tags"] as? [[String: Any]]) ?? []).compactMap { gObj in
+            guard let name = gObj["name"] as? String else { return nil }
+            let list = ((gObj["list"] as? [[String: Any]]) ?? []).compactMap(decodeTag)
+            guard !list.isEmpty else { return nil }
+            return SongListTagGroup(name: name, list: list, source: (gObj["source"] as? String) ?? source)
+        }
+        guard !hotTags.isEmpty || !groups.isEmpty else { return nil }
+        return BrowseCacheEntry(
+            value: SongListTagsResult(tags: groups, hotTags: hotTags, source: source),
+            cachedAtMs: ts
+        )
     }
 }

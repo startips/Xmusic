@@ -28,7 +28,6 @@ public struct AppSettings: Equatable, Sendable {
     public var showLyricTranslation: Bool
     public var showLyricRoma: Bool
     public var showAlbumName: Bool
-    public var visualizerMode: String
     public var cacheMaxSizeMb: Int
     public var eqEnabled: Bool
     public var eqPreset: String
@@ -46,6 +45,7 @@ public struct AppSettings: Equatable, Sendable {
     public var searchSource: String
     public var searchMode: String
     public var songListSource: String
+    public var songListTagBySource: [String: String]
     public var leaderboardSource: String
     public var sourceOrder: [String]
     public var enableUserApiLog: Bool
@@ -70,7 +70,6 @@ public struct AppSettings: Equatable, Sendable {
         showLyricTranslation: Bool = true,
         showLyricRoma: Bool = false,
         showAlbumName: Bool = false,
-        visualizerMode: String = "off",
         cacheMaxSizeMb: Int = 1024,
         eqEnabled: Bool = false,
         eqPreset: String = "flat",
@@ -88,6 +87,7 @@ public struct AppSettings: Equatable, Sendable {
         searchSource: String = "all",
         searchMode: String = "music",
         songListSource: String = "wy",
+        songListTagBySource: [String: String] = [:],
         leaderboardSource: String = "wy",
         sourceOrder: [String] = SettingsCodec.allSourceIds,
         enableUserApiLog: Bool = false,
@@ -109,7 +109,6 @@ public struct AppSettings: Equatable, Sendable {
         self.showLyricTranslation = showLyricTranslation
         self.showLyricRoma = showLyricRoma
         self.showAlbumName = showAlbumName
-        self.visualizerMode = visualizerMode
         self.cacheMaxSizeMb = cacheMaxSizeMb
         self.eqEnabled = eqEnabled
         self.eqPreset = eqPreset
@@ -127,6 +126,7 @@ public struct AppSettings: Equatable, Sendable {
         self.searchSource = searchSource
         self.searchMode = searchMode
         self.songListSource = songListSource
+        self.songListTagBySource = songListTagBySource
         self.leaderboardSource = leaderboardSource
         self.sourceOrder = sourceOrder
         self.enableUserApiLog = enableUserApiLog
@@ -195,15 +195,20 @@ public enum SettingsCodec {
         } else {
             eqBands = [0, 0, 0, 0, 0]
         }
-        let viz = (obj["playDetail.visualizerMode"] as? String).flatMap {
-            ["ambient", "bars", "ribbon"].contains($0) ? $0 : nil
-        } ?? "off"
         let searchSrc = nonEmptyString(obj["browse.searchSource"]).flatMap {
             allSourceIds.contains($0) ? $0 : nil
         } ?? "all"
         let songListSrc = nonEmptyString(obj["browse.songListSource"]).flatMap {
             platformSourceIds.contains($0) ? $0 : nil
         } ?? "wy"
+        var songListTags: [String: String] = [:]
+        if let rawTagsMap = obj["browse.songListTagBySource"] as? [String: Any] {
+            for (k, v) in rawTagsMap where platformSourceIds.contains(k) {
+                if let tagStr = stringValue(v)?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    songListTags[k] = tagStr
+                }
+            }
+        }
         let leaderboardSrc = nonEmptyString(obj["browse.leaderboardSource"]).flatMap {
             platformSourceIds.contains($0) ? $0 : nil
         } ?? "wy"
@@ -221,7 +226,6 @@ public enum SettingsCodec {
             showLyricTranslation: boolValue(obj["player.isShowLyricTranslation"]) ?? true,
             showLyricRoma: boolValue(obj["player.isShowLyricRoma"]) ?? false,
             showAlbumName: boolValue(obj["list.isShowAlbumName"]) ?? false,
-            visualizerMode: viz,
             cacheMaxSizeMb: clamp(intValue(obj["player.cacheSize"]) ?? 1024, 0, 65_536),
             eqEnabled: boolValue(obj["player.eqEnabled"]) ?? false,
             eqPreset: nonEmptyString(obj["player.eqPreset"]) ?? "flat",
@@ -239,6 +243,7 @@ public enum SettingsCodec {
             searchSource: searchSrc,
             searchMode: (nonEmptyString(obj["browse.searchMode"]) == "songlist") ? "songlist" : "music",
             songListSource: songListSrc,
+            songListTagBySource: songListTags,
             leaderboardSource: leaderboardSrc,
             sourceOrder: normalizeSourceOrder(rawSourceOrder),
             enableUserApiLog: boolValue(obj["common.isEnableUserApiLog"]) ?? false,
@@ -278,7 +283,6 @@ public enum SettingsCodec {
         obj["player.isShowLyricTranslation"] = settings.showLyricTranslation
         obj["player.isShowLyricRoma"] = settings.showLyricRoma
         obj["list.isShowAlbumName"] = settings.showAlbumName
-        obj["playDetail.visualizerMode"] = settings.visualizerMode
         obj["player.cacheSize"] = String(clamp(settings.cacheMaxSizeMb, 0, 65_536))
         obj["player.eqEnabled"] = settings.eqEnabled
         obj["player.eqPreset"] = settings.eqPreset
@@ -297,6 +301,11 @@ public enum SettingsCodec {
         obj["browse.searchSource"] = allSourceIds.contains(settings.searchSource) ? settings.searchSource : "all"
         obj["browse.searchMode"] = settings.searchMode == "songlist" ? "songlist" : "music"
         obj["browse.songListSource"] = platformSourceIds.contains(settings.songListSource) ? settings.songListSource : "wy"
+        var normalizedTagMap: [String: String] = [:]
+        for (k, v) in settings.songListTagBySource where platformSourceIds.contains(k) {
+            normalizedTagMap[k] = v
+        }
+        obj["browse.songListTagBySource"] = normalizedTagMap
         obj["browse.leaderboardSource"] = platformSourceIds.contains(settings.leaderboardSource) ? settings.leaderboardSource : "wy"
         obj["browse.sourceOrder"] = normalizeSourceOrder(settings.sourceOrder)
         obj["common.isEnableUserApiLog"] = settings.enableUserApiLog

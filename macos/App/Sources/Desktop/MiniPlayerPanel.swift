@@ -134,10 +134,10 @@ private struct MiniPlayerContentView: View {
                                         .font(.system(size: 9.5, weight: .bold))
                                         .foregroundStyle(.secondary)
                                         .frame(width: 18, height: 18)
+                                        .softGlass(.control, in: Circle())
                                         .contentShape(Circle())
                                 }
                                 .buttonStyle(.plain)
-                                .glassEffect(.regular.interactive(), in: .circle)
                             }
                         }
 
@@ -222,7 +222,8 @@ private struct MiniPlayerContentView: View {
                     .padding(.bottom, 6)
             }
             .frame(width: 332, height: 98)
-            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .softGlass(.floatingIsland, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: .black.opacity(0.24), radius: 22, y: 10)
             .onHover { isHovered = $0 }
         }
     }

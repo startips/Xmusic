@@ -225,7 +225,7 @@ private struct DesktopLyricsOverlayView: View {
                 .foregroundStyle(.white.opacity(0.94))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 5)
-                .glassEffect(.clear.interactive(), in: .capsule)
+                .softGlass(.immersive, in: Capsule(style: .continuous))
             }
 
             if let line = activeLine {
@@ -255,8 +255,7 @@ private struct DesktopLyricsOverlayView: View {
         .background {
             if !locked && isHovered {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.black.opacity(0.24))
-                    .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .fill(Color.black.opacity(0.32))
             } else {
                 // Non-zero hit alpha (0.02) when unlocked ensures macOS WindowServer delivers hover & drag events reliably.
                 RoundedRectangle(cornerRadius: 18, style: .continuous)

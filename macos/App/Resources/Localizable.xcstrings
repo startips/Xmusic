@@ -353,22 +353,6 @@
         }
       }
     },
-    "dock.ready_hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pick a track or press ⌘K to listen"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选一首歌或按 ⌘K 即刻开听"
-          }
-        }
-      }
-    },
     "dock.play_pause": {
       "localizations": {
         "en": {
@@ -413,6 +397,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "播放队列"
+          }
+        }
+      }
+    },
+    "dock.ready_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a track or press ⌘K to listen"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选一首歌或按 ⌘K 即刻开听"
           }
         }
       }
@@ -1921,6 +1921,54 @@
         }
       }
     },
+    "search.history": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent Searches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索历史"
+          }
+        }
+      }
+    },
+    "search.history.clear": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Search History"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空搜索历史"
+          }
+        }
+      }
+    },
+    "search.hot_search": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hot Searches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "热门搜索"
+          }
+        }
+      }
+    },
     "search.placeholder": {
       "localizations": {
         "en": {
@@ -2125,22 +2173,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "播放与暂停平滑淡入淡出"
-          }
-        }
-      }
-    },
-    "settings.audio.visualizer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spectrum Visualizer"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音频频谱动效"
           }
         }
       }
@@ -2893,6 +2925,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "在顶部菜单栏滚动显示实时歌词（仅本机生效）"
+          }
+        }
+      }
+    },
+    "songlists.all_categories": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Categories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部分类"
           }
         }
       }
@@ -4509,70 +4557,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在匹配其他音源…"
-          }
-        }
-      }
-    },
-    "visualizer.ambient": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ambient"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "氛围脉冲"
-          }
-        }
-      }
-    },
-    "visualizer.bars": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bars"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "柱状频谱"
-          }
-        }
-      }
-    },
-    "visualizer.off": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭"
-          }
-        }
-      }
-    },
-    "visualizer.ribbon": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ribbon"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "丝带波形"
           }
         }
       }

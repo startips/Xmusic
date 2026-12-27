@@ -4,10 +4,10 @@ import UniformTypeIdentifiers
 import XmusicCore
 
 /// Redesigned macOS 26 Tahoe (Apple Music-style) main detail screens:
-/// - Hero artwork headers with `.backgroundExtensionEffect()` extending beneath the floating Liquid Glass sidebar
-/// - Full-bleed scroll views flowing seamlessly underneath the floating Liquid Glass Player Island
-/// - Native `GlassEffectContainer`, `.glassEffect(...)`, `.buttonStyle(.glass)` / `.glassProminent`,
-///   and `.scrollEdgeEffectStyle(.soft, for: .all)` throughout.
+/// - Hero artwork headers with `.backgroundExtensionEffect()` extending beneath the floating sidebar
+/// - Full-bleed scroll views flowing seamlessly underneath the floating Player Island
+/// - Borderless soft-glass surfaces, magnetic sliding hover capsules, search hot words & live suggestions,
+///   and categorized songlist tags.
 struct MainDetailContentView: View {
     @Environment(AppStateModel.self) private var app
     let primaryText: Color
@@ -15,6 +15,8 @@ struct MainDetailContentView: View {
     let borderColor: Color
     @Binding var playlistFilterQuery: String
     var isSearchFieldFocused: FocusState<Bool>.Binding
+    @State private var selectedSearchTipIndex: Int? = nil
+    @State private var showAllSongListTagsPopover: Bool = false
 
     @ViewBuilder
     var body: some View {
@@ -71,10 +73,11 @@ struct MainDetailContentView: View {
         }
     }
 
-    // MARK: - Search Screen (All + 5 Platforms)
+    // MARK: - Search Screen (All + 5 Platforms, Hot Words, History & Live Suggestions)
 
     private var searchScreen: some View {
         @Bindable var app = app
+        let showTips = app.showSearchTips && !app.searchTips.isEmpty
         return ZStack(alignment: .top) {
             LiquidGlassHeroBackdrop(
                 artworkURL: app.searchResults.first?.img,
@@ -101,35 +104,116 @@ struct MainDetailContentView: View {
                             accentColor: app.effectiveAccentColor
                         )
                         .onChange(of: app.searchSource) { _, _ in
+                            app.loadHotSearch()
                             if !app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty {
                                 app.performSearch()
                             }
                         }
                     }
 
-                    GlassEffectContainer(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {
                             LiquidGlassSearchField(
                                 placeholder: "search.placeholder",
                                 text: $app.searchKeyword,
                                 isLoading: app.isSearching,
                                 focusBinding: isSearchFieldFocused,
-                                onSubmit: { app.performSearch() }
+                                onSubmit: {
+                                    if let idx = selectedSearchTipIndex,
+                                       showTips,
+                                       idx >= 0,
+                                       idx < app.searchTips.count {
+                                        app.selectSearchKeyword(app.searchTips[idx])
+                                    } else {
+                                        app.performSearch()
+                                    }
+                                    selectedSearchTipIndex = nil
+                                },
+                                onClear: {
+                                    selectedSearchTipIndex = nil
+                                    app.onSearchKeywordChanged("")
+                                }
                             )
+                            .onChange(of: app.searchKeyword) { _, next in
+                                selectedSearchTipIndex = nil
+                                app.onSearchKeywordChanged(next)
+                            }
+                            .onChange(of: isSearchFieldFocused.wrappedValue) { _, focused in
+                                if focused {
+                                    app.onSearchFieldFocused()
+                                } else {
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(160))
+                                        if !isSearchFieldFocused.wrappedValue {
+                                            app.dismissSearchTips()
+                                        }
+                                    }
+                                }
+                            }
+                            .onKeyPress(.downArrow) {
+                                guard showTips else { return .ignored }
+                                if let cur = selectedSearchTipIndex {
+                                    selectedSearchTipIndex = (cur + 1) % app.searchTips.count
+                                } else {
+                                    selectedSearchTipIndex = 0
+                                }
+                                return .handled
+                            }
+                            .onKeyPress(.upArrow) {
+                                guard showTips else { return .ignored }
+                                if let cur = selectedSearchTipIndex {
+                                    selectedSearchTipIndex = (cur - 1 + app.searchTips.count) % app.searchTips.count
+                                } else {
+                                    selectedSearchTipIndex = app.searchTips.count - 1
+                                }
+                                return .handled
+                            }
+                            .onKeyPress(.escape) {
+                                guard showTips else { return .ignored }
+                                selectedSearchTipIndex = nil
+                                app.dismissSearchTips()
+                                return .handled
+                            }
 
                             Button("search.action") {
+                                selectedSearchTipIndex = nil
                                 app.performSearch()
                             }
-                            .buttonStyle(.glassProminent)
-                            .controlSize(.large)
+                            .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
                             .disabled(app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
-                    }
 
-                    if let err = app.searchError, app.searchResults.isEmpty {
+                        if showTips {
+                            SearchTipsDropdownView(
+                                query: app.searchKeyword,
+                                tips: app.searchTips,
+                                highlightedIndex: selectedSearchTipIndex,
+                                accentColor: app.effectiveAccentColor,
+                                primaryText: primaryText,
+                                secondaryText: secondaryText,
+                                onSelect: { tip in
+                                    selectedSearchTipIndex = nil
+                                    isSearchFieldFocused.wrappedValue = false
+                                    app.selectSearchKeyword(tip)
+                                }
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    }
+                    .animation(.spring(response: 0.24, dampingFraction: 0.88), value: showTips)
+
+                    if app.searchSubmittedKeyword.isEmpty {
+                        searchDiscoverySection
+                    } else if app.isSearching && app.searchResults.isEmpty {
+                        VStack(spacing: 12) {
+                            LiquidLoadingSpinner(color: app.effectiveAccentColor, size: 22, lineWidth: 2.4)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 56)
+                    } else if let err = app.searchError, app.searchResults.isEmpty {
                         emptyStateView(systemImage: "magnifyingglass", message: err)
                     } else if app.searchResults.isEmpty {
-                        emptyStateView(systemImage: "music.note", message: String(localized: "search.hint"))
+                        emptyStateView(systemImage: "music.note", message: String(localized: "search.empty"))
                     } else {
                         makeTrackTable(tracks: app.searchResults, removableListId: nil)
                     }
@@ -140,6 +224,91 @@ struct MainDetailContentView: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
         }
+        .onAppear {
+            if app.hotSearchWords.isEmpty {
+                app.loadHotSearch()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var searchDiscoverySection: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if !app.searchHistory.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("search.history")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(secondaryText)
+                        Spacer()
+                        HoverCapsuleIconButton(
+                            systemImage: "trash",
+                            fontSize: 12,
+                            size: 26,
+                            foreground: secondaryText,
+                            hoverForeground: primaryText
+                        ) {
+                            app.clearSearchHistory()
+                        }
+                        .help(String(localized: "search.history.clear"))
+                    }
+
+                    FlowChipLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(app.searchHistory, id: \.self) { word in
+                            SearchWordChipView(
+                                text: word,
+                                rank: nil,
+                                accentColor: app.effectiveAccentColor,
+                                primaryText: primaryText,
+                                onTap: {
+                                    isSearchFieldFocused.wrappedValue = false
+                                    app.selectSearchKeyword(word)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if !app.hotSearchWords.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(app.effectiveAccentColor)
+                        Text("search.hot_search")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(secondaryText)
+                    }
+
+                    FlowChipLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(Array(app.hotSearchWords.prefix(18).enumerated()), id: \.offset) { idx, word in
+                            SearchWordChipView(
+                                text: word,
+                                rank: idx < 3 ? idx + 1 : nil,
+                                accentColor: app.effectiveAccentColor,
+                                primaryText: primaryText,
+                                onTap: {
+                                    isSearchFieldFocused.wrappedValue = false
+                                    app.selectSearchKeyword(word)
+                                }
+                            )
+                        }
+                    }
+                }
+            } else if app.isLoadingHotSearch {
+                HStack(spacing: 8) {
+                    LiquidLoadingSpinner(color: secondaryText, size: 14, lineWidth: 1.8)
+                    Text("search.hot_search")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(secondaryText)
+                }
+                .padding(.top, 8)
+            } else {
+                emptyStateView(systemImage: "music.note", message: String(localized: "search.hint"))
+            }
+        }
+        .padding(.top, 4)
     }
 
     // MARK: - SongLists Square & Apple Music Hero Detail
@@ -164,8 +333,7 @@ struct MainDetailContentView: View {
                             Label("action.back", systemImage: "chevron.left")
                                 .font(.system(size: 12.5, weight: .medium))
                         }
-                        .buttonStyle(.glass)
-                        .controlSize(.regular)
+                        .buttonStyle(SoftGlassPillButtonStyle(compact: true))
 
                         HStack(alignment: .bottom, spacing: 24) {
                             CachedAsyncImage(urlString: detail.info.img, maxPixelSize: 360) {
@@ -212,44 +380,36 @@ struct MainDetailContentView: View {
                                         .lineLimit(2)
                                 }
 
-                                GlassEffectContainer(spacing: 10) {
-                                    HStack(spacing: 10) {
-                                        Button {
-                                            if let first = detail.list.first {
-                                                app.playTrack(first, fromList: detail.list)
-                                            }
-                                        } label: {
-                                            Label("action.play_all", systemImage: "play.fill")
-                                                .font(.system(size: 13, weight: .semibold))
+                                HStack(spacing: 10) {
+                                    Button {
+                                        if let first = detail.list.first {
+                                            app.playTrack(first, fromList: detail.list)
                                         }
-                                        .buttonStyle(.glassProminent)
-                                        .controlSize(.large)
-                                        .disabled(detail.list.isEmpty)
-
-                                        Button {
-                                            app.collectActiveSongList()
-                                        } label: {
-                                            Label("songlists.collect", systemImage: "plus.square.on.square")
-                                                .font(.system(size: 13, weight: .medium))
-                                        }
-                                        .buttonStyle(.glass)
-                                        .controlSize(.large)
-                                        .disabled(detail.list.isEmpty)
-
-                                        Button {
-                                            app.refreshActiveSongListDetail()
-                                        } label: {
-                                            if app.isLoadingSongListDetail {
-                                                ProgressView().controlSize(.small)
-                                            } else {
-                                                Image(systemName: "arrow.clockwise")
-                                            }
-                                        }
-                                        .buttonStyle(.glass)
-                                        .controlSize(.large)
-                                        .help(String(localized: "action.refresh"))
-                                        .disabled(app.isLoadingSongListDetail)
+                                    } label: {
+                                        Label("action.play_all", systemImage: "play.fill")
+                                            .font(.system(size: 13, weight: .semibold))
                                     }
+                                    .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
+                                    .disabled(detail.list.isEmpty)
+
+                                    Button {
+                                        app.collectActiveSongList()
+                                    } label: {
+                                        Label("songlists.collect", systemImage: "plus.square.on.square")
+                                            .font(.system(size: 13, weight: .medium))
+                                    }
+                                    .buttonStyle(SoftGlassPillButtonStyle())
+                                    .disabled(detail.list.isEmpty)
+
+                                    LiquidGlassCircleButton(
+                                        systemImage: "arrow.clockwise",
+                                        fontSize: 13,
+                                        size: 34
+                                    ) {
+                                        app.refreshActiveSongListDetail()
+                                    }
+                                    .help(String(localized: "action.refresh"))
+                                    .disabled(app.isLoadingSongListDetail)
                                 }
                                 .padding(.top, 4)
                             }
@@ -304,11 +464,26 @@ struct MainDetailContentView: View {
                             .help(String(localized: "action.refresh"))
                         }
 
+                        if !app.songListHotTags.isEmpty || !app.songListTagGroups.isEmpty {
+                            SongListTagBarView(
+                                hotTags: app.songListHotTags,
+                                tagGroups: app.songListTagGroups,
+                                selectedTagId: app.selectedSongListTagId,
+                                accentColor: app.effectiveAccentColor,
+                                primaryText: primaryText,
+                                secondaryText: secondaryText,
+                                showAllPopover: $showAllSongListTagsPopover,
+                                onSelectTag: { tagId in
+                                    app.selectSongListTag(tagId)
+                                }
+                            )
+                        }
+
                         if let err = app.songListError, app.songLists.isEmpty {
                             VStack(spacing: 12) {
                                 emptyStateView(systemImage: "square.grid.2x2", message: err)
                                 Button("action.retry") { app.loadSongLists(force: true) }
-                                    .buttonStyle(.glass)
+                                    .buttonStyle(SoftGlassPillButtonStyle(compact: true))
                             }
                             .frame(maxWidth: .infinity)
                         } else {
@@ -382,33 +557,13 @@ struct MainDetailContentView: View {
                     }
 
                     if !app.leaderboards.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            GlassEffectContainer(spacing: 8) {
-                                HStack(spacing: 8) {
-                                    ForEach(app.leaderboards) { board in
-                                        let selected = app.selectedLeaderboardId == board.id
-                                        Button {
-                                            app.selectLeaderboard(board)
-                                        } label: {
-                                            Text(board.name)
-                                                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                                                .foregroundStyle(selected ? app.effectiveAccentColor : primaryText)
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 7)
-                                                .contentShape(Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .glassEffect(
-                                            selected
-                                                ? .regular.tint(app.effectiveAccentColor.opacity(0.22)).interactive()
-                                                : .regular.interactive(),
-                                            in: .capsule
-                                        )
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                        }
+                        LeaderboardTabBarView(
+                            leaderboards: app.leaderboards,
+                            selectedId: app.selectedLeaderboardId,
+                            accentColor: app.effectiveAccentColor,
+                            primaryText: primaryText,
+                            onSelect: { app.selectLeaderboard($0) }
+                        )
                     }
 
                     if let board = activeBoard, !app.leaderboardTracks.isEmpty {
@@ -440,8 +595,7 @@ struct MainDetailContentView: View {
                                     Label("action.play_all", systemImage: "play.fill")
                                         .font(.system(size: 12.5, weight: .semibold))
                                 }
-                                .buttonStyle(.glassProminent)
-                                .controlSize(.regular)
+                                .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
                                 .padding(.top, 2)
                             }
                             Spacer()
@@ -453,7 +607,7 @@ struct MainDetailContentView: View {
                         VStack(spacing: 12) {
                             emptyStateView(systemImage: "chart.bar", message: err)
                             Button("action.retry") { app.loadLeaderboards(force: true) }
-                                .buttonStyle(.glass)
+                                .buttonStyle(SoftGlassPillButtonStyle(compact: true))
                         }
                         .frame(maxWidth: .infinity)
                     } else if app.leaderboardTracks.isEmpty && !app.isLoadingLeaderboardTracks && !app.isLoadingLeaderboards {
@@ -510,25 +664,22 @@ struct MainDetailContentView: View {
                                 .foregroundStyle(secondaryText)
                                 .lineLimit(2)
 
-                            GlassEffectContainer(spacing: 10) {
-                                HStack(spacing: 10) {
-                                    Button {
-                                        app.startPrivateRadio(autoPlay: true)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if app.isLoadingRadio {
-                                                ProgressView().controlSize(.small)
-                                            } else {
-                                                Image(systemName: app.radioCandidates.isEmpty ? "play.fill" : "arrow.clockwise")
-                                            }
-                                            Text(app.radioCandidates.isEmpty ? "radio.start" : "radio.refresh")
-                                                .font(.system(size: 13, weight: .semibold))
+                            HStack(spacing: 10) {
+                                Button {
+                                    app.startPrivateRadio(autoPlay: true)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if app.isLoadingRadio {
+                                            LiquidLoadingSpinner(color: .white, size: 13, lineWidth: 1.8)
+                                        } else {
+                                            Image(systemName: app.radioCandidates.isEmpty ? "play.fill" : "arrow.clockwise")
                                         }
+                                        Text(app.radioCandidates.isEmpty ? "radio.start" : "radio.refresh")
+                                            .font(.system(size: 13, weight: .semibold))
                                     }
-                                    .buttonStyle(.glassProminent)
-                                    .controlSize(.large)
-                                    .disabled(app.isLoadingRadio)
                                 }
+                                .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
+                                .disabled(app.isLoadingRadio)
                             }
                             .padding(.top, 4)
                         }
@@ -553,15 +704,14 @@ struct MainDetailContentView: View {
                                         .lineLimit(1)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 7)
+                                        .softGlass(
+                                            .control,
+                                            in: Capsule(style: .continuous),
+                                            tint: selected ? app.effectiveAccentColor.opacity(0.20) : nil
+                                        )
                                         .contentShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
-                                .glassEffect(
-                                    selected
-                                        ? .regular.tint(app.effectiveAccentColor.opacity(0.22)).interactive()
-                                        : .regular.interactive(),
-                                    in: .capsule
-                                )
                             }
                         }
                     }
@@ -580,7 +730,7 @@ struct MainDetailContentView: View {
                                             .foregroundStyle(primaryText)
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
-                                            .glassEffect(.regular, in: .capsule)
+                                            .softGlass(.control, in: Capsule(style: .continuous))
                                     }
                                 }
                                 .padding(.vertical, 2)
@@ -689,72 +839,66 @@ struct MainDetailContentView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(secondaryText)
 
-                            GlassEffectContainer(spacing: 10) {
-                                HStack(spacing: 10) {
-                                    if !filtered.isEmpty {
-                                        Button {
-                                            if let first = filtered.first {
-                                                app.playTrack(first, fromList: filtered)
-                                            }
-                                        } label: {
-                                            Label("action.play_all", systemImage: "play.fill")
-                                                .font(.system(size: 13, weight: .semibold))
+                            HStack(spacing: 10) {
+                                if !filtered.isEmpty {
+                                    Button {
+                                        if let first = filtered.first {
+                                            app.playTrack(first, fromList: filtered)
                                         }
-                                        .buttonStyle(.glassProminent)
-                                        .controlSize(.large)
+                                    } label: {
+                                        Label("action.play_all", systemImage: "play.fill")
+                                            .font(.system(size: 13, weight: .semibold))
                                     }
+                                    .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
+                                }
 
-                                    if showImportLocalButton {
-                                        Button {
-                                            chooseLocalAudioFiles()
-                                        } label: {
-                                            Label("local.import_files", systemImage: "folder.badge.plus")
+                                if showImportLocalButton {
+                                    Button {
+                                        chooseLocalAudioFiles()
+                                    } label: {
+                                        Label("local.import_files", systemImage: "folder.badge.plus")
+                                            .font(.system(size: 12.5, weight: .medium))
+                                    }
+                                    .buttonStyle(SoftGlassPillButtonStyle())
+
+                                    Button {
+                                        app.refreshLocalTracks()
+                                    } label: {
+                                        if app.isRefreshingLocalTracks {
+                                            LiquidLoadingSpinner(color: .primary, size: 13, lineWidth: 1.8)
+                                        } else {
+                                            Label("local.refresh", systemImage: "arrow.clockwise")
                                                 .font(.system(size: 12.5, weight: .medium))
                                         }
-                                        .buttonStyle(.glass)
-                                        .controlSize(.large)
+                                    }
+                                    .buttonStyle(SoftGlassPillButtonStyle())
+                                    .disabled(app.isRefreshingLocalTracks)
+                                }
 
-                                        Button {
-                                            app.refreshLocalTracks()
-                                        } label: {
-                                            if app.isRefreshingLocalTracks {
-                                                ProgressView().controlSize(.small)
+                                if let pl = userPlaylist, app.canRefreshUserPlaylist(pl) {
+                                    let isRefreshing = (app.refreshingPlaylistId == pl.id || app.autoRefreshingPlaylistId == pl.id)
+                                    let hasPending = app.pendingAutoRefreshPlaylistIds.contains(pl.id)
+                                    Button {
+                                        app.refreshUserPlaylist(pl)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            if isRefreshing {
+                                                LiquidLoadingSpinner(color: .primary, size: 13, lineWidth: 1.8)
                                             } else {
-                                                Label("local.refresh", systemImage: "arrow.clockwise")
-                                                    .font(.system(size: 12.5, weight: .medium))
+                                                Image(systemName: "arrow.clockwise")
+                                            }
+                                            Text("playlist.menu.refresh")
+                                                .font(.system(size: 12.5, weight: .medium))
+                                            if hasPending && !isRefreshing {
+                                                Circle()
+                                                    .fill(app.effectiveAccentColor)
+                                                    .frame(width: 6, height: 6)
                                             }
                                         }
-                                        .buttonStyle(.glass)
-                                        .controlSize(.large)
-                                        .disabled(app.isRefreshingLocalTracks)
                                     }
-
-                                    if let pl = userPlaylist, app.canRefreshUserPlaylist(pl) {
-                                        let isRefreshing = (app.refreshingPlaylistId == pl.id || app.autoRefreshingPlaylistId == pl.id)
-                                        let hasPending = app.pendingAutoRefreshPlaylistIds.contains(pl.id)
-                                        Button {
-                                            app.refreshUserPlaylist(pl)
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                if isRefreshing {
-                                                    ProgressView().controlSize(.small)
-                                                } else {
-                                                    Image(systemName: "arrow.clockwise")
-                                                }
-                                                Text("playlist.menu.refresh")
-                                                    .font(.system(size: 12.5, weight: .medium))
-                                                if hasPending && !isRefreshing {
-                                                    Circle()
-                                                        .fill(app.effectiveAccentColor)
-                                                        .frame(width: 6, height: 6)
-                                                }
-                                            }
-                                        }
-                                        .buttonStyle(.glass)
-                                        .controlSize(.large)
-                                        .help(hasPending ? String(localized: "playlist.refresh.update_available") : "")
-                                        .disabled(app.refreshingPlaylistId != nil || app.autoRefreshingPlaylistId != nil)
-                                    }
+                                    .buttonStyle(SoftGlassPillButtonStyle())
+                                    .help(hasPending ? String(localized: "playlist.refresh.update_available") : "")
+                                    .disabled(app.refreshingPlaylistId != nil || app.autoRefreshingPlaylistId != nil)
                                 }
                             }
                             .padding(.top, 4)
@@ -818,7 +962,7 @@ struct MainDetailContentView: View {
                 .font(.system(size: 26, weight: .light))
                 .foregroundStyle(secondaryText)
                 .frame(width: 60, height: 60)
-                .glassEffect(.regular, in: .circle)
+                .softGlass(.control, in: Circle())
 
             Text(message)
                 .font(.system(size: 13.5))
@@ -846,7 +990,7 @@ struct MainDetailContentView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .softGlass(.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func chooseLocalAudioFiles() {
@@ -948,15 +1092,14 @@ private struct SongListCardView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3.5)
-                                .background(Color.black.opacity(0.28), in: Capsule())
-                                .glassEffect(.clear, in: .capsule)
+                                .background(Color.black.opacity(0.46), in: Capsule())
                                 .padding(8)
                         }
                         Spacer()
                     }
                 }
 
-                // Bottom-right hover play indicator in Liquid Glass
+                // Bottom-right hover play indicator (borderless translucent)
                 VStack {
                     Spacer()
                     HStack {
@@ -966,7 +1109,7 @@ private struct SongListCardView: View {
                             .foregroundStyle(.white)
                             .offset(x: 1)
                             .frame(width: 34, height: 34)
-                            .glassEffect(.clear.interactive(), in: .circle)
+                            .background(Color.black.opacity(0.48), in: Circle())
                             .padding(10)
                             .opacity(effectiveHovered ? 1 : 0)
                             .scaleEffect(effectiveHovered ? 1 : 0.85)
@@ -1458,10 +1601,7 @@ private struct ListeningStatsScreenView: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(app.effectiveAccentColor.opacity(0.14), in: Capsule())
-                            .overlay(
-                                Capsule().strokeBorder(app.effectiveAccentColor.opacity(0.24), lineWidth: 0.6)
-                            )
+                            .background(app.effectiveAccentColor.opacity(0.16), in: Capsule())
                         }
 
                         Spacer(minLength: 12)
@@ -1490,22 +1630,13 @@ private struct ListeningStatsScreenView: View {
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(primaryText)
 
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    GlassEffectContainer(spacing: 8) {
-                                        HStack(spacing: 8) {
-                                            artistFilterPill(label: String(localized: "stats.filter.all"), count: nil, isSelected: selectedArtist == nil) {
-                                                selectedArtist = nil
-                                            }
-                                            ForEach(snap.topArtists.prefix(16)) { artist in
-                                                let active = selectedArtist == artist.singer
-                                                artistFilterPill(label: artist.singer, count: artist.playCount, isSelected: active) {
-                                                    selectedArtist = active ? nil : artist.singer
-                                                }
-                                            }
-                                        }
-                                        .padding(.vertical, 3)
-                                    }
-                                }
+                                StatsArtistFilterBarView(
+                                    artists: Array(snap.topArtists.prefix(16)),
+                                    selectedArtist: $selectedArtist,
+                                    accentColor: app.effectiveAccentColor,
+                                    primaryText: primaryText,
+                                    secondaryText: secondaryText
+                                )
                             }
                         }
 
@@ -1525,39 +1656,31 @@ private struct ListeningStatsScreenView: View {
                                 Spacer()
 
                                 if !filteredTracks.isEmpty {
-                                    GlassEffectContainer(spacing: 8) {
-                                        HStack(spacing: 8) {
-                                            Button {
-                                                let tracks = filteredTracks.compactMap { $0.toMusicTrack() }
-                                                if let first = tracks.first {
-                                                    app.playTrack(first, fromList: tracks)
-                                                }
-                                            } label: {
-                                                Label("stats.play_top", systemImage: "play.fill")
-                                                    .font(.system(size: 12, weight: .semibold))
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            let tracks = filteredTracks.compactMap { $0.toMusicTrack() }
+                                            if let first = tracks.first {
+                                                app.playTrack(first, fromList: tracks)
                                             }
-                                            .buttonStyle(.glassProminent)
-                                            .controlSize(.regular)
-
-                                            Button {
-                                                app.syncStatsTopPlaylist(artist: selectedArtist)
-                                            } label: {
-                                                let btnLabel: String = {
-                                                    if let artist = selectedArtist, !artist.isEmpty {
-                                                        return String(format: String(localized: "stats.sync_artist_playlist"), artist)
-                                                    }
-                                                    return String(localized: "stats.sync_playlist")
-                                                }()
-                                                Label(btnLabel, systemImage: "text.badge.plus")
-                                                    .font(.system(size: 12, weight: .medium))
-                                                    .foregroundStyle(primaryText)
-                                                    .padding(.horizontal, 12)
-                                                    .padding(.vertical, 6)
-                                                    .contentShape(Capsule())
-                                            }
-                                            .buttonStyle(.plain)
-                                            .glassEffect(.regular.interactive(), in: .capsule)
+                                        } label: {
+                                            Label("stats.play_top", systemImage: "play.fill")
+                                                .font(.system(size: 12, weight: .semibold))
                                         }
+                                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
+
+                                        Button {
+                                            app.syncStatsTopPlaylist(artist: selectedArtist)
+                                        } label: {
+                                            let btnLabel: String = {
+                                                if let artist = selectedArtist, !artist.isEmpty {
+                                                    return String(format: String(localized: "stats.sync_artist_playlist"), artist)
+                                                }
+                                                return String(localized: "stats.sync_playlist")
+                                            }()
+                                            Label(btnLabel, systemImage: "text.badge.plus")
+                                                .font(.system(size: 12, weight: .medium))
+                                        }
+                                        .buttonStyle(SoftGlassPillButtonStyle(compact: true))
                                     }
                                 }
                             }
@@ -1649,7 +1772,7 @@ private struct ListeningStatsScreenView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 18)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .softGlass(.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func summarySubMetric(title: LocalizedStringKey, value: String, symbol: String) -> some View {
@@ -1760,7 +1883,7 @@ private struct ListeningStatsScreenView: View {
             }
         }
         .padding(18)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .softGlass(.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func periodDistributionCard(periodSeconds: [Int64]) -> some View {
@@ -1815,38 +1938,7 @@ private struct ListeningStatsScreenView: View {
             }
         }
         .padding(18)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private func artistFilterPill(
-        label: String,
-        count: Int?,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(label)
-                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? app.effectiveAccentColor : primaryText)
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? app.effectiveAccentColor : secondaryText)
-                }
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(
-            isSelected
-                ? .regular.tint(app.effectiveAccentColor.opacity(0.22)).interactive()
-                : .regular.interactive(),
-            in: .capsule
-        )
+        .softGlass(.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func statsEmptyCard(symbol: String, message: String) -> some View {
@@ -1860,7 +1952,7 @@ private struct ListeningStatsScreenView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .softGlass(.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private static let recentDayFormatter: DateFormatter = {
@@ -2019,5 +2111,457 @@ private struct StatsTopTrackRowView: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture(perform: onPlay)
+    }
+}
+
+// MARK: - Search Discovery & Live Suggestions Components
+
+private struct SearchWordChipView: View {
+    let text: String
+    let rank: Int?
+    let accentColor: Color
+    let primaryText: Color
+    let onTap: () -> Void
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @State private var isHovered = false
+
+    var body: some View {
+        let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
+        Button(action: onTap) {
+            HStack(spacing: 5) {
+                if let rank {
+                    Text("\(rank)")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(accentColor)
+                }
+                Text(text)
+                    .font(.system(size: 12.5, weight: rank != nil ? .semibold : .medium))
+                    .foregroundStyle(effectiveHovered ? primaryText : primaryText.opacity(0.88))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6.5)
+            .softGlass(.control, in: Capsule(style: .continuous), isHovered: effectiveHovered)
+            .scaleEffect(effectiveHovered ? 1.03 : 1.0)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(.spring(response: 0.22, dampingFraction: 0.80), value: effectiveHovered)
+    }
+}
+
+private struct SearchTipsDropdownView: View {
+    let query: String
+    let tips: [String]
+    let highlightedIndex: Int?
+    let accentColor: Color
+    let primaryText: Color
+    let secondaryText: Color
+    let onSelect: (String) -> Void
+
+    @State private var hoveredIndex: Int? = nil
+    @Namespace private var tipHoverNS
+
+    var body: some View {
+        let activeIdx = hoveredIndex ?? highlightedIndex
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(tips.prefix(10).enumerated()), id: \.offset) { idx, tip in
+                let isActive = activeIdx == idx
+                Button {
+                    onSelect(tip)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(isActive ? accentColor : secondaryText)
+                        highlightedTipText(tip: tip, query: query)
+                            .font(.system(size: 13.5, weight: isActive ? .semibold : .regular))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        Image(systemName: "arrow.up.left")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(secondaryText.opacity(isActive ? 0.85 : 0.40))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background {
+                        if isActive {
+                            SlidingCapsuleHighlight(kind: .hover)
+                                .matchedGeometryEffect(id: "searchTipHoverPill", in: tipHoverNS)
+                        }
+                    }
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                        if inside {
+                            hoveredIndex = idx
+                        } else if hoveredIndex == idx {
+                            hoveredIndex = nil
+                        }
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .softGlass(.floatingIsland, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
+    }
+
+    private func highlightedTipText(tip: String, query: String) -> Text {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let range = tip.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return Text(tip).foregroundColor(primaryText)
+        }
+        var attr = AttributedString(tip)
+        attr.foregroundColor = primaryText
+        if let lower = AttributedString.Index(range.lowerBound, within: attr),
+           let upper = AttributedString.Index(range.upperBound, within: attr) {
+            attr[lower..<upper].foregroundColor = accentColor
+            attr[lower..<upper].font = .system(size: 13.5, weight: .semibold)
+        }
+        return Text(attr)
+    }
+}
+
+// MARK: - SongList Category Tag Bar (with Sliding Hover Capsule + All Categories Popover)
+
+private struct SongListTagBarView: View {
+    let hotTags: [SongListTag]
+    let tagGroups: [SongListTagGroup]
+    let selectedTagId: String
+    let accentColor: Color
+    let primaryText: Color
+    let secondaryText: Color
+    @Binding var showAllPopover: Bool
+    let onSelectTag: (String) -> Void
+
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @State private var hoveredTagId: String? = nil
+    @Namespace private var tagHoverNS
+    @Namespace private var tagSelectedNS
+
+    private var displayedTags: [SongListTag] {
+        var tags = hotTags
+        if !selectedTagId.isEmpty, !tags.contains(where: { $0.id == selectedTagId }) {
+            if let match = tagGroups.flatMap(\.list).first(where: { $0.id == selectedTagId }) {
+                tags.insert(match, at: 0)
+            }
+        }
+        return tags
+    }
+
+    var body: some View {
+        let activeHover: String? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredTagId
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    tagPill(
+                        id: "",
+                        label: String(localized: "stats.filter.all"),
+                        isSelected: selectedTagId.isEmpty,
+                        isHovered: activeHover == ""
+                    )
+
+                    ForEach(displayedTags) { tag in
+                        tagPill(
+                            id: tag.id,
+                            label: tag.name,
+                            isSelected: selectedTagId == tag.id,
+                            isHovered: activeHover == tag.id
+                        )
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .onHover { inside in
+                if !inside {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                        hoveredTagId = nil
+                    }
+                }
+            }
+
+            if !tagGroups.isEmpty {
+                Button {
+                    showAllPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("songlists.all_categories")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(showAllPopover ? accentColor : primaryText.opacity(0.86))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .softGlass(
+                        .control,
+                        in: Capsule(style: .continuous),
+                        tint: showAllPopover ? accentColor.opacity(0.18) : nil
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showAllPopover, arrowEdge: .bottom) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                Text("songlists.all_categories")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                Spacer()
+                                Button("stats.filter.all") {
+                                    onSelectTag("")
+                                    showAllPopover = false
+                                }
+                                .buttonStyle(SoftGlassPillButtonStyle(compact: true))
+                            }
+
+                            ForEach(tagGroups, id: \.name) { group in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(group.name)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(secondaryText)
+
+                                    FlowChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                                        ForEach(group.list) { tag in
+                                            let isSelected = selectedTagId == tag.id
+                                            Button {
+                                                onSelectTag(tag.id)
+                                                showAllPopover = false
+                                            } label: {
+                                                Text(tag.name)
+                                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                                    .foregroundStyle(isSelected ? accentColor : primaryText)
+                                                    .padding(.horizontal, 11)
+                                                    .padding(.vertical, 5)
+                                                    .softGlass(
+                                                        .control,
+                                                        in: Capsule(style: .continuous),
+                                                        tint: isSelected ? accentColor.opacity(0.22) : nil
+                                                    )
+                                                    .contentShape(Capsule())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .frame(width: 440, height: 340)
+                }
+            }
+        }
+    }
+
+    private func tagPill(id: String, label: String, isSelected: Bool, isHovered: Bool) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                onSelectTag(id)
+            }
+        } label: {
+            Text(label)
+                .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? accentColor : (isHovered ? primaryText : primaryText.opacity(0.78)))
+                .lineLimit(1)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 6.5)
+                .background {
+                    if isSelected {
+                        SlidingCapsuleHighlight(kind: .selected(accentColor))
+                            .matchedGeometryEffect(id: "songListSelectedTag", in: tagSelectedNS)
+                    } else if isHovered {
+                        SlidingCapsuleHighlight(kind: .hover)
+                            .matchedGeometryEffect(id: "songListHoverTag", in: tagHoverNS)
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                if inside {
+                    hoveredTagId = id
+                } else if hoveredTagId == id {
+                    hoveredTagId = nil
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Leaderboard Horizontal Tab Bar (Borderless + Magnetic Hover Capsule)
+
+private struct LeaderboardTabBarView: View {
+    let leaderboards: [LeaderboardItem]
+    let selectedId: String?
+    let accentColor: Color
+    let primaryText: Color
+    let onSelect: (LeaderboardItem) -> Void
+
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @State private var hoveredId: String? = nil
+    @Namespace private var hoverNS
+    @Namespace private var selectedNS
+
+    var body: some View {
+        let activeHover: String? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredId
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(leaderboards) { board in
+                    let isSelected = selectedId == board.id
+                    let isHovered = activeHover == board.id && !isSelected
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            onSelect(board)
+                        }
+                    } label: {
+                        Text(board.name)
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? accentColor : (isHovered ? primaryText : primaryText.opacity(0.80)))
+                            .lineLimit(1)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
+                            .background {
+                                if isSelected {
+                                    SlidingCapsuleHighlight(kind: .selected(accentColor))
+                                        .matchedGeometryEffect(id: "boardSelectedPill", in: selectedNS)
+                                } else if isHovered {
+                                    SlidingCapsuleHighlight(kind: .hover)
+                                        .matchedGeometryEffect(id: "boardHoverPill", in: hoverNS)
+                                }
+                            }
+                            .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { inside in
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            if inside {
+                                hoveredId = board.id
+                            } else if hoveredId == board.id {
+                                hoveredId = nil
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .onHover { inside in
+            if !inside {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                    hoveredId = nil
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Stats Artist Filter Bar (Borderless + Magnetic Hover Capsule)
+
+private struct StatsArtistFilterBarView: View {
+    let artists: [ArtistStat]
+    @Binding var selectedArtist: String?
+    let accentColor: Color
+    let primaryText: Color
+    let secondaryText: Color
+
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @State private var hoveredKey: String? = nil
+    @Namespace private var hoverNS
+    @Namespace private var selectedNS
+
+    var body: some View {
+        let activeHover: String? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredKey
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                artistPill(
+                    key: "__all__",
+                    label: String(localized: "stats.filter.all"),
+                    count: nil,
+                    isSelected: selectedArtist == nil,
+                    isHovered: activeHover == "__all__"
+                ) {
+                    selectedArtist = nil
+                }
+
+                ForEach(artists) { artist in
+                    let isSelected = selectedArtist == artist.singer
+                    artistPill(
+                        key: artist.singer,
+                        label: artist.singer,
+                        count: artist.playCount,
+                        isSelected: isSelected,
+                        isHovered: activeHover == artist.singer
+                    ) {
+                        selectedArtist = isSelected ? nil : artist.singer
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .onHover { inside in
+            if !inside {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                    hoveredKey = nil
+                }
+            }
+        }
+    }
+
+    private func artistPill(
+        key: String,
+        label: String,
+        count: Int?,
+        isSelected: Bool,
+        isHovered: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                action()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(label)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? accentColor : (isHovered ? primaryText : primaryText.opacity(0.82)))
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? accentColor : secondaryText)
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6.5)
+            .background {
+                if isSelected {
+                    SlidingCapsuleHighlight(kind: .selected(accentColor))
+                        .matchedGeometryEffect(id: "artistSelectedPill", in: selectedNS)
+                } else if isHovered {
+                    SlidingCapsuleHighlight(kind: .hover)
+                        .matchedGeometryEffect(id: "artistHoverPill", in: hoverNS)
+                }
+            }
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                if inside {
+                    hoveredKey = key
+                } else if hoveredKey == key {
+                    hoveredKey = nil
+                }
+            }
+        }
     }
 }

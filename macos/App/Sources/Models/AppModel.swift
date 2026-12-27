@@ -175,13 +175,23 @@ final class AppStateModel {
 
     // Search state (all 5 platforms + All)
     var searchKeyword: String = ""
+    var searchSubmittedKeyword: String = ""
     var searchSource: SearchSourceFilter = .all
     var searchResults: [MusicTrack] = []
     var isSearching: Bool = false
     var searchError: String?
+    var hotSearchWords: [String] = []
+    var isLoadingHotSearch: Bool = false
+    var searchHistory: [String] = []
+    var searchTips: [String] = []
+    var showSearchTips: Bool = false
 
     // SongList Square state
     var songListSource: PlatformSource = .wy
+    var songListHotTags: [SongListTag] = []
+    var songListTagGroups: [SongListTagGroup] = []
+    var selectedSongListTagId: String = ""
+    var isLoadingSongListTags: Bool = false
     var songLists: [SongListItem] = []
     var isLoadingSongLists: Bool = false
     var songListError: String?
@@ -290,6 +300,10 @@ final class AppStateModel {
     private var pendingStatsTrack: MusicTrack?
     private var pendingStatsSeconds: Int64 = 0
     private var searchTask: Task<Void, Never>?
+    private var searchTipTask: Task<Void, Never>?
+    private var hotSearchTask: Task<Void, Never>?
+    private var searchTipCache: [String: [String]] = [:]
+    private var searchTipCacheOrder: [String] = []
     private var playTask: Task<Void, Never>?
     private var radioTask: Task<Void, Never>?
     private var switchSourceTask: Task<Void, Never>?
@@ -298,6 +312,7 @@ final class AppStateModel {
     private var lyricTask: Task<Void, Never>?
     private var paletteTask: Task<Void, Never>?
     private var songListTask: Task<Void, Never>?
+    private var songListTagsTask: Task<Void, Never>?
     private var songListDetailTask: Task<Void, Never>?
     private var leaderboardTask: Task<Void, Never>?
     private var leaderboardDetailTask: Task<Void, Never>?
@@ -399,7 +414,9 @@ final class AppStateModel {
         self.playback.playMode = loadedSettings.macPlayMode
         self.searchSource = SearchSourceFilter(rawValue: loadedSettings.searchSource) ?? .all
         self.songListSource = PlatformSource(rawValue: loadedSettings.songListSource) ?? .wy
+        self.selectedSongListTagId = loadedSettings.songListTagBySource[self.songListSource.rawValue] ?? ""
         self.leaderboardSource = PlatformSource(rawValue: loadedSettings.leaderboardSource) ?? .wy
+        self.searchHistory = self.browseCache.loadSearchHistory()
 
         if let db, let pRepo, let sRepo {
             let tokenStore: any SyncTokenStore
@@ -766,10 +783,6 @@ final class AppStateModel {
         } else if !prev.dynamicCoverColor, let cur = playback.currentTrack {
             loadCoverPalette(for: cur)
         }
-    }
-
-    var spectrumAnalyzer: AudioSpectrumAnalyzer {
-        audioBackend.dspProcessor.spectrum
     }
 
     func syncDspToBackend() {
@@ -1507,17 +1520,184 @@ final class AppStateModel {
         }
     }
 
-    // MARK: - Search & Cross-Source Matching
+    // MARK: - Search, Hot Search, Suggestions & Cross-Source Matching
+
+    func loadHotSearch(force: Bool = false) {
+        let targetSource = searchSource == .all ? "wy" : searchSource.rawValue
+        hotSearchTask?.cancel()
+
+        var displayedCached = false
+        if !force, let mem = browseCache.peekHotSearch(source: targetSource) {
+            hotSearchWords = mem.data
+            displayedCached = !mem.data.isEmpty
+            if !mem.isStale {
+                isLoadingHotSearch = false
+                return
+            }
+        }
+
+        isLoadingHotSearch = !displayedCached
+        let cache = self.browseCache
+        let queue = self.ioQueue
+        hotSearchTask = Task { [weak self] in
+            guard let self else { return }
+            if !force && !displayedCached {
+                let diskLookup = await Self.runOnQueue(queue) {
+                    cache.loadHotSearchFromDisk(source: targetSource)
+                }
+                guard !Task.isCancelled else { return }
+                if let diskLookup {
+                    self.hotSearchWords = diskLookup.data
+                    self.isLoadingHotSearch = false
+                    if !diskLookup.isStale {
+                        return
+                    }
+                }
+            }
+            do {
+                guard let sdk = self.sdkRegistry.get(targetSource) else {
+                    self.isLoadingHotSearch = false
+                    return
+                }
+                let rawWords = try await sdk.getHotSearch()
+                guard !Task.isCancelled else { return }
+                var seen = Set<String>()
+                let words = rawWords
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+                self.isLoadingHotSearch = false
+                if !words.isEmpty {
+                    self.hotSearchWords = words
+                    queue.async { cache.saveHotSearch(source: targetSource, words: words) }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isLoadingHotSearch = false
+            }
+        }
+    }
+
+    func onSearchKeywordChanged(_ next: String) {
+        let clean = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty {
+            searchTipTask?.cancel()
+            searchTask?.cancel()
+            isSearching = false
+            searchTips = []
+            showSearchTips = false
+            searchSubmittedKeyword = ""
+            searchResults = []
+            searchError = nil
+            return
+        }
+
+        // If the user just submitted this exact keyword, don't re-open the dropdown immediately.
+        if clean == searchSubmittedKeyword {
+            showSearchTips = false
+            return
+        }
+
+        let cacheKey = clean.lowercased()
+        if let cached = searchTipCache[cacheKey], !cached.isEmpty {
+            searchTips = cached
+            showSearchTips = true
+            return
+        }
+
+        searchTipTask?.cancel()
+        searchTipTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(240))
+            guard let self, !Task.isCancelled else { return }
+            let fetched: [String]
+            do {
+                let raw = try await self.sdkRegistry.getSearchTips(keyword: clean)
+                var seen = Set<String>()
+                fetched = raw
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+            } catch {
+                fetched = []
+            }
+            guard !Task.isCancelled else { return }
+            guard self.searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines) == clean,
+                  self.searchSubmittedKeyword != clean else {
+                return
+            }
+            if !fetched.isEmpty {
+                self.putSearchTipCache(key: cacheKey, tips: fetched)
+            }
+            self.searchTips = fetched
+            self.showSearchTips = !fetched.isEmpty
+        }
+    }
+
+    func onSearchFieldFocused() {
+        let clean = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean != searchSubmittedKeyword else { return }
+        if !searchTips.isEmpty {
+            showSearchTips = true
+        } else {
+            onSearchKeywordChanged(clean)
+        }
+    }
+
+    func dismissSearchTips() {
+        showSearchTips = false
+    }
+
+    func selectSearchKeyword(_ word: String) {
+        let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        searchTipTask?.cancel()
+        showSearchTips = false
+        searchKeyword = clean
+        performSearch()
+    }
+
+    func clearSearchHistory() {
+        searchHistory = []
+        let cache = self.browseCache
+        ioQueue.async {
+            cache.clearSearchHistory()
+        }
+    }
+
+    private func putSearchTipCache(key: String, tips: [String]) {
+        searchTipCache[key] = tips
+        searchTipCacheOrder.removeAll(where: { $0 == key })
+        searchTipCacheOrder.append(key)
+        if searchTipCacheOrder.count > 40 {
+            let evicted = searchTipCacheOrder.removeFirst()
+            searchTipCache.removeValue(forKey: evicted)
+        }
+    }
 
     func performSearch(force: Bool = false) {
         let keyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
+        searchTipTask?.cancel()
+        showSearchTips = false
+        searchSubmittedKeyword = keyword
         searchTask?.cancel()
         searchError = nil
         let source = searchSource
         if settings.searchSource != source.rawValue {
             settings.searchSource = source.rawValue
             persistSettings()
+        }
+
+        // Update search history immediately in memory and persist asynchronously
+        var updatedHistory = searchHistory.filter { $0.caseInsensitiveCompare(keyword) != .orderedSame }
+        updatedHistory.insert(keyword, at: 0)
+        if updatedHistory.count > 20 {
+            updatedHistory = Array(updatedHistory.prefix(20))
+        }
+        searchHistory = updatedHistory
+        let cache = self.browseCache
+        ioQueue.async {
+            _ = cache.recordSearchHistory(keyword)
         }
 
         var hadCachedResults = false
@@ -1589,14 +1769,95 @@ final class AppStateModel {
         }
     }
 
-    // MARK: - SongLists Square (Two-Tier Memory + SQLite Cache + SWR)
+    // MARK: - SongLists Square (Tags + Two-Tier Memory + SQLite Cache + SWR)
 
-    func loadSongLists(force: Bool = false, closeDetail: Bool = false) {
+    func loadSongListTags(for src: PlatformSource, force: Bool = false) {
+        songListTagsTask?.cancel()
+
+        var displayedCached = false
+        if !force, let mem = browseCache.peekSongListTags(source: src.rawValue) {
+            songListHotTags = mem.data.hotTags
+            songListTagGroups = mem.data.tags
+            displayedCached = !mem.data.hotTags.isEmpty || !mem.data.tags.isEmpty
+            if !mem.isStale {
+                isLoadingSongListTags = false
+                return
+            }
+        } else if !force {
+            if songListHotTags.first?.source != src.rawValue {
+                songListHotTags = []
+                songListTagGroups = []
+            }
+        }
+
+        isLoadingSongListTags = !displayedCached
+        let cache = self.browseCache
+        let queue = self.ioQueue
+        songListTagsTask = Task { [weak self] in
+            guard let self else { return }
+            if !force && !displayedCached {
+                let diskLookup = await Self.runOnQueue(queue) {
+                    cache.loadSongListTagsFromDisk(source: src.rawValue)
+                }
+                guard !Task.isCancelled, self.songListSource == src else { return }
+                if let diskLookup {
+                    self.songListHotTags = diskLookup.data.hotTags
+                    self.songListTagGroups = diskLookup.data.tags
+                    self.isLoadingSongListTags = false
+                    if !diskLookup.isStale {
+                        return
+                    }
+                }
+            }
+            do {
+                guard let sdk = self.sdkRegistry.get(src.rawValue) else {
+                    self.isLoadingSongListTags = false
+                    return
+                }
+                let result = try await sdk.getSongListTags()
+                guard !Task.isCancelled, self.songListSource == src else { return }
+                self.songListHotTags = result.hotTags
+                self.songListTagGroups = result.tags
+                self.isLoadingSongListTags = false
+                if !result.hotTags.isEmpty || !result.tags.isEmpty {
+                    queue.async { cache.saveSongListTags(source: src.rawValue, result: result) }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, self.songListSource == src else { return }
+                self.isLoadingSongListTags = false
+            }
+        }
+    }
+
+    func selectSongListTag(_ tagId: String) {
         let src = songListSource
-        if settings.songListSource != src.rawValue {
+        guard selectedSongListTagId != tagId else { return }
+        selectedSongListTagId = tagId
+        browseCache.setLastSongListTag(tagId, forSource: src.rawValue)
+        if settings.songListTagBySource[src.rawValue] != tagId {
+            settings.songListTagBySource[src.rawValue] = tagId
+            persistSettings()
+        }
+        loadSongLists(force: false, closeDetail: false, reloadTags: false)
+    }
+
+    func loadSongLists(force: Bool = false, closeDetail: Bool = false, reloadTags: Bool = true) {
+        let src = songListSource
+        let sourceChanged = settings.songListSource != src.rawValue
+        if sourceChanged {
             settings.songListSource = src.rawValue
             persistSettings()
         }
+        if sourceChanged || reloadTags {
+            let savedTag = settings.songListTagBySource[src.rawValue] ?? browseCache.lastSongListTag(forSource: src.rawValue)
+            selectedSongListTagId = savedTag
+            browseCache.setLastSongListTag(savedTag, forSource: src.rawValue)
+            loadSongListTags(for: src, force: force)
+        }
+        let activeTagId = selectedSongListTagId
+
         if closeDetail {
             activeSongListId = nil
             activeSongListDetail = nil
@@ -1606,7 +1867,7 @@ final class AppStateModel {
         songListError = nil
 
         var displayedCached = false
-        if !force, let mem = browseCache.peekSongLists(source: src.rawValue, sortId: "hot", tagId: "", page: 1) {
+        if !force, let mem = browseCache.peekSongLists(source: src.rawValue, sortId: "hot", tagId: activeTagId, page: 1) {
             songLists = mem.data.list
             displayedCached = !mem.data.list.isEmpty
             if !mem.isStale {
@@ -1614,10 +1875,8 @@ final class AppStateModel {
                 return
             }
         } else if !force {
-            // Avoid briefly showing another platform's cards while loading from disk/network.
-            if songLists.first?.source != src.rawValue {
-                songLists = []
-            }
+            // Avoid briefly showing another platform's or tag's cards while loading from disk/network.
+            songLists = []
         }
 
         isLoadingSongLists = true
@@ -1628,9 +1887,9 @@ final class AppStateModel {
             var hasFallbackData = displayedCached
             if !force && !displayedCached {
                 let diskLookup = await Self.runOnQueue(queue) {
-                    cache.loadSongListsFromDisk(source: src.rawValue, sortId: "hot", tagId: "", page: 1)
+                    cache.loadSongListsFromDisk(source: src.rawValue, sortId: "hot", tagId: activeTagId, page: 1)
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.songListSource == src, self.selectedSongListTagId == activeTagId else { return }
                 if let diskLookup {
                     self.songLists = diskLookup.data.list
                     hasFallbackData = !diskLookup.data.list.isEmpty
@@ -1646,19 +1905,19 @@ final class AppStateModel {
                     self.isLoadingSongLists = false
                     return
                 }
-                let res = try await sdk.getSongLists(sortId: "hot", tagId: "", page: 1)
-                guard !Task.isCancelled else { return }
+                let res = try await sdk.getSongLists(sortId: "hot", tagId: activeTagId, page: 1)
+                guard !Task.isCancelled, self.songListSource == src, self.selectedSongListTagId == activeTagId else { return }
                 self.songLists = res.list
                 self.isLoadingSongLists = false
                 if res.list.isEmpty {
                     self.songListError = String(localized: "songlists.empty")
                 } else {
-                    queue.async { cache.saveSongLists(res, sortId: "hot", tagId: "") }
+                    queue.async { cache.saveSongLists(res, sortId: "hot", tagId: activeTagId) }
                 }
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.songListSource == src, self.selectedSongListTagId == activeTagId else { return }
                 self.isLoadingSongLists = false
                 if hasFallbackData {
                     self.showToast(error.localizedDescription)

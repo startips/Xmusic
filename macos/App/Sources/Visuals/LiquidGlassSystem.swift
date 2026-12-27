@@ -55,7 +55,7 @@ struct LiquidLoadingSpinner: View {
 }
 
 /// Shared sliding capsule background used with `@Namespace` + `.matchedGeometryEffect`
-/// so hover & selection pills glide fluidly from one menu item to another.
+/// so hover & selection pills glide fluidly from one menu item to another (borderless).
 struct SlidingCapsuleHighlight: View {
     enum Kind {
         case hover
@@ -69,21 +69,179 @@ struct SlidingCapsuleHighlight: View {
         switch kind {
         case .hover:
             Capsule(style: .continuous)
-                .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.055))
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07),
-                            lineWidth: 0.6
-                        )
-                )
+                .fill(colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.055))
         case .selected(let accent):
             Capsule(style: .continuous)
-                .fill(accent.opacity(colorScheme == .dark ? 0.22 : 0.14))
-                .overlay(
+                .fill(accent.opacity(colorScheme == .dark ? 0.24 : 0.15))
+        }
+    }
+}
+
+/// Borderless soft translucent glass surface styles (replaces macOS 26 `.glassEffect`
+/// harsh specular edge rims with clean, diffused translucent layers).
+enum SoftGlassStyle {
+    case control
+    case surface
+    case floatingIsland
+    case immersive
+}
+
+struct SoftGlassBackground<S: InsettableShape>: ViewModifier {
+    let style: SoftGlassStyle
+    let shape: S
+    var tint: Color? = nil
+    var isHovered: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    if style == .floatingIsland || style == .surface {
+                        shape.fill(.ultraThinMaterial)
+                    }
+                    shape.fill(baseFill)
+                    if let tint {
+                        shape.fill(tint)
+                    }
+                }
+            }
+            .clipShape(shape)
+    }
+
+    private var baseFill: Color {
+        switch style {
+        case .control:
+            if colorScheme == .dark {
+                return Color.white.opacity(isHovered ? 0.13 : 0.08)
+            } else {
+                return Color.black.opacity(isHovered ? 0.08 : 0.048)
+            }
+        case .surface:
+            if colorScheme == .dark {
+                return Color.white.opacity(isHovered ? 0.075 : 0.045)
+            } else {
+                return Color.white.opacity(isHovered ? 0.56 : 0.42)
+            }
+        case .floatingIsland:
+            if colorScheme == .dark {
+                return Color(white: 0.14).opacity(0.54)
+            } else {
+                return Color.white.opacity(0.58)
+            }
+        case .immersive:
+            return Color.white.opacity(isHovered ? 0.18 : 0.11)
+        }
+    }
+}
+
+extension View {
+    func softGlass<S: InsettableShape>(
+        _ style: SoftGlassStyle = .control,
+        in shape: S,
+        tint: Color? = nil,
+        isHovered: Bool = false
+    ) -> some View {
+        modifier(SoftGlassBackground(style: style, shape: shape, tint: tint, isHovered: isHovered))
+    }
+}
+
+/// Borderless translucent pill button style replacing `.buttonStyle(.glass)`.
+struct SoftGlassPillButtonStyle: ButtonStyle {
+    var style: SoftGlassStyle = .control
+    var prominentTint: Color? = nil
+    var compact: Bool = false
+
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        configuration.label
+            .foregroundStyle(prominentTint != nil ? Color.white : Color.primary)
+            .padding(.horizontal, compact ? 11 : 15)
+            .padding(.vertical, compact ? 5.5 : 8)
+            .background {
+                if let prominentTint {
                     Capsule(style: .continuous)
-                        .strokeBorder(accent.opacity(colorScheme == .dark ? 0.34 : 0.24), lineWidth: 0.7)
+                        .fill(prominentTint.opacity(pressed ? 0.80 : (isHovered ? 1.0 : 0.92)))
+                        .shadow(color: prominentTint.opacity(isHovered ? 0.34 : 0.22), radius: isHovered ? 10 : 6, y: 2)
+                }
+            }
+            .modifier(
+                ConditionalSoftGlassModifier(
+                    enabled: prominentTint == nil,
+                    style: style,
+                    isHovered: isHovered || pressed
                 )
+            )
+            .scaleEffect(pressed ? 0.97 : 1.0)
+            .opacity(isEnabled ? 1.0 : 0.48)
+            .contentShape(Capsule(style: .continuous))
+            .onHover { isHovered = $0 }
+            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isHovered)
+            .animation(.easeOut(duration: 0.12), value: pressed)
+    }
+}
+
+private struct ConditionalSoftGlassModifier: ViewModifier {
+    let enabled: Bool
+    let style: SoftGlassStyle
+    let isHovered: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.softGlass(style, in: Capsule(style: .continuous), isHovered: isHovered)
+        } else {
+            content
+        }
+    }
+}
+
+/// Native wrapping FlowLayout for Search History & Hot Search chips.
+struct FlowChipLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? x, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: x, y: y),
+                proposal: ProposedViewSize(width: size.width, height: size.height)
+            )
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
         }
     }
 }
@@ -150,51 +308,74 @@ struct LiquidGlassHeroBackdrop: View {
     }
 }
 
-/// Pure Liquid Glass capsule segmented picker replacing legacy macOS grey `segmented` controls.
+/// Borderless soft-glass segmented picker with magnetic sliding hover & selection capsules.
 struct LiquidGlassSegmentPicker<Option: Hashable & Identifiable>: View {
     let options: [Option]
     @Binding var selection: Option
     let title: (Option) -> LocalizedStringKey
     let accentColor: Color
 
-    @Namespace private var glassNamespace
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @State private var hoveredOption: Option? = nil
+    @Namespace private var selectedNamespace
+    @Namespace private var hoverNamespace
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 2) {
-                ForEach(options) { option in
-                    let isSelected = option == selection
-                    Button {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
-                            selection = option
-                        }
-                    } label: {
-                        Text(title(option))
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
-                            .background {
-                                if isSelected {
-                                    Capsule(style: .continuous)
-                                        .fill(accentColor.opacity(colorScheme == .dark ? 0.26 : 0.16))
-                                        .matchedGeometryEffect(id: "activeSegmentPill", in: glassNamespace)
-                                }
-                            }
-                            .contentShape(Capsule(style: .continuous))
+        let activeHover: Option? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredOption
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = option == selection
+                let isHovered = activeHover == option && !isSelected
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                        selection = option
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    Text(title(option))
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.primary : (isHovered ? Color.primary.opacity(0.92) : Color.secondary))
+                        .lineLimit(1)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background {
+                            if isSelected {
+                                Capsule(style: .continuous)
+                                    .fill(accentColor.opacity(colorScheme == .dark ? 0.26 : 0.16))
+                                    .matchedGeometryEffect(id: "activeSegmentPill", in: selectedNamespace)
+                            } else if isHovered {
+                                Capsule(style: .continuous)
+                                    .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                                    .matchedGeometryEffect(id: "hoverSegmentPill", in: hoverNamespace)
+                            }
+                        }
+                        .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        if inside {
+                            hoveredOption = option
+                        } else if hoveredOption == option {
+                            hoveredOption = nil
+                        }
+                    }
                 }
             }
-            .padding(3)
-            .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .padding(3)
+        .softGlass(.control, in: Capsule(style: .continuous))
+        .onHover { inside in
+            if !inside {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                    hoveredOption = nil
+                }
+            }
         }
     }
 }
 
-/// Floating Apple Music Tahoe Liquid Glass capsule search bar.
+/// Floating borderless soft-glass capsule search bar.
 struct LiquidGlassSearchField: View {
     let placeholder: LocalizedStringKey
     @Binding var text: String
@@ -202,6 +383,9 @@ struct LiquidGlassSearchField: View {
     var focusBinding: FocusState<Bool>.Binding? = nil
     var compact: Bool = false
     var onSubmit: (() -> Void)? = nil
+    var onClear: (() -> Void)? = nil
+
+    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -217,11 +401,11 @@ struct LiquidGlassSearchField: View {
                 }
 
             if isLoading {
-                ProgressView()
-                    .controlSize(.small)
+                LiquidLoadingSpinner(color: .secondary, size: compact ? 12 : 14, lineWidth: 1.8)
             } else if !text.isEmpty {
                 Button {
                     text = ""
+                    onClear?()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: compact ? 12 : 13))
@@ -233,7 +417,9 @@ struct LiquidGlassSearchField: View {
         .padding(.horizontal, compact ? 12 : 15)
         .padding(.vertical, compact ? 7 : 9.5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .softGlass(.control, in: Capsule(style: .continuous), isHovered: isHovered)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.16), value: isHovered)
     }
 
     @ViewBuilder
@@ -273,7 +459,7 @@ struct LiquidGlassPlayingBars: View {
     }
 }
 
-/// Subtle circular glass icon button used on floating bars & media overlays.
+/// Subtle borderless circular glass icon button used on floating bars & media overlays.
 struct LiquidGlassCircleButton: View {
     let systemImage: String
     var fontSize: CGFloat = 13.5
@@ -282,19 +468,21 @@ struct LiquidGlassCircleButton: View {
     var useClearGlass: Bool = false
     let action: () -> Void
 
+    @State private var isHovered = false
+
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: fontSize, weight: .medium))
                 .foregroundStyle(tint ?? .primary)
                 .frame(width: size, height: size)
+                .softGlass(useClearGlass ? .immersive : .control, in: Circle(), isHovered: isHovered)
+                .scaleEffect(isHovered ? 1.05 : 1.0)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(
-            useClearGlass ? .clear.interactive() : .regular.interactive(),
-            in: .circle
-        )
+        .onHover { isHovered = $0 }
+        .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isHovered)
     }
 }
 
@@ -322,13 +510,6 @@ struct HoverCapsuleIconButton: View {
                 .background(
                     Capsule(style: .continuous)
                         .fill(Color.primary.opacity(isHovered ? baseFill : 0.0))
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    Color.white.opacity(isHovered && colorScheme == .dark ? 0.12 : 0.0),
-                                    lineWidth: 0.5
-                                )
-                        )
                 )
                 .scaleEffect(isHovered ? 1.06 : 1.0)
                 .contentShape(Capsule(style: .continuous))
@@ -339,7 +520,7 @@ struct HoverCapsuleIconButton: View {
     }
 }
 
-/// Reusable hover-capsule modifier for sidebar menu rows and command palette items.
+/// Reusable borderless hover-capsule modifier for sidebar menu rows and command palette items.
 struct HoverCapsuleModifier: ViewModifier {
     var isSelected: Bool = false
     var accentColor: Color = .accentColor
@@ -352,18 +533,9 @@ struct HoverCapsuleModifier: ViewModifier {
     func body(content: Content) -> some View {
         let fill: Color = {
             if isSelected {
-                return accentColor.opacity(colorScheme == .dark ? 0.20 : 0.13)
+                return accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
             } else if isHovered {
-                return colorScheme == .dark ? Color.white.opacity(0.085) : Color.black.opacity(0.055)
-            }
-            return .clear
-        }()
-
-        let stroke: Color = {
-            if isSelected {
-                return accentColor.opacity(colorScheme == .dark ? 0.30 : 0.22)
-            } else if isHovered {
-                return colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.06)
+                return colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.055)
             }
             return .clear
         }()
@@ -374,10 +546,6 @@ struct HoverCapsuleModifier: ViewModifier {
             .background {
                 Capsule(style: .continuous)
                     .fill(fill)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(stroke, lineWidth: 0.6)
-                    )
             }
             .contentShape(Capsule(style: .continuous))
             .onHover { isHovered = $0 }
@@ -502,11 +670,7 @@ struct LiquidProgressScrubber: View {
                             .padding(.vertical, 3)
                             .background {
                                 Capsule(style: .continuous)
-                                    .fill(style == .immersive ? Color.black.opacity(0.58) : Color(nsColor: .controlBackgroundColor).opacity(0.92))
-                                    .overlay(
-                                        Capsule(style: .continuous)
-                                            .strokeBorder(Color.white.opacity(style == .immersive ? 0.22 : 0.14), lineWidth: 0.6)
-                                    )
+                                    .fill(style == .immersive ? Color.black.opacity(0.62) : Color(nsColor: .controlBackgroundColor).opacity(0.94))
                             }
                             .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
                             .position(x: clampedX, y: -12)

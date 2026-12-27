@@ -106,8 +106,15 @@ struct MainWindowView: View {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
                     app.isNowPlayingPresented = false
                 }
+            } else if app.showSearchTips {
+                app.dismissSearchTips()
             } else if app.activeSongListDetail != nil {
                 app.closeSongListDetail()
+            }
+        }
+        .onAppear {
+            if (app.selectedSidebar ?? .search) == .search {
+                app.loadHotSearch()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .xmusicFocusSearch)) { _ in
@@ -116,7 +123,10 @@ struct MainWindowView: View {
         }
         .onChange(of: app.selectedSidebar) { _, newValue in
             playlistFilterQuery = ""
-            if newValue == .songLists {
+            app.dismissSearchTips()
+            if newValue == .search {
+                app.loadHotSearch()
+            } else if newValue == .songLists {
                 if app.activeSongListDetail == nil {
                     app.loadSongLists()
                 }
@@ -143,7 +153,7 @@ struct MainWindowView: View {
                         app.renameUserPlaylist(id: target.id, newName: renameDraft)
                         renamingPlaylist = nil
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
                     .disabled(renameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -235,8 +245,8 @@ private struct ToastBannerOverlay: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
-                .glassEffect(.regular, in: .capsule)
-                .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
+                .softGlass(.floatingIsland, in: Capsule(style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
                 .padding(.top, 14)
             Spacer()
         }
@@ -376,8 +386,7 @@ private struct MainSidebarView: View {
                                 HStack {
                                     Spacer()
                                     Button("action.create", action: onCommitNewPlaylist)
-                                        .buttonStyle(.glassProminent)
-                                        .controlSize(.small)
+                                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
                                         .disabled(newPlaylistName.trimmingCharacters(in: .whitespaces).isEmpty)
                                 }
                             }
@@ -666,8 +675,8 @@ private struct CommandPaletteOverlayView: View {
                 }
             }
             .frame(width: 560)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .shadow(color: .black.opacity(0.22), radius: 32, y: 14)
+            .softGlass(.floatingIsland, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: .black.opacity(0.28), radius: 32, y: 14)
             .onAppear { isCommandInputFocused = true }
         }
     }
@@ -764,9 +773,8 @@ private struct FloatingPlayerDockView: View {
         let isUltraCompact = sizeClass == .ultraCompact
         let coverSize: CGFloat = isUltraCompact ? 40 : 44
 
-        GlassEffectContainer(spacing: 10) {
-            VStack(spacing: 0) {
-                HStack(spacing: isUltraCompact ? 8 : (isCompact ? 10 : 12)) {
+        VStack(spacing: 0) {
+            HStack(spacing: isUltraCompact ? 8 : (isCompact ? 10 : 12)) {
                     // Concentric artwork + expand to immersive Now Playing
                     Button {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.92)) {
@@ -959,21 +967,20 @@ private struct FloatingPlayerDockView: View {
                 )
                 .padding(.horizontal, 34)
                 .padding(.bottom, 1)
-            }
-            .frame(maxWidth: LiquidGlassMetrics.dockMaxWidth)
-            .frame(height: LiquidGlassMetrics.dockHeight)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .shadow(color: .black.opacity(0.14), radius: 22, y: 10)
-            .contentShape(Capsule(style: .continuous))
-            .onHover { inside in
-                hoverOcclusion.isOverDock = inside
-            }
-            .onGeometryChange(for: DockSizeClass.self) { proxy in
-                DockSizeClass(width: proxy.size.width)
-            } action: { newClass in
-                if newClass != sizeClass {
-                    sizeClass = newClass
-                }
+        }
+        .frame(maxWidth: LiquidGlassMetrics.dockMaxWidth)
+        .frame(height: LiquidGlassMetrics.dockHeight)
+        .softGlass(.floatingIsland, in: Capsule(style: .continuous))
+        .shadow(color: .black.opacity(0.24), radius: 24, y: 10)
+        .contentShape(Capsule(style: .continuous))
+        .onHover { inside in
+            hoverOcclusion.isOverDock = inside
+        }
+        .onGeometryChange(for: DockSizeClass.self) { proxy in
+            DockSizeClass(width: proxy.size.width)
+        } action: { newClass in
+            if newClass != sizeClass {
+                sizeClass = newClass
             }
         }
     }
@@ -1051,9 +1058,9 @@ private struct QueueInspectorView: View {
                     .foregroundStyle(playMode == .listLoop ? secondaryText : accentColor)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
+                    .softGlass(.control, in: Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .capsule)
                 .help(playModeLabel)
             }
             .padding(.horizontal, 16)

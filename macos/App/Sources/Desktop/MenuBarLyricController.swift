@@ -15,6 +15,7 @@ final class MenuBarLyricController: NSObject {
         self.onShowMainWindow = onShowMainWindow
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "com.startips.xmusic.menubar.lyric"
         if let button = item.button {
             button.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Xmusic")
             button.imagePosition = .imageLeading
@@ -35,12 +36,18 @@ final class MenuBarLyricController: NSObject {
     func updateTitle(text: String?, showLyrics: Bool) {
         guard let button = statusItem?.button else { return }
         guard showLyrics, let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            button.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Xmusic")
+            button.imagePosition = .imageOnly
             button.title = ""
             return
         }
-        let maxChars = 28
+        // Keep menu bar width compact (<= 18 chars & text-only) so crowded menu bars / MacBook notches
+        // are far less likely to auto-hide the item.
+        let maxChars = 18
         let truncated = raw.count > maxChars ? String(raw.prefix(maxChars - 1)) + "…" : raw
-        button.title = " " + truncated
+        button.image = nil
+        button.imagePosition = .noImage
+        button.title = truncated
     }
 
     func teardown() {
@@ -172,8 +179,7 @@ private struct MenuBarPopoverView: View {
                 Button("menubar.show_window") {
                     onShowMainWindow()
                 }
-                .buttonStyle(.glass)
-                .controlSize(.small)
+                .buttonStyle(SoftGlassPillButtonStyle(compact: true))
 
                 Spacer()
 

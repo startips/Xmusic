@@ -128,14 +128,6 @@ struct SettingsView: View {
                         .buttonStyle(.borderless)
                     }
 
-                    Picker("settings.audio.visualizer", selection: settingBinding(\.visualizerMode)) {
-                        Text("visualizer.off").tag("off")
-                        Text("visualizer.bars").tag("bars")
-                        Text("visualizer.ribbon").tag("ribbon")
-                        Text("visualizer.ambient").tag("ambient")
-                    }
-                    .pickerStyle(.segmented)
-
                     Toggle("settings.audio.soft_play_pause", isOn: settingBinding(\.softPlayPause))
                 }
 
@@ -296,7 +288,7 @@ struct SettingsView: View {
                             let label = "EQ \(app.customEqProfiles.count + 1)"
                             app.saveCustomEqProfile(name: label)
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
                     }
                 }
 
@@ -343,12 +335,12 @@ struct SettingsView: View {
                     Button("settings.sources.import") {
                         app.importSourceFromURL()
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
                     .disabled(app.isImportingSource || app.sourceImportURL.trimmingCharacters(in: .whitespaces).isEmpty)
                     Button("settings.sources.import_file") {
                         importSourceFileWithPanel()
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(SoftGlassPillButtonStyle(compact: true))
                     .disabled(app.isImportingSource)
                     if app.isImportingSource {
                         ProgressView().controlSize(.small)
@@ -440,7 +432,7 @@ struct SettingsView: View {
                             Button("sync.pair") {
                                 app.pairSyncServer()
                             }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
                             .disabled(
                                 app.syncState.isConnecting
                                     || app.syncServerUrlInput.trimmingCharacters(in: .whitespaces).isEmpty
@@ -486,13 +478,13 @@ struct SettingsView: View {
                             Button("sync.now") {
                                 app.syncNow()
                             }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
                             .disabled(app.syncState.isSyncing)
 
                             Button("sync.unpair", role: .destructive) {
                                 app.unpairSyncServer()
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(SoftGlassPillButtonStyle(compact: true))
                         }
 
                         if let err = app.syncState.lastError {
@@ -640,12 +632,12 @@ struct SettingsView: View {
                         Button("settings.backup.export") {
                             exportBackupWithPanel()
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
 
                         Button("settings.backup.import") {
                             importBackupWithPanel()
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(SoftGlassPillButtonStyle(compact: true))
                     }
                 }
             }
@@ -805,36 +797,26 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                GlassEffectContainer(spacing: 6) {
-                    HStack(spacing: 6) {
-                        Button {
-                            app.refreshLogsFromDisk()
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .frame(width: 28, height: 24)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .help(Text("action.refresh"))
+                HStack(spacing: 6) {
+                    LiquidGlassCircleButton(systemImage: "arrow.clockwise", fontSize: 11.5, size: 26) {
+                        app.refreshLogsFromDisk()
+                    }
+                    .help(Text("action.refresh"))
 
-                        logToolbarGlassButton("settings.logs.copy") {
-                            app.copyLogsToClipboard(entries: Array(displayed.reversed()))
-                        }
+                    logToolbarGlassButton("settings.logs.copy") {
+                        app.copyLogsToClipboard(entries: Array(displayed.reversed()))
+                    }
 
-                        logToolbarGlassButton("settings.logs.export") {
-                            exportLogsWithPanel()
-                        }
+                    logToolbarGlassButton("settings.logs.export") {
+                        exportLogsWithPanel()
+                    }
 
-                        logToolbarGlassButton("settings.logs.reveal") {
-                            app.revealLogFileInFinder()
-                        }
+                    logToolbarGlassButton("settings.logs.reveal") {
+                        app.revealLogFileInFinder()
+                    }
 
-                        logToolbarGlassButton("settings.logs.clear", destructive: true) {
-                            app.clearLogs()
-                        }
+                    logToolbarGlassButton("settings.logs.clear", destructive: true) {
+                        app.clearLogs()
                     }
                 }
             }
@@ -862,15 +844,13 @@ struct SettingsView: View {
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 6) {
-                    HStack(spacing: 6) {
-                        logCategoryPill(title: String(localized: "settings.logs.category.all"), category: nil)
-                        ForEach(LogCategory.allCases) { category in
-                            logCategoryPill(title: category.rawValue, category: category)
-                        }
+                HStack(spacing: 6) {
+                    logCategoryPill(title: String(localized: "settings.logs.category.all"), category: nil)
+                    ForEach(LogCategory.allCases) { category in
+                        logCategoryPill(title: category.rawValue, category: category)
                     }
-                    .padding(.vertical, 2)
                 }
+                .padding(.vertical, 2)
             }
 
             Divider()
@@ -915,10 +895,10 @@ struct SettingsView: View {
                 .foregroundStyle(destructive ? Color.red.opacity(0.92) : Color.primary)
                 .padding(.horizontal, 10)
                 .frame(height: 24)
+                .softGlass(.control, in: Capsule(style: .continuous))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private func logCategoryPill(title: String, category: LogCategory?) -> some View {
@@ -931,15 +911,14 @@ struct SettingsView: View {
                 .foregroundStyle(selected ? app.effectiveAccentColor : Color.primary.opacity(0.82))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4.5)
+                .softGlass(
+                    .control,
+                    in: Capsule(style: .continuous),
+                    tint: selected ? app.effectiveAccentColor.opacity(0.20) : nil
+                )
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(
-            selected
-                ? .regular.tint(app.effectiveAccentColor.opacity(0.22)).interactive()
-                : .regular.interactive(),
-            in: .capsule
-        )
     }
 
     private func logRowView(_ entry: LogEntry) -> some View {
