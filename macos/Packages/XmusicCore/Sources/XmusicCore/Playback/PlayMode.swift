@@ -42,7 +42,7 @@ public enum PlayMode: String, Codable, CaseIterable, Sendable {
         switch self {
         case .listLoop: return "repeat"
         case .random: return "shuffle"
-        case .list: return "list.number"
+        case .list: return "arrow.right.to.line"
         case .singleLoop: return "repeat.1"
         }
     }

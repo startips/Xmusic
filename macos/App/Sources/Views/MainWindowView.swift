@@ -1136,7 +1136,7 @@ private struct FloatingPlayerDockView: View {
                     }
 
                     HoverCapsuleIconButton(
-                        systemImage: "list.bullet",
+                        systemImage: "music.note.list",
                         fontSize: 13,
                         size: 28,
                         foreground: app.isInspectorPresented ? accentColor : secondaryText,
