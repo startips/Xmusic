@@ -2,13 +2,24 @@ import AppKit
 import SwiftUI
 import XmusicCore
 
-/// Compact `312 × 96` floating Mini Player `NSPanel` toggled via `⌘⇧M`.
+/// Compact `332 × 98` floating Mini Player `NSPanel` toggled via `⌘⇧M`.
+/// Uses transparent shadow padding around the rounded card (`hasShadow = false` on the NSPanel)
+/// so macOS WindowServer never clips the shadow into a rectangular corner bezel, and tracks
+/// screen-coordinate dragging smoothly with persisted window position.
 @MainActor
 final class MiniPlayerPanelController {
+    nonisolated private static let originXKey = "xmusic.miniPlayer.originX"
+    nonisolated private static let originYKey = "xmusic.miniPlayer.originY"
+    static let cardWidth: CGFloat = 332
+    static let cardHeight: CGFloat = 98
+    static let shadowPadding: CGFloat = 24
+
     private var panel: NSPanel?
     private weak var appModel: AppStateModel?
     private var onShowMainWindow: (() -> Void)?
     private var screenObserver: NSObjectProtocol?
+    private var dragStartMouse: NSPoint?
+    private var dragStartOrigin: NSPoint?
 
     func attach(appModel: AppStateModel, onShowMainWindow: @escaping () -> Void) {
         self.appModel = appModel
@@ -46,6 +57,31 @@ final class MiniPlayerPanelController {
         panel = nil
     }
 
+    func handleDragChanged() {
+        guard let panel else { return }
+        let mouse = NSEvent.mouseLocation
+        if dragStartMouse == nil {
+            dragStartMouse = mouse
+            dragStartOrigin = panel.frame.origin
+        }
+        guard let startMouse = dragStartMouse, let startOrigin = dragStartOrigin else { return }
+        let nextOrigin = NSPoint(
+            x: startOrigin.x + (mouse.x - startMouse.x),
+            y: startOrigin.y + (mouse.y - startMouse.y)
+        )
+        panel.setFrameOrigin(nextOrigin)
+    }
+
+    func handleDragEnded() {
+        dragStartMouse = nil
+        dragStartOrigin = nil
+        clampPanelToScreens()
+        if let frame = panel?.frame {
+            UserDefaults.standard.set(Double(frame.origin.x), forKey: Self.originXKey)
+            UserDefaults.standard.set(Double(frame.origin.y), forKey: Self.originYKey)
+        }
+    }
+
     private func clampPanelToScreens() {
         guard let panel else { return }
         let screens = NSScreen.screens.map(\.visibleFrame)
@@ -59,24 +95,38 @@ final class MiniPlayerPanelController {
     private func ensurePanel() {
         guard panel == nil else { return }
 
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let w: CGFloat = 332
-        let h: CGFloat = 98
-        let rect = NSRect(x: screen.maxX - w - 24, y: screen.minY + 24, width: w, height: h)
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let screen = NSScreen.main?.visibleFrame ?? screens.first ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelW = Self.cardWidth + Self.shadowPadding * 2
+        let panelH = Self.cardHeight + Self.shadowPadding * 2
+        let savedX = UserDefaults.standard.object(forKey: Self.originXKey) as? Double
+        let savedY = UserDefaults.standard.object(forKey: Self.originYKey) as? Double
+        let rawOrigin = NSPoint(
+            x: savedX.map { CGFloat($0) } ?? (screen.maxX - panelW - 8),
+            y: savedY.map { CGFloat($0) } ?? (screen.minY + 8)
+        )
+        let origin = screens.isEmpty
+            ? rawOrigin
+            : DesktopLyricsPanelController.clampedOrigin(
+                for: NSRect(origin: rawOrigin, size: NSSize(width: panelW, height: panelH)),
+                visibleScreenFrames: screens
+            )
 
         let p = NSPanel(
-            contentRect: rect,
+            contentRect: NSRect(origin: origin, size: NSSize(width: panelW, height: panelH)),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = true
+        // Render organic rounded shadow inside padded SwiftUI view so WindowServer never draws a rectangular bezel.
+        p.hasShadow = false
         p.level = .floating
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.isMovableByWindowBackground = true
+        p.isMovableByWindowBackground = false
         p.hidesOnDeactivate = false
+        p.acceptsMouseMovedEvents = true
         p.contentView = NSView()
         self.panel = p
     }
@@ -93,6 +143,12 @@ final class MiniPlayerPanelController {
                     },
                     onClose: { [weak appModel] in
                         appModel?.isMiniPlayerPresented = false
+                    },
+                    onDragChanged: { [weak self] in
+                        self?.handleDragChanged()
+                    },
+                    onDragEnded: { [weak self] in
+                        self?.handleDragEnded()
                     }
                 )
                 .environment(appModel)
@@ -108,11 +164,12 @@ private struct MiniPlayerContentView: View {
     @Environment(AppStateModel.self) private var app
     let onExpandMain: () -> Void
     let onClose: () -> Void
+    let onDragChanged: () -> Void
+    let onDragEnded: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 160) {
                         placeholderCover
@@ -217,15 +274,21 @@ private struct MiniPlayerContentView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-                MiniPlayerProgressBar(accentColor: app.effectiveAccentColor)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 6)
-            }
-            .frame(width: 332, height: 98)
-            .softGlass(.floatingIsland, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .shadow(color: .black.opacity(0.24), radius: 22, y: 10)
-            .onHover { isHovered = $0 }
+            MiniPlayerProgressBar(accentColor: app.effectiveAccentColor)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 6)
         }
+        .frame(width: MiniPlayerPanelController.cardWidth, height: MiniPlayerPanelController.cardHeight)
+        .softGlass(.floatingIsland, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onHover { isHovered = $0 }
+        .gesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { _ in onDragChanged() }
+                .onEnded { _ in onDragEnded() }
+        )
+        .padding(MiniPlayerPanelController.shadowPadding)
     }
 
     private var placeholderCover: some View {
