@@ -159,7 +159,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
                                     self.player.play()
                                 }
                                 if self.softPlayPause {
-                                    self.rampVolume(to: self.volume, durationSec: 0.18, pauseAtEnd: false)
+                                    self.rampVolume(to: self.volume, durationSec: 0.32, pauseAtEnd: false)
                                 } else {
                                     self.player.volume = self.volume
                                 }
@@ -264,7 +264,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
         if softPlayPause {
             player.volume = 0.0
             player.play()
-            rampVolume(to: volume, durationSec: 0.18, pauseAtEnd: false)
+            rampVolume(to: volume, durationSec: 0.32, pauseAtEnd: false)
         } else {
             player.volume = volume
             player.play()
@@ -283,7 +283,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
             isPausedByFade = false
         } else if softPlayPause && player.rate > 0 {
             isPausedByFade = true
-            rampVolume(to: 0.0, durationSec: 0.14, pauseAtEnd: true)
+            rampVolume(to: 0.0, durationSec: 0.26, pauseAtEnd: true)
         } else {
             player.pause()
         }
@@ -383,14 +383,15 @@ final class AVPlayerBackend: AudioPlayerBackend {
     }
 
     private func rampVolume(to target: Float, durationSec: Double, pauseAtEnd: Bool) {
-        let steps = 10
+        let steps = 20
         let stepInterval = max(0.01, durationSec / Double(steps))
         let start = player.volume
+        let fadingIn = target >= start
         fadeGeneration &+= 1
         let token = fadeGeneration
         fadeStep = 0
         cleanup.fadeTimer?.invalidate()
-        cleanup.fadeTimer = Timer.scheduledTimer(withTimeInterval: stepInterval, repeats: true) { [weak self] timer in
+        let timer = Timer(timeInterval: stepInterval, repeats: true) { [weak self] timer in
             Task { @MainActor in
                 guard let self, self.fadeGeneration == token else {
                     timer.invalidate()
@@ -398,7 +399,12 @@ final class AVPlayerBackend: AudioPlayerBackend {
                 }
                 self.fadeStep += 1
                 let t = Float(min(1.0, Double(self.fadeStep) / Double(steps)))
-                self.player.volume = start + (target - start) * t
+                if fadingIn {
+                    self.player.volume = start + (target - start) * (t * t)
+                } else {
+                    let inv = 1.0 - t
+                    self.player.volume = target + (start - target) * (inv * inv)
+                }
                 if self.fadeStep >= steps {
                     timer.invalidate()
                     self.cleanup.fadeTimer = nil
@@ -410,6 +416,8 @@ final class AVPlayerBackend: AudioPlayerBackend {
                 }
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        cleanup.fadeTimer = timer
     }
 
     private func cancelFade() {

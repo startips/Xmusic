@@ -158,6 +158,15 @@ private final class CoreAudioPlaybackStateBox: @unchecked Sendable {
     var decodeGeneration: UInt64 = 0
     var endNotified = false
 
+    // Sample-accurate perceptual fade envelope executed directly on CoreAudio render thread
+    var fadeGain: Float = 1.0
+    var fadeStartGain: Float = 1.0
+    var fadeTargetGain: Float = 1.0
+    var fadeTotalFrames: Int = 0
+    var fadeElapsedFrames: Int = 0
+    var fadePauseOnFinish: Bool = false
+    var fadeEpoch: UInt64 = 0
+
     func withLock<T>(_ body: (CoreAudioPlaybackStateBox) -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
@@ -221,9 +230,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         didSet {
             let clamped = min(max(volume, 0.0), 1.0)
             if clamped != volume { volume = clamped }
-            if cleanup.fadeTimer == nil && !isPausedByFade {
-                engine.mainMixerNode.outputVolume = clamped
-            }
+            engine.mainMixerNode.outputVolume = clamped
             fallbackBackend.volume = clamped
         }
     }
@@ -437,11 +444,14 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         if autoPlay {
             cancelFade()
             isPausedByFade = false
-            engine.mainMixerNode.outputVolume = softPlayPause ? 0.0 : volume
+            engine.mainMixerNode.outputVolume = volume
+            configureSampleFade(
+                from: softPlayPause ? 0.0 : 1.0,
+                to: 1.0,
+                durationSec: softPlayPause ? 0.34 : 0.0,
+                pauseAtEnd: false
+            )
             try startEngineIfNeeded()
-            if softPlayPause {
-                rampMixerVolume(to: volume, durationSec: 0.18, pauseAtEnd: false)
-            }
             state = .playing
         } else {
             state = .paused
@@ -477,20 +487,23 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         }
         guard activeFileURL != nil else { return }
         cancelFade()
+        let wasFadingOut = isPausedByFade
         isPausedByFade = false
-        playbackState.withLock { $0.isEnginePlaying = true }
-        if softPlayPause {
-            engine.mainMixerNode.outputVolume = 0.0
-        } else {
-            engine.mainMixerNode.outputVolume = volume
+        engine.mainMixerNode.outputVolume = volume
+        let startGain: Float = playbackState.withLock { box in
+            box.isEnginePlaying = true
+            return wasFadingOut ? box.fadeGain : (softPlayPause ? 0.0 : 1.0)
         }
+        configureSampleFade(
+            from: startGain,
+            to: 1.0,
+            durationSec: softPlayPause ? 0.34 : 0.0,
+            pauseAtEnd: false
+        )
         do {
             try startEngineIfNeeded()
         } catch {
             onDiagnosticLog?(.error, "AudioEngine", "Failed to start AVAudioEngine: \(error.localizedDescription)")
-        }
-        if softPlayPause {
-            rampMixerVolume(to: volume, durationSec: 0.18, pauseAtEnd: false)
         }
         state = .playing
         updateNowPlayingInfo()
@@ -507,10 +520,21 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             isPausedByFade = true
             state = .paused
             updateNowPlayingInfo()
-            rampMixerVolume(to: 0.0, durationSec: 0.14, pauseAtEnd: true)
+            let currentGain = playbackState.withLock { $0.fadeGain }
+            configureSampleFade(
+                from: max(currentGain, 0.02),
+                to: 0.0,
+                durationSec: 0.28,
+                pauseAtEnd: true
+            )
         } else {
             isPausedByFade = false
-            playbackState.withLock { $0.isEnginePlaying = false }
+            playbackState.withLock { box in
+                box.isEnginePlaying = false
+                box.fadeGain = 1.0
+                box.fadeTotalFrames = 0
+                box.fadePauseOnFinish = false
+            }
             engine.pause()
             engine.mainMixerNode.outputVolume = volume
             state = .paused
@@ -608,9 +632,61 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             let (readFrames, reachedEnd, ringGen) = ring.read(into: channelScratch.ptrs, frameCount: frames)
             if readFrames > 0 {
                 dsp.processNonInterleaved(channels: channelScratch.ptrs, frameCount: frames, sampleRate: sr)
-                stateBox.withLock { box in
+                let fadeFinishedEpoch: UInt64? = stateBox.withLock { box in
                     if box.decodeGeneration == ringGen {
                         box.decodedFramesConsumed += Int64(readFrames)
+                    }
+                    // Apply sample-accurate perceptual quadratic fade envelope directly to PCM samples
+                    if box.fadeTotalFrames > 0 {
+                        let startG = box.fadeStartGain
+                        let targetG = box.fadeTargetGain
+                        let total = box.fadeTotalFrames
+                        let fadingIn = targetG >= startG
+                        var elapsed = box.fadeElapsedFrames
+                        var lastGain = box.fadeGain
+                        for f in 0..<frames {
+                            let t = min(1.0, Float(elapsed) / Float(max(1, total)))
+                            let shaped: Float
+                            if fadingIn {
+                                // Smooth perceptual swell from silence (t^2)
+                                shaped = startG + (targetG - startG) * (t * t)
+                            } else {
+                                // Smooth perceptual decay into silence ((1 - t)^2)
+                                let inv = 1.0 - t
+                                shaped = targetG + (startG - targetG) * (inv * inv)
+                            }
+                            lastGain = shaped
+                            for ptr in channelScratch.ptrs {
+                                ptr[f] *= shaped
+                            }
+                            if elapsed < total {
+                                elapsed += 1
+                            }
+                        }
+                        box.fadeElapsedFrames = elapsed
+                        box.fadeGain = lastGain
+                        if elapsed >= total {
+                            box.fadeGain = targetG
+                            box.fadeTotalFrames = 0
+                            if box.fadePauseOnFinish {
+                                box.fadePauseOnFinish = false
+                                box.isEnginePlaying = false
+                                return box.fadeEpoch
+                            }
+                        }
+                    } else if box.fadeGain < 0.9999 {
+                        let g = box.fadeGain
+                        for ptr in channelScratch.ptrs {
+                            for f in 0..<frames {
+                                ptr[f] *= g
+                            }
+                        }
+                    }
+                    return nil
+                }
+                if let epoch = fadeFinishedEpoch {
+                    Task { @MainActor [weak self] in
+                        self?.completeSampleFadePause(epoch: epoch)
                     }
                 }
             }
@@ -755,34 +831,30 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         updateNowPlayingInfo()
     }
 
-    private func rampMixerVolume(to target: Float, durationSec: Double, pauseAtEnd: Bool) {
-        let steps = 10
-        let stepInterval = max(0.01, durationSec / Double(steps))
-        let start = engine.mainMixerNode.outputVolume
-        fadeGeneration &+= 1
-        let token = fadeGeneration
-        fadeStep = 0
-        cleanup.fadeTimer?.invalidate()
-        cleanup.fadeTimer = Timer.scheduledTimer(withTimeInterval: stepInterval, repeats: true) { [weak self] timer in
-            Task { @MainActor in
-                guard let self, self.fadeGeneration == token else {
-                    timer.invalidate()
-                    return
-                }
-                self.fadeStep += 1
-                let t = Float(min(1.0, Double(self.fadeStep) / Double(steps)))
-                self.engine.mainMixerNode.outputVolume = start + (target - start) * t
-                if self.fadeStep >= steps {
-                    timer.invalidate()
-                    self.cleanup.fadeTimer = nil
-                    if pauseAtEnd {
-                        self.playbackState.withLock { $0.isEnginePlaying = false }
-                        self.engine.pause()
-                        self.engine.mainMixerNode.outputVolume = self.volume
-                        self.isPausedByFade = false
-                    }
-                }
-            }
+    private func configureSampleFade(from startGain: Float, to targetGain: Float, durationSec: Double, pauseAtEnd: Bool) {
+        let clampedStart = min(max(startGain, 0.0), 1.0)
+        let clampedTarget = min(max(targetGain, 0.0), 1.0)
+        let totalFrames = durationSec > 0.005 ? max(1, Int(sampleRate * durationSec)) : 0
+        playbackState.withLock { box in
+            box.fadeEpoch &+= 1
+            box.fadeStartGain = clampedStart
+            box.fadeTargetGain = clampedTarget
+            box.fadeGain = totalFrames > 0 ? clampedStart : clampedTarget
+            box.fadeTotalFrames = totalFrames
+            box.fadeElapsedFrames = 0
+            box.fadePauseOnFinish = pauseAtEnd && totalFrames > 0
+        }
+    }
+
+    private func completeSampleFadePause(epoch: UInt64) {
+        let isCurrent = playbackState.withLock { $0.fadeEpoch == epoch }
+        guard isCurrent, isPausedByFade else { return }
+        isPausedByFade = false
+        engine.pause()
+        playbackState.withLock { box in
+            box.fadeGain = 1.0
+            box.fadeTotalFrames = 0
+            box.fadePauseOnFinish = false
         }
     }
 
@@ -790,6 +862,10 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         fadeGeneration &+= 1
         cleanup.fadeTimer?.invalidate()
         cleanup.fadeTimer = nil
+        playbackState.withLock { box in
+            box.fadeEpoch &+= 1
+            box.fadePauseOnFinish = false
+        }
     }
 
     private func handlePlaybackEnded(generation: UInt64) {

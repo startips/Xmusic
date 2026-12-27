@@ -1020,14 +1020,13 @@ private struct FloatingPlayerDockView: View {
                 .help(String(localized: "command.palette.now_playing"))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(primaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
                     HStack(spacing: 5) {
-                        DockSubtitleText(secondaryText: secondaryText)
+                        Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
                         if let badge = resolvedQualityBadge {
                             Text(badge.text)
                                 .font(.system(size: 9, weight: .bold))
@@ -1038,6 +1037,8 @@ private struct FloatingPlayerDockView: View {
                                 .fixedSize()
                         }
                     }
+
+                    DockSubtitleText(secondaryText: secondaryText)
                 }
                 .frame(minWidth: 72, maxWidth: isUltraCompact ? 130 : 205, alignment: .leading)
                 .contentShape(Rectangle())

@@ -164,18 +164,12 @@ struct NowPlayingOverlayView: View {
             .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
             .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
 
-            // Fused title + artist + SD/HQ/SQ/HR quality & source inline metadata
+            // Fused title + SD/HQ/SQ/HR badge on top row, clean artist name below
             VStack(spacing: 6) {
-                Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                    .font(.system(size: compact ? 19 : 22, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                HStack(spacing: 7) {
-                    Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
-                        .font(.system(size: compact ? 13 : 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.76))
+                HStack(spacing: 8) {
+                    Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                        .font(.system(size: compact ? 19 : 22, weight: .bold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
@@ -188,34 +182,13 @@ struct NowPlayingOverlayView: View {
                             .background(.white.opacity(0.16), in: Capsule())
                             .fixedSize()
                     }
-
-                    if let track = app.playback.currentTrack {
-                        if !track.isLocal {
-                            Button {
-                                app.switchTrackSource(track)
-                            } label: {
-                                Text(track.source.uppercased())
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.76))
-                                    .padding(.horizontal, 6.5)
-                                    .padding(.vertical, 2)
-                                    .background(.white.opacity(0.10), in: Capsule())
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .help(String(localized: "table.menu.switch_source"))
-                            .fixedSize()
-                        } else {
-                            Text(track.source.uppercased())
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.70))
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(.white.opacity(0.10), in: Capsule())
-                                .fixedSize()
-                        }
-                    }
                 }
+
+                Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+                    .font(.system(size: compact ? 13 : 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .frame(maxWidth: contentWidth)
 
