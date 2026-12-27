@@ -5,6 +5,7 @@ import XmusicCore
 
 struct MainWindowView: View {
     @Environment(AppStateModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isSearchFieldFocused: Bool
 
     @State private var hoverOcclusion = HoverOcclusionModel()
@@ -22,10 +23,23 @@ struct MainWindowView: View {
     var body: some View {
         @Bindable var app = app
         ZStack {
-            NavigationSplitView {
-                sidebar
-                    .navigationSplitViewColumnWidth(min: 212, ideal: 232, max: 280)
-            } detail: {
+            HStack(spacing: 0) {
+                if app.isSidebarVisible {
+                    sidebar
+                        .frame(width: 228)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.032 : 0.026)
+                                .ignoresSafeArea(edges: .vertical)
+                        )
+                        .overlay(alignment: .trailing) {
+                            Rectangle()
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.055))
+                                .frame(width: 0.5)
+                                .ignoresSafeArea(edges: .vertical)
+                        }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+
                 ZStack(alignment: .bottom) {
                     Color(nsColor: .windowBackgroundColor)
                         .ignoresSafeArea()
@@ -45,12 +59,27 @@ struct MainWindowView: View {
                         ToastBannerOverlay(message: toast)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .inspector(isPresented: $app.isInspectorPresented) {
                     QueueInspectorContainerView(
                         accentColor: app.effectiveAccentColor,
                         secondaryText: secondaryText
                     )
                     .inspectorColumnWidth(min: 256, ideal: 292, max: 360)
+                }
+            }
+            .clipped()
+            .animation(.spring(response: 0.28, dampingFraction: 0.90), value: app.isSidebarVisible)
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+                            app.isSidebarVisible.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "sidebar.left")
+                    }
+                    .help("⌥⌘S")
                 }
             }
             .toolbar(app.isNowPlayingPresented ? .hidden : .visible, for: .windowToolbar)

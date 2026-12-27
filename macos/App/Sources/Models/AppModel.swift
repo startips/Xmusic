@@ -162,6 +162,7 @@ final class PlaybackProgressModel {
 @MainActor
 final class AppStateModel {
     var selectedSidebar: SidebarSelection? = .search
+    var isSidebarVisible: Bool = true
     var isInspectorPresented: Bool = false
     var isCommandPalettePresented: Bool = false
     var isNowPlayingPresented: Bool = false

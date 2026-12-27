@@ -266,6 +266,14 @@ struct XmusicMacApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
+            CommandGroup(replacing: .sidebar) {
+                Button("menu.toggle_sidebar") {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
+                        appModel.isSidebarVisible.toggle()
+                    }
+                }
+                .keyboardShortcut("s", modifiers: [.option, .command])
+            }
             CommandGroup(after: .sidebar) {
                 Button("command.palette.now_playing") {
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {

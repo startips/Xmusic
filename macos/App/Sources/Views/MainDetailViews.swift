@@ -111,96 +111,102 @@ struct MainDetailContentView: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 10) {
-                            LiquidGlassSearchField(
-                                placeholder: "search.placeholder",
-                                text: $app.searchKeyword,
-                                isLoading: app.isSearching,
-                                focusBinding: isSearchFieldFocused,
-                                onSubmit: {
-                                    if let idx = selectedSearchTipIndex,
-                                       showTips,
-                                       idx >= 0,
-                                       idx < app.searchTips.count {
-                                        app.selectSearchKeyword(app.searchTips[idx])
-                                    } else {
-                                        app.performSearch()
-                                    }
-                                    selectedSearchTipIndex = nil
-                                },
-                                onClear: {
-                                    selectedSearchTipIndex = nil
-                                    app.onSearchKeywordChanged("")
-                                }
-                            )
-                            .onChange(of: app.searchKeyword) { _, next in
-                                selectedSearchTipIndex = nil
-                                app.onSearchKeywordChanged(next)
-                            }
-                            .onChange(of: isSearchFieldFocused.wrappedValue) { _, focused in
-                                if focused {
-                                    app.onSearchFieldFocused()
+                    HStack(spacing: 10) {
+                        LiquidGlassSearchField(
+                            placeholder: "search.placeholder",
+                            text: $app.searchKeyword,
+                            isLoading: app.isSearching,
+                            focusBinding: isSearchFieldFocused,
+                            onSubmit: {
+                                if let idx = selectedSearchTipIndex,
+                                   showTips,
+                                   idx >= 0,
+                                   idx < app.searchTips.count {
+                                    app.selectSearchKeyword(app.searchTips[idx])
                                 } else {
-                                    Task { @MainActor in
-                                        try? await Task.sleep(for: .milliseconds(160))
-                                        if !isSearchFieldFocused.wrappedValue {
-                                            app.dismissSearchTips()
-                                        }
+                                    app.performSearch()
+                                }
+                                selectedSearchTipIndex = nil
+                            },
+                            onClear: {
+                                selectedSearchTipIndex = nil
+                                app.onSearchKeywordChanged("")
+                            }
+                        )
+                        .onChange(of: app.searchKeyword) { _, next in
+                            selectedSearchTipIndex = nil
+                            app.onSearchKeywordChanged(next)
+                        }
+                        .onChange(of: isSearchFieldFocused.wrappedValue) { _, focused in
+                            if focused {
+                                app.onSearchFieldFocused()
+                            } else {
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(160))
+                                    if !isSearchFieldFocused.wrappedValue {
+                                        app.dismissSearchTips()
                                     }
                                 }
                             }
-                            .onKeyPress(.downArrow) {
-                                guard showTips else { return .ignored }
-                                if let cur = selectedSearchTipIndex {
-                                    selectedSearchTipIndex = (cur + 1) % app.searchTips.count
-                                } else {
-                                    selectedSearchTipIndex = 0
-                                }
-                                return .handled
-                            }
-                            .onKeyPress(.upArrow) {
-                                guard showTips else { return .ignored }
-                                if let cur = selectedSearchTipIndex {
-                                    selectedSearchTipIndex = (cur - 1 + app.searchTips.count) % app.searchTips.count
-                                } else {
-                                    selectedSearchTipIndex = app.searchTips.count - 1
-                                }
-                                return .handled
-                            }
-                            .onKeyPress(.escape) {
-                                guard showTips else { return .ignored }
-                                selectedSearchTipIndex = nil
-                                app.dismissSearchTips()
-                                return .handled
-                            }
-
-                            Button("search.action") {
-                                selectedSearchTipIndex = nil
-                                app.performSearch()
-                            }
-                            .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
-                            .disabled(app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
-
-                        if showTips {
-                            SearchTipsDropdownView(
-                                query: app.searchKeyword,
-                                tips: app.searchTips,
-                                highlightedIndex: selectedSearchTipIndex,
-                                accentColor: app.effectiveAccentColor,
-                                primaryText: primaryText,
-                                secondaryText: secondaryText,
-                                onSelect: { tip in
-                                    selectedSearchTipIndex = nil
-                                    isSearchFieldFocused.wrappedValue = false
-                                    app.selectSearchKeyword(tip)
-                                }
-                            )
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        .onKeyPress(.downArrow) {
+                            guard showTips else { return .ignored }
+                            if let cur = selectedSearchTipIndex {
+                                selectedSearchTipIndex = (cur + 1) % app.searchTips.count
+                            } else {
+                                selectedSearchTipIndex = 0
+                            }
+                            return .handled
                         }
+                        .onKeyPress(.upArrow) {
+                            guard showTips else { return .ignored }
+                            if let cur = selectedSearchTipIndex {
+                                selectedSearchTipIndex = (cur - 1 + app.searchTips.count) % app.searchTips.count
+                            } else {
+                                selectedSearchTipIndex = app.searchTips.count - 1
+                            }
+                            return .handled
+                        }
+                        .onKeyPress(.escape) {
+                            guard showTips else { return .ignored }
+                            selectedSearchTipIndex = nil
+                            app.dismissSearchTips()
+                            return .handled
+                        }
+                        .overlay(alignment: .topLeading) {
+                            if showTips {
+                                SearchTipsDropdownView(
+                                    query: app.searchKeyword,
+                                    tips: app.searchTips,
+                                    highlightedIndex: selectedSearchTipIndex,
+                                    accentColor: app.effectiveAccentColor,
+                                    primaryText: primaryText,
+                                    secondaryText: secondaryText,
+                                    onSelect: { tip in
+                                        selectedSearchTipIndex = nil
+                                        isSearchFieldFocused.wrappedValue = false
+                                        app.selectSearchKeyword(tip)
+                                    }
+                                )
+                                .padding(.top, 46)
+                                .transition(
+                                    .asymmetric(
+                                        insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
+                                        removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
+                                    )
+                                )
+                            }
+                        }
+                        .animation(.spring(response: 0.22, dampingFraction: 0.88), value: showTips)
+
+                        Button("search.action") {
+                            selectedSearchTipIndex = nil
+                            app.performSearch()
+                        }
+                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
+                        .disabled(app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .animation(.spring(response: 0.24, dampingFraction: 0.88), value: showTips)
+                    .zIndex(20)
 
                     if app.searchSubmittedKeyword.isEmpty {
                         searchDiscoverySection
@@ -221,6 +227,7 @@ struct MainDetailContentView: View {
                 .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
                 .padding(.top, 20)
                 .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                .frame(minHeight: 520, alignment: .top)
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
         }
@@ -2161,6 +2168,8 @@ private struct SearchTipsDropdownView: View {
     let secondaryText: Color
     let onSelect: (String) -> Void
 
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredIndex: Int? = nil
     @Namespace private var tipHoverNS
 
@@ -2208,8 +2217,25 @@ private struct SearchTipsDropdownView: View {
             }
         }
         .padding(8)
-        .softGlass(.floatingIsland, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.84 : 0.90))
+                )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.16), radius: 22, y: 10)
+        .onHover { inside in
+            hoverOcclusion.isOverOverlay = inside
+            if !inside {
+                hoveredIndex = nil
+            }
+        }
+        .onDisappear {
+            hoverOcclusion.isOverOverlay = false
+        }
     }
 
     private func highlightedTipText(tip: String, query: String) -> Text {

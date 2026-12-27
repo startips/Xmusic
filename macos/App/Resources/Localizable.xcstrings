@@ -993,6 +993,22 @@
         }
       }
     },
+    "menu.toggle_sidebar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Sidebar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示/隐藏边栏"
+          }
+        }
+      }
+    },
     "menu.volume_down": {
       "localizations": {
         "en": {

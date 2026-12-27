@@ -24,9 +24,10 @@ enum LiquidGlassMetrics {
 final class HoverOcclusionModel {
     var isOverDock: Bool = false
     var isOverModal: Bool = false
+    var isOverOverlay: Bool = false
 
     var isBackgroundOccluded: Bool {
-        isOverDock || isOverModal
+        isOverDock || isOverModal || isOverOverlay
     }
 }
 
@@ -290,7 +291,6 @@ struct LiquidGlassHeroBackdrop: View {
         .frame(height: height)
         .clipped()
         .ignoresSafeArea(edges: .top)
-        .backgroundExtensionEffect()
         .allowsHitTesting(false)
     }
 

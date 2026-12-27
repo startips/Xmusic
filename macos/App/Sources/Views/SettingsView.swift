@@ -54,13 +54,35 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Toggle("settings.theme.use_system_accent", isOn: settingBinding(\.macUseSystemAccent))
+                Toggle("settings.theme.use_system_accent", isOn: Binding(
+                    get: { !app.settings.dynamicCoverColor && app.settings.macUseSystemAccent },
+                    set: { enabled in
+                        app.settings.macUseSystemAccent = enabled
+                        if enabled {
+                            app.settings.dynamicCoverColor = false
+                        }
+                        app.persistSettings()
+                    }
+                ))
 
+                Toggle("settings.theme.dynamic_cover_color", isOn: Binding(
+                    get: { app.settings.dynamicCoverColor },
+                    set: { enabled in
+                        app.settings.dynamicCoverColor = enabled
+                        if enabled {
+                            app.settings.macUseSystemAccent = false
+                        }
+                        app.persistSettings()
+                    }
+                ))
+
+                let usingCustomSeed = !app.settings.macUseSystemAccent && !app.settings.dynamicCoverColor
                 HStack(spacing: 10) {
                     ForEach(XmusicThemeSeeds.options) { option in
-                        let selected = !app.settings.macUseSystemAccent && app.settings.themeSeedId == option.id
+                        let selected = usingCustomSeed && app.settings.themeSeedId == option.id
                         Button {
                             app.settings.macUseSystemAccent = false
+                            app.settings.dynamicCoverColor = false
                             app.settings.themeSeedId = option.id
                             app.persistSettings()
                         } label: {
@@ -69,8 +91,9 @@ struct SettingsView: View {
                                 .frame(width: 24, height: 24)
                                 .overlay(
                                     Circle()
-                                        .strokeBorder(Color.primary.opacity(selected ? 0.8 : 0.15), lineWidth: selected ? 2 : 0.5)
+                                        .strokeBorder(Color.primary.opacity(selected ? 0.85 : 0.14), lineWidth: selected ? 2.2 : 0.5)
                                 )
+                                .opacity(usingCustomSeed ? 1.0 : 0.48)
                         }
                         .buttonStyle(.plain)
                         .help(seedDisplayName(option.id))
@@ -79,8 +102,6 @@ struct SettingsView: View {
                 .padding(.vertical, 4)
 
                 Toggle("settings.theme.dynamic_bg", isOn: settingBinding(\.dynamicBg))
-
-                Toggle("settings.theme.dynamic_cover_color", isOn: settingBinding(\.dynamicCoverColor))
 
                 Toggle("settings.window.menubar_lyric", isOn: settingBinding(\.macMenuBarLyricEnabled))
 
