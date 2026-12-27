@@ -13,7 +13,7 @@ enum LiquidGlassMetrics {
     static let heroCornerRadius: CGFloat = 18
     static let cardCornerRadius: CGFloat = 16
     static let dockHeight: CGFloat = 60
-    static let dockMaxWidth: CGFloat = 580
+    static let dockMaxWidth: CGFloat = 604
 }
 
 /// Tracks whether the pointer is currently inside a top-layer floating island/overlay

@@ -1098,8 +1098,8 @@ private struct FloatingPlayerDockView: View {
 
                 Spacer(minLength: 4)
 
-                // Balanced 4-icon utility cluster: Like / Comments / Volume / Queue
-                HStack(spacing: isUltraCompact ? 2 : 4) {
+                // Balanced 5-icon utility cluster: Like / Comments / Volume / Play Mode / Queue
+                HStack(spacing: isUltraCompact ? 2 : 3) {
                     HoverCapsuleIconButton(
                         systemImage: app.playback.isCurrentLiked ? "heart.fill" : "heart",
                         fontSize: 13,
@@ -1156,6 +1156,17 @@ private struct FloatingPlayerDockView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                     }
+
+                    HoverCapsuleIconButton(
+                        systemImage: app.playback.playMode.symbolName,
+                        fontSize: 12.5,
+                        size: 28,
+                        foreground: app.playback.playMode == .listLoop ? secondaryText : accentColor,
+                        hoverForeground: app.playback.playMode == .listLoop ? primaryText : accentColor
+                    ) {
+                        app.cyclePlayMode()
+                    }
+                    .help(app.playModeLabel(app.playback.playMode))
 
                     HoverCapsuleIconButton(
                         systemImage: "list.bullet",
