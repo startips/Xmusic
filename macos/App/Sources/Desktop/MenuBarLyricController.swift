@@ -185,7 +185,6 @@ private struct MenuBarPopoverView: View {
                         .foregroundStyle(app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor)
                 }
                 .buttonStyle(.plain)
-                .help(app.playModeLabel(app.playback.playMode))
 
                 Button { app.playPreviousTrack() } label: {
                     Image(systemName: "backward.fill")

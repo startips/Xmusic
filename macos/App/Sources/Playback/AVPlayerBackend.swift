@@ -40,7 +40,7 @@ final class AVPlayerBackend: AudioPlayerBackend {
     private(set) var durationSec: Double = 0.0
     private(set) var bufferedSec: Double = 0.0
 
-    var volume: Float = 0.8 {
+    var volume: Float = 1.0 {
         didSet {
             let clamped = min(max(volume, 0.0), 1.0)
             if clamped != volume { volume = clamped }

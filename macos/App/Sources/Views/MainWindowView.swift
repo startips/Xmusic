@@ -417,7 +417,6 @@ private struct QueueInspectorContainerView: View {
             isPlaying: app.playback.isPlaying,
             prefetchedTrackId: app.playback.prefetchedTrackId,
             playMode: app.playback.playMode,
-            playModeLabel: app.playModeLabel(app.playback.playMode),
             accentColor: accentColor,
             secondaryText: secondaryText,
             onPlay: { app.playTrack($0) },
@@ -983,7 +982,6 @@ private struct FloatingPlayerDockView: View {
     let primaryText: Color
     let secondaryText: Color
 
-    @State private var showVolumePopover = false
     @State private var isCoverHovered = false
     @State private var sizeClass: DockSizeClass = .regular
 
@@ -1098,8 +1096,8 @@ private struct FloatingPlayerDockView: View {
 
                 Spacer(minLength: 4)
 
-                // Balanced 5-icon utility cluster: Like / Comments / Volume / Play Mode / Queue
-                HStack(spacing: isUltraCompact ? 2 : 3) {
+                // Balanced 4-icon utility cluster: Like / Comments / Play Mode / Queue
+                HStack(spacing: isUltraCompact ? 2 : 4) {
                     HoverCapsuleIconButton(
                         systemImage: app.playback.isCurrentLiked ? "heart.fill" : "heart",
                         fontSize: 13,
@@ -1128,36 +1126,6 @@ private struct FloatingPlayerDockView: View {
                     .help(String(localized: "dock.comments"))
 
                     HoverCapsuleIconButton(
-                        systemImage: app.playback.volume <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                        fontSize: 12.5,
-                        size: 28,
-                        foreground: secondaryText,
-                        hoverForeground: primaryText
-                    ) {
-                        showVolumePopover.toggle()
-                    }
-                    .popover(isPresented: $showVolumePopover, arrowEdge: .top) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "speaker.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                            Slider(
-                                value: Binding(
-                                    get: { app.playback.volume },
-                                    set: { app.setVolume($0) }
-                                ),
-                                in: 0...1
-                            )
-                            .frame(width: 120)
-                            Image(systemName: "speaker.wave.3.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                    }
-
-                    HoverCapsuleIconButton(
                         systemImage: app.playback.playMode.symbolName,
                         fontSize: 12.5,
                         size: 28,
@@ -1166,7 +1134,6 @@ private struct FloatingPlayerDockView: View {
                     ) {
                         app.cyclePlayMode()
                     }
-                    .help(app.playModeLabel(app.playback.playMode))
 
                     HoverCapsuleIconButton(
                         systemImage: "list.bullet",
@@ -1526,7 +1493,6 @@ private struct QueueInspectorView: View {
     let isPlaying: Bool
     let prefetchedTrackId: String?
     let playMode: PlayMode
-    let playModeLabel: String
     let accentColor: Color
     let secondaryText: Color
     let onPlay: (MusicTrack) -> Void
@@ -1541,21 +1507,14 @@ private struct QueueInspectorView: View {
                 Text("inspector.title")
                     .font(.system(size: 16, weight: .bold))
                 Spacer()
-                Button(action: onCyclePlayMode) {
-                    HStack(spacing: 4) {
-                        Image(systemName: playMode.symbolName)
-                            .font(.system(size: 11, weight: .medium))
-                        Text(playModeLabel)
-                            .font(.system(size: 11, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(playMode == .listLoop ? secondaryText : accentColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .softGlass(.control, in: Capsule(style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help(playModeLabel)
+                HoverCapsuleIconButton(
+                    systemImage: playMode.symbolName,
+                    fontSize: 12.5,
+                    size: 28,
+                    foreground: playMode == .listLoop ? secondaryText : accentColor,
+                    hoverForeground: playMode == .listLoop ? .primary : accentColor,
+                    action: onCyclePlayMode
+                )
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)

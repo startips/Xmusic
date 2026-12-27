@@ -238,7 +238,6 @@ struct NowPlayingOverlayView: View {
                 ) {
                     app.cyclePlayMode()
                 }
-                .help(app.playModeLabel(app.playback.playMode))
 
                 LiquidGlassCircleButton(
                     systemImage: "backward.fill",

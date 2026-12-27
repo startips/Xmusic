@@ -216,7 +216,6 @@ private struct MiniPlayerContentView: View {
                             ) {
                                 app.cyclePlayMode()
                             }
-                            .help(app.playModeLabel(app.playback.playMode))
 
                             HoverCapsuleIconButton(
                                 systemImage: "backward.fill",

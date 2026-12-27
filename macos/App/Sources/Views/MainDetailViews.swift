@@ -377,20 +377,20 @@ struct MainDetailContentView: View {
                                     .foregroundStyle(primaryText)
                                     .lineLimit(2)
 
-                                HStack(spacing: 8) {
-                                    if !detail.info.author.isEmpty {
-                                        Text(detail.info.author)
-                                            .fontWeight(.medium)
+                                if !detail.info.author.isEmpty || !(detail.info.playCount ?? "").isEmpty {
+                                    HStack(spacing: 8) {
+                                        if !detail.info.author.isEmpty {
+                                            Text(detail.info.author)
+                                                .fontWeight(.medium)
+                                        }
+                                        if let playCount = detail.info.playCount, !playCount.isEmpty {
+                                            Text(detail.info.author.isEmpty ? playCount : "· \(playCount)")
+                                                .monospacedDigit()
+                                        }
                                     }
-                                    if let playCount = detail.info.playCount, !playCount.isEmpty {
-                                        Text("· \(playCount)")
-                                            .monospacedDigit()
-                                    }
-                                    Text("· \(detail.list.count)")
-                                        .monospacedDigit()
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(secondaryText)
                                 }
-                                .font(.system(size: 13))
-                                .foregroundStyle(secondaryText)
 
                                 if let desc = detail.info.desc?.trimmingCharacters(in: .whitespacesAndNewlines),
                                    !desc.isEmpty {
@@ -608,9 +608,8 @@ struct MainDetailContentView: View {
                                     .foregroundStyle(primaryText)
                                     .lineLimit(1)
 
-                                Text("\(board.source.uppercased()) · \(app.leaderboardTracks.count)")
+                                Text(board.source.uppercased())
                                     .font(.system(size: 12.5, weight: .medium))
-                                    .monospacedDigit()
                                     .foregroundStyle(secondaryText)
 
                                 Button {
@@ -884,11 +883,6 @@ struct MainDetailContentView: View {
                                 .tracking(-0.4)
                                 .foregroundStyle(primaryText)
                                 .lineLimit(2)
-
-                            Text("\(tracks.count)")
-                                .font(.system(size: 13, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(secondaryText)
 
                             HStack(spacing: 10) {
                                 if !filtered.isEmpty {
@@ -1445,13 +1439,14 @@ private struct TrackRowView: View {
                     )
 
                     HoverCapsuleIconButton(
-                        systemImage: "text.line.first.and.arrowtriangle.forward",
+                        systemImage: "play.square.stack",
                         fontSize: 12,
                         size: 26,
                         foreground: secondaryText,
                         hoverForeground: primaryText,
                         action: onEnqueueNext
                     )
+                    .help(String(localized: "table.menu.play_next"))
                 } else {
                     Text(track.interval)
                         .font(.system(size: 11.5))

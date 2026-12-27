@@ -140,7 +140,7 @@ final class PlaybackStateModel {
     var isLoading: Bool = false
     var actualQuality: String = ""
     var errorMessage: String?
-    var volume: Double = 0.8
+    var volume: Double = 1.0
 
     // M3: Parsed lyrics & cover-derived fluid colors
     var lyrics: ParsedLyrics = .empty
@@ -2413,7 +2413,7 @@ final class AppStateModel {
     }
 
     func cyclePlayMode() {
-        setPlayMode(playback.playMode.next, showFeedback: true)
+        setPlayMode(playback.playMode.next, showFeedback: false)
     }
 
     func setPlayMode(_ mode: PlayMode, showFeedback: Bool = true) {
