@@ -129,6 +129,8 @@ class FluidBgView(context: Context) : View(context) {
   private var bassPunch = 0f
   private var smoothMid = 0f
   private var smoothTreble = 0f
+  private var reactiveBlend = 0f
+  private var hadReactiveAudio = false
   private val steadyFrameRunnable = Runnable {
     frameScheduled = false
     if (shouldAnimate()) {
@@ -208,16 +210,10 @@ class FluidBgView(context: Context) : View(context) {
     if (this.audioReactive == reactive) return
     this.audioReactive = reactive
     if (!reactive) {
-      smoothBass = 0f
-      slowBass = 0f
-      bassPunch = 0f
-      smoothMid = 0f
-      smoothTreble = 0f
-      for (i in 0 until ORB_COUNT) orbPaints[i].alpha = 255
+      hadReactiveAudio = false
     }
     syncSpectrumRegistration()
     if (!frameScheduled) scheduleNextFrameIfNeeded()
-    invalidate()
   }
 
   fun setPlaying(playing: Boolean) {
@@ -228,9 +224,14 @@ class FluidBgView(context: Context) : View(context) {
       return
     }
     this.playing = playing
-    lastFrameNs = 0L
+    if (!playing) {
+      hadReactiveAudio = false
+    }
+    if (!frameScheduled) {
+      lastFrameNs = 0L
+    }
     syncSpectrumRegistration()
-    if (!playing && !transitionActive) {
+    if (!shouldAnimate()) {
       cancelScheduledFrames()
     } else {
       scheduleNextFrameIfNeeded()
@@ -248,7 +249,7 @@ class FluidBgView(context: Context) : View(context) {
   }
 
   private fun shouldAnimate(): Boolean =
-    isAttached && windowVisible && isShown && (transitionActive || (playing && !powerSaveMode))
+    isAttached && windowVisible && isShown && (transitionActive || reactiveBlend > 0.004f || (playing && !powerSaveMode))
 
   private fun scheduleNextFrameIfNeeded() {
     if (!shouldAnimate() || frameScheduled) return
@@ -256,7 +257,7 @@ class FluidBgView(context: Context) : View(context) {
     if (transitionActive || isAgslActive()) {
       postInvalidateOnAnimation()
     } else {
-      val interval = if (audioReactive) REACTIVE_FRAME_INTERVAL_MS else STEADY_FRAME_INTERVAL_MS
+      val interval = if (audioReactive || reactiveBlend > 0.004f) REACTIVE_FRAME_INTERVAL_MS else STEADY_FRAME_INTERVAL_MS
       postOnAnimationDelayed(steadyFrameRunnable, interval)
     }
   }
@@ -360,36 +361,48 @@ class FluidBgView(context: Context) : View(context) {
     val renderH = max(h, stableHeight)
 
     val nowNs = System.nanoTime()
-    var dtSec = 0.033f
-    if (playing) {
-      if (lastFrameNs != 0L) {
-        val dt = (nowNs - lastFrameNs) / 1_000_000_000.0
-        if (dt > 0.0 && dt < 0.25) {
+    var dtSec = 0.016f
+    if (lastFrameNs != 0L) {
+      val dt = (nowNs - lastFrameNs) / 1_000_000_000.0
+      if (dt > 0.0 && dt < 0.25) {
+        dtSec = dt.toFloat()
+        if (playing) {
           accumulatedPhaseSec += dt
-          dtSec = dt.toFloat()
         }
       }
-      lastFrameNs = nowNs
-    } else {
-      lastFrameNs = 0L
     }
+    lastFrameNs = if (shouldAnimate()) nowNs else 0L
 
-    if (audioReactive && playing && !powerSaveMode && AudioSpectrumEngine.sampleSpectrum(null, energyBuf, nowNs)) {
-      val atk = 1.0f - exp(-dtSec * 20.0f)
-      val dec = 1.0f - exp(-dtSec * 5.5f)
+    val reactiveActive = audioReactive && playing && !powerSaveMode
+    val hasAudio = reactiveActive && AudioSpectrumEngine.sampleSpectrum(null, energyBuf, nowNs)
+    val reactiveTarget = if (hasAudio) 1f else 0f
+    val blendRate = if (hasAudio) 1.0f - exp(-dtSec * 6.5f) else 1.0f - exp(-dtSec * 5.2f)
+    reactiveBlend += (reactiveTarget - reactiveBlend) * blendRate
+    if (!hasAudio && reactiveBlend < 0.004f) reactiveBlend = 0f
+
+    if (hasAudio) {
+      val atk = 1.0f - exp(-dtSec * 16.0f)
+      val dec = 1.0f - exp(-dtSec * 5.0f)
       val slowDec = 1.0f - exp(-dtSec * 2.2f)
       val bass = energyBuf[0]
-      slowBass = if (bass > slowBass) slowBass + (bass - slowBass) * (1.0f - exp(-dtSec * 4.0f))
-      else slowBass - (slowBass - bass) * slowDec
-      val rawPunch = max(0f, bass - slowBass * 0.85f) * 2.2f
-      val punchRate = if (rawPunch > bassPunch) 1.0f - exp(-dtSec * 24.0f) else 1.0f - exp(-dtSec * 7.0f)
-      bassPunch += (rawPunch.coerceIn(0f, 1f) - bassPunch) * punchRate
+      if (!hadReactiveAudio) {
+        hadReactiveAudio = true
+        slowBass = bass
+        bassPunch = 0f
+      } else {
+        slowBass = if (bass > slowBass) slowBass + (bass - slowBass) * (1.0f - exp(-dtSec * 4.5f))
+        else slowBass - (slowBass - bass) * slowDec
+        val rawPunch = max(0f, bass - slowBass * 0.88f) * 2.2f
+        val punchRate = if (rawPunch > bassPunch) 1.0f - exp(-dtSec * 20.0f) else 1.0f - exp(-dtSec * 6.5f)
+        bassPunch += (rawPunch.coerceIn(0f, 1f) - bassPunch) * punchRate
+      }
 
       smoothBass += (bass - smoothBass) * (if (bass > smoothBass) atk else dec)
       smoothMid += (energyBuf[1] - smoothMid) * (if (energyBuf[1] > smoothMid) atk else dec)
       smoothTreble += (energyBuf[2] - smoothTreble) * (if (energyBuf[2] > smoothTreble) atk else dec)
     } else {
-      val dec = 1.0f - exp(-dtSec * 6.0f)
+      if (!reactiveActive) hadReactiveAudio = false
+      val dec = 1.0f - exp(-dtSec * 5.5f)
       smoothBass -= smoothBass * dec
       slowBass -= slowBass * dec
       bassPunch -= bassPunch * dec
@@ -418,11 +431,12 @@ class FluidBgView(context: Context) : View(context) {
     val maxDim = max(w, renderH).toFloat()
     val t = accumulatedPhaseSec
 
-    val bassDrive = (smoothBass * 0.65f + bassPunch * 0.80f).coerceIn(0f, 1f)
+    val bassDrive = (smoothBass * 0.68f + bassPunch * 0.65f).coerceIn(0f, 1f)
     val midDrive = smoothMid.coerceIn(0f, 1f)
     val trebleDrive = smoothTreble.coerceIn(0f, 1f)
-    val bassScale = if (audioReactive) 0.86f + bassDrive * 0.42f else 1.0f
-    val midScale = if (audioReactive) 0.88f + midDrive * 0.32f + trebleDrive * 0.12f else 1.0f
+    val rMix = reactiveBlend.coerceIn(0f, 1f)
+    val bassScale = 1.0f + ((0.90f + bassDrive * 0.36f) - 1.0f) * rMix
+    val midScale = 1.0f + ((0.92f + midDrive * 0.28f + trebleDrive * 0.10f) - 1.0f) * rMix
 
     val orb0X = w * (0.20f + 0.16f * sin(t * 0.27 + 0.4).toFloat())
     val orb0Y = renderH * (0.18f + 0.13f * cos(t * 0.21 + 0.2).toFloat())
@@ -440,8 +454,10 @@ class FluidBgView(context: Context) : View(context) {
     val orb3Y = renderH * (0.82f + 0.12f * cos(t * 0.16 + 3.8).toFloat())
     val orb3R = maxDim * (0.80f + 0.05f * cos(t * 0.22 + 3.1).toFloat()) * bassScale
 
-    val bassAlphaScale = if (audioReactive) (155f + bassDrive * 100f).coerceIn(155f, 255f) / 255f else 1.0f
-    val midAlphaScale = if (audioReactive) (155f + midDrive * 100f).coerceIn(155f, 255f) / 255f else 1.0f
+    val rawBassAlpha = (182f + bassDrive * 73f).coerceIn(182f, 255f) / 255f
+    val rawMidAlpha = (182f + midDrive * 73f).coerceIn(182f, 255f) / 255f
+    val bassAlphaScale = 1.0f + (rawBassAlpha - 1.0f) * rMix
+    val midAlphaScale = 1.0f + (rawMidAlpha - 1.0f) * rMix
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !agslFailed) {
       val rendered = drawFluidAgsl(
@@ -462,14 +478,12 @@ class FluidBgView(context: Context) : View(context) {
     basePaint.color = currentBaseColor
     canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
 
-    if (audioReactive) {
-      val bassAlpha = (bassAlphaScale * 255f).roundToInt().coerceIn(155, 255)
-      val midAlpha = (midAlphaScale * 255f).roundToInt().coerceIn(155, 255)
-      orbPaints[0].alpha = bassAlpha
-      orbPaints[1].alpha = midAlpha
-      orbPaints[2].alpha = midAlpha
-      orbPaints[3].alpha = bassAlpha
-    }
+    val bassAlpha = (bassAlphaScale * 255f).roundToInt().coerceIn(155, 255)
+    val midAlpha = (midAlphaScale * 255f).roundToInt().coerceIn(155, 255)
+    orbPaints[0].alpha = bassAlpha
+    orbPaints[1].alpha = midAlpha
+    orbPaints[2].alpha = midAlpha
+    orbPaints[3].alpha = bassAlpha
 
     drawOrb(canvas, 0, w, h, orb0X, orb0Y, orb0R)
     drawOrb(canvas, 1, w, h, orb1X, orb1Y, orb1R)

@@ -2,8 +2,9 @@ package com.startips.xmusic.ui.components.m3e
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
@@ -52,10 +53,11 @@ fun FluidBackdrop(
   }
 
   val shouldAnimate = playing && !occluded
+  val latestShouldAnimate by rememberUpdatedState(shouldAnimate)
   val viewHolder = remember { arrayOfNulls<FluidBgView>(1) }
 
-  LifecycleStartEffect(shouldAnimate) {
-    viewHolder[0]?.setPlaying(shouldAnimate)
+  LifecycleStartEffect(Unit) {
+    viewHolder[0]?.setPlaying(latestShouldAnimate)
     onStopOrDispose {
       viewHolder[0]?.setPlaying(false)
     }

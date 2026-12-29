@@ -46,7 +46,10 @@ class SpectrumView(context: Context) : View(context) {
       uniform float uBass;
       uniform float uMid;
       uniform float uTreble;
+      uniform float uPunch;
+      uniform float uVisibility;
       uniform float uIntensity;
+      uniform float uDarkMode;
       uniform float3 uColor1;
       uniform float3 uColor2;
       uniform float3 uColor3;
@@ -56,32 +59,54 @@ class SpectrumView(context: Context) : View(context) {
       }
 
       half4 main(float2 fragCoord) {
-        float2 uv = fragCoord / max(uResolution, float2(1.0));
+        float2 safeRes = max(uResolution, float2(1.0));
+        float2 uv = fragCoord / safeRes;
         float t = uTime;
 
-        float2 q = uv * 1.45;
-        float w1 = sin(q.x * 2.1 + t * 0.55 + cos(q.y * 1.8 - t * 0.42));
-        float w2 = cos(q.y * 2.3 - t * 0.48 + sin(q.x * 1.9 + t * 0.37));
-        float2 warped = uv + 0.14 * float2(w1, w2);
+        float2 q = uv * 1.55;
+        float w1 = sin(q.x * 2.2 + t * 0.62 + cos(q.y * 1.9 - t * 0.46));
+        float w2 = cos(q.y * 2.4 - t * 0.54 + sin(q.x * 2.0 + t * 0.41));
+        float2 warped = uv + (0.12 + 0.05 * uBass) * float2(w1, w2);
 
-        float fieldA = 0.5 + 0.5 * sin(warped.y * 2.4 - warped.x * 1.1 + t * 0.35);
-        float fieldB = 0.5 + 0.5 * cos(warped.x * 2.2 + warped.y * 1.3 - t * 0.29);
-        float fieldC = 0.5 + 0.5 * sin((warped.x - warped.y) * 2.0 + t * 0.41);
+        // Multi-directional drifting color fields
+        float fieldA = 0.5 + 0.5 * sin(warped.y * 2.6 - warped.x * 1.25 + t * 0.44);
+        float fieldB = 0.5 + 0.5 * cos(warped.x * 2.4 + warped.y * 1.45 - t * 0.38);
+        float fieldC = 0.5 + 0.5 * sin((warped.x - warped.y) * 2.3 + t * 0.50);
 
-        float e1 = (0.35 + 0.65 * fieldA) * (0.40 + 0.60 * uBass);
-        float e2 = (0.35 + 0.65 * fieldB) * (0.35 + 0.65 * uMid);
-        float e3 = (0.30 + 0.70 * fieldC) * (0.30 + 0.70 * uTreble);
+        float e1 = (0.30 + 0.70 * fieldA) * (0.42 + 0.58 * uBass);
+        float e2 = (0.30 + 0.70 * fieldB) * (0.38 + 0.62 * uMid);
+        float e3 = (0.28 + 0.72 * fieldC) * (0.34 + 0.66 * uTreble);
         float eSum = max(e1 + e2 + e3, 0.001);
         float3 rgb = (uColor1 * e1 + uColor2 * e2 + uColor3 * e3) / eSum;
 
+        // Luminous edge-focused perimeter aura + breathing stage pools
         float2 centered = (uv - 0.5) * 2.0;
-        float edgeLift = smoothstep(0.15, 1.35, length(centered));
-        float overallEnergy = clamp(uBass * 0.52 + uMid * 0.32 + uTreble * 0.16, 0.0, 1.0);
-        float waveMod = 0.84 + 0.16 * (0.5 + 0.5 * sin(warped.x * 2.8 + warped.y * 2.6 + t * 0.6));
+        float radialDist = length(centered * float2(1.02, 0.86));
+        float edgeAura = smoothstep(0.24, 1.32, radialDist);
 
-        float baseWash = (0.14 + 0.26 * overallEnergy) * (0.76 + 0.24 * edgeLift) * waveMod;
-        float presence = smoothstep(0.004, 0.08, max(uBass, max(uMid, uTreble)));
-        float alpha = clamp(baseWash * uIntensity * presence, 0.0, 0.48);
+        float2 topPoolPos = float2(0.5 + 0.24 * sin(t * 0.42), 0.26 + 0.08 * cos(t * 0.35));
+        float topPool = exp(-dot(uv - topPoolPos, uv - topPoolPos) * (4.2 - 1.3 * uBass));
+
+        float2 botPoolPos = float2(0.5 + 0.26 * cos(t * 0.36 + 1.4), 0.86 + 0.06 * sin(t * 0.31));
+        float botPool = exp(-dot(uv - botPoolPos, uv - botPoolPos) * (4.8 - 1.5 * uMid));
+
+        // Beat-reactive expanding halo crest
+        float ringRadius = 0.56 + 0.34 * uBass + 0.20 * uPunch;
+        float ringDelta = (radialDist - ringRadius) / 0.34;
+        float ringBand = exp(-(ringDelta * ringDelta)) * (0.25 + 0.75 * uPunch);
+
+        float overallEnergy = clamp(uBass * 0.52 + uMid * 0.32 + uTreble * 0.16, 0.0, 1.0);
+        float waveMod = 0.82 + 0.18 * (0.5 + 0.5 * sin(warped.x * 3.1 + warped.y * 2.8 + t * 0.75));
+
+        float shapeWeight = (0.36 + 0.72 * edgeAura) + 0.38 * topPool + 0.30 * botPool + 0.42 * ringBand;
+        float energyWeight = 0.18 + 0.42 * overallEnergy + 0.22 * uPunch;
+        float modeScale = mix(0.84, 1.12, uDarkMode);
+        float maxAlpha = mix(0.46, 0.64, uDarkMode);
+        float alpha = clamp(energyWeight * shapeWeight * waveMod * modeScale * uIntensity * uVisibility, 0.0, maxAlpha);
+
+        // Luminous boost in dark mode so the halo clearly glows rather than looking muddy
+        float lumLift = mix(0.06, 0.24, uDarkMode) * (0.45 + 0.55 * overallEnergy + 0.50 * uPunch);
+        rgb = clamp(rgb * (1.0 + lumLift) + float3(lumLift * 0.32), 0.0, 1.0);
 
         float dither = (ign(fragCoord) - 0.5) / 255.0;
         rgb = clamp(rgb + dither, 0.0, 1.0);
@@ -96,6 +121,7 @@ class SpectrumView(context: Context) : View(context) {
   private var mode: String = MODE_BARS
   private var playing = false
   private var intensity = 1.0f
+  private var darkMode = true
   private var primaryColor = 0xFF4DAF7C.toInt()
   private var secondaryColor = 0xFF3B82CE.toInt()
   private var tertiaryColor = 0xFF7C5CCC.toInt()
@@ -136,6 +162,8 @@ class SpectrumView(context: Context) : View(context) {
   private var bassPunch = 0f
   private var smoothMid = 0f
   private var smoothTreble = 0f
+  private var ambientVisibility = 0f
+  private var hadAmbientAudio = false
   private var ambientPhase = 0f
   private val ambientPaints = Array(LAYER_COUNT) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG) }
   private val ambientShaders = arrayOfNulls<RadialGradient>(LAYER_COUNT)
@@ -190,12 +218,15 @@ class SpectrumView(context: Context) : View(context) {
       rawBands.fill(0f)
       smoothBands.fill(0f)
       displayBands.fill(0f)
+      hadAmbientAudio = false
     } else {
       smoothBass = 0f
       slowBass = 0f
       bassPunch = 0f
       smoothMid = 0f
       smoothTreble = 0f
+      ambientVisibility = 0f
+      hadAmbientAudio = false
     }
     shadersDirty = true
     invalidate()
@@ -209,9 +240,20 @@ class SpectrumView(context: Context) : View(context) {
       return
     }
     this.playing = playing
-    lastFrameNs = 0L
+    if (!playing) {
+      hadAmbientAudio = false
+    }
+    if (!frameScheduled) {
+      lastFrameNs = 0L
+    }
     syncConsumerRegistration()
     scheduleNextFrame(force = true)
+  }
+
+  fun setDarkModeValue(isDark: Boolean) {
+    if (darkMode == isDark) return
+    darkMode = isDark
+    shadersDirty = true
     invalidate()
   }
 
@@ -339,7 +381,7 @@ class SpectrumView(context: Context) : View(context) {
     crestPaint.color = scaleAlpha(primaryColor, 0.68f * intensity)
 
     val ambientColors = intArrayOf(primaryColor, secondaryColor, tertiaryColor)
-    val ambientPeaks = intArrayOf(82, 72, 66)
+    val ambientPeaks = if (darkMode) intArrayOf(132, 118, 108) else intArrayOf(102, 92, 84)
     for (i in 0 until LAYER_COUNT) {
       val base = ambientColors[i]
       val r = Color.red(base)
@@ -370,7 +412,7 @@ class SpectrumView(context: Context) : View(context) {
 
   private fun maxDisplayEnergy(): Float {
     if (mode == MODE_AMBIENT) {
-      return max(smoothBass, max(smoothMid, smoothTreble))
+      return max(ambientVisibility, max(smoothBass, max(smoothMid, smoothTreble)))
     }
     var m = 0f
     for (i in 0 until BANDS) {
@@ -396,33 +438,50 @@ class SpectrumView(context: Context) : View(context) {
     lastFrameNs = nowNs
 
     if (mode == MODE_AMBIENT) {
-      val hasAudio = playing && !powerSaveMode &&
+      val active = playing && !powerSaveMode
+      val visTarget = if (active) 1f else 0f
+      val visRate = if (active) 1.0f - exp(-dtSec * 8.5f) else 1.0f - exp(-dtSec * 4.8f)
+      ambientVisibility += (visTarget - ambientVisibility) * visRate
+      if (!active && ambientVisibility < 0.002f) ambientVisibility = 0f
+
+      val hasAudio = active &&
         AudioSpectrumEngine.sampleSpectrum(null, energyBuf, nowNs)
       if (hasAudio) {
-        val atk = 1.0f - exp(-dtSec * 22.0f)
-        val dec = 1.0f - exp(-dtSec * 5.5f)
+        val atk = 1.0f - exp(-dtSec * 16.0f)
+        val dec = 1.0f - exp(-dtSec * 5.0f)
         val slowDec = 1.0f - exp(-dtSec * 2.2f)
         val bass = energyBuf[0]
-        slowBass = if (bass > slowBass) {
-          slowBass + (bass - slowBass) * (1.0f - exp(-dtSec * 4.0f))
+        if (!hadAmbientAudio) {
+          // Warm-start slowBass from the first live frame so cold playback never spikes bassPunch
+          hadAmbientAudio = true
+          slowBass = bass
+          bassPunch = 0f
         } else {
-          slowBass - (slowBass - bass) * slowDec
+          slowBass = if (bass > slowBass) {
+            slowBass + (bass - slowBass) * (1.0f - exp(-dtSec * 4.5f))
+          } else {
+            slowBass - (slowBass - bass) * slowDec
+          }
+          val rawPunch = (max(0f, bass - slowBass * 0.88f) * 2.4f).coerceIn(0f, 1f)
+          val punchRate = if (rawPunch > bassPunch) 1.0f - exp(-dtSec * 22.0f) else 1.0f - exp(-dtSec * 6.5f)
+          bassPunch += (rawPunch - bassPunch) * punchRate
         }
-        val rawPunch = (max(0f, bass - slowBass * 0.85f) * 2.2f).coerceIn(0f, 1f)
-        val punchRate = if (rawPunch > bassPunch) 1.0f - exp(-dtSec * 26.0f) else 1.0f - exp(-dtSec * 7.0f)
-        bassPunch += (rawPunch - bassPunch) * punchRate
 
         smoothBass += (bass - smoothBass) * (if (bass > smoothBass) atk else dec)
         smoothMid += (energyBuf[1] - smoothMid) * (if (energyBuf[1] > smoothMid) atk else dec)
         smoothTreble += (energyBuf[2] - smoothTreble) * (if (energyBuf[2] > smoothTreble) atk else dec)
-        ambientPhase += dtSec * (0.45f + smoothBass * 0.9f)
+        ambientPhase += dtSec * (0.52f + smoothBass * 1.05f + bassPunch * 0.35f)
       } else {
-        val dec = 1.0f - exp(-dtSec * 6.0f)
+        if (!active) hadAmbientAudio = false
+        val dec = 1.0f - exp(-dtSec * 5.2f)
         smoothBass -= smoothBass * dec
         slowBass -= slowBass * dec
         bassPunch -= bassPunch * dec
         smoothMid -= smoothMid * dec
         smoothTreble -= smoothTreble * dec
+        if (ambientVisibility > 0.002f) {
+          ambientPhase += dtSec * (0.35f * ambientVisibility)
+        }
       }
       drawAmbientHalo(canvas, w.toFloat(), h.toFloat())
       scheduleNextFrame(force = false)
@@ -533,21 +592,22 @@ class SpectrumView(context: Context) : View(context) {
   }
 
   private fun drawAmbientHalo(canvas: Canvas, w: Float, h: Float) {
-    val maxEnergy = max(smoothBass, max(smoothMid, smoothTreble))
-    if (maxEnergy <= 0.004f) return
+    val vis = ambientVisibility.coerceIn(0f, 1f)
+    if (vis <= 0.002f) return
 
-    val bassDrive = (smoothBass * 0.65f + bassPunch * 0.75f).coerceIn(0f, 1f)
+    val bassDrive = (smoothBass * 0.72f + bassPunch * 0.55f).coerceIn(0f, 1f)
     val midDrive = smoothMid.coerceIn(0f, 1f)
     val trebleDrive = smoothTreble.coerceIn(0f, 1f)
+    val punchDrive = bassPunch.coerceIn(0f, 1f)
     val phase = ambientPhase.toDouble()
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !agslFailed) {
-      if (drawAmbientAgsl(canvas, w, h, bassDrive, midDrive, trebleDrive)) {
+      if (drawAmbientAgsl(canvas, w, h, bassDrive, midDrive, trebleDrive, punchDrive, vis)) {
         return
       }
     }
 
-    drawAmbientFallback(canvas, w, h, bassDrive, midDrive, trebleDrive, phase, maxEnergy)
+    drawAmbientFallback(canvas, w, h, bassDrive, midDrive, trebleDrive, punchDrive, phase, vis)
   }
 
   @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -558,6 +618,8 @@ class SpectrumView(context: Context) : View(context) {
     bassDrive: Float,
     midDrive: Float,
     trebleDrive: Float,
+    punchDrive: Float,
+    visibility: Float,
   ): Boolean {
     val shader = try {
       (agslShader as? RuntimeShader) ?: RuntimeShader(AMBIENT_AGSL_SRC).also {
@@ -574,7 +636,10 @@ class SpectrumView(context: Context) : View(context) {
     shader.setFloatUniform("uBass", bassDrive)
     shader.setFloatUniform("uMid", midDrive)
     shader.setFloatUniform("uTreble", trebleDrive)
+    shader.setFloatUniform("uPunch", punchDrive)
+    shader.setFloatUniform("uVisibility", visibility)
     shader.setFloatUniform("uIntensity", intensity)
+    shader.setFloatUniform("uDarkMode", if (darkMode) 1f else 0f)
     shader.setFloatUniform(
       "uColor1",
       Color.red(primaryColor) / 255f,
@@ -605,12 +670,14 @@ class SpectrumView(context: Context) : View(context) {
     bassDrive: Float,
     midDrive: Float,
     trebleDrive: Float,
+    punchDrive: Float,
     phase: Double,
-    maxEnergy: Float,
+    visibility: Float,
   ) {
-    val presence = ((maxEnergy - 0.004f) / 0.076f).coerceIn(0f, 1f)
-    if (presence <= 0f) return
+    val presence = visibility.coerceIn(0f, 1f)
+    if (presence <= 0.002f) return
     val maxDim = max(w, h)
+    val boost = 1f + 0.28f * punchDrive
 
     // 1. Top-left outer diffuse wash (mid/vocal)
     drawBloom(
@@ -621,9 +688,9 @@ class SpectrumView(context: Context) : View(context) {
       h = h,
       cx = w * (0.08f + 0.09f * cos(phase * 0.55).toFloat()),
       cy = h * (0.06f + 0.06f * sin(phase * 0.43).toFloat()),
-      rx = maxDim * (0.92f + 0.14f * midDrive),
-      ry = maxDim * (0.92f + 0.14f * midDrive),
-      alpha = ((115f + 115f * midDrive) * presence).roundToInt().coerceIn(0, 255),
+      rx = maxDim * (0.94f + 0.16f * midDrive),
+      ry = maxDim * (0.94f + 0.16f * midDrive),
+      alpha = ((125f + 120f * midDrive) * boost * presence).roundToInt().coerceIn(0, 255),
     )
 
     // 2. Top-right outer diffuse wash (treble)
@@ -635,9 +702,9 @@ class SpectrumView(context: Context) : View(context) {
       h = h,
       cx = w * (0.92f + 0.09f * sin(phase * 0.49 + 1.1).toFloat()),
       cy = h * (0.10f + 0.06f * cos(phase * 0.41).toFloat()),
-      rx = maxDim * (0.90f + 0.14f * trebleDrive),
-      ry = maxDim * (0.90f + 0.14f * trebleDrive),
-      alpha = ((105f + 115f * trebleDrive) * presence).roundToInt().coerceIn(0, 255),
+      rx = maxDim * (0.92f + 0.16f * trebleDrive),
+      ry = maxDim * (0.92f + 0.16f * trebleDrive),
+      alpha = ((115f + 120f * trebleDrive) * boost * presence).roundToInt().coerceIn(0, 255),
     )
 
     // 3. Mid-left outer diffuse wash (bass/mid bridge)
@@ -649,9 +716,9 @@ class SpectrumView(context: Context) : View(context) {
       h = h,
       cx = w * (-0.06f + 0.08f * sin(phase * 0.37 + 2.0).toFloat()),
       cy = h * (0.48f + 0.08f * cos(phase * 0.31).toFloat()),
-      rx = maxDim * (0.96f + 0.14f * (bassDrive * 0.5f + midDrive * 0.5f)),
-      ry = maxDim * (0.96f + 0.14f * (bassDrive * 0.5f + midDrive * 0.5f)),
-      alpha = ((95f + 110f * midDrive) * presence).roundToInt().coerceIn(0, 255),
+      rx = maxDim * (0.96f + 0.16f * (bassDrive * 0.5f + midDrive * 0.5f)),
+      ry = maxDim * (0.96f + 0.16f * (bassDrive * 0.5f + midDrive * 0.5f)),
+      alpha = ((105f + 115f * midDrive) * boost * presence).roundToInt().coerceIn(0, 255),
     )
 
     // 4. Mid-right outer diffuse wash (mid/treble bridge)
@@ -663,9 +730,9 @@ class SpectrumView(context: Context) : View(context) {
       h = h,
       cx = w * (1.06f + 0.08f * cos(phase * 0.39 + 0.7).toFloat()),
       cy = h * (0.52f + 0.08f * sin(phase * 0.33 + 1.5).toFloat()),
-      rx = maxDim * (0.96f + 0.14f * (midDrive * 0.5f + trebleDrive * 0.5f)),
-      ry = maxDim * (0.96f + 0.14f * (midDrive * 0.5f + trebleDrive * 0.5f)),
-      alpha = ((95f + 110f * trebleDrive) * presence).roundToInt().coerceIn(0, 255),
+      rx = maxDim * (0.96f + 0.16f * (midDrive * 0.5f + trebleDrive * 0.5f)),
+      ry = maxDim * (0.96f + 0.16f * (midDrive * 0.5f + trebleDrive * 0.5f)),
+      alpha = ((105f + 115f * trebleDrive) * boost * presence).roundToInt().coerceIn(0, 255),
     )
 
     // 5. Bottom-left outer diffuse wash (bass)
@@ -677,9 +744,9 @@ class SpectrumView(context: Context) : View(context) {
       h = h,
       cx = w * (0.14f + 0.10f * sin(phase * 0.45 + 3.1).toFloat()),
       cy = h * (0.94f + 0.05f * cos(phase * 0.35).toFloat()),
-      rx = maxDim * (1.02f + 0.18f * bassDrive),
-      ry = maxDim * (1.02f + 0.18f * bassDrive),
-      alpha = ((120f + 125f * bassDrive) * presence).roundToInt().coerceIn(0, 255),
+      rx = maxDim * (1.04f + 0.22f * bassDrive + 0.10f * punchDrive),
+      ry = maxDim * (1.04f + 0.22f * bassDrive + 0.10f * punchDrive),
+      alpha = ((130f + 125f * bassDrive) * boost * presence).roundToInt().coerceIn(0, 255),
     )
 
     // 6. Bottom-right outer diffuse wash (bass/mid)
@@ -691,9 +758,9 @@ class SpectrumView(context: Context) : View(context) {
       h = h,
       cx = w * (0.86f + 0.10f * cos(phase * 0.47 + 4.2).toFloat()),
       cy = h * (0.92f + 0.05f * sin(phase * 0.38).toFloat()),
-      rx = maxDim * (1.00f + 0.16f * (bassDrive * 0.7f + midDrive * 0.3f)),
-      ry = maxDim * (1.00f + 0.16f * (bassDrive * 0.7f + midDrive * 0.3f)),
-      alpha = ((110f + 120f * bassDrive) * presence).roundToInt().coerceIn(0, 255),
+      rx = maxDim * (1.02f + 0.18f * (bassDrive * 0.7f + midDrive * 0.3f) + 0.08f * punchDrive),
+      ry = maxDim * (1.02f + 0.18f * (bassDrive * 0.7f + midDrive * 0.3f) + 0.08f * punchDrive),
+      alpha = ((120f + 120f * bassDrive) * boost * presence).roundToInt().coerceIn(0, 255),
     )
 
     if (noisePaint.shader != null) {

@@ -264,6 +264,7 @@ class XmusicPlayerController(
     } else {
       TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
     }
+    if (exo.trackSelectionParameters.audioOffloadPreferences.audioOffloadMode == mode) return
     val tsp = exo.trackSelectionParameters.buildUpon()
       .setAudioOffloadPreferences(
         TrackSelectionParameters.AudioOffloadPreferences.Builder()
@@ -628,11 +629,11 @@ class XmusicPlayerController(
           mainHandler.postDelayed(this, 10L)
         } else {
           activeRampTask = null
+          player?.playWhenReady = false
           pauseRamping = false
           rampFactor = 0.0f
           eofFactor = 1.0f
           applyEffectiveVolume()
-          player?.playWhenReady = false
         }
       }
     }

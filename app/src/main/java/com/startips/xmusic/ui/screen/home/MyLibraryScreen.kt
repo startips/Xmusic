@@ -18,6 +18,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -97,6 +98,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,6 +119,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -127,6 +130,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -367,15 +371,12 @@ fun MyLibraryScreen(
   }
 
   var draggingBuiltinId by remember { mutableStateOf<String?>(null) }
-  var builtinDragOffset by remember { mutableStateOf(Offset.Zero) }
-  var builtinGridSize by remember { mutableStateOf(IntSize.Zero) }
   var workingBuiltinOrder by remember { mutableStateOf(SettingsRepository.normalizeBuiltinTileOrder(builtinTileOrder)) }
   LaunchedEffect(builtinTileOrder, draggingBuiltinId, dragState.draggingId) {
     if (draggingBuiltinId == null && dragState.draggingId == null) {
       workingBuiltinOrder = SettingsRepository.normalizeBuiltinTileOrder(builtinTileOrder)
     }
   }
-  val builtinGapPx = with(density) { 10.dp.toPx() }
   val latestWorkingBuiltinOrder by rememberUpdatedState(workingBuiltinOrder)
   val latestBuiltinOrder by rememberUpdatedState(SettingsRepository.normalizeBuiltinTileOrder(builtinTileOrder))
   val latestOnReorderBuiltinTiles by rememberUpdatedState(onReorderBuiltinTiles)
@@ -1259,106 +1260,25 @@ fun MyLibraryScreen(
           ) {
             // Section 1: Unified 2x3 Built-in Bento Grid (all 6 tiles long-press drag-to-reorder)
             item(key = "builtin_grid") {
-              val rowCount = (builtinSpecs.size + 1) / 2
-              Column(
+              BuiltinTileReorderGrid(
+                specs = builtinSpecs,
+                draggingId = draggingBuiltinId,
+                externalDragging = dragState.isDragging,
+                onDragStart = { id -> draggingBuiltinId = id },
+                onReorderWorking = { nextOrder -> workingBuiltinOrder = nextOrder },
+                onDragFinish = {
+                  val finalOrder = latestWorkingBuiltinOrder
+                  val origOrder = latestBuiltinOrder
+                  draggingBuiltinId = null
+                  if (finalOrder != origOrder) {
+                    latestOnReorderBuiltinTiles(finalOrder)
+                  }
+                },
+                onTileClick = openBuiltinTileAction,
                 modifier = Modifier
                   .fillMaxWidth()
-                  .onSizeChanged { builtinGridSize = it }
-                  .pointerInput(rowCount) {
-                    detectDragGesturesAfterLongPress(
-                      onDragStart = { offset ->
-                        val w = builtinGridSize.width.toFloat()
-                        val h = builtinGridSize.height.toFloat()
-                        if (w <= 0f || h <= 0f || rowCount <= 0) return@detectDragGesturesAfterLongPress
-                        val col = if (offset.x < w / 2f) 0 else 1
-                        val cellH = (h - builtinGapPx * (rowCount - 1)) / rowCount.toFloat()
-                        val row = (offset.y / (cellH + builtinGapPx)).toInt().coerceIn(0, rowCount - 1)
-                        val idx = (row * 2 + col).coerceIn(0, latestWorkingBuiltinOrder.lastIndex)
-                        draggingBuiltinId = latestWorkingBuiltinOrder[idx]
-                        builtinDragOffset = Offset.Zero
-                        haptics.perform(HapticType.CONFIRM)
-                      },
-                      onDrag = { change, dragAmount ->
-                        val activeId = draggingBuiltinId ?: return@detectDragGesturesAfterLongPress
-                        change.consume()
-                        builtinDragOffset += dragAmount
-                        val w = builtinGridSize.width.toFloat()
-                        val h = builtinGridSize.height.toFloat()
-                        if (w <= 0f || h <= 0f || rowCount <= 0) return@detectDragGesturesAfterLongPress
-                        val cellW = (w - builtinGapPx) / 2f
-                        val cellH = (h - builtinGapPx * (rowCount - 1)) / rowCount.toFloat()
-                        val order = latestWorkingBuiltinOrder
-                        val fromIdx = order.indexOf(activeId)
-                        if (fromIdx !in order.indices) return@detectDragGesturesAfterLongPress
-                        val fromCol = fromIdx % 2
-                        val fromRow = fromIdx / 2
-                        val centerX = fromCol * (cellW + builtinGapPx) + cellW / 2f + builtinDragOffset.x
-                        val centerY = fromRow * (cellH + builtinGapPx) + cellH / 2f + builtinDragOffset.y
-                        val targetCol = if (centerX < w / 2f) 0 else 1
-                        val targetRow = (centerY / (cellH + builtinGapPx)).toInt().coerceIn(0, rowCount - 1)
-                        val toIdx = (targetRow * 2 + targetCol).coerceIn(0, order.lastIndex)
-                        if (toIdx != fromIdx) {
-                          val mutable = order.toMutableList()
-                          val tmp = mutable[fromIdx]
-                          mutable[fromIdx] = mutable[toIdx]
-                          mutable[toIdx] = tmp
-                          workingBuiltinOrder = mutable
-                          builtinDragOffset -= Offset(
-                            (targetCol - fromCol) * (cellW + builtinGapPx),
-                            (targetRow - fromRow) * (cellH + builtinGapPx),
-                          )
-                          haptics.perform(HapticType.TICK)
-                        }
-                      },
-                      onDragEnd = {
-                        val finalOrder = latestWorkingBuiltinOrder
-                        val origOrder = latestBuiltinOrder
-                        draggingBuiltinId = null
-                        builtinDragOffset = Offset.Zero
-                        if (finalOrder != origOrder) {
-                          latestOnReorderBuiltinTiles(finalOrder)
-                        }
-                      },
-                      onDragCancel = {
-                        val finalOrder = latestWorkingBuiltinOrder
-                        val origOrder = latestBuiltinOrder
-                        draggingBuiltinId = null
-                        builtinDragOffset = Offset.Zero
-                        if (finalOrder != origOrder) {
-                          latestOnReorderBuiltinTiles(finalOrder)
-                        }
-                      },
-                    )
-                  }
                   .testTag("library_builtin_grid"),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                for (row in 0 until rowCount) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                  ) {
-                    for (col in 0..1) {
-                      val slot = row * 2 + col
-                      val spec = builtinSpecs.getOrNull(slot)
-                      if (spec != null) {
-                        val isDragged = draggingBuiltinId == spec.id
-                        BuiltinPlaylistTile(
-                          spec = spec,
-                          isDragged = isDragged,
-                          isAnyDragged = draggingBuiltinId != null,
-                          dragOffset = if (isDragged) builtinDragOffset else Offset.Zero,
-                          enabled = draggingBuiltinId == null && !dragState.isDragging,
-                          onClick = { openBuiltinTileAction(spec.id) },
-                          modifier = Modifier.weight(1f),
-                        )
-                      } else {
-                        Spacer(Modifier.weight(1f))
-                      }
-                    }
-                  }
-                }
-              }
+              )
             }
 
             // Section 2: Vertical User Playlists Header with Search, Create & Import actions
@@ -2882,6 +2802,258 @@ private fun LibraryCompactIconPill(
   )
 }
 
+private class BuiltinTileMotionState {
+  var lastSlotIndex = -1
+  var syncShift by mutableStateOf(Offset.Zero)
+  val animOffset = Animatable(Offset.Zero, Offset.VectorConverter)
+  var animToken by mutableIntStateOf(0)
+}
+
+@Composable
+private fun BuiltinTileReorderGrid(
+  specs: List<BuiltinPlaylistTileSpec>,
+  draggingId: String?,
+  externalDragging: Boolean,
+  onDragStart: (String) -> Unit,
+  onReorderWorking: (List<String>) -> Unit,
+  onDragFinish: () -> Unit,
+  onTileClick: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val density = LocalDensity.current
+  val haptics = LocalXmusicHaptics.current
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+  val gapPx = with(density) { 10.dp.roundToPx() }
+  val minCellHPx = with(density) { 68.dp.roundToPx() }
+  val maxOverscrollPx = with(density) { 26.dp.toPx() }
+
+  var dragOffset by remember { mutableStateOf(Offset.Zero) }
+  var settlingId by remember { mutableStateOf<String?>(null) }
+  var measuredCellW by remember { mutableFloatStateOf(0f) }
+  var measuredCellH by remember { mutableFloatStateOf(0f) }
+  val tileMotions = remember { HashMap<String, BuiltinTileMotionState>() }
+
+  val latestSpecs by rememberUpdatedState(specs)
+  val latestDraggingId by rememberUpdatedState(draggingId)
+  val latestReducedMotion by rememberUpdatedState(reducedMotion)
+  val latestOnDragStart by rememberUpdatedState(onDragStart)
+  val latestOnReorderWorking by rememberUpdatedState(onReorderWorking)
+  val latestOnDragFinish by rememberUpdatedState(onDragFinish)
+
+  fun finishDrag() {
+    val activeId = latestDraggingId
+    val residual = dragOffset
+    if (activeId != null && !latestReducedMotion && (residual.x != 0f || residual.y != 0f)) {
+      val motion = tileMotions.getOrPut(activeId) { BuiltinTileMotionState() }
+      motion.syncShift += residual
+      motion.animToken++
+      settlingId = activeId
+    } else {
+      settlingId = null
+    }
+    dragOffset = Offset.Zero
+    latestOnDragFinish()
+  }
+
+  Layout(
+    modifier = modifier.pointerInput(gapPx) {
+      detectDragGesturesAfterLongPress(
+        onDragStart = { offset ->
+          val currentSpecs = latestSpecs
+          val cellW = measuredCellW
+          val cellH = measuredCellH
+          if (currentSpecs.isEmpty() || cellW <= 0f || cellH <= 0f) return@detectDragGesturesAfterLongPress
+          val stepX = cellW + gapPx
+          val stepY = cellH + gapPx
+          val rowCount = (currentSpecs.size + 1) / 2
+          val col = if (offset.x < cellW + gapPx / 2f) 0 else 1
+          val row = (offset.y / stepY).toInt().coerceIn(0, rowCount - 1)
+          val idx = (row * 2 + col).coerceIn(0, currentSpecs.lastIndex)
+          val hitId = currentSpecs[idx].id
+          settlingId = null
+          dragOffset = Offset.Zero
+          latestOnDragStart(hitId)
+          haptics.perform(HapticType.CONFIRM)
+        },
+        onDrag = { change, dragAmount ->
+          val activeId = latestDraggingId ?: return@detectDragGesturesAfterLongPress
+          val currentSpecs = latestSpecs
+          val cellW = measuredCellW
+          val cellH = measuredCellH
+          if (currentSpecs.isEmpty() || cellW <= 0f || cellH <= 0f) return@detectDragGesturesAfterLongPress
+          change.consume()
+
+          val stepX = cellW + gapPx
+          val stepY = cellH + gapPx
+          val rowCount = (currentSpecs.size + 1) / 2
+          val order = currentSpecs.map { it.id }
+          val fromIdx = order.indexOf(activeId)
+          if (fromIdx !in order.indices) return@detectDragGesturesAfterLongPress
+          val fromCol = fromIdx % 2
+          val fromRow = fromIdx / 2
+          val baseX = fromCol * stepX
+          val baseY = fromRow * stepY
+          val gridW = cellW * 2f + gapPx
+          val gridH = cellH * rowCount + gapPx * (rowCount - 1)
+
+          val nextOffset = dragOffset + dragAmount
+          val minDx = -baseX - maxOverscrollPx
+          val maxDx = (gridW - cellW) - baseX + maxOverscrollPx
+          val minDy = -baseY - maxOverscrollPx
+          val maxDy = (gridH - cellH) - baseY + maxOverscrollPx
+          dragOffset = Offset(
+            x = nextOffset.x.coerceIn(minDx, maxDx),
+            y = nextOffset.y.coerceIn(minDy, maxDy),
+          )
+
+          val centerX = baseX + cellW / 2f + dragOffset.x
+          val centerY = baseY + cellH / 2f + dragOffset.y
+          val seamX = cellW + gapPx / 2f
+          val hystX = cellW * 0.10f
+          val targetCol = when (fromCol) {
+            0 -> if (centerX > seamX + hystX) 1 else 0
+            else -> if (centerX < seamX - hystX) 0 else 1
+          }
+
+          val hystY = cellH * 0.14f
+          val targetRow = when {
+            centerY > (fromRow + 1) * stepY - gapPx / 2f + hystY ->
+              (centerY / stepY).toInt().coerceIn(0, rowCount - 1)
+            centerY < fromRow * stepY - gapPx / 2f - hystY ->
+              (centerY / stepY).toInt().coerceIn(0, rowCount - 1)
+            else -> fromRow
+          }
+
+          val toIdx = (targetRow * 2 + targetCol).coerceIn(0, order.lastIndex)
+          if (toIdx != fromIdx) {
+            val mutable = order.toMutableList()
+            val moved = mutable.removeAt(fromIdx)
+            mutable.add(toIdx, moved)
+            latestOnReorderWorking(mutable)
+            val newCol = toIdx % 2
+            val newRow = toIdx / 2
+            dragOffset -= Offset(
+              x = (newCol - fromCol) * stepX,
+              y = (newRow - fromRow) * stepY,
+            )
+            haptics.perform(HapticType.TICK)
+          }
+        },
+        onDragEnd = { finishDrag() },
+        onDragCancel = { finishDrag() },
+      )
+    },
+    content = {
+      val stepX = measuredCellW + gapPx
+      val stepY = measuredCellH + gapPx
+      specs.forEachIndexed { slotIndex, spec ->
+        key(spec.id) {
+          val isDragged = draggingId == spec.id
+          val isSettling = settlingId == spec.id
+          val motion = remember(spec.id) { tileMotions.getOrPut(spec.id) { BuiltinTileMotionState() } }
+
+          if (motion.lastSlotIndex == -1) {
+            motion.lastSlotIndex = slotIndex
+          } else if (motion.lastSlotIndex != slotIndex) {
+            if (!isDragged && !reducedMotion && measuredCellW > 0f && measuredCellH > 0f) {
+              val oldPos = Offset(
+                x = (motion.lastSlotIndex % 2) * stepX,
+                y = (motion.lastSlotIndex / 2) * stepY,
+              )
+              val newPos = Offset(
+                x = (slotIndex % 2) * stepX,
+                y = (slotIndex / 2) * stepY,
+              )
+              motion.syncShift += (oldPos - newPos)
+              motion.animToken++
+            }
+            motion.lastSlotIndex = slotIndex
+          }
+
+          LaunchedEffect(motion.animToken, isDragged, reducedMotion) {
+            if (isDragged) {
+              motion.syncShift = Offset.Zero
+              if (motion.animOffset.value != Offset.Zero) {
+                motion.animOffset.snapTo(Offset.Zero)
+              }
+              return@LaunchedEffect
+            }
+            if (reducedMotion) {
+              motion.syncShift = Offset.Zero
+              if (motion.animOffset.value != Offset.Zero) {
+                motion.animOffset.snapTo(Offset.Zero)
+              }
+              if (settlingId == spec.id) settlingId = null
+              return@LaunchedEffect
+            }
+            val start = motion.animOffset.value + motion.syncShift
+            if (start != Offset.Zero) {
+              motion.animOffset.snapTo(start)
+              motion.syncShift = Offset.Zero
+              motion.animOffset.animateTo(
+                targetValue = Offset.Zero,
+                animationSpec = XmusicMotion.spatialSmooth(),
+              )
+            }
+            if (settlingId == spec.id) {
+              settlingId = null
+            }
+          }
+
+          val visualOffset = if (isDragged) {
+            dragOffset
+          } else {
+            motion.animOffset.value + motion.syncShift
+          }
+          val zOrder = when {
+            isDragged -> 10f
+            isSettling -> 5f
+            else -> 0f
+          }
+
+          BuiltinPlaylistTile(
+            spec = spec,
+            isDragged = isDragged,
+            isAnyDragged = draggingId != null,
+            dragOffset = visualOffset,
+            zOrder = zOrder,
+            enabled = draggingId == null && !externalDragging,
+            onClick = { onTileClick(spec.id) },
+          )
+        }
+      }
+    },
+  ) { measurables, constraints ->
+    val count = measurables.size
+    if (count == 0) {
+      layout(constraints.minWidth, 0) {}
+    } else {
+      val totalW = constraints.maxWidth
+      val cellW = ((totalW - gapPx) / 2).coerceAtLeast(0)
+      val maxIntrinsicH = measurables.maxOfOrNull { it.maxIntrinsicHeight(cellW) } ?: minCellHPx
+      val cellH = maxOf(minCellHPx, maxIntrinsicH)
+      val cellConstraints = Constraints.fixed(cellW, cellH)
+      val placeables = measurables.map { it.measure(cellConstraints) }
+      val rowCount = (count + 1) / 2
+      val totalH = rowCount * cellH + (rowCount - 1).coerceAtLeast(0) * gapPx
+
+      if (measuredCellW != cellW.toFloat()) measuredCellW = cellW.toFloat()
+      if (measuredCellH != cellH.toFloat()) measuredCellH = cellH.toFloat()
+
+      layout(totalW, totalH) {
+        placeables.forEachIndexed { idx, placeable ->
+          val col = idx % 2
+          val row = idx / 2
+          placeable.placeRelative(
+            x = col * (cellW + gapPx),
+            y = row * (cellH + gapPx),
+          )
+        }
+      }
+    }
+  }
+}
+
 @Composable
 private fun BuiltinPlaylistTile(
   spec: BuiltinPlaylistTileSpec,
@@ -2890,6 +3062,7 @@ private fun BuiltinPlaylistTile(
   isDragged: Boolean = false,
   isAnyDragged: Boolean = false,
   dragOffset: Offset = Offset.Zero,
+  zOrder: Float = if (isDragged) 1f else 0f,
   enabled: Boolean = true,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -2952,7 +3125,7 @@ private fun BuiltinPlaylistTile(
     shape = tileShape,
     color = cardColor,
     modifier = modifier
-      .zIndex(if (isDragged) 1f else 0f)
+      .zIndex(zOrder)
       .graphicsLayer {
         val totalScale = tileScale * clickScale.value
         translationX = dragOffset.x
@@ -3006,7 +3179,7 @@ private fun BuiltinPlaylistTile(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .heightIn(min = 64.dp)
+        .heightIn(min = 68.dp)
         .padding(horizontal = 12.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),

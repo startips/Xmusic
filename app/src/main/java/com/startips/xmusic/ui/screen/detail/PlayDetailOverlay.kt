@@ -110,28 +110,36 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -189,6 +197,7 @@ import com.startips.xmusic.ui.components.m3e.XmusicGlass
 import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.player.WavyProgressBar
 import com.startips.xmusic.ui.theme.LocalCarMode
+import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicMotion
@@ -203,7 +212,62 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
+
+private data class TransportHaloPulse(
+  val center: Offset,
+  val startRadius: Float,
+  val maxRadius: Float,
+  val color: Color,
+  var startNanos: Long,
+  val durationNanos: Long,
+  val isPrimary: Boolean,
+)
+
+private class TransportHaloRippleController {
+  val pulses = mutableListOf<TransportHaloPulse>()
+  var frameNanos by mutableLongStateOf(0L)
+  var hasActivePulses by mutableStateOf(false)
+
+  fun emit(
+    center: Offset,
+    startRadius: Float,
+    maxRadius: Float,
+    color: Color,
+    durationMs: Long,
+    isPrimary: Boolean,
+  ) {
+    if (center == Offset.Unspecified || maxRadius <= 0f) return
+    if (pulses.size >= 6) {
+      pulses.removeAt(0)
+    }
+    pulses.add(
+      TransportHaloPulse(
+        center = center,
+        startRadius = startRadius,
+        maxRadius = maxRadius,
+        color = color,
+        startNanos = -1L,
+        durationNanos = durationMs * 1_000_000L,
+        isPrimary = isPrimary,
+      ),
+    )
+    hasActivePulses = true
+  }
+
+  fun tick(nowNanos: Long) {
+    for (pulse in pulses) {
+      if (pulse.startNanos < 0L) {
+        pulse.startNanos = nowNanos
+      }
+    }
+    pulses.removeAll { pulse -> pulse.startNanos >= 0L && nowNanos - pulse.startNanos >= pulse.durationNanos }
+    frameNanos = nowNanos
+    hasActivePulses = pulses.isNotEmpty()
+  }
+}
 
 private data class MiniLyricState(
   val trackId: String?,
@@ -320,6 +384,8 @@ fun PlayDetailOverlay(
     }
 
     val effectivePalette = if (dynamicCoverColor) state.coverPaletteColors else null
+    val extraColors = LocalXmusicExtraColors.current
+    val isDarkTheme = extraColors.isDark
 
     // 1. Fluid Ambient Backdrop
     FluidBackdrop(
@@ -333,17 +399,30 @@ fun PlayDetailOverlay(
 
     // 2. Ambient Halo Spectrum (only for "ambient" mode)
     if (visualizerMode == "ambient") {
-      val pColor = scheme.primary.toArgb()
-      val sColor = scheme.secondary.toArgb()
-      val tColor = scheme.tertiary.toArgb()
-      val ambientIntensity = if (isLyricsPage) 0.55f else 1.0f
+      val ambientColors = remember(effectivePalette, scheme) {
+        if (effectivePalette != null && effectivePalette.size >= 3) {
+          Triple(
+            effectivePalette[0].toArgb(),
+            effectivePalette[1].toArgb(),
+            effectivePalette[2].toArgb(),
+          )
+        } else {
+          Triple(
+            scheme.primary.toArgb(),
+            scheme.secondary.toArgb(),
+            scheme.tertiary.toArgb(),
+          )
+        }
+      }
+      val ambientIntensity = if (isLyricsPage) 0.62f else 1.0f
       AndroidView(
         factory = { ctx -> SpectrumView(ctx) },
         update = { view ->
           view.setMode("ambient")
-          view.setPrimaryColorValue(pColor)
-          view.setSecondaryColorValue(sColor)
-          view.setTertiaryColorValue(tColor)
+          view.setDarkModeValue(isDarkTheme)
+          view.setPrimaryColorValue(ambientColors.first)
+          view.setSecondaryColorValue(ambientColors.second)
+          view.setTertiaryColorValue(ambientColors.third)
           view.setIntensityValue(ambientIntensity)
           view.setPlaying(state.isPlaying && !showQueueSheet && !showPlaySettingsSheet && !showQualitySheet)
         },
@@ -579,8 +658,106 @@ fun PlayDetailOverlay(
 
         Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
 
+        val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+        val rippleController = remember { TransportHaloRippleController() }
+        val prevCenterRef = remember { arrayOf(Offset.Unspecified) }
+        val playCenterRef = remember { arrayOf(Offset.Unspecified) }
+        val nextCenterRef = remember { arrayOf(Offset.Unspecified) }
+        val prevRadiusRef = remember { floatArrayOf(0f) }
+        val playRadiusRef = remember { floatArrayOf(0f) }
+        val nextRadiusRef = remember { floatArrayOf(0f) }
+
+        LaunchedEffect(rippleController.hasActivePulses) {
+          while (rippleController.hasActivePulses) {
+            withFrameNanos { now ->
+              rippleController.tick(now)
+            }
+          }
+        }
+
+        val playHaloColor = remember(effectivePalette, scheme.primary) {
+          effectivePalette?.getOrNull(0)?.let { lerp(scheme.primary, it, 0.35f) } ?: scheme.primary
+        }
+        val prevHaloColor = remember(effectivePalette, scheme.primary, scheme.tertiary) {
+          effectivePalette?.getOrNull(1)?.let { lerp(scheme.primary, it, 0.45f) } ?: scheme.tertiary
+        }
+        val nextHaloColor = remember(effectivePalette, scheme.primary, scheme.secondary) {
+          effectivePalette?.getOrNull(2)?.let { lerp(scheme.primary, it, 0.45f) } ?: scheme.secondary
+        }
+
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+              val now = rippleController.frameNanos
+              if (now == 0L || rippleController.pulses.isEmpty()) return@drawBehind
+              val baseAlphaScale = if (isDarkTheme) 1.0f else 0.92f
+              val highlightMix = if (isDarkTheme) 0.36f else 0.0f
+              for (pulse in rippleController.pulses) {
+                val start = pulse.startNanos
+                if (start < 0L) continue
+                val p = ((now - start).toFloat() / pulse.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val inv = 1f - p
+                val eased = 1f - inv * inv * inv
+                val radius = pulse.startRadius + (pulse.maxRadius - pulse.startRadius) * eased
+                val fadeIn = (p / 0.08f).coerceIn(0f, 1f)
+                val fadeOut = inv.pow(1.45f)
+                val peakAlpha = (if (pulse.isPrimary) 0.62f else 0.52f) * baseAlphaScale * fadeIn * fadeOut
+                if (peakAlpha <= 0.004f || radius <= 1f) continue
+
+                val luminousColor = if (highlightMix > 0f) {
+                  lerp(pulse.color, Color.White, highlightMix * (0.40f + 0.60f * inv))
+                } else {
+                  pulse.color
+                }
+
+                // Layer 1: Soft outward-blooming feathered radial halo ring
+                val haloBrush = Brush.radialGradient(
+                  0.00f to Color.Transparent,
+                  0.32f to Color.Transparent,
+                  0.56f to pulse.color.copy(alpha = peakAlpha * 0.38f),
+                  0.76f to luminousColor.copy(alpha = peakAlpha * 0.95f),
+                  0.92f to pulse.color.copy(alpha = peakAlpha * 0.40f),
+                  1.00f to Color.Transparent,
+                  center = pulse.center,
+                  radius = radius,
+                )
+                drawCircle(
+                  brush = haloBrush,
+                  radius = radius,
+                  center = pulse.center,
+                )
+
+                // Layer 2: Crisp shimmering inner crest wave
+                val crestRadius = radius * 0.84f
+                val crestStroke = (3.0.dp.toPx() * (0.35f + 0.65f * inv)).coerceAtLeast(1.2f)
+                drawCircle(
+                  color = luminousColor.copy(alpha = peakAlpha * 0.68f),
+                  radius = crestRadius,
+                  center = pulse.center,
+                  style = Stroke(width = crestStroke),
+                )
+
+                // Layer 3: Soft core glow flash radiating outward right at tap onset
+                if (p < 0.42f) {
+                  val coreT = 1f - (p / 0.42f)
+                  val coreRadius = pulse.startRadius * (1.20f + 0.60f * eased)
+                  val coreAlpha = (if (pulse.isPrimary) 0.42f else 0.34f) * baseAlphaScale * coreT * coreT
+                  val coreBrush = Brush.radialGradient(
+                    0.00f to luminousColor.copy(alpha = coreAlpha),
+                    0.58f to pulse.color.copy(alpha = coreAlpha * 0.48f),
+                    1.00f to Color.Transparent,
+                    center = pulse.center,
+                    radius = coreRadius,
+                  )
+                  drawCircle(
+                    brush = coreBrush,
+                    radius = coreRadius,
+                    center = pulse.center,
+                  )
+                }
+              }
+            },
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(
             when {
@@ -595,27 +772,80 @@ fun PlayDetailOverlay(
             icon = Icons.Rounded.SkipPrevious,
             leftRadius = XmusicRadius.full,
             rightRadius = if (compact) 15.dp else 18.dp,
-            onClick = onPrev,
+            onClick = {
+              if (!reducedMotion && prevRadiusRef[0] > 0f) {
+                rippleController.emit(
+                  center = prevCenterRef[0],
+                  startRadius = prevRadiusRef[0] * 0.72f,
+                  maxRadius = prevRadiusRef[0] * 2.45f,
+                  color = prevHaloColor,
+                  durationMs = 680L,
+                  isPrimary = false,
+                )
+              }
+              onPrev()
+            },
             compact = compact,
             largeCar = largeCar,
             iconMotion = ExpressiveIconMotion.NudgeLeft,
-            modifier = Modifier.testTag("play_detail_prev"),
+            modifier = Modifier
+              .onPlaced { coords ->
+                val pos = coords.positionInParent()
+                prevCenterRef[0] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
+                prevRadiusRef[0] = max(coords.size.width, coords.size.height) / 2f
+              }
+              .testTag("play_detail_prev"),
           )
           TogglePlayMorphButton(
             isPlaying = state.isPlaying,
-            onClick = onTogglePlayPause,
+            onClick = {
+              if (!reducedMotion && playRadiusRef[0] > 0f) {
+                rippleController.emit(
+                  center = playCenterRef[0],
+                  startRadius = playRadiusRef[0] * 0.70f,
+                  maxRadius = playRadiusRef[0] * 2.65f,
+                  color = playHaloColor,
+                  durationMs = 760L,
+                  isPrimary = true,
+                )
+              }
+              onTogglePlayPause()
+            },
             compact = compact,
             largeCar = largeCar,
+            modifier = Modifier.onPlaced { coords ->
+              val pos = coords.positionInParent()
+              playCenterRef[0] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
+              playRadiusRef[0] = max(coords.size.width, coords.size.height) / 2f
+            },
           )
           WingTransportButton(
             icon = Icons.Rounded.SkipNext,
             leftRadius = if (compact) 15.dp else 18.dp,
             rightRadius = XmusicRadius.full,
-            onClick = onNext,
+            onClick = {
+              if (!reducedMotion && nextRadiusRef[0] > 0f) {
+                rippleController.emit(
+                  center = nextCenterRef[0],
+                  startRadius = nextRadiusRef[0] * 0.72f,
+                  maxRadius = nextRadiusRef[0] * 2.45f,
+                  color = nextHaloColor,
+                  durationMs = 680L,
+                  isPrimary = false,
+                )
+              }
+              onNext()
+            },
             compact = compact,
             largeCar = largeCar,
             iconMotion = ExpressiveIconMotion.NudgeRight,
-            modifier = Modifier.testTag("play_detail_next"),
+            modifier = Modifier
+              .onPlaced { coords ->
+                val pos = coords.positionInParent()
+                nextCenterRef[0] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
+                nextRadiusRef[0] = max(coords.size.width, coords.size.height) / 2f
+              }
+              .testTag("play_detail_next"),
           )
         }
       }
@@ -2571,6 +2801,7 @@ private fun TogglePlayMorphButton(
   onClick: () -> Unit,
   compact: Boolean = false,
   largeCar: Boolean = false,
+  modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
   val haptics = LocalXmusicHaptics.current
@@ -2592,7 +2823,7 @@ private fun TogglePlayMorphButton(
   )
 
   Box(
-    modifier = Modifier
+    modifier = modifier
       .size(
         width = when {
           largeCar -> 92.dp
