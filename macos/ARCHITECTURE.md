@@ -22,7 +22,7 @@ flowchart TD
     subgraph MacApp["XmusicMac (macOS App Target: SwiftUI + AppKit + Metal)"]
         Scenes["窗口与场景 (MainWindow / Settings / MiniPlayer / MenuBar / DesktopLyric NSPanel)"]
         Screens["视图层 (Search / SongList / Leaderboard / PrivateRadio / Library / ImmersivePlayer / CmdK)"]
-        Shaders["Metal 渲染层 (FluidBgMetalView / SpectrumVisualizerView / WavyProgress)"]
+        Shaders["Metal 渲染层 (FluidBgMetalView) + 播放条动效 (ProgressEffectLayer / CAShapeLayer)"]
         SysInt["系统集成 (MPNowPlayingInfoCenter / 全局快捷键 / DragDrop / DeepLink)"]
         AudioBack["音频后端实现 (CoreAudioEngineBackend + AVPlayerBackend 回退)"]
     end

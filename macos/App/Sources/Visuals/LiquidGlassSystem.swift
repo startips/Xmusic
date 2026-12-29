@@ -600,6 +600,7 @@ extension View {
 /// - Specular gradient fill with soft luminous playhead glow
 /// - Glowing translucent playhead thumb emerging on interaction
 /// - Floating pointer-tracking time tooltip capsule during hover & scrubbing
+/// - Optional music-reactive resting state (`ProgressEffectLayer`) that yields to the plain rail on interaction
 struct LiquidProgressScrubber: View {
     enum Style {
         case dock
@@ -614,6 +615,8 @@ struct LiquidProgressScrubber: View {
     @State private var isHovered = false
     @State private var hoverRatio: Double? = nil
     @State private var draggingRatio: Double? = nil
+    @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let dur = max(app.progress.durationSeconds, 0.0)
@@ -622,6 +625,14 @@ struct LiquidProgressScrubber: View {
         let displayedSec = dur > 0 ? dur * ratio : 0.0
         let previewRatio = draggingRatio ?? hoverRatio
         let activeBar = isHovered || draggingRatio != nil
+        let effectKind = app.settings.macProgressEffect.kind(for: style)
+        let effectEngaged = effectKind != nil
+            && app.playback.isPlaying
+            && !app.playback.isLoading
+            && dur > 0
+            && !activeBar
+            && !reduceMotion
+            && !isLowPower
 
         let restHeight: CGFloat = style == .dock ? 2.5 : 4.5
         let activeHeight: CGFloat = style == .dock ? 5.0 : 8.0
@@ -635,28 +646,32 @@ struct LiquidProgressScrubber: View {
                 let barHeight = activeBar ? activeHeight : restHeight
 
                 ZStack(alignment: .leading) {
-                    // Base rail
-                    Capsule(style: .continuous)
-                        .fill(trackBackground)
-                        .frame(height: barHeight)
-
-                    // Subtle hover ghost preview fill
-                    if let hr = hoverRatio, draggingRatio == nil, dur > 0 {
+                    ZStack(alignment: .leading) {
+                        // Base rail
                         Capsule(style: .continuous)
-                            .fill(style == .immersive ? Color.white.opacity(0.16) : accentColor.opacity(0.22))
-                            .frame(width: max(0, width * hr), height: barHeight)
-                    }
+                            .fill(trackBackground)
+                            .frame(height: barHeight)
 
-                    // Active luminous progress fill
-                    Capsule(style: .continuous)
-                        .fill(activeFillGradient)
-                        .frame(width: filledWidth, height: barHeight)
-                        .shadow(
-                            color: glowColor.opacity(activeBar ? 0.62 : 0.30),
-                            radius: activeBar ? 8 : 4,
-                            x: 0,
-                            y: 0
-                        )
+                        // Subtle hover ghost preview fill
+                        if let hr = hoverRatio, draggingRatio == nil, dur > 0 {
+                            Capsule(style: .continuous)
+                                .fill(style == .immersive ? Color.white.opacity(0.16) : accentColor.opacity(0.22))
+                                .frame(width: max(0, width * hr), height: barHeight)
+                        }
+
+                        // Active luminous progress fill
+                        Capsule(style: .continuous)
+                            .fill(activeFillGradient)
+                            .frame(width: filledWidth, height: barHeight)
+                            .shadow(
+                                color: glowColor.opacity(activeBar ? 0.62 : 0.30),
+                                radius: activeBar ? 8 : 4,
+                                x: 0,
+                                y: 0
+                            )
+                    }
+                    .opacity(effectEngaged ? 0 : 1)
+                    .animation(.easeInOut(duration: 0.28), value: effectEngaged)
 
                     // Specular playhead orb on hover / scrub
                     if dur > 0 {
@@ -678,6 +693,22 @@ struct LiquidProgressScrubber: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    if let effectKind {
+                        ProgressEffectLayer(
+                            kind: effectKind,
+                            style: style,
+                            ratio: ratio,
+                            accentColor: accentColor,
+                            trackColor: trackBackground,
+                            isEngaged: effectEngaged,
+                            isSurfaceActive: app.isNowPlayingPresented == (style == .immersive)
+                        )
+                        .frame(height: style == .dock ? hitHeight : 28)
+                        .opacity(effectEngaged ? 1 : 0)
+                        .animation(.easeInOut(duration: 0.28), value: effectEngaged)
+                    }
+                }
                 .overlay(alignment: .topLeading) {
                     if let pr = previewRatio, dur > 0, activeBar {
                         let previewSec = dur * pr
@@ -727,6 +758,9 @@ struct LiquidProgressScrubber: View {
             }
             .frame(height: hitHeight)
             .animation(.spring(response: 0.22, dampingFraction: 0.80), value: activeBar)
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+                isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
 
             if style == .immersive {
                 HStack {

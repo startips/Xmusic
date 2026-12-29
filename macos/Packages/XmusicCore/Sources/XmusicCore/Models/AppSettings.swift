@@ -14,6 +14,19 @@ public enum ThemeMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Playback progress bar animation (macOS-local, never synced).
+public enum ProgressEffect: String, Codable, CaseIterable, Sendable {
+    /// Liquid wave on the floating dock, spectrum capsules on Now Playing.
+    case auto
+    case wave
+    case bars
+    case off
+
+    public static func fromSetting(_ value: String?) -> ProgressEffect {
+        value.flatMap { ProgressEffect(rawValue: $0.lowercased()) } ?? .auto
+    }
+}
+
 public struct AppSettings: Equatable, Sendable {
     public var themeMode: ThemeMode
     /// Synced cross-platform theme seed ID (`xmusic`, `ocean`, `iris`, `coral`, `amber`, `slate`).
@@ -62,6 +75,7 @@ public struct AppSettings: Equatable, Sendable {
     public var macHideToMenuBarOnClose: Bool
     public var macOutputDeviceUID: String?
     public var macPlayMode: PlayMode
+    public var macProgressEffect: ProgressEffect
 
     public init(
         themeMode: ThemeMode = .system,
@@ -106,7 +120,8 @@ public struct AppSettings: Equatable, Sendable {
         macMenuBarLyricEnabled: Bool = true,
         macHideToMenuBarOnClose: Bool = true,
         macOutputDeviceUID: String? = nil,
-        macPlayMode: PlayMode = .listLoop
+        macPlayMode: PlayMode = .listLoop,
+        macProgressEffect: ProgressEffect = .auto
     ) {
         self.themeMode = themeMode
         self.themeSeedId = themeSeedId
@@ -151,6 +166,7 @@ public struct AppSettings: Equatable, Sendable {
         self.macHideToMenuBarOnClose = macHideToMenuBarOnClose
         self.macOutputDeviceUID = macOutputDeviceUID
         self.macPlayMode = macPlayMode
+        self.macProgressEffect = macProgressEffect
     }
 }
 
@@ -282,7 +298,8 @@ public enum SettingsCodec {
             macMenuBarLyricEnabled: boolValue(obj["macos.menuBarLyricEnabled"]) ?? true,
             macHideToMenuBarOnClose: boolValue(obj["macos.hideToMenuBarOnClose"]) ?? true,
             macOutputDeviceUID: nonEmptyString(obj["macos.outputDeviceUID"]),
-            macPlayMode: PlayMode.fromSetting(nonEmptyString(obj["macos.playMode"]))
+            macPlayMode: PlayMode.fromSetting(nonEmptyString(obj["macos.playMode"])),
+            macProgressEffect: ProgressEffect.fromSetting(nonEmptyString(obj["macos.progressEffect"]))
         )
     }
 
@@ -354,6 +371,7 @@ public enum SettingsCodec {
             obj.removeValue(forKey: "macos.outputDeviceUID")
         }
         obj["macos.playMode"] = settings.macPlayMode.rawValue
+        obj["macos.progressEffect"] = settings.macProgressEffect.rawValue
 
         let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)

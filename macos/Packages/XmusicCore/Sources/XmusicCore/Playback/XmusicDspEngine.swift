@@ -179,7 +179,9 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
 
         let half = n / 2
         let nyquist = localSampleRate * 0.5
-        let minFreq = 32.0
+        let binWidth = nyquist / Double(half)
+        // Bin 0 is DC, so start no lower than the first usable bin (matters for Hi-Res sample rates).
+        let minFreq = max(32.0, binWidth)
         let maxFreq = min(16_000.0, nyquist * 0.92)
         let logRatio = log(maxFreq / minFreq)
         let normScale = 2.0 / Float(n)
@@ -188,13 +190,25 @@ public final class AudioSpectrumAnalyzer: @unchecked Sendable {
         for b in 0..<Self.barCount {
             let f0 = minFreq * exp(logRatio * Double(b) / Double(Self.barCount))
             let f1 = minFreq * exp(logRatio * Double(b + 1) / Double(Self.barCount))
-            let bin0 = max(1, min(half - 1, Int((f0 / nyquist) * Double(half))))
-            let bin1 = max(bin0 + 1, min(half, Int((f1 / nyquist) * Double(half)) + 1))
-
             var peak: Float = 0.0
-            for k in bin0..<bin1 {
-                let mag = hypotf(localReal[k], localImag[k]) * normScale
-                if mag.isFinite && mag > peak { peak = mag }
+            if f1 - f0 < binWidth {
+                // Bars narrower than one FFT bin interpolate between neighbours; otherwise several
+                // bass bars would read the same bin and move in lockstep.
+                let pos = min(max((f0 * f1).squareRoot() / binWidth, 1.0), Double(half - 1))
+                let lower = Int(pos)
+                let upper = min(lower + 1, half - 1)
+                let frac = Float(pos - Double(lower))
+                let magLower = hypotf(localReal[lower], localImag[lower])
+                let magUpper = hypotf(localReal[upper], localImag[upper])
+                let mag = (magLower + (magUpper - magLower) * frac) * normScale
+                if mag.isFinite { peak = mag }
+            } else {
+                let bin0 = max(1, min(half - 1, Int(f0 / binWidth)))
+                let bin1 = max(bin0 + 1, min(half, Int(f1 / binWidth) + 1))
+                for k in bin0..<bin1 {
+                    let mag = hypotf(localReal[k], localImag[k]) * normScale
+                    if mag.isFinite && mag > peak { peak = mag }
+                }
             }
             // Convert linear magnitude to perceptual dB scale (-58 dB .. -6 dB -> 0..1)
             let db = 20.0 * log10f(max(peak, 1e-5))

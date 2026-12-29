@@ -250,6 +250,10 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     }
 
     let dspProcessor = XmusicDspProcessor()
+
+    /// `AVPlayer` fallback playback bypasses the DSP tap, so the analyzer stays silent there.
+    var hasLiveSpectrum: Bool { !usingFallback }
+
     let streamCache: AudioStreamCache
 
     private let engine = AVAudioEngine()

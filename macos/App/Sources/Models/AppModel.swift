@@ -685,6 +685,14 @@ final class AppStateModel {
         MusicSdkRegistry.coreVersion
     }
 
+    var spectrumAnalyzer: AudioSpectrumAnalyzer {
+        audioBackend.dspProcessor.spectrum
+    }
+
+    var hasLiveSpectrum: Bool {
+        audioBackend.hasLiveSpectrum
+    }
+
     var effectiveAccentColor: Color {
         if settings.dynamicCoverColor, let coverRGB = dynamicCoverAccent {
             return Color(red: coverRGB.r, green: coverRGB.g, blue: coverRGB.b)

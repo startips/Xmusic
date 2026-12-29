@@ -111,6 +111,16 @@ struct SettingsView: View {
 
                 Toggle("settings.theme.dynamic_bg", isOn: settingBinding(\.dynamicBg))
 
+                Picker(selection: settingBinding(\.macProgressEffect)) {
+                    Text("settings.theme.progress_effect.auto").tag(ProgressEffect.auto)
+                    Text("settings.theme.progress_effect.wave").tag(ProgressEffect.wave)
+                    Text("settings.theme.progress_effect.bars").tag(ProgressEffect.bars)
+                    Text("settings.theme.progress_effect.off").tag(ProgressEffect.off)
+                } label: {
+                    Text("settings.theme.progress_effect")
+                    Text("settings.theme.progress_effect.hint")
+                }
+
                 Toggle("settings.window.menubar_lyric", isOn: settingBinding(\.macMenuBarLyricEnabled))
 
                 Toggle("settings.window.hide_on_close", isOn: settingBinding(\.macHideToMenuBarOnClose))

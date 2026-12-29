@@ -707,6 +707,24 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(hotL.suffix(512).map { abs($0) }.max() ?? 1.0, 0.965)
     }
 
+    func testSpectrumBassBarsDoNotMoveInLockstep() {
+        for sr in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+            let analyzer = AudioSpectrumAnalyzer()
+            analyzer.registerConsumer()
+            // Tone on FFT bin 2: bars approaching it from below must rise gradually.
+            let freq = 2.0 * sr / Double(AudioSpectrumAnalyzer.fftSize)
+            let tone = (0..<AudioSpectrumAnalyzer.fftSize).map { i in
+                Float(0.02 * sin(2.0 * .pi * freq * Double(i) / sr))
+            }
+            tone.withUnsafeBufferPointer { buf in
+                analyzer.pushMonoSamples(buf.baseAddress!, count: buf.count, sampleRate: sr)
+            }
+            let bars = analyzer.sampleSpectrum().bars
+            XCTAssertTrue(bars.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 })
+            XCTAssertGreaterThanOrEqual(Set(bars[0..<5]).count, 4, "Bass bars collapsed onto one FFT bin at \(sr) Hz")
+        }
+    }
+
     func testTasteProfileStoreAndAudioStreamCacheEviction() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("xmusic-m4-test-\(UUID().uuidString)", isDirectory: true)
@@ -779,6 +797,17 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertEqual(parsed.macPlayMode, .random)
         let exported = SettingsCodec.exportSyncableSettings(rawJSON: merged, includeApiSource: true)
         XCTAssertNil(exported["macos.playMode"])
+
+        // macos.progressEffect defaults to auto, round-trips, and stays local as well
+        XCTAssertEqual(AppSettings().macProgressEffect, .auto)
+        XCTAssertEqual(ProgressEffect.fromSetting(nil), .auto)
+        XCTAssertEqual(ProgressEffect.fromSetting("future_effect"), .auto)
+        for effect in ProgressEffect.allCases {
+            settings.macProgressEffect = effect
+            let raw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: merged, settings: settings)
+            XCTAssertEqual(SettingsCodec.parseSettingsJSON(raw).macProgressEffect, effect)
+            XCTAssertNil(SettingsCodec.exportSyncableSettings(rawJSON: raw, includeApiSource: true)["macos.progressEffect"])
+        }
 
         // 3. PlaybackQueuePlanner behavior across all 4 modes
         let tracks = (1...5).map { i in
