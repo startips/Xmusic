@@ -33,6 +33,60 @@ private final class MockNativeHttp: NativeHttpClient, @unchecked Sendable {
     }
 }
 
+/// Sync server stub that answers after 150 ms and records which uploads completed or were cancelled.
+private final class SlowSyncURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var completedModules: [String: Int] = [:]
+    nonisolated(unsafe) private static var cancelled = 0
+    nonisolated(unsafe) private static var revision = 0
+    private var isDone = false
+
+    static func reset() {
+        lock.withLock {
+            completedModules = [:]
+            cancelled = 0
+        }
+    }
+
+    static func completed(_ module: String) -> Int { lock.withLock { completedModules[module] ?? 0 } }
+    static var cancelledCount: Int { lock.withLock { cancelled } }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.scheme == "https" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { [self] in
+            guard let url = request.url else { return }
+            let body: [String: Any]? = Self.lock.withLock {
+                guard !isDone else { return nil }
+                isDone = true
+                if url.path.hasSuffix("/auth/pair") {
+                    return ["deviceId": "dev_slow", "token": "tok", "serverName": "Slow"]
+                }
+                Self.revision += 1
+                if request.httpMethod == "POST" {
+                    Self.completedModules[url.lastPathComponent, default: 0] += 1
+                }
+                return ["revision": Self.revision, "deviceCount": 1, "modules": [String: Any]()]
+            }
+            guard let body,
+                  let data = try? JSONSerialization.data(withJSONObject: body),
+                  let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { return }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {
+        Self.lock.withLock {
+            guard !isDone else { return }
+            isDone = true
+            Self.cancelled += 1
+        }
+    }
+}
+
 private struct GoldenFixtures: Decodable {
     struct AesVectors: Decodable {
         let keyUTF8: String
@@ -601,6 +655,48 @@ final class XmusicCoreTests: XCTestCase {
         await client.unpair()
         let afterUnpair = await client.currentState()
         XCTAssertFalse(afterUnpair.isPaired)
+    }
+
+    func testSyncUploadsSurviveEditsArrivingMidRequest() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-sync-debounce-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        SlowSyncURLProtocol.reset()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [SlowSyncURLProtocol.self]
+        let client = XmusicSyncClient(
+            storage: storage,
+            playlists: PlaylistRepository(storage: storage),
+            stats: ListeningStatsRepository(storage: storage),
+            userApis: UserApiRepository(storage: storage),
+            session: URLSession(configuration: cfg),
+            tokenStore: InMemorySyncTokenStore(),
+            debounceDelay: .milliseconds(200),
+            statsDebounceDelay: .milliseconds(300),
+            getCurrentSettings: { AppSettings() },
+            applyRestoredSettings: { _, _ in }
+        )
+        try await client.pair(serverUrl: "https://sync.test.local", secret: "code", deviceName: "Test Mac")
+
+        // Stats keep arriving faster than the delay, as they do during playback.
+        SlowSyncURLProtocol.reset()
+        for _ in 0..<20 {
+            await client.markDirty(.listeningStats)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertGreaterThanOrEqual(SlowSyncURLProtocol.completed("listening_stats"), 2, "Continuous edits must not starve uploads")
+
+        // An edit landing while the previous upload is in flight must not abort it.
+        await client.markDirty(.dislikeRules)
+        try await Task.sleep(for: .milliseconds(280))
+        await client.markDirty(.dislikeRules)
+        try await Task.sleep(for: .milliseconds(1_500))
+        XCTAssertEqual(SlowSyncURLProtocol.completed("dislike_rules"), 2)
+        XCTAssertEqual(SlowSyncURLProtocol.cancelledCount, 0)
+        let dirty = await client.currentConfig().dirtyModules
+        XCTAssertTrue(dirty.isEmpty)
+        await client.unpair()
     }
 
     // MARK: - M3: Word-by-Word LyricEngine (LRC / QRC / KRC / YRC / MRC)

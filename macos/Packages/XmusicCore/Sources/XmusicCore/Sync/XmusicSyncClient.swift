@@ -86,7 +86,12 @@ public actor XmusicSyncClient {
     private var syncLockWaiters: [CheckedContinuation<Void, Never>] = []
     private var dirtyGenerations: [String: UInt64] = [:]
 
+    private let debounceDelay: Duration
+    private let statsDebounceDelay: Duration
+    /// Modules still waiting to upload. Entries leave as soon as their upload starts.
     private var debounceTasks: [String: Task<Void, Never>] = [:]
+    /// Debounced uploads in progress; only unpairing cancels these.
+    private var uploadTasks: [String: Task<Void, Never>] = [:]
     private var wsTask: URLSessionWebSocketTask?
     private var wsReceiveTask: Task<Void, Never>?
     private var wsHeartbeatTask: Task<Void, Never>?
@@ -100,6 +105,8 @@ public actor XmusicSyncClient {
         userApis: UserApiRepository,
         session: URLSession? = nil,
         tokenStore: any SyncTokenStore = KeychainSyncTokenStore(),
+        debounceDelay: Duration = .milliseconds(2_500),
+        statsDebounceDelay: Duration = .seconds(15),
         getCurrentSettings: @escaping @Sendable () -> AppSettings,
         applyRestoredSettings: @escaping @Sendable (AppSettings, String) -> Void,
         onEqProfilesRestored: (@Sendable () -> Void)? = nil,
@@ -111,6 +118,8 @@ public actor XmusicSyncClient {
         self.stats = stats
         self.userApis = userApis
         self.tokenStore = tokenStore
+        self.debounceDelay = debounceDelay
+        self.statsDebounceDelay = statsDebounceDelay
         if let session {
             self.session = session
         } else {
@@ -254,6 +263,8 @@ public actor XmusicSyncClient {
         closeWebSocket(reason: "Unpaired")
         for t in debounceTasks.values { t.cancel() }
         debounceTasks.removeAll()
+        for t in uploadTasks.values { t.cancel() }
+        uploadTasks.removeAll()
         if !old.deviceId.isEmpty {
             tokenStore.deleteToken(account: "\(Self.tokenAccountPrefix)\(old.deviceId)")
         }
@@ -320,13 +331,25 @@ public actor XmusicSyncClient {
     }
 
     private func scheduleModuleDebounce(_ moduleId: String) {
-        let delayNs: UInt64 = (moduleId == SyncModule.listeningStats.rawValue) ? 15_000_000_000 : 2_500_000_000
+        let isStats = moduleId == SyncModule.listeningStats.rawValue
+        // Playback records stats about as often as this delay, so restarting the wait would postpone the upload forever.
+        if isStats && debounceTasks[moduleId] != nil { return }
+
+        let delay = isStats ? statsDebounceDelay : debounceDelay
         debounceTasks[moduleId]?.cancel()
         debounceTasks[moduleId] = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: delayNs)
-            guard !Task.isCancelled else { return }
-            await self?.syncSingleModuleInternal(moduleId)
+            try? await Task.sleep(for: delay)
+            await self?.runDebouncedSync(moduleId)
         }
+    }
+
+    /// Moves the module from waiting to uploading in one step, so later edits schedule another upload
+    /// instead of cancelling the request already on its way.
+    private func runDebouncedSync(_ moduleId: String) async {
+        guard !Task.isCancelled else { return }
+        uploadTasks[moduleId] = debounceTasks.removeValue(forKey: moduleId)
+        await syncSingleModuleInternal(moduleId)
+        uploadTasks[moduleId] = nil
     }
 
     private func withSyncLock<T>(_ body: () async throws -> T) async rethrows -> T {
