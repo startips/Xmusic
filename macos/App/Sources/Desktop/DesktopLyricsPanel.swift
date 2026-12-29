@@ -220,7 +220,7 @@ private struct DesktopLyricsOverlayView: View {
                         Image(systemName: "xmark")
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle())
                 .font(.system(size: 11.5))
                 .foregroundStyle(.white.opacity(0.94))
                 .padding(.horizontal, 14)
@@ -228,26 +228,34 @@ private struct DesktopLyricsOverlayView: View {
                 .softGlass(.immersive, in: Capsule(style: .continuous))
             }
 
-            if let line = activeLine {
-                ActiveWordLyricText(line: line, offsetMs: app.playback.lyrics.offsetMs, fontSize: fontSize)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(1)
-                    .shadow(color: .black.opacity(0.85), radius: 4, y: 1)
+            ZStack {
+                if let line = activeLine {
+                    VStack(spacing: 4) {
+                        ActiveWordLyricText(line: line, offsetMs: app.playback.lyrics.offsetMs, fontSize: fontSize)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                            .shadow(color: .black.opacity(0.85), radius: 4, y: 1)
 
-                if app.settings.showLyricTranslation, let trans = line.translation, !trans.isEmpty {
-                    Text(trans)
-                        .font(.system(size: max(11, fontSize * 0.62), weight: .medium))
-                        .foregroundStyle(.white.opacity(0.88))
+                        if app.settings.showLyricTranslation, let trans = line.translation, !trans.isEmpty {
+                            Text(trans)
+                                .font(.system(size: max(11, fontSize * 0.62), weight: .medium))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(1)
+                                .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+                        }
+                    }
+                    .id(line.id)
+                    .transition(Motion.lyricLine)
+                } else {
+                    Text(app.playback.currentTrack?.name ?? String(localized: "desktop_lyrics.idle"))
+                        .font(.system(size: fontSize * 0.85, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
                         .lineLimit(1)
-                        .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+                        .shadow(color: .black.opacity(0.85), radius: 4, y: 1)
+                        .transition(Motion.lyricLine)
                 }
-            } else {
-                Text(app.playback.currentTrack?.name ?? String(localized: "desktop_lyrics.idle"))
-                    .font(.system(size: fontSize * 0.85, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .lineLimit(1)
-                    .shadow(color: .black.opacity(0.85), radius: 4, y: 1)
             }
+            .animation(Motion.lyric, value: activeLine?.id)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)

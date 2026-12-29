@@ -251,7 +251,11 @@ private struct MiniPlayerContentView: View {
                                 fontSize: 12,
                                 size: 24,
                                 foreground: app.playback.isCurrentLiked ? Color.red : Color.secondary,
-                                hoverForeground: app.playback.isCurrentLiked ? Color.red : Color.primary
+                                hoverForeground: app.playback.isCurrentLiked ? Color.red : Color.primary,
+                                likeState: LikeState(
+                                    trackId: app.playback.currentTrack?.id,
+                                    isLiked: app.playback.isCurrentLiked
+                                )
                             ) {
                                 if let cur = app.playback.currentTrack {
                                     app.toggleFavorite(cur)

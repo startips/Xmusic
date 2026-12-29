@@ -60,6 +60,8 @@ struct FluidBgMetalView: View {
 
     let colors: FluidPaletteColors
     let isPlaying: Bool
+    /// `false` while the hosting page is hidden, so window resizes do not redraw an invisible backdrop.
+    var isVisible: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -68,6 +70,7 @@ struct FluidBgMetalView: View {
                 device: device,
                 colors: colors,
                 isPlaying: isPlaying,
+                isVisible: isVisible,
                 reduceMotion: reduceMotion
             )
         } else {
@@ -98,6 +101,7 @@ private struct FluidMTKViewRepresentable: NSViewRepresentable {
     let device: any MTLDevice
     let colors: FluidPaletteColors
     let isPlaying: Bool
+    let isVisible: Bool
     let reduceMotion: Bool
 
     func makeCoordinator() -> FluidMetalCoordinator {
@@ -114,12 +118,12 @@ private struct FluidMTKViewRepresentable: NSViewRepresentable {
         mtkView.preferredFramesPerSecond = 60
         mtkView.clearColor = MTLClearColor(red: 0.082, green: 0.086, blue: 0.090, alpha: 1.0)
         context.coordinator.attach(to: mtkView)
-        context.coordinator.update(colors: colors, isPlaying: isPlaying, reduceMotion: reduceMotion)
+        context.coordinator.update(colors: colors, isPlaying: isPlaying, isVisible: isVisible, reduceMotion: reduceMotion)
         return mtkView
     }
 
     func updateNSView(_ nsView: MTKView, context: Context) {
-        context.coordinator.update(colors: colors, isPlaying: isPlaying, reduceMotion: reduceMotion)
+        context.coordinator.update(colors: colors, isPlaying: isPlaying, isVisible: isVisible, reduceMotion: reduceMotion)
     }
 
     static func dismantleNSView(_ nsView: MTKView, coordinator: FluidMetalCoordinator) {
@@ -185,6 +189,7 @@ final class FluidMetalCoordinator: NSObject, MTKViewDelegate {
     private var reduceMotion = false
     private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var isWindowVisible = true
+    private var isPageVisible = true
 
     private var accumulatedPhaseSec: Double = 0.0
     private var lastFrameSec: Double = 0.0
@@ -232,7 +237,9 @@ final class FluidMetalCoordinator: NSObject, MTKViewDelegate {
         mtkView = nil
     }
 
-    func update(colors: FluidPaletteColors, isPlaying: Bool, reduceMotion: Bool) {
+    func update(colors: FluidPaletteColors, isPlaying: Bool, isVisible: Bool, reduceMotion: Bool) {
+        let becameVisible = isVisible && !isPageVisible
+        isPageVisible = isVisible
         self.isPlaying = isPlaying
         self.reduceMotion = reduceMotion
         let normalized = normalizeColors(colors)
@@ -256,7 +263,7 @@ final class FluidMetalCoordinator: NSObject, MTKViewDelegate {
             }
             syncPauseState(drawOneFrame: true)
         } else {
-            syncPauseState(drawOneFrame: false)
+            syncPauseState(drawOneFrame: becameVisible)
         }
     }
 
@@ -286,7 +293,7 @@ final class FluidMetalCoordinator: NSObject, MTKViewDelegate {
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        if !shouldAnimate && isWindowVisible {
+        if !shouldAnimate && isWindowVisible && isPageVisible {
             view.draw()
         }
     }

@@ -126,8 +126,10 @@ struct CachedAsyncImage<Placeholder: View>: View {
             }
             if let fetched = await ArtworkImageCache.shared.loadImage(urlString: urlString, maxPixelSize: maxPixelSize) {
                 guard !Task.isCancelled else { return }
-                loadedImage = fetched
-                loadedKey = currentKey
+                withAnimation(Motion.fade) {
+                    loadedImage = fetched
+                    loadedKey = currentKey
+                }
             }
         }
     }

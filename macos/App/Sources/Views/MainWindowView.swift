@@ -9,6 +9,7 @@ struct MainWindowView: View {
     @FocusState private var isSearchFieldFocused: Bool
 
     @State private var hoverOcclusion = HoverOcclusionModel()
+    @State private var nowPlayingTransition = NowPlayingTransitionModel()
     @State private var isDropTargeted = false
     @State private var showNewPlaylistSheet = false
     @State private var showImportUrlSheet = false
@@ -55,9 +56,7 @@ struct MainWindowView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 16)
 
-                    if let toast = app.toastMessage {
-                        ToastBannerOverlay(message: toast)
-                    }
+                    ToastHost()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .inspector(isPresented: $app.isInspectorPresented) {
@@ -77,18 +76,14 @@ struct MainWindowView: View {
                     .allowsHitTesting(false)
             }
 
-            // Full-bleed persistent Now Playing overlay (zero MTKView rebuild stall, zero edge gap)
+            // Full-bleed persistent Now Playing overlay (zero MTKView rebuild stall, zero edge gap).
+            // It animates its own parts; moving the whole page would resize the Metal backdrop every frame.
             NowPlayingOverlayView(isPresented: app.isNowPlayingPresented) {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.94)) {
-                    app.isNowPlayingPresented = false
-                }
+                app.isNowPlayingPresented = false
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
-            .opacity(app.isNowPlayingPresented ? 1.0 : 0.0)
-            .offset(y: app.isNowPlayingPresented ? 0 : 42)
             .allowsHitTesting(app.isNowPlayingPresented)
-            .animation(.spring(response: 0.32, dampingFraction: 0.94), value: app.isNowPlayingPresented)
             .zIndex(5)
 
             if app.isCommentsPresented {
@@ -106,17 +101,21 @@ struct MainWindowView: View {
                 .zIndex(8)
             }
 
-            if app.isCommandPalettePresented {
-                CommandPaletteOverlayView(
-                    primaryText: primaryText,
-                    secondaryText: secondaryText
-                )
-                .transition(.opacity)
-                .zIndex(10)
+            ZStack {
+                if app.isCommandPalettePresented {
+                    CommandPaletteOverlayView(
+                        primaryText: primaryText,
+                        secondaryText: secondaryText
+                    )
+                    .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.16), value: app.isCommandPalettePresented)
+            .zIndex(10)
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.90), value: app.isCommentsPresented)
         .environment(hoverOcclusion)
+        .environment(nowPlayingTransition)
         .tint(app.effectiveAccentColor)
         .animation(.easeInOut(duration: 0.45), value: app.dynamicCoverAccent)
         .task {
@@ -145,9 +144,7 @@ struct MainWindowView: View {
                     app.isCommentsPresented = false
                 }
             } else if app.isNowPlayingPresented {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.94)) {
-                    app.isNowPlayingPresented = false
-                }
+                app.isNowPlayingPresented = false
             } else if app.showSearchTips {
                 app.dismissSearchTips()
             } else if app.activeSongListDetail != nil {
@@ -385,22 +382,26 @@ struct MainWindowView: View {
     }
 }
 
-private struct ToastBannerOverlay: View {
-    let message: String
+/// Isolated host so toast changes animate without touching the rest of the window.
+private struct ToastHost: View {
+    @Environment(AppStateModel.self) private var app
 
     var body: some View {
-        VStack {
-            Text(message)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .softGlass(.floatingIsland, in: Capsule(style: .continuous))
-                .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
-                .padding(.top, 14)
-            Spacer()
+        ZStack(alignment: .top) {
+            Color.clear
+            if let message = app.toastMessage {
+                Text(message)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .softGlass(.floatingIsland, in: Capsule(style: .continuous))
+                    .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+                    .padding(.top, 14)
+                    .transition(Motion.toast)
+            }
         }
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .animation(Motion.pop, value: app.toastMessage)
         .allowsHitTesting(false)
     }
 }
@@ -432,6 +433,18 @@ private struct QueueInspectorContainerView: View {
 /// - Rigid inner minimum width (`minWidth: 212`) clipped inside the split pane so sidebar expand/collapse
 ///   glides smoothly like a solid drawer instead of squishing and snapping halfway.
 private struct MainSidebarView: View {
+    /// Rows keep their original order for the whole drag and only shift by offset, so the dragged row
+    /// tracks the pointer exactly; the new order is applied once the drop has settled.
+    private struct PlaylistDrag {
+        let id: String
+        let startIndex: Int
+        let playlists: [UserPlaylistInfo]
+        var targetIndex: Int
+        var offsetY: CGFloat = 0
+        var hasMoved = false
+        var isSettling = false
+    }
+
     @Environment(AppStateModel.self) private var app
     @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     let onOpenNewPlaylist: () -> Void
@@ -440,9 +453,7 @@ private struct MainSidebarView: View {
     @Binding var renameDraft: String
 
     @State private var hoveredSelection: SidebarSelection? = nil
-    @State private var draggingPlaylistId: String? = nil
-    @State private var dragOffsetY: CGFloat = 0
-    @State private var workingPlaylists: [UserPlaylistInfo] = []
+    @State private var playlistDrag: PlaylistDrag? = nil
     @Namespace private var hoverNS
     @Namespace private var selectedNS
 
@@ -451,8 +462,8 @@ private struct MainSidebarView: View {
     var body: some View {
         let accent = app.effectiveAccentColor
         let currentSelection = app.selectedSidebar ?? .search
-        let activeHover: SidebarSelection? = (hoverOcclusion.isOverModal || draggingPlaylistId != nil) ? nil : hoveredSelection
-        let displayedPlaylists = draggingPlaylistId != nil ? workingPlaylists : app.userPlaylists
+        let activeHover: SidebarSelection? = (hoverOcclusion.isOverModal || playlistDrag != nil) ? nil : hoveredSelection
+        let displayedPlaylists = playlistDrag?.playlists ?? app.userPlaylists
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
@@ -544,10 +555,11 @@ private struct MainSidebarView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(displayedPlaylists) { list in
+                        ForEach(Array(displayedPlaylists.enumerated()), id: \.element.id) { index, list in
                             let sel = SidebarSelection.userPlaylist(list.id)
                             let selected = currentSelection == sel
-                            let isDragged = draggingPlaylistId == list.id
+                            let isDragged = playlistDrag?.id == list.id
+                            let isLifted = isDragged && playlistDrag?.isSettling == false
                             let cover = app.tracksForPlaylist(list.id).first?.img
 
                             sidebarRowButton(
@@ -602,16 +614,19 @@ private struct MainSidebarView: View {
                                 .padding(.vertical, 6.5)
                             }
                             .background {
-                                if isDragged {
+                                if isLifted {
+                                    // Opaque base keeps the rows underneath from showing through.
                                     Capsule(style: .continuous)
-                                        .fill(accent.opacity(0.16))
-                                        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                                        .fill(Color(nsColor: .windowBackgroundColor))
+                                        .overlay(Capsule(style: .continuous).fill(accent.opacity(0.20)))
+                                        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
                                 }
                             }
-                            .scaleEffect(isDragged ? 1.03 : 1.0)
-                            .offset(y: isDragged ? dragOffsetY : 0)
+                            .scaleEffect(isLifted ? Motion.scale(1.04) : 1.0)
+                            .animation(Motion.pop, value: isLifted)
+                            .offset(y: playlistRowOffset(index: index, isDragged: isDragged))
+                            .animation(isDragged ? nil : Motion.glide, value: playlistDrag?.targetIndex)
                             .zIndex(isDragged ? 20 : 0)
-                            .animation(.spring(response: 0.24, dampingFraction: 0.84), value: displayedPlaylists.map(\.id))
                             .simultaneousGesture(
                                 LongPressGesture(minimumDuration: 0.22)
                                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("myPlaylistsList")))
@@ -620,19 +635,15 @@ private struct MainSidebarView: View {
                                         case .first(true):
                                             break
                                         case .second(true, let drag):
-                                            if draggingPlaylistId == nil {
-                                                workingPlaylists = app.userPlaylists
-                                                draggingPlaylistId = list.id
-                                                dragOffsetY = 0
-                                            }
-                                            guard draggingPlaylistId == list.id, let drag else { return }
+                                            beginPlaylistDragIfNeeded(id: list.id)
+                                            guard let drag else { return }
                                             handlePlaylistDragChanged(id: list.id, translationY: drag.translation.height)
                                         default:
                                             break
                                         }
                                     }
                                     .onEnded { _ in
-                                        finishPlaylistDrag()
+                                        finishPlaylistDrag(id: list.id)
                                     }
                             )
                             .contextMenu {
@@ -665,37 +676,76 @@ private struct MainSidebarView: View {
         .scrollEdgeEffectStyle(.soft, for: .all)
         .onHover { inside in
             if !inside {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                withAnimation(Motion.glide) {
                     hoveredSelection = nil
                 }
             }
         }
     }
 
-    private func handlePlaylistDragChanged(id: String, translationY: CGFloat) {
-        guard let fromIdx = workingPlaylists.firstIndex(where: { $0.id == id }) else { return }
-        let step = Self.playlistRowPitch
-        let deltaSlots = Int((translationY / step).rounded())
-        let targetIdx = min(max(0, fromIdx + deltaSlots), workingPlaylists.count - 1)
-        if targetIdx != fromIdx {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                let moved = workingPlaylists.remove(at: fromIdx)
-                workingPlaylists.insert(moved, at: targetIdx)
-            }
-        }
-        dragOffsetY = translationY - CGFloat(targetIdx - fromIdx) * step
+    private func playlistRowOffset(index: Int, isDragged: Bool) -> CGFloat {
+        guard let drag = playlistDrag else { return 0 }
+        if isDragged { return drag.offsetY }
+        if index > drag.startIndex && index <= drag.targetIndex { return -Self.playlistRowPitch }
+        if index < drag.startIndex && index >= drag.targetIndex { return Self.playlistRowPitch }
+        return 0
     }
 
-    private func finishPlaylistDrag() {
-        guard draggingPlaylistId != nil else { return }
-        let orderedIds = workingPlaylists.map(\.id)
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-            draggingPlaylistId = nil
-            dragOffsetY = 0
+    private func beginPlaylistDragIfNeeded(id: String) {
+        if let current = playlistDrag {
+            guard current.isSettling else { return }
+            // Grabbed another row before the previous drop finished settling.
+            endPlaylistDrag()
         }
-        if orderedIds.count > 1 {
+        let playlists = app.userPlaylists
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlistDrag = PlaylistDrag(id: id, startIndex: index, playlists: playlists, targetIndex: index)
+    }
+
+    private func handlePlaylistDragChanged(id: String, translationY: CGFloat) {
+        guard var drag = playlistDrag, drag.id == id, !drag.isSettling else { return }
+        let pitch = Self.playlistRowPitch
+        let slack: CGFloat = 12
+        let lowest = -CGFloat(drag.startIndex) * pitch - slack
+        let highest = CGFloat(drag.playlists.count - 1 - drag.startIndex) * pitch + slack
+        drag.offsetY = min(max(translationY, lowest), highest)
+        if abs(translationY) > 4 { drag.hasMoved = true }
+
+        // Needs slightly more than half a row, so a hand resting on the boundary does not flip neighbours back and forth.
+        let slots = drag.offsetY / pitch
+        if abs(slots - CGFloat(drag.targetIndex - drag.startIndex)) > 0.58 {
+            let target = drag.startIndex + Int(slots.rounded())
+            drag.targetIndex = min(max(0, target), drag.playlists.count - 1)
+        }
+        playlistDrag = drag
+    }
+
+    private func finishPlaylistDrag(id: String) {
+        guard let drag = playlistDrag, drag.id == id, !drag.isSettling else { return }
+        guard drag.hasMoved else {
+            endPlaylistDrag()
+            return
+        }
+        if drag.targetIndex != drag.startIndex {
+            var orderedIds = drag.playlists.map(\.id)
+            orderedIds.remove(at: drag.startIndex)
+            orderedIds.insert(id, at: drag.targetIndex)
             app.reorderUserPlaylists(orderedIds: orderedIds)
         }
+        withAnimation(Motion.glide) {
+            playlistDrag?.isSettling = true
+            playlistDrag?.offsetY = CGFloat(drag.targetIndex - drag.startIndex) * Self.playlistRowPitch
+        } completion: {
+            guard playlistDrag?.id == id, playlistDrag?.isSettling == true else { return }
+            endPlaylistDrag()
+        }
+    }
+
+    /// Swaps offsets for the real order in one unanimated step; both place every row at the same spot.
+    private func endPlaylistDrag() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { playlistDrag = nil }
     }
 
     @ViewBuilder
@@ -707,7 +757,9 @@ private struct MainSidebarView: View {
         @ViewBuilder label: () -> Content
     ) -> some View {
         Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            // Releasing a dragged row also ends its button press; that is a drop, not a click.
+            if let drag = playlistDrag, drag.hasMoved, selection == .userPlaylist(drag.id) { return }
+            withAnimation(Motion.glide) {
                 app.selectedSidebar = selection
             }
         } label: {
@@ -719,16 +771,16 @@ private struct MainSidebarView: View {
                                 .matchedGeometryEffect(id: "sidebarHoverPill", in: hoverNS)
                         }
                         if isSelected {
-                            SlidingCapsuleHighlight(kind: .selected(accent))
+                            SlidingCapsuleHighlight(kind: .selected(accent), axis: .vertical)
                                 .matchedGeometryEffect(id: "sidebarSelectedPill", in: selectedNS)
                         }
                     }
                 }
                 .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
         .onHover { inside in
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
+            withAnimation(Motion.hover) {
                 if inside {
                     hoveredSelection = selection
                 } else if hoveredSelection == selection {
@@ -763,6 +815,7 @@ private struct CommandPaletteOverlayView: View {
     let secondaryText: Color
 
     @State private var hoveredRowId: String? = nil
+    @State private var isCardShown = false
     @Namespace private var cmdHoverNS
 
     var body: some View {
@@ -858,9 +911,7 @@ private struct CommandPaletteOverlayView: View {
                         }
 
                         commandRow(id: "cmd:np", "command.palette.now_playing", systemImage: "sparkles.tv", shortcut: "") {
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.94)) {
-                                app.isNowPlayingPresented.toggle()
-                            }
+                            app.isNowPlayingPresented.toggle()
                         }
                         commandRow(id: "cmd:mode", "play_mode.cycle", systemImage: app.playback.playMode.symbolName, shortcut: "⌘⇧P") {
                             app.cyclePlayMode()
@@ -887,7 +938,7 @@ private struct CommandPaletteOverlayView: View {
                 .frame(maxHeight: 360)
                 .onHover { inside in
                     if !inside {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                        withAnimation(Motion.row) {
                             hoveredRowId = nil
                         }
                     }
@@ -896,7 +947,11 @@ private struct CommandPaletteOverlayView: View {
             .frame(width: 560)
             .softGlass(.floatingIsland, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .shadow(color: .black.opacity(0.28), radius: 32, y: 14)
-            .onAppear { isCommandInputFocused = true }
+            .scaleEffect(isCardShown ? 1 : Motion.scale(0.88))
+            .onAppear {
+                isCommandInputFocused = true
+                withAnimation(Motion.pop) { isCardShown = true }
+            }
         }
     }
 
@@ -918,7 +973,7 @@ private struct CommandPaletteOverlayView: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+            withAnimation(Motion.row) {
                 if inside {
                     hoveredRowId = id
                 } else if hoveredRowId == id {
@@ -978,6 +1033,7 @@ private enum DockSizeClass: Equatable {
 private struct FloatingPlayerDockView: View {
     @Environment(AppStateModel.self) private var app
     @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @Environment(NowPlayingTransitionModel.self) private var nowPlayingTransition
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
@@ -988,63 +1044,74 @@ private struct FloatingPlayerDockView: View {
     var body: some View {
         let isUltraCompact = sizeClass == .ultraCompact
         let coverSize: CGFloat = 40
+        let trackId = app.playback.currentTrack?.id
 
         ZStack(alignment: .bottom) {
             HStack(spacing: isUltraCompact ? 8 : 10) {
                 // Rounded-square artwork matching Now Playing + expand trigger
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.94)) {
-                        app.isNowPlayingPresented = true
-                    }
+                    app.isNowPlayingPresented = true
                 } label: {
                     ZStack {
                         CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 128) {
                             artworkPlaceholder
                         }
+                        .frame(width: coverSize, height: coverSize)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .id(trackId)
+                        .transition(Motion.trackSwap(direction: app.playback.trackSwapDirection, distance: 26))
                         if isCoverHovered {
-                            Color.black.opacity(0.32)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.black.opacity(0.32))
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                         }
                     }
                     .frame(width: coverSize, height: coverSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .animation(Motion.pop, value: trackId)
                     .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
-                    .scaleEffect(isCoverHovered ? 1.05 : 1.0)
-                    .animation(.easeOut(duration: 0.16), value: isCoverHovered)
+                    .scaleEffect(isCoverHovered ? Motion.scale(1.08) : 1.0)
+                    .animation(Motion.hover, value: isCoverHovered)
+                    .opacity(nowPlayingTransition.isCoverAway ? 0 : 1)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.90))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                    nowPlayingTransition.dockCoverFrame = $0
+                }
                 .onHover { isCoverHovered = $0 }
                 .help(String(localized: "command.palette.now_playing"))
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(primaryText)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                ZStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(primaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
-                        if let badge = resolvedQualityBadge {
-                            Text(badge.text)
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(accentColor)
-                                .padding(.horizontal, 5)
-                                .frame(height: 15)
-                                .background(accentColor.opacity(0.14), in: Capsule())
-                                .fixedSize()
+                            if let badge = resolvedQualityBadge {
+                                Text(badge.text)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(accentColor)
+                                    .padding(.horizontal, 5)
+                                    .frame(height: 15)
+                                    .background(accentColor.opacity(0.14), in: Capsule())
+                                    .fixedSize()
+                            }
                         }
-                    }
 
-                    DockSubtitleText(secondaryText: secondaryText)
+                        DockSubtitleText(secondaryText: secondaryText)
+                    }
+                    .id(trackId)
+                    .transition(Motion.trackSwap(direction: app.playback.trackSwapDirection, distance: 18))
                 }
+                .animation(Motion.pop, value: trackId)
                 .frame(minWidth: 72, maxWidth: isUltraCompact ? 130 : 205, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.94)) {
-                        app.isNowPlayingPresented = true
-                    }
+                    app.isNowPlayingPresented = true
                 }
 
                 Spacer(minLength: 4)
@@ -1073,12 +1140,14 @@ private struct FloatingPlayerDockView: View {
                                 Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 13.5, weight: .bold))
                                     .foregroundStyle(.white)
+                                    .contentTransition(Motion.symbolSwap)
                                     .offset(x: app.playback.isPlaying ? 0 : 1)
                             }
                         }
+                        .animation(Motion.pop, value: app.playback.isPlaying)
                         .frame(width: 34, height: 34)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.82))
                     .help(String(localized: "dock.play_pause"))
 
                     HoverCapsuleIconButton(
@@ -1103,7 +1172,8 @@ private struct FloatingPlayerDockView: View {
                         fontSize: 13,
                         size: 28,
                         foreground: app.playback.isCurrentLiked ? Color.red : secondaryText,
-                        hoverForeground: app.playback.isCurrentLiked ? Color.red : primaryText
+                        hoverForeground: app.playback.isCurrentLiked ? Color.red : primaryText,
+                        likeState: LikeState(trackId: trackId, isLiked: app.playback.isCurrentLiked)
                     ) {
                         if let cur = app.playback.currentTrack {
                             app.toggleFavorite(cur)
@@ -1140,7 +1210,8 @@ private struct FloatingPlayerDockView: View {
                         fontSize: 13,
                         size: 28,
                         foreground: app.isInspectorPresented ? accentColor : secondaryText,
-                        hoverForeground: app.isInspectorPresented ? accentColor : primaryText
+                        hoverForeground: app.isInspectorPresented ? accentColor : primaryText,
+                        bounceTrigger: app.playback.queueInsertCount
                     ) {
                         app.toggleQueueInspector()
                     }
@@ -1545,7 +1616,7 @@ private struct QueueInspectorView: View {
                                 secondaryText: secondaryText,
                                 onPlay: { onPlay(track) },
                                 onHoverChanged: { inside in
-                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                    withAnimation(Motion.row) {
                                         if inside {
                                             hoveredTrackId = track.id
                                         } else if hoveredTrackId == track.id {
@@ -1562,7 +1633,7 @@ private struct QueueInspectorView: View {
                 .scrollEdgeEffectStyle(.soft, for: .all)
                 .onHover { inside in
                     if !inside {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                        withAnimation(Motion.row) {
                             hoveredTrackId = nil
                         }
                     }

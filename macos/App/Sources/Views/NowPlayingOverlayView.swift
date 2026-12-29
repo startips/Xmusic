@@ -9,36 +9,64 @@ struct NowPlayingOverlayView: View {
     @Environment(AppStateModel.self) private var app
     let isPresented: Bool
     let onDismiss: () -> Void
+    @Environment(NowPlayingTransitionModel.self) private var transition
     @State private var isDismissHovered = false
+    /// Page exists on screen, including while it is still animating out.
+    @State private var isMounted = false
+    /// Drives every open/close animation.
+    @State private var isExpanded = false
+    @State private var stageTask: Task<Void, Never>?
 
     var body: some View {
-        let baseRGB = app.playback.fluidColors.base
-        ZStack(alignment: .bottom) {
-            // Instant full-bleed base fill guarantees zero flash even on very first frame
-            Color(
-                red: Double(baseRGB.x),
-                green: Double(baseRGB.y),
-                blue: Double(baseRGB.z)
-            )
-            .ignoresSafeArea()
-
-            if app.settings.dynamicBg {
-                FluidBgMetalView(
-                    colors: app.playback.fluidColors,
-                    isPlaying: isPresented && app.playback.isPlaying
-                )
-                .ignoresSafeArea()
-
-                // Light scrim preserving vivid fluid motion while ensuring lyric WCAG AA+ contrast
-                Color.black.opacity(0.14)
-                    .ignoresSafeArea()
-            } else {
-                staticBackdrop
-                    .ignoresSafeArea()
+        page
+            .opacity(isMounted ? 1 : 0)
+            .onChange(of: isPresented, initial: true) { _, presented in
+                stageTask?.cancel()
+                if presented { open() } else { close() }
             }
+    }
+
+    private func setMounted(_ mounted: Bool) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            isMounted = mounted
+            transition.isCoverAway = mounted
+        }
+    }
+
+    private func open() {
+        setMounted(true)
+        stageTask = Task { @MainActor in
+            // Lets the lyric list build and scroll into place first; doing that mid-animation drops frames.
+            try? await Task.sleep(for: .milliseconds(8))
+            guard !Task.isCancelled else { return }
+            isExpanded = true
+        }
+    }
+
+    private func close() {
+        isExpanded = false
+        guard isMounted else { return }
+        stageTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Motion.isReduced ? 260 : 480))
+            guard !Task.isCancelled else { return }
+            setMounted(false)
+        }
+    }
+
+    private var page: some View {
+        ZStack(alignment: .bottom) {
+            backdrop
+                .opacity(isExpanded ? 1 : 0)
+                .animation(
+                    isExpanded ? .easeOut(duration: 0.24) : .easeInOut(duration: 0.26).delay(0.05),
+                    value: isExpanded
+                )
 
             VStack(spacing: 0) {
                 topBar
+                    .nowPlayingContent(isExpanded: isExpanded, order: 0)
                     .padding(.horizontal, 24)
                     .padding(.top, 34)
                     .padding(.bottom, 4)
@@ -78,11 +106,13 @@ struct NowPlayingOverlayView: View {
                             playBtnSize: playBtnSize
                         )
                         .frame(width: leftWidth, height: leftBlockHeight)
+                        .zIndex(1)
 
-                        if isPresented {
+                        if isMounted {
                             NowPlayingLyricColumnView()
                                 .frame(maxWidth: .infinity)
                                 .frame(height: leftBlockHeight)
+                                .nowPlayingContent(isExpanded: isExpanded, order: 2)
                         } else {
                             Color.clear
                                 .frame(maxWidth: .infinity)
@@ -95,11 +125,40 @@ struct NowPlayingOverlayView: View {
                     .clipped()
                 }
             }
-            .offset(y: isPresented ? 0 : 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private var backdrop: some View {
+        let baseRGB = app.playback.fluidColors.base
+        ZStack {
+            // Instant full-bleed base fill guarantees zero flash even on very first frame
+            Color(
+                red: Double(baseRGB.x),
+                green: Double(baseRGB.y),
+                blue: Double(baseRGB.z)
+            )
+            .ignoresSafeArea()
+
+            if app.settings.dynamicBg {
+                FluidBgMetalView(
+                    colors: app.playback.fluidColors,
+                    isPlaying: isPresented && app.playback.isPlaying,
+                    isVisible: isMounted
+                )
+                .ignoresSafeArea()
+
+                // Light scrim preserving vivid fluid motion while ensuring lyric WCAG AA+ contrast
+                Color.black.opacity(0.14)
+                    .ignoresSafeArea()
+            } else {
+                staticBackdrop
+                    .ignoresSafeArea()
+            }
+        }
     }
 
     /// Clean calm static backdrop when `dynamicBg` is disabled so ON vs OFF is unmistakable.
@@ -130,7 +189,7 @@ struct NowPlayingOverlayView: View {
                 .softGlass(.immersive, in: Capsule(style: .continuous), isHovered: isDismissHovered)
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
             .onHover { isDismissHovered = $0 }
             .animation(.easeOut(duration: 0.16), value: isDismissHovered)
             .keyboardShortcut(.cancelAction)
@@ -153,44 +212,63 @@ struct NowPlayingOverlayView: View {
         let qualityBadge = QualityBadge.from(rawType: app.playback.actualQuality)
             ?? app.playback.currentTrack?.bestQualityBadge()
 
+        let trackId = app.playback.currentTrack?.id
+        let swapDirection = app.playback.trackSwapDirection
+
         return VStack(spacing: vSpacing) {
-            CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 720) {
-                coverPlaceholder
+            NowPlayingCoverView(isExpanded: isExpanded, side: coverSide, cornerRadius: compact ? 16 : 22) { cornerRadius in
+                ZStack {
+                    CachedAsyncImage(urlString: app.playback.currentTrack?.img, maxPixelSize: 720) {
+                        coverPlaceholder
+                    }
+                    .frame(width: coverSide, height: coverSide)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .id(trackId)
+                    .transition(Motion.trackSwap(direction: swapDirection, distance: 90))
+                }
+                .frame(width: coverSide, height: coverSide)
+                .animation(Motion.pop, value: trackId)
+                .shadow(color: coverGlowColor.opacity(isExpanded ? 0.36 : 0), radius: compact ? 26 : 38, y: compact ? 8 : 14)
+                .shadow(color: .black.opacity(isExpanded ? 0.42 : 0), radius: compact ? 16 : 24, y: compact ? 10 : 14)
+                // Collapsed artwork must match the dock slot exactly, so the paused shrink applies only while expanded.
+                .scaleEffect(app.playback.isPlaying || !isExpanded ? 1.0 : 0.94)
+                .animation(Motion.breath, value: app.playback.isPlaying)
             }
-            .frame(width: coverSide, height: coverSide)
-            .clipShape(RoundedRectangle(cornerRadius: compact ? 16 : 22, style: .continuous))
-            .shadow(color: coverGlowColor.opacity(0.36), radius: compact ? 26 : 38, y: compact ? 8 : 14)
-            .shadow(color: .black.opacity(0.42), radius: compact ? 16 : 24, y: compact ? 10 : 14)
-            .scaleEffect(app.playback.isPlaying ? 1.0 : 0.94)
-            .animation(.spring(response: 0.45, dampingFraction: 0.82), value: app.playback.isPlaying)
+            .zIndex(1)
 
             // Fused title + SD/HQ/SQ/HR badge on top row, clean artist name below
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
-                        .font(.system(size: compact ? 19 : 22, weight: .bold))
-                        .foregroundStyle(.white)
+            ZStack {
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(app.playback.currentTrack?.name ?? String(localized: "dock.no_track"))
+                            .font(.system(size: compact ? 19 : 22, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if let badge = qualityBadge {
+                            Text(badge.text)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(.white.opacity(0.16), in: Capsule())
+                                .fixedSize()
+                        }
+                    }
+
+                    Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
+                        .font(.system(size: compact ? 13 : 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.76))
                         .lineLimit(1)
                         .truncationMode(.tail)
-
-                    if let badge = qualityBadge {
-                        Text(badge.text)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .background(.white.opacity(0.16), in: Capsule())
-                            .fixedSize()
-                    }
                 }
-
-                Text(app.playback.currentTrack?.singer ?? String(localized: "dock.no_artist"))
-                    .font(.system(size: compact ? 13 : 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.76))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                .id(trackId)
+                .transition(Motion.trackSwap(direction: swapDirection, distance: 44))
             }
+            .animation(Motion.pop, value: trackId)
             .frame(maxWidth: contentWidth)
+            .nowPlayingContent(isExpanded: isExpanded, order: 0)
 
             if let errorMsg = app.playback.errorMessage {
                 HStack(spacing: 8) {
@@ -211,12 +289,13 @@ struct NowPlayingOverlayView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4.5)
                     .softGlass(.immersive, in: Capsule(style: .continuous))
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .frame(maxWidth: contentWidth)
                 .softGlass(.immersive, in: RoundedRectangle(cornerRadius: 12, style: .continuous), tint: Color.red.opacity(0.26))
+                .nowPlayingContent(isExpanded: isExpanded, order: 1)
             }
 
             // Single unified elastic luminous progress bar
@@ -227,6 +306,7 @@ struct NowPlayingOverlayView: View {
                 app.seek(to: target)
             }
             .frame(maxWidth: contentWidth)
+            .nowPlayingContent(isExpanded: isExpanded, order: 1)
 
             HStack(spacing: compact ? 14 : 18) {
                 LiquidGlassCircleButton(
@@ -262,14 +342,16 @@ struct NowPlayingOverlayView: View {
                             Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: compact ? 19 : 21, weight: .bold))
                                 .foregroundStyle(.black)
+                                .contentTransition(Motion.symbolSwap)
                                 .offset(x: app.playback.isPlaying ? 0 : 1.5)
                         }
                     }
+                    .animation(Motion.pop, value: app.playback.isPlaying)
                     .frame(width: playBtnSize, height: playBtnSize)
                     .background(Circle().fill(.white.opacity(0.95)))
                     .shadow(color: .white.opacity(0.24), radius: 14, y: 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.84))
 
                 LiquidGlassCircleButton(
                     systemImage: "forward.fill",
@@ -287,7 +369,8 @@ struct NowPlayingOverlayView: View {
                     fontSize: compact ? 15 : 16,
                     size: 38,
                     tint: app.playback.isCurrentLiked ? Color.red : .white.opacity(0.86),
-                    useClearGlass: true
+                    useClearGlass: true,
+                    likeState: LikeState(trackId: trackId, isLiked: app.playback.isCurrentLiked)
                 ) {
                     if let cur = app.playback.currentTrack {
                         app.toggleFavorite(cur)
@@ -295,6 +378,7 @@ struct NowPlayingOverlayView: View {
                 }
                 .help("⌘L")
             }
+            .nowPlayingContent(isExpanded: isExpanded, order: 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -412,7 +496,7 @@ private struct NowPlayingLyricColumnView: View {
                                     .padding(.vertical, 8)
                                     .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                             .softGlass(.immersive, in: Capsule(style: .continuous))
                             .padding(.bottom, 16)
                         }
@@ -440,7 +524,7 @@ private struct NowPlayingLyricColumnView: View {
                             )
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
 
                     Button {
                         app.settings.showLyricRoma.toggle()
@@ -458,7 +542,7 @@ private struct NowPlayingLyricColumnView: View {
                             )
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
 
                     Button {
                         app.toggleDesktopLyrics()
@@ -474,7 +558,7 @@ private struct NowPlayingLyricColumnView: View {
                             )
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                     .help("⌘⇧L")
 
                     if app.canShowCommentsForCurrentTrack {
@@ -492,7 +576,7 @@ private struct NowPlayingLyricColumnView: View {
                                 )
                                 .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                         .help(String(localized: "dock.comments"))
                     }
                 }
@@ -576,8 +660,8 @@ private struct LyricLineRowView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(.white.opacity(isHovered ? 0.08 : 0.0))
         )
-        .scaleEffect(isActive ? 1.0 : 0.95, anchor: .center)
-        .animation(.spring(response: 0.42, dampingFraction: 0.90), value: isActive)
+        .scaleEffect(isActive ? 1.0 : (Motion.isLively ? 0.90 : 0.95), anchor: .center)
+        .animation(Motion.lyric, value: isActive)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture(perform: onSeek)

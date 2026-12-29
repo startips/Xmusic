@@ -14,16 +14,24 @@ public enum ThemeMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Playback progress bar animation (macOS-local, never synced).
+/// Playback progress bar animation, shared by the floating dock and Now Playing (macOS-local, never synced).
 public enum ProgressEffect: String, Codable, CaseIterable, Sendable {
-    /// Liquid wave on the floating dock, spectrum capsules on Now Playing.
-    case auto
     case wave
     case bars
     case off
 
     public static func fromSetting(_ value: String?) -> ProgressEffect {
-        value.flatMap { ProgressEffect(rawValue: $0.lowercased()) } ?? .auto
+        value.flatMap { ProgressEffect(rawValue: $0.lowercased()) } ?? .wave
+    }
+}
+
+/// How springy interface animations feel (macOS-local, never synced).
+public enum InterfaceMotion: String, Codable, CaseIterable, Sendable {
+    case lively
+    case calm
+
+    public static func fromSetting(_ value: String?) -> InterfaceMotion {
+        value.flatMap { InterfaceMotion(rawValue: $0.lowercased()) } ?? .lively
     }
 }
 
@@ -76,6 +84,7 @@ public struct AppSettings: Equatable, Sendable {
     public var macOutputDeviceUID: String?
     public var macPlayMode: PlayMode
     public var macProgressEffect: ProgressEffect
+    public var macInterfaceMotion: InterfaceMotion
 
     public init(
         themeMode: ThemeMode = .system,
@@ -121,7 +130,8 @@ public struct AppSettings: Equatable, Sendable {
         macHideToMenuBarOnClose: Bool = true,
         macOutputDeviceUID: String? = nil,
         macPlayMode: PlayMode = .listLoop,
-        macProgressEffect: ProgressEffect = .auto
+        macProgressEffect: ProgressEffect = .wave,
+        macInterfaceMotion: InterfaceMotion = .lively
     ) {
         self.themeMode = themeMode
         self.themeSeedId = themeSeedId
@@ -167,6 +177,7 @@ public struct AppSettings: Equatable, Sendable {
         self.macOutputDeviceUID = macOutputDeviceUID
         self.macPlayMode = macPlayMode
         self.macProgressEffect = macProgressEffect
+        self.macInterfaceMotion = macInterfaceMotion
     }
 }
 
@@ -299,7 +310,8 @@ public enum SettingsCodec {
             macHideToMenuBarOnClose: boolValue(obj["macos.hideToMenuBarOnClose"]) ?? true,
             macOutputDeviceUID: nonEmptyString(obj["macos.outputDeviceUID"]),
             macPlayMode: PlayMode.fromSetting(nonEmptyString(obj["macos.playMode"])),
-            macProgressEffect: ProgressEffect.fromSetting(nonEmptyString(obj["macos.progressEffect"]))
+            macProgressEffect: ProgressEffect.fromSetting(nonEmptyString(obj["macos.progressEffect"])),
+            macInterfaceMotion: InterfaceMotion.fromSetting(nonEmptyString(obj["macos.interfaceMotion"]))
         )
     }
 
@@ -372,6 +384,7 @@ public enum SettingsCodec {
         }
         obj["macos.playMode"] = settings.macPlayMode.rawValue
         obj["macos.progressEffect"] = settings.macProgressEffect.rawValue
+        obj["macos.interfaceMotion"] = settings.macInterfaceMotion.rawValue
 
         let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)

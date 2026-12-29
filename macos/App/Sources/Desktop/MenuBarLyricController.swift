@@ -184,12 +184,12 @@ private struct MenuBarPopoverView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle())
 
                 Button { app.playPreviousTrack() } label: {
                     Image(systemName: "backward.fill")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle())
 
                 Button { app.togglePlayPause() } label: {
                     ZStack {
@@ -197,15 +197,17 @@ private struct MenuBarPopoverView: View {
                         Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
+                            .contentTransition(Motion.symbolSwap)
                     }
+                    .animation(Motion.pop, value: app.playback.isPlaying)
                     .frame(width: 32, height: 32)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle())
 
                 Button { app.playNextTrack() } label: {
                     Image(systemName: "forward.fill")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle())
 
                 Button {
                     if let cur = app.playback.currentTrack {
@@ -214,8 +216,12 @@ private struct MenuBarPopoverView: View {
                 } label: {
                     Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
                         .foregroundStyle(app.playback.isCurrentLiked ? Color.red : Color.secondary)
+                        .likeBurst(
+                            LikeState(trackId: app.playback.currentTrack?.id, isLiked: app.playback.isCurrentLiked),
+                            radius: 16
+                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle())
                 Spacer()
             }
 

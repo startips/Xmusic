@@ -20,6 +20,8 @@ struct MainDetailContentView: View {
     @State private var showAllSongListTagsPopover: Bool = false
     @State private var hoveredRadioCandidateId: String? = nil
     @Namespace private var radioHoverNS
+    @State private var songListEntrance = EntranceGate()
+    @State private var searchSongListEntrance = EntranceGate()
 
     @ViewBuilder
     var body: some View {
@@ -233,7 +235,7 @@ struct MainDetailContentView: View {
                                     )
                                 }
                             }
-                            .animation(.spring(response: 0.22, dampingFraction: 0.88), value: showTips)
+                            .animation(Motion.pop, value: showTips)
 
                             Button("search.action") {
                                 selectedSearchTipIndex = nil
@@ -271,6 +273,7 @@ struct MainDetailContentView: View {
                                 emptyStateView(systemImage: "square.grid.2x2", message: String(localized: "search.songlist.empty"))
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             } else {
+                                let popsIn = searchSongListEntrance.isOpen(for: app.searchSongListResults.first?.searchUniqueKey)
                                 ScrollView {
                                     VStack(spacing: 18) {
                                         LazyVGrid(
@@ -278,7 +281,7 @@ struct MainDetailContentView: View {
                                             alignment: .leading,
                                             spacing: 22
                                         ) {
-                                            ForEach(app.searchSongListResults, id: \.searchUniqueKey) { item in
+                                            ForEach(Array(app.searchSongListResults.enumerated()), id: \.element.searchUniqueKey) { index, item in
                                                 SongListCardView(
                                                     item: item,
                                                     accentColor: app.effectiveAccentColor,
@@ -287,6 +290,7 @@ struct MainDetailContentView: View {
                                                     showSourceBadge: app.searchSource == .all,
                                                     onOpen: { app.openSearchSongList(item) }
                                                 )
+                                                .popIn(isActive: popsIn, index: index)
                                             }
                                         }
 
@@ -612,13 +616,14 @@ struct MainDetailContentView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else {
+                        let popsIn = songListEntrance.isOpen(for: app.songLists.first?.id)
                         ScrollView {
                             LazyVGrid(
                                 columns: [GridItem(.adaptive(minimum: 164, maximum: 204), spacing: 20)],
                                 alignment: .leading,
                                 spacing: 22
                             ) {
-                                ForEach(app.songLists) { item in
+                                ForEach(Array(app.songLists.enumerated()), id: \.element.id) { index, item in
                                     SongListCardView(
                                         item: item,
                                         accentColor: app.effectiveAccentColor,
@@ -626,6 +631,7 @@ struct MainDetailContentView: View {
                                         secondaryText: secondaryText,
                                         onOpen: { app.openSongList(item) }
                                     )
+                                    .popIn(isActive: popsIn, index: index)
                                 }
                             }
                             .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
@@ -841,8 +847,9 @@ struct MainDetailContentView: View {
                                                 tint: selected ? app.effectiveAccentColor.opacity(0.20) : nil
                                             )
                                             .contentShape(Capsule())
+                                            .animation(Motion.fade, value: selected)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.90))
                                 }
                             }
                         }
@@ -893,7 +900,7 @@ struct MainDetailContentView: View {
                                         onToggleLike: { app.toggleFavorite(candidate.track) },
                                         onDislike: { app.dislikeRadioTrack(candidate) },
                                         onHoverChanged: { inside in
-                                            withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                            withAnimation(Motion.row) {
                                                 if inside {
                                                     hoveredRadioCandidateId = candidate.id
                                                 } else if hoveredRadioCandidateId == candidate.id {
@@ -906,7 +913,7 @@ struct MainDetailContentView: View {
                             }
                             .onHover { inside in
                                 if !inside {
-                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                    withAnimation(Motion.row) {
                                         hoveredRadioCandidateId = nil
                                     }
                                 }
@@ -1221,83 +1228,85 @@ private struct SongListCardView: View {
 
     var body: some View {
         let effectiveHovered = isHovered && !hoverOcclusion.isBackgroundOccluded
-        VStack(alignment: .leading, spacing: 9) {
-            // Strictly locked 1:1 square container so covers across the row have identical pixel size
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    CachedAsyncImage(urlString: item.img, maxPixelSize: 380) {
-                        RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous)
-                            .fill(accentColor.opacity(0.14))
-                            .overlay(
-                                Image(systemName: "music.note.list")
-                                    .font(.system(size: 28, weight: .light))
-                                    .foregroundStyle(accentColor.opacity(0.75))
-                            )
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 9) {
+                // Strictly locked 1:1 square container so covers across the row have identical pixel size
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        CachedAsyncImage(urlString: item.img, maxPixelSize: 380) {
+                            RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous)
+                                .fill(accentColor.opacity(0.14))
+                                .overlay(
+                                    Image(systemName: "music.note.list")
+                                        .font(.system(size: 28, weight: .light))
+                                        .foregroundStyle(accentColor.opacity(0.75))
+                                )
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous))
-                .overlay(alignment: .topLeading) {
-                    if showSourceBadge, let filter = SearchSourceFilter(rawValue: item.source) {
-                        Text(filter.labelKey)
-                            .font(.system(size: 10, weight: .semibold))
+                    .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        if showSourceBadge, let filter = SearchSourceFilter(rawValue: item.source) {
+                            Text(filter.labelKey)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7.5)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.46), in: Capsule())
+                                .padding(8)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let playCount = item.playCount, !playCount.isEmpty {
+                            Text(playCount)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Color.black.opacity(0.46), in: Capsule())
+                                .padding(8)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.46), in: Capsule())
-                            .padding(8)
+                            .offset(x: 1)
+                            .frame(width: 34, height: 34)
+                            .background(Color.black.opacity(0.48), in: Circle())
+                            .padding(10)
+                            .opacity(effectiveHovered ? 1 : 0)
+                            .scaleEffect(effectiveHovered ? 1 : Motion.scale(0.6))
                     }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if let playCount = item.playCount, !playCount.isEmpty {
-                        Text(playCount)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color.black.opacity(0.46), in: Capsule())
-                            .padding(8)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .offset(x: 1)
-                        .frame(width: 34, height: 34)
-                        .background(Color.black.opacity(0.48), in: Circle())
-                        .padding(10)
-                        .opacity(effectiveHovered ? 1 : 0)
-                        .scaleEffect(effectiveHovered ? 1 : 0.85)
-                }
-                .shadow(
-                    color: .black.opacity(effectiveHovered ? 0.24 : 0.12),
-                    radius: effectiveHovered ? 18 : 10,
-                    y: effectiveHovered ? 8 : 4
-                )
-                .scaleEffect(effectiveHovered ? 1.025 : 1.0)
-                .animation(.spring(response: 0.28, dampingFraction: 0.82), value: effectiveHovered)
+                    .shadow(
+                        color: .black.opacity(effectiveHovered ? 0.24 : 0.12),
+                        radius: effectiveHovered ? 18 : 10,
+                        y: effectiveHovered ? 8 : 4
+                    )
+                    .scaleEffect(effectiveHovered ? Motion.scale(1.04) : 1.0)
+                    .animation(Motion.hover, value: effectiveHovered)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HoverMarqueeText(
-                    text: item.name,
-                    font: .system(size: 13, weight: .semibold),
-                    color: primaryText,
-                    isHovered: effectiveHovered
-                )
+                VStack(alignment: .leading, spacing: 3) {
+                    HoverMarqueeText(
+                        text: item.name,
+                        font: .system(size: 13, weight: .semibold),
+                        color: primaryText,
+                        isHovered: effectiveHovered
+                    )
 
-                Text(item.author.isEmpty ? " " : item.author)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    Text(item.author.isEmpty ? " " : item.author)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.94))
         .onHover { isHovered = $0 }
-        .onTapGesture(perform: onOpen)
     }
 }
 
@@ -1394,7 +1403,7 @@ private struct TrackListTableView: View {
                             onEnqueueNext: { onEnqueueNext(track) },
                             onToggleLike: { onToggleLike(track) },
                             onHoverChanged: { inside in
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                withAnimation(Motion.row) {
                                     if inside {
                                         hoveredTrackId = track.id
                                     } else if hoveredTrackId == track.id {
@@ -1440,7 +1449,7 @@ private struct TrackListTableView: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .onHover { inside in
                 if !inside {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                    withAnimation(Motion.row) {
                         hoveredTrackId = nil
                     }
                 }
@@ -1512,7 +1521,7 @@ private struct TrackRowView: View {
                     .frame(width: 36, height: 36)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
             }
             .frame(width: 66, alignment: .leading)
 
@@ -1554,6 +1563,7 @@ private struct TrackRowView: View {
                         size: 26,
                         foreground: isLiked ? Color.red : secondaryText,
                         hoverForeground: isLiked ? Color.red : primaryText,
+                        likeState: LikeState(trackId: track.id, isLiked: isLiked),
                         action: onToggleLike
                     )
 
@@ -1648,7 +1658,7 @@ private struct RadioCandidateRowView: View {
                 .frame(width: 40, height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.name)
@@ -1675,15 +1685,18 @@ private struct RadioCandidateRowView: View {
                     Image(systemName: isLiked ? "heart.fill" : "heart")
                         .font(.system(size: 13))
                         .foregroundStyle(isLiked ? Color.red : secondaryText)
+                        .contentTransition(Motion.symbolSwap)
+                        .animation(Motion.pop, value: isLiked)
+                        .likeBurst(LikeState(trackId: track.id, isLiked: isLiked), radius: 16)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
 
                 Button(action: onDislike) {
                     Image(systemName: "hand.thumbsdown")
                         .font(.system(size: 13))
                         .foregroundStyle(secondaryText)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                 .help(String(localized: "radio.dislike"))
 
                 Button(action: onPlay) {
@@ -1691,7 +1704,7 @@ private struct RadioCandidateRowView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(accentColor)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
             }
         }
         .padding(.horizontal, 12)
@@ -1912,7 +1925,7 @@ private struct ListeningStatsScreenView: View {
                                                     }
                                                 },
                                                 onHoverChanged: { inside in
-                                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                                    withAnimation(Motion.row) {
                                                         if inside {
                                                             hoveredTopTrackId = entry.id
                                                         } else if hoveredTopTrackId == entry.id {
@@ -1925,7 +1938,7 @@ private struct ListeningStatsScreenView: View {
                                     }
                                     .onHover { inside in
                                         if !inside {
-                                            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                            withAnimation(Motion.row) {
                                                 hoveredTopTrackId = nil
                                             }
                                         }
@@ -1953,7 +1966,7 @@ private struct ListeningStatsScreenView: View {
                                                 }
                                             },
                                             onHoverChanged: { inside in
-                                                withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+                                                withAnimation(Motion.row) {
                                                     if inside {
                                                         hoveredRecentIndex = idx
                                                     } else if hoveredRecentIndex == idx {
@@ -1966,7 +1979,7 @@ private struct ListeningStatsScreenView: View {
                                 }
                                 .onHover { inside in
                                     if !inside {
-                                        withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                        withAnimation(Motion.row) {
                                             hoveredRecentIndex = nil
                                         }
                                     }
@@ -2000,7 +2013,7 @@ private struct ListeningStatsScreenView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(secondaryText)
                 }
-                Text(formatStatsDuration(snap.totalSeconds))
+                RollingNumberText(value: snap.totalSeconds, format: formatStatsDuration)
                     .font(.system(size: 32, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(primaryText)
@@ -2010,9 +2023,9 @@ private struct ListeningStatsScreenView: View {
             Divider().frame(height: 44).opacity(0.4)
 
             HStack(spacing: 24) {
-                summarySubMetric(title: "stats.today", value: formatStatsDuration(snap.todaySeconds), symbol: "sun.max.fill")
-                summarySubMetric(title: "stats.week", value: formatStatsDuration(snap.weekSeconds), symbol: "calendar")
-                summarySubMetric(title: "stats.total_plays", value: "\(snap.totalPlays)", symbol: "play.circle.fill")
+                summarySubMetric(title: "stats.today", value: snap.todaySeconds, format: formatStatsDuration, symbol: "sun.max.fill")
+                summarySubMetric(title: "stats.week", value: snap.weekSeconds, format: formatStatsDuration, symbol: "calendar")
+                summarySubMetric(title: "stats.total_plays", value: Int64(snap.totalPlays), format: { "\($0)" }, symbol: "play.circle.fill")
             }
         }
         .padding(.horizontal, 20)
@@ -2020,7 +2033,12 @@ private struct ListeningStatsScreenView: View {
         .softGlass(.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private func summarySubMetric(title: LocalizedStringKey, value: String, symbol: String) -> some View {
+    private func summarySubMetric(
+        title: LocalizedStringKey,
+        value: Int64,
+        format: @escaping (Int64) -> String,
+        symbol: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
@@ -2030,7 +2048,7 @@ private struct ListeningStatsScreenView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(secondaryText)
             }
-            Text(value)
+            RollingNumberText(value: value, format: format)
                 .font(.system(size: 18, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(primaryText)
@@ -2075,23 +2093,26 @@ private struct ListeningStatsScreenView: View {
             }
 
             HStack(alignment: .bottom, spacing: trendRange == .days7 ? 12 : 4) {
-                ForEach(points) { pt in
+                ForEach(Array(points.enumerated()), id: \.element.id) { index, pt in
                     let ratio = CGFloat(pt.seconds) / CGFloat(safeMax)
                     let isPeak = maxSec > 0 && pt.seconds == maxSec
                     let isHovered = hoveredTrendPointId == pt.id
                     VStack(spacing: 6) {
                         Spacer(minLength: 0)
-                        Capsule(style: .continuous)
-                            .fill(
-                                pt.seconds > 0
-                                    ? (isPeak || isHovered ? app.effectiveAccentColor : app.effectiveAccentColor.opacity(0.62))
-                                    : Color.primary.opacity(0.10)
-                            )
-                            .frame(
-                                maxWidth: trendRange == .days7 ? 24 : .infinity,
-                                minHeight: pt.seconds > 0 ? max(7, ratio * 92) : 4,
-                                maxHeight: pt.seconds > 0 ? max(7, ratio * 92) : 4
-                            )
+                        GrowIn(delay: Double(index) * (trendRange == .days7 ? 0.045 : 0.012)) { growth in
+                            let height = pt.seconds > 0 ? max(7, ratio * 92 * growth) : 4
+                            Capsule(style: .continuous)
+                                .fill(
+                                    pt.seconds > 0
+                                        ? (isPeak || isHovered ? app.effectiveAccentColor : app.effectiveAccentColor.opacity(0.62))
+                                        : Color.primary.opacity(0.10)
+                                )
+                                .frame(
+                                    maxWidth: trendRange == .days7 ? 24 : .infinity,
+                                    minHeight: height,
+                                    maxHeight: height
+                                )
+                        }
                         if trendRange == .days7 {
                             Text(pt.label)
                                 .font(.system(size: 10, weight: isHovered ? .semibold : .medium))
@@ -2112,6 +2133,7 @@ private struct ListeningStatsScreenView: View {
                 }
             }
             .frame(height: 116)
+            .id(trendRange)
 
             if trendRange == .days30, let first = points.first, let last = points.last {
                 let mid = points[points.count / 2]
@@ -2172,9 +2194,11 @@ private struct ListeningStatsScreenView: View {
                             ZStack(alignment: .leading) {
                                 Capsule()
                                     .fill(Color.primary.opacity(0.08))
-                                Capsule()
-                                    .fill(isTop ? app.effectiveAccentColor : app.effectiveAccentColor.opacity(0.45))
-                                    .frame(width: max(sec > 0 ? 6 : 0, geo.size.width * frac))
+                                GrowIn(delay: 0.10 + Double(idx) * 0.06) { growth in
+                                    Capsule()
+                                        .fill(isTop ? app.effectiveAccentColor : app.effectiveAccentColor.opacity(0.45))
+                                        .frame(width: max(sec > 0 ? 6 : 0, geo.size.width * frac * growth))
+                                }
                             }
                         }
                         .frame(height: 6)
@@ -2392,12 +2416,12 @@ private struct SearchWordChipView: View {
             .padding(.horizontal, 13)
             .padding(.vertical, 6.5)
             .softGlass(.control, in: Capsule(style: .continuous), isHovered: effectiveHovered)
-            .scaleEffect(effectiveHovered ? 1.03 : 1.0)
+            .scaleEffect(effectiveHovered ? Motion.scale(1.05) : 1.0)
             .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
         .onHover { isHovered = $0 }
-        .animation(.spring(response: 0.22, dampingFraction: 0.80), value: effectiveHovered)
+        .animation(Motion.hover, value: effectiveHovered)
     }
 }
 
@@ -2446,9 +2470,9 @@ private struct SearchTipsDropdownView: View {
                     }
                     .contentShape(Capsule(style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                 .onHover { inside in
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                    withAnimation(Motion.row) {
                         if inside {
                             hoveredIndex = idx
                         } else if hoveredIndex == idx {
@@ -2549,7 +2573,7 @@ private struct SongListTagBarView: View {
             }
             .onHover { inside in
                 if !inside {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                    withAnimation(Motion.row) {
                         hoveredTagId = nil
                     }
                 }
@@ -2575,7 +2599,7 @@ private struct SongListTagBarView: View {
                     )
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                 .popover(isPresented: $showAllPopover, arrowEdge: .bottom) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
@@ -2615,7 +2639,7 @@ private struct SongListTagBarView: View {
                                                     )
                                                     .contentShape(Capsule())
                                             }
-                                            .buttonStyle(.plain)
+                                            .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                                         }
                                     }
                                 }
@@ -2631,7 +2655,7 @@ private struct SongListTagBarView: View {
 
     private func tagPill(id: String, label: String, isSelected: Bool, isHovered: Bool) -> some View {
         Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            withAnimation(Motion.glide) {
                 onSelectTag(id)
             }
         } label: {
@@ -2652,9 +2676,9 @@ private struct SongListTagBarView: View {
                 }
                 .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
         .onHover { inside in
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+            withAnimation(Motion.hover) {
                 if inside {
                     hoveredTagId = id
                 } else if hoveredTagId == id {
@@ -2687,7 +2711,7 @@ private struct LeaderboardTabBarView: View {
                     let isSelected = selectedId == board.id
                     let isHovered = activeHover == board.id && !isSelected
                     Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(Motion.glide) {
                             onSelect(board)
                         }
                     } label: {
@@ -2708,9 +2732,9 @@ private struct LeaderboardTabBarView: View {
                             }
                             .contentShape(Capsule(style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                     .onHover { inside in
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                        withAnimation(Motion.hover) {
                             if inside {
                                 hoveredId = board.id
                             } else if hoveredId == board.id {
@@ -2724,7 +2748,7 @@ private struct LeaderboardTabBarView: View {
         }
         .onHover { inside in
             if !inside {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                withAnimation(Motion.row) {
                     hoveredId = nil
                 }
             }
@@ -2777,7 +2801,7 @@ private struct StatsArtistFilterBarView: View {
         }
         .onHover { inside in
             if !inside {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                withAnimation(Motion.row) {
                     hoveredKey = nil
                 }
             }
@@ -2793,7 +2817,7 @@ private struct StatsArtistFilterBarView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            withAnimation(Motion.glide) {
                 action()
             }
         } label: {
@@ -2821,9 +2845,9 @@ private struct StatsArtistFilterBarView: View {
             }
             .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
         .onHover { inside in
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+            withAnimation(Motion.hover) {
                 if inside {
                     hoveredKey = key
                 } else if hoveredKey == key {

@@ -158,6 +158,10 @@ final class PlaybackStateModel {
     var resolvedApiName: String?
     var errorMessage: String?
     var volume: Double = 1.0
+    /// Direction new artwork and titles slide in from: 1 for next/direct play, -1 for previous.
+    var trackSwapDirection: Int = 1
+    /// Incremented on every "Play Next" so the queue button can acknowledge it.
+    var queueInsertCount: Int = 0
 
     // M3: Parsed lyrics & cover-derived fluid colors
     var lyrics: ParsedLyrics = .empty
@@ -449,6 +453,7 @@ final class AppStateModel {
 
         // All stored properties are now initialized; safe to set @Observable properties and capture `self`.
         self.settings = loadedSettings
+        Motion.apply(loadedSettings.macInterfaceMotion)
         let initialLogSnap = logger.snapshot()
         self.logEntries = initialLogSnap.entries
         self.logFileSizeBytes = initialLogSnap.fileSizeBytes
@@ -845,6 +850,7 @@ final class AppStateModel {
     }
 
     private func applySettingsSideEffects(from prev: AppSettings, to next: AppSettings) {
+        Motion.apply(next.macInterfaceMotion)
         audioBackend.softPlayPause = next.softPlayPause
         audioBackend.setOutputDevice(uid: next.macOutputDeviceUID)
         syncDspToBackend()
@@ -2731,7 +2737,7 @@ final class AppStateModel {
         }
     }
 
-    func playTrack(_ track: MusicTrack, fromList list: [MusicTrack]? = nil) {
+    func playTrack(_ track: MusicTrack, fromList list: [MusicTrack]? = nil, swapDirection: Int = 1) {
         playRequestEpoch &+= 1
         let currentEpoch = playRequestEpoch
         radioTask?.cancel()
@@ -2755,6 +2761,7 @@ final class AppStateModel {
         }
         cancelNextTrackPrefetch(keepCacheKey: matchingPrepared?.cacheKey)
 
+        playback.trackSwapDirection = swapDirection
         playback.currentTrack = track
         if isCommentsPresented {
             loadComments(for: track, tab: commentsTab, page: 1, force: false)
@@ -3318,7 +3325,7 @@ final class AppStateModel {
         ) else {
             return
         }
-        playTrack(prev)
+        playTrack(prev, swapDirection: -1)
     }
 
     func enqueueNext(_ track: MusicTrack) {
@@ -3330,6 +3337,7 @@ final class AppStateModel {
             playback.queue.append(track)
         }
         queuePlanner.insertUpNext(track.id, after: playback.currentTrack?.id, in: playback.queue)
+        playback.queueInsertCount += 1
         if playback.currentTrack != nil {
             scheduleNextTrackPrefetch()
         }

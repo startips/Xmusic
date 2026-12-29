@@ -267,9 +267,7 @@ struct XmusicMacApp: App {
             }
             CommandGroup(after: .sidebar) {
                 Button("command.palette.now_playing") {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.94)) {
-                        appModel.isNowPlayingPresented.toggle()
-                    }
+                    appModel.isNowPlayingPresented.toggle()
                 }
 
                 Button("menu.toggle_lyrics") {

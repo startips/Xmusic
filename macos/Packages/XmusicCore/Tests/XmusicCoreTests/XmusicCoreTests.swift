@@ -894,16 +894,25 @@ final class XmusicCoreTests: XCTestCase {
         let exported = SettingsCodec.exportSyncableSettings(rawJSON: merged, includeApiSource: true)
         XCTAssertNil(exported["macos.playMode"])
 
-        // macos.progressEffect defaults to auto, round-trips, and stays local as well
-        XCTAssertEqual(AppSettings().macProgressEffect, .auto)
-        XCTAssertEqual(ProgressEffect.fromSetting(nil), .auto)
-        XCTAssertEqual(ProgressEffect.fromSetting("future_effect"), .auto)
+        // macos.progressEffect defaults to wave (also for the retired "auto"), round-trips, and stays local as well
+        XCTAssertEqual(AppSettings().macProgressEffect, .wave)
+        XCTAssertEqual(ProgressEffect.fromSetting(nil), .wave)
+        XCTAssertEqual(ProgressEffect.fromSetting("auto"), .wave)
+        XCTAssertEqual(ProgressEffect.fromSetting("future_effect"), .wave)
         for effect in ProgressEffect.allCases {
             settings.macProgressEffect = effect
             let raw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: merged, settings: settings)
             XCTAssertEqual(SettingsCodec.parseSettingsJSON(raw).macProgressEffect, effect)
             XCTAssertNil(SettingsCodec.exportSyncableSettings(rawJSON: raw, includeApiSource: true)["macos.progressEffect"])
         }
+
+        // macos.interfaceMotion defaults to lively, round-trips, and stays local
+        XCTAssertEqual(AppSettings().macInterfaceMotion, .lively)
+        XCTAssertEqual(InterfaceMotion.fromSetting("future_motion"), .lively)
+        settings.macInterfaceMotion = .calm
+        let motionRaw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: merged, settings: settings)
+        XCTAssertEqual(SettingsCodec.parseSettingsJSON(motionRaw).macInterfaceMotion, .calm)
+        XCTAssertNil(SettingsCodec.exportSyncableSettings(rawJSON: motionRaw, includeApiSource: true)["macos.interfaceMotion"])
 
         // 3. PlaybackQueuePlanner behavior across all 4 modes
         let tracks = (1...5).map { i in

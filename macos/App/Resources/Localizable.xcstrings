@@ -3169,6 +3169,70 @@
         }
       }
     },
+    "settings.theme.motion": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interface Motion"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "界面动效"
+          }
+        }
+      }
+    },
+    "settings.theme.motion.calm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "克制"
+          }
+        }
+      }
+    },
+    "settings.theme.motion.hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follows the system Reduce Motion setting when it is on."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统开启“减弱动态效果”时自动改为淡入淡出"
+          }
+        }
+      }
+    },
+    "settings.theme.motion.lively": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lively"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "灵动"
+          }
+        }
+      }
+    },
     "settings.theme.progress_effect": {
       "localizations": {
         "en": {
@@ -3185,22 +3249,6 @@
         }
       }
     },
-    "settings.theme.progress_effect.auto": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动"
-          }
-        }
-      }
-    },
     "settings.theme.progress_effect.bars": {
       "localizations": {
         "en": {
@@ -3213,22 +3261,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "频谱胶囊"
-          }
-        }
-      }
-    },
-    "settings.theme.progress_effect.hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic uses a wave on the player dock and spectrum capsules in Now Playing."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动：底部播放岛用波浪，沉浸播放页用频谱胶囊"
           }
         }
       }

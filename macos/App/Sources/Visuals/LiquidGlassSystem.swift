@@ -64,6 +64,8 @@ struct SlidingCapsuleHighlight: View {
     }
 
     let kind: Kind
+    /// Direction the pill travels between items.
+    var axis: Axis = .horizontal
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -74,6 +76,7 @@ struct SlidingCapsuleHighlight: View {
         case .selected(let accent):
             Capsule(style: .continuous)
                 .fill(accent.opacity(colorScheme == .dark ? 0.24 : 0.15))
+                .jelly(axis)
         }
     }
 }
@@ -197,12 +200,12 @@ struct SoftGlassPillButtonStyle: ButtonStyle {
                     isHovered: isHovered || pressed
                 )
             )
-            .scaleEffect(pressed ? 0.97 : 1.0)
+            .scaleEffect(pressed ? Motion.scale(0.93) : 1.0)
             .opacity(isEnabled ? 1.0 : 0.48)
             .contentShape(Capsule(style: .continuous))
             .onHover { isHovered = $0 }
-            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isHovered)
-            .animation(.easeOut(duration: 0.12), value: pressed)
+            .animation(Motion.hover, value: isHovered)
+            .animation(pressed ? .easeOut(duration: 0.08) : Motion.press, value: pressed)
     }
 }
 
@@ -348,7 +351,7 @@ struct LiquidGlassSegmentPicker<Option: Hashable & Identifiable>: View {
                 let isSelected = option == selection
                 let isHovered = activeHover == option && !isSelected
                 Button {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                    withAnimation(Motion.glide) {
                         selection = option
                     }
                 } label: {
@@ -362,6 +365,7 @@ struct LiquidGlassSegmentPicker<Option: Hashable & Identifiable>: View {
                             if isSelected {
                                 Capsule(style: .continuous)
                                     .fill(accentColor.opacity(colorScheme == .dark ? 0.26 : 0.16))
+                                    .jelly(.horizontal)
                                     .matchedGeometryEffect(id: "activeSegmentPill", in: selectedNamespace)
                             } else if isHovered {
                                 Capsule(style: .continuous)
@@ -371,9 +375,9 @@ struct LiquidGlassSegmentPicker<Option: Hashable & Identifiable>: View {
                         }
                         .contentShape(Capsule(style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                 .onHover { inside in
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    withAnimation(Motion.hover) {
                         if inside {
                             hoveredOption = option
                         } else if hoveredOption == option {
@@ -387,7 +391,7 @@ struct LiquidGlassSegmentPicker<Option: Hashable & Identifiable>: View {
         .softGlass(.control, in: Capsule(style: .continuous))
         .onHover { inside in
             if !inside {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                withAnimation(Motion.hover) {
                     hoveredOption = nil
                 }
             }
@@ -486,6 +490,7 @@ struct LiquidGlassCircleButton: View {
     var size: CGFloat = 32
     var tint: Color? = nil
     var useClearGlass: Bool = false
+    var likeState: LikeState? = nil
     let action: () -> Void
 
     @State private var isHovered = false
@@ -495,14 +500,17 @@ struct LiquidGlassCircleButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: fontSize, weight: .medium))
                 .foregroundStyle(tint ?? .primary)
+                .contentTransition(Motion.symbolSwap)
+                .animation(Motion.pop, value: systemImage)
                 .frame(width: size, height: size)
                 .softGlass(useClearGlass ? .immersive : .control, in: Circle(), isHovered: isHovered)
-                .scaleEffect(isHovered ? 1.05 : 1.0)
+                .likeBurst(likeState, radius: size * 0.62)
+                .scaleEffect(isHovered ? Motion.scale(1.07) : 1.0)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle())
         .onHover { isHovered = $0 }
-        .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isHovered)
+        .animation(Motion.hover, value: isHovered)
     }
 }
 
@@ -515,6 +523,9 @@ struct HoverCapsuleIconButton: View {
     var foreground: Color = .secondary
     var hoverForeground: Color? = nil
     var hoverFillOpacity: Double? = nil
+    var likeState: LikeState? = nil
+    /// Bounces the icon whenever this value changes.
+    var bounceTrigger: Int = 0
     let action: () -> Void
 
     @State private var isHovered = false
@@ -526,17 +537,21 @@ struct HoverCapsuleIconButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: fontSize, weight: fontWeight))
                 .foregroundStyle(isHovered ? (hoverForeground ?? foreground) : foreground)
+                .contentTransition(Motion.symbolSwap)
+                .animation(Motion.pop, value: systemImage)
+                .symbolEffect(.bounce.up, options: .speed(1.2), value: Motion.isReduced ? 0 : bounceTrigger)
+                .likeBurst(likeState, radius: size * 0.62)
                 .frame(width: size, height: size)
                 .background(
                     Capsule(style: .continuous)
                         .fill(Color.primary.opacity(isHovered ? baseFill : 0.0))
                 )
-                .scaleEffect(isHovered ? 1.06 : 1.0)
+                .scaleEffect(isHovered ? Motion.scale(1.08) : 1.0)
                 .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle())
         .onHover { isHovered = $0 }
-        .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isHovered)
+        .animation(Motion.hover, value: isHovered)
     }
 }
 
@@ -569,8 +584,8 @@ struct HoverCapsuleModifier: ViewModifier {
             }
             .contentShape(Capsule(style: .continuous))
             .onHover { isHovered = $0 }
-            .animation(.spring(response: 0.22, dampingFraction: 0.84), value: isHovered)
-            .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isSelected)
+            .animation(Motion.hover, value: isHovered)
+            .animation(Motion.glide, value: isSelected)
     }
 }
 
@@ -625,7 +640,7 @@ struct LiquidProgressScrubber: View {
         let displayedSec = dur > 0 ? dur * ratio : 0.0
         let previewRatio = draggingRatio ?? hoverRatio
         let activeBar = isHovered || draggingRatio != nil
-        let effectKind = app.settings.macProgressEffect.kind(for: style)
+        let effectKind = app.settings.macProgressEffect.kind
         let effectEngaged = effectKind != nil
             && app.playback.isPlaying
             && !app.playback.isLoading
@@ -757,7 +772,7 @@ struct LiquidProgressScrubber: View {
                 )
             }
             .frame(height: hitHeight)
-            .animation(.spring(response: 0.22, dampingFraction: 0.80), value: activeBar)
+            .animation(Motion.hover, value: activeBar)
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
                 isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }

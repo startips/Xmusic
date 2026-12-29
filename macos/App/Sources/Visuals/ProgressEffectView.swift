@@ -8,9 +8,8 @@ enum ProgressEffectKind {
 }
 
 extension ProgressEffect {
-    func kind(for style: LiquidProgressScrubber.Style) -> ProgressEffectKind? {
+    var kind: ProgressEffectKind? {
         switch self {
-        case .auto: return style == .dock ? .wave : .bars
         case .wave: return .wave
         case .bars: return .bars
         case .off: return nil
@@ -227,10 +226,12 @@ final class ProgressEffectNSView: NSView {
     }
 
     private func drawWave(size: CGSize) {
-        let lineWidth: CGFloat = isImmersive ? 4.0 : 2.5
-        let maxAmplitude: CGFloat = isImmersive ? 6.0 : 2.6
-        let wavelength: Double = isImmersive ? 44 : 34
-        let headRadius: CGFloat = isImmersive ? 4.5 : 3.0
+        // Now Playing draws the dock's wave at a larger scale, so both share the same proportions.
+        let scale: CGFloat = isImmersive ? 1.6 : 1
+        let lineWidth = 2.5 * scale
+        let maxAmplitude = 2.6 * scale
+        let wavelength = Double(34 * scale)
+        let headRadius = 3 * scale
 
         let cy = size.height / 2
         let startX = lineWidth / 2
@@ -250,7 +251,7 @@ final class ProgressEffectNSView: NSView {
         wave.move(to: CGPoint(x: startX, y: cy))
         var x = startX + 2
         while x < head {
-            let edge = min(1, min((x - startX) / 16, (head - x) / 20))
+            let edge = min(1, min((x - startX) / (16 * scale), (head - x) / (20 * scale)))
             let envelope = edge * edge * (3 - 2 * edge)
             let theta = Double(x) * k - motion.phase
             let shape = 0.8 * sin(theta) + 0.2 * sin(theta * 0.53 + 1.1)
