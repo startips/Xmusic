@@ -290,7 +290,7 @@ class MultiSourceSdkUnitTest {
     val info = registry.currentSourcesInfo()
     assertTrue(info.isBuiltin)
     assertEquals(2u, info.abiVersion)
-    assertEquals("0.2.0", info.version)
+    assertEquals("0.3.0", info.version)
     assertEquals(64, info.sha256.length)
 
     val detail = registry.kg.getSongListDetail("id_636158", page = 1)
