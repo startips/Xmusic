@@ -1607,4 +1607,42 @@ extension XmusicCoreTests {
         XCTAssertEqual(exportedNoApi["player.autoSwitchApiSource"] as? Bool, false)
         XCTAssertEqual(exportedNoApi["player.autoSwitchQuality"] as? Bool, false)
     }
+
+    func testSongListSearchInterleavingDeduplicationAndCache() throws {
+        let wy1 = SongListItem(id: "100", name: "WY Mix 1", author: "A", source: "wy")
+        let wy2 = SongListItem(id: "200", name: "WY Mix 2", author: "A", source: "wy")
+        let kw1 = SongListItem(id: "100", name: "KW Mix 1", author: "B", source: "kw")
+        let tx1 = SongListItem(id: "300", name: "TX Mix 1", author: "C", source: "tx")
+        let wy1Dup = SongListItem(id: "100", name: "WY Mix 1 Dup", author: "A", source: "wy")
+
+        // Same numeric ID across different sources must both survive; duplicate source|id is dropped
+        let interleaved = MusicSdkRegistry.interleaveUniqueSongLists([
+            [wy1, wy2, wy1Dup],
+            [kw1],
+            [tx1],
+        ])
+        XCTAssertEqual(interleaved.map { "\($0.source)|\($0.id)" }, ["wy|100", "kw|100", "tx|300", "wy|200"])
+
+        let merged = MusicSdkRegistry.mergeUniqueSongLists(
+            existing: [wy1, kw1],
+            incoming: [wy1Dup, tx1, wy2]
+        )
+        XCTAssertEqual(merged.addedCount, 2)
+        XCTAssertEqual(merged.merged.map { "\($0.source)|\($0.id)" }, ["wy|100", "kw|100", "tx|300", "wy|200"])
+
+        let cache = BrowseCacheRepository(storage: nil)
+        cache.saveSearchSongLists(sourceFilter: "all", keyword: "  Chill ", list: interleaved, hasMore: true)
+        let hit = cache.peekSearchSongLists(sourceFilter: "all", keyword: "chill")
+        XCTAssertEqual(hit?.data.list.count, 4)
+        XCTAssertEqual(hit?.data.hasMore, true)
+        XCTAssertEqual(hit?.isStale, false)
+
+        cache.clearAll()
+        XCTAssertNil(cache.peekSearchSongLists(sourceFilter: "all", keyword: "chill"))
+
+        var s = AppSettings()
+        s.searchMode = "songlist"
+        let raw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: nil, settings: s)
+        XCTAssertEqual(SettingsCodec.parseSettingsJSON(raw).searchMode, "songlist")
+    }
 }

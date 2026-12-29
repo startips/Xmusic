@@ -15,6 +15,16 @@ public struct BrowseCacheEntry<Value: Sendable>: Sendable {
     }
 }
 
+public struct CachedSongListSearch: Equatable, Sendable {
+    public let list: [SongListItem]
+    public let hasMore: Bool
+
+    public init(list: [SongListItem], hasMore: Bool) {
+        self.list = list
+        self.hasMore = hasMore
+    }
+}
+
 public struct BrowseCacheLookup<Value: Sendable>: Sendable {
     public let data: Value
     public let isStale: Bool
@@ -54,6 +64,7 @@ public final class BrowseCacheRepository: @unchecked Sendable {
     private var hotSearchMem: [String: BrowseCacheEntry<[String]>] = [:]
     private var commentsMem: [String: BrowseCacheEntry<CommentPageResult>] = [:]
     private var searchMem: [String: BrowseCacheEntry<[MusicTrack]>] = [:]
+    private var searchSongListsMem: [String: BrowseCacheEntry<CachedSongListSearch>] = [:]
     private var lastLeaderboardIdBySource: [String: String] = [:]
     private var lastSongListTagBySource: [String: String] = [:]
     private var diskIndex: [String: Int64]?
@@ -152,6 +163,14 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         let key = Self.searchMemKey(sourceFilter: sourceFilter, keyword: keyword)
         return lock.withLock {
             guard let entry = searchMem[key] else { return nil }
+            return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.searchTTLSec))
+        }
+    }
+
+    public func peekSearchSongLists(sourceFilter: String, keyword: String) -> BrowseCacheLookup<CachedSongListSearch>? {
+        let key = Self.searchMemKey(sourceFilter: sourceFilter, keyword: keyword)
+        return lock.withLock {
+            guard let entry = searchSongListsMem[key] else { return nil }
             return BrowseCacheLookup(data: entry.value, isStale: !entry.isFresh(ttlSec: Self.searchTTLSec))
         }
     }
@@ -298,6 +317,13 @@ public final class BrowseCacheRepository: @unchecked Sendable {
         lock.withLock { Self.putBounded(&searchMem, key: mKey, value: entry, maxCount: Self.maxSearchEntries) }
     }
 
+    public func saveSearchSongLists(sourceFilter: String, keyword: String, list: [SongListItem], hasMore: Bool) {
+        guard !list.isEmpty else { return }
+        let entry = BrowseCacheEntry(value: CachedSongListSearch(list: list, hasMore: hasMore))
+        let mKey = Self.searchMemKey(sourceFilter: sourceFilter, keyword: keyword)
+        lock.withLock { Self.putBounded(&searchSongListsMem, key: mKey, value: entry, maxCount: Self.maxSearchEntries) }
+    }
+
     public func saveHotSearch(source: String, words: [String]) {
         guard !words.isEmpty else { return }
         let entry = BrowseCacheEntry(value: words)
@@ -339,6 +365,7 @@ public final class BrowseCacheRepository: @unchecked Sendable {
             hotSearchMem.removeAll()
             commentsMem.removeAll()
             searchMem.removeAll()
+            searchSongListsMem.removeAll()
             diskIndex = nil
         }
         try? storage?.removeItems(withPrefix: Self.keyPrefix)

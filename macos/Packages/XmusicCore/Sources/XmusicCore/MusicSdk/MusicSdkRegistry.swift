@@ -246,6 +246,77 @@ public final class MusicSdkRegistry: @unchecked Sendable {
         }
     }
 
+    public func searchSongListsAggregated(
+        keyword: String,
+        page: Int = 1,
+        limit: Int = 15
+    ) async -> (list: [SongListItem], hasMore: Bool) {
+        let targetIds = ["wy", "kw", "tx"]
+        let sdks: [(Int, any MusicPlatformSdk)] = targetIds.enumerated().compactMap { idx, src in
+            guard let sdk = bySource[src] else { return nil }
+            return (idx, sdk)
+        }
+        guard !sdks.isEmpty else { return ([], false) }
+
+        var pagesByOrder: [Int: SongListPageResult] = [:]
+        await withTaskGroup(of: (Int, SongListPageResult?).self) { group in
+            for (idx, sdk) in sdks {
+                group.addTask {
+                    let result = try? await sdk.searchSongLists(keyword: keyword, page: page, limit: limit)
+                    return (idx, result)
+                }
+            }
+            for await (idx, result) in group {
+                if let result {
+                    pagesByOrder[idx] = result
+                }
+            }
+        }
+
+        let orderedPages = pagesByOrder.keys.sorted().compactMap { pagesByOrder[$0] }
+        let interleaved = Self.interleaveUniqueSongLists(orderedPages.map(\.list))
+        let hasMore = orderedPages.contains { !$0.list.isEmpty && page * max(1, $0.limit) < $0.total }
+        return (interleaved, hasMore)
+    }
+
+    public static func interleaveUniqueSongLists(_ lists: [[SongListItem]]) -> [SongListItem] {
+        let maxLen = lists.map(\.count).max() ?? 0
+        guard maxLen > 0 else { return [] }
+        var seen = Set<String>()
+        var result: [SongListItem] = []
+        for idx in 0..<maxLen {
+            for list in lists where idx < list.count {
+                let item = list[idx]
+                let key = "\(item.source)|\(item.id)"
+                if seen.insert(key).inserted {
+                    result.append(item)
+                }
+            }
+        }
+        return result
+    }
+
+    public static func mergeUniqueSongLists(
+        existing: [SongListItem],
+        incoming: [SongListItem]
+    ) -> (merged: [SongListItem], addedCount: Int) {
+        var seen = Set<String>()
+        var combined: [SongListItem] = []
+        combined.reserveCapacity(existing.count + incoming.count)
+        for item in existing {
+            if seen.insert("\(item.source)|\(item.id)").inserted {
+                combined.append(item)
+            }
+        }
+        let baseCount = combined.count
+        for item in incoming {
+            if seen.insert("\(item.source)|\(item.id)").inserted {
+                combined.append(item)
+            }
+        }
+        return (combined, combined.count - baseCount)
+    }
+
     public func findOtherSources(
         for track: MusicTrack,
         allowedSources: Set<String>? = nil,

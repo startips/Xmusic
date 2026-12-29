@@ -91,6 +91,20 @@ enum PlatformSource: String, CaseIterable, Identifiable {
     }
 }
 
+enum SearchMode: String, CaseIterable, Identifiable {
+    case music
+    case songlist
+
+    var id: String { rawValue }
+
+    var labelKey: LocalizedStringKey {
+        switch self {
+        case .music: return "search.mode.music"
+        case .songlist: return "search.mode.songlist"
+        }
+    }
+}
+
 enum SearchSourceFilter: String, CaseIterable, Identifiable {
     case all
     case wy
@@ -191,11 +205,19 @@ final class AppStateModel {
     var commandQuery: String = ""
     var toastMessage: String?
 
-    // Search state (all 5 platforms + All)
+    // Search state (all 5 platforms + All; tracks & playlists)
     var searchKeyword: String = ""
     var searchSubmittedKeyword: String = ""
     var searchSource: SearchSourceFilter = .all
+    var searchMode: SearchMode = .music
     var searchResults: [MusicTrack] = []
+    var searchSongListResults: [SongListItem] = []
+    var searchSongListPage: Int = 1
+    var searchSongListHasMore: Bool = false
+    var isLoadingMoreSearchSongLists: Bool = false
+    var searchActiveSongListId: String?
+    var searchActiveSongListDetail: SongListDetailResult?
+    var isLoadingSearchSongListDetail: Bool = false
     var isSearching: Bool = false
     var searchError: String?
     var hotSearchWords: [String] = []
@@ -335,6 +357,8 @@ final class AppStateModel {
     private var pendingStatsTrack: MusicTrack?
     private var pendingStatsSeconds: Int64 = 0
     private var searchTask: Task<Void, Never>?
+    private var searchLoadMoreTask: Task<Void, Never>?
+    private var searchSongListDetailTask: Task<Void, Never>?
     private var searchTipTask: Task<Void, Never>?
     private var hotSearchTask: Task<Void, Never>?
     private var searchTipCache: [String: [String]] = [:]
@@ -453,6 +477,7 @@ final class AppStateModel {
         }
         self.playback.playMode = loadedSettings.macPlayMode
         self.searchSource = SearchSourceFilter(rawValue: loadedSettings.searchSource) ?? .all
+        self.searchMode = SearchMode(rawValue: loadedSettings.searchMode) ?? .music
         self.songListSource = PlatformSource(rawValue: loadedSettings.songListSource) ?? .wy
         self.selectedSongListTagId = loadedSettings.songListTagBySource[self.songListSource.rawValue] ?? ""
         self.leaderboardSource = PlatformSource(rawValue: loadedSettings.leaderboardSource) ?? .wy
@@ -1798,8 +1823,17 @@ final class AppStateModel {
     }
 
     func collectActiveSongList() {
-        guard let detail = activeSongListDetail, let playlistRepo else { return }
-        let listId = activeSongListId
+        guard let detail = activeSongListDetail else { return }
+        collectSongListDetail(detail, listId: activeSongListId)
+    }
+
+    func collectSearchSongList() {
+        guard let detail = searchActiveSongListDetail else { return }
+        collectSongListDetail(detail, listId: searchActiveSongListId)
+    }
+
+    private func collectSongListDetail(_ detail: SongListDetailResult, listId: String?) {
+        guard let playlistRepo else { return }
         let initialTracks = detail.list
         let created = playlistRepo.createUserPlaylist(
             name: detail.info.name,
@@ -1893,11 +1927,17 @@ final class AppStateModel {
         if clean.isEmpty {
             searchTipTask?.cancel()
             searchTask?.cancel()
+            searchLoadMoreTask?.cancel()
+            closeSearchSongListDetail()
             isSearching = false
+            isLoadingMoreSearchSongLists = false
             searchTips = []
             showSearchTips = false
             searchSubmittedKeyword = ""
             searchResults = []
+            searchSongListResults = []
+            searchSongListPage = 1
+            searchSongListHasMore = false
             searchError = nil
             return
         }
@@ -1990,10 +2030,22 @@ final class AppStateModel {
         showSearchTips = false
         searchSubmittedKeyword = keyword
         searchTask?.cancel()
+        searchLoadMoreTask?.cancel()
+        closeSearchSongListDetail()
+        isLoadingMoreSearchSongLists = false
         searchError = nil
         let source = searchSource
+        let mode = searchMode
+        var settingsChanged = false
         if settings.searchSource != source.rawValue {
             settings.searchSource = source.rawValue
+            settingsChanged = true
+        }
+        if settings.searchMode != mode.rawValue {
+            settings.searchMode = mode.rawValue
+            settingsChanged = true
+        }
+        if settingsChanged {
             persistSettings()
         }
 
@@ -2007,6 +2059,79 @@ final class AppStateModel {
         let cache = self.browseCache
         ioQueue.async {
             _ = cache.recordSearchHistory(keyword)
+        }
+
+        if mode == .songlist {
+            var hadCachedResults = false
+            if !force, let cached = browseCache.peekSearchSongLists(sourceFilter: source.rawValue, keyword: keyword) {
+                searchSongListResults = cached.data.list
+                searchSongListPage = 1
+                searchSongListHasMore = cached.data.hasMore
+                hadCachedResults = !cached.data.list.isEmpty
+                if !cached.isStale {
+                    isSearching = false
+                    return
+                }
+            } else {
+                searchSongListResults = []
+                searchSongListPage = 1
+                searchSongListHasMore = false
+            }
+            isSearching = true
+
+            searchTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let list: [SongListItem]
+                    let hasMore: Bool
+                    if source == .all {
+                        let aggregated = await self.sdkRegistry.searchSongListsAggregated(
+                            keyword: keyword,
+                            page: 1,
+                            limit: 15
+                        )
+                        list = aggregated.list
+                        hasMore = aggregated.hasMore
+                    } else if let sdk = self.sdkRegistry.get(source.rawValue) {
+                        let pageResult = try await sdk.searchSongLists(
+                            keyword: keyword,
+                            page: 1,
+                            limit: 20
+                        )
+                        list = MusicSdkRegistry.mergeUniqueSongLists(existing: [], incoming: pageResult.list).merged
+                        hasMore = !pageResult.list.isEmpty && pageResult.limit > 0 && pageResult.limit < pageResult.total
+                    } else {
+                        list = []
+                        hasMore = false
+                    }
+                    guard !Task.isCancelled else { return }
+                    self.searchSongListResults = list
+                    self.searchSongListPage = 1
+                    self.searchSongListHasMore = hasMore
+                    self.isSearching = false
+                    if list.isEmpty {
+                        self.searchError = String(localized: "search.songlist.empty")
+                    } else {
+                        self.browseCache.saveSearchSongLists(
+                            sourceFilter: source.rawValue,
+                            keyword: keyword,
+                            list: list,
+                            hasMore: hasMore
+                        )
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.isSearching = false
+                    if hadCachedResults {
+                        self.showToast(error.localizedDescription)
+                    } else {
+                        self.searchError = error.localizedDescription
+                    }
+                }
+            }
+            return
         }
 
         var hadCachedResults = false
@@ -2059,6 +2184,148 @@ final class AppStateModel {
                 }
             }
         }
+    }
+
+    func loadMoreSearchSongLists() {
+        let keyword = searchSubmittedKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard searchMode == .songlist,
+              !keyword.isEmpty,
+              !isSearching,
+              !isLoadingMoreSearchSongLists,
+              searchSongListHasMore else {
+            return
+        }
+        let source = searchSource
+        let nextPage = searchSongListPage + 1
+        isLoadingMoreSearchSongLists = true
+        searchLoadMoreTask?.cancel()
+        searchLoadMoreTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let incoming: [SongListItem]
+                let pageHasMore: Bool
+                if source == .all {
+                    let aggregated = await self.sdkRegistry.searchSongListsAggregated(
+                        keyword: keyword,
+                        page: nextPage,
+                        limit: 15
+                    )
+                    incoming = aggregated.list
+                    pageHasMore = aggregated.hasMore
+                } else if let sdk = self.sdkRegistry.get(source.rawValue) {
+                    let pageResult = try await sdk.searchSongLists(
+                        keyword: keyword,
+                        page: nextPage,
+                        limit: 20
+                    )
+                    incoming = pageResult.list
+                    pageHasMore = !pageResult.list.isEmpty && nextPage * max(1, pageResult.limit) < pageResult.total
+                } else {
+                    incoming = []
+                    pageHasMore = false
+                }
+                guard !Task.isCancelled else { return }
+                guard self.searchMode == .songlist,
+                      self.searchSource == source,
+                      self.searchSubmittedKeyword == keyword else {
+                    self.isLoadingMoreSearchSongLists = false
+                    return
+                }
+                let merged = MusicSdkRegistry.mergeUniqueSongLists(
+                    existing: self.searchSongListResults,
+                    incoming: incoming
+                )
+                self.searchSongListResults = merged.merged
+                self.searchSongListPage = nextPage
+                self.searchSongListHasMore = pageHasMore && merged.addedCount > 0
+                self.isLoadingMoreSearchSongLists = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isLoadingMoreSearchSongLists = false
+                self.showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    func openSearchSongList(_ item: SongListItem, force: Bool = false) {
+        searchSongListDetailTask?.cancel()
+
+        var displayedCached = false
+        if !force, let mem = browseCache.peekSongListDetail(source: item.source, playlistId: item.id) {
+            searchActiveSongListId = item.id
+            searchActiveSongListDetail = mem.data
+            displayedCached = true
+            if !mem.isStale {
+                isLoadingSearchSongListDetail = false
+                return
+            }
+        }
+
+        isLoadingSearchSongListDetail = true
+        let cache = self.browseCache
+        let queue = self.ioQueue
+        searchSongListDetailTask = Task { [weak self] in
+            guard let self else { return }
+            var hasFallbackData = displayedCached
+            if !force && !displayedCached {
+                let diskLookup = await Self.runOnQueue(queue) {
+                    cache.loadSongListDetailFromDisk(source: item.source, playlistId: item.id)
+                }
+                guard !Task.isCancelled else { return }
+                if let diskLookup {
+                    self.searchActiveSongListId = item.id
+                    self.searchActiveSongListDetail = diskLookup.data
+                    hasFallbackData = true
+                    if !diskLookup.isStale {
+                        self.isLoadingSearchSongListDetail = false
+                        return
+                    }
+                }
+            }
+
+            do {
+                guard let sdk = self.sdkRegistry.get(item.source) else {
+                    self.isLoadingSearchSongListDetail = false
+                    return
+                }
+                let detail = try await sdk.getSongListDetail(id: item.id, page: 1)
+                guard !Task.isCancelled else { return }
+                self.searchActiveSongListId = item.id
+                self.searchActiveSongListDetail = detail
+                self.isLoadingSearchSongListDetail = false
+                queue.async { cache.saveSongListDetail(detail, playlistId: item.id) }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isLoadingSearchSongListDetail = false
+                if !hasFallbackData {
+                    self.showToast(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func refreshSearchSongListDetail() {
+        guard let listId = searchActiveSongListId, let detail = searchActiveSongListDetail else { return }
+        let stub = SongListItem(
+            id: listId,
+            name: detail.info.name,
+            author: detail.info.author,
+            img: detail.info.img,
+            playCount: detail.info.playCount,
+            source: detail.source
+        )
+        openSearchSongList(stub, force: true)
+    }
+
+    func closeSearchSongListDetail() {
+        searchSongListDetailTask?.cancel()
+        searchActiveSongListId = nil
+        searchActiveSongListDetail = nil
+        isLoadingSearchSongListDetail = false
     }
 
     func switchTrackSource(_ track: MusicTrack) {

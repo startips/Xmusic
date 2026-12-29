@@ -78,175 +78,259 @@ struct MainDetailContentView: View {
 
     // MARK: - Search Screen (All + 5 Platforms, Hot Words, History & Live Suggestions)
 
+    @ViewBuilder
     private var searchScreen: some View {
         @Bindable var app = app
-        let showTips = app.showSearchTips && !app.searchTips.isEmpty
-        return ZStack(alignment: .top) {
-            LiquidGlassHeroBackdrop(
-                artworkURL: app.searchResults.first?.img,
-                accentColor: app.effectiveAccentColor,
-                height: 220,
-                useCoverArtwork: app.settings.dynamicCoverColor
+        if let detail = app.searchActiveSongListDetail {
+            songListDetailView(
+                detail: detail,
+                isLoading: app.isLoadingSearchSongListDetail,
+                onBack: { app.closeSearchSongListDetail() },
+                onCollect: { app.collectSearchSongList() },
+                onRefresh: { app.refreshSearchSongListDetail() }
             )
+        } else {
+            let showTips = app.showSearchTips && !app.searchTips.isEmpty
+            let heroArtwork = app.searchMode == .songlist
+                ? app.searchSongListResults.first?.img
+                : app.searchResults.first?.img
+            ZStack(alignment: .top) {
+                LiquidGlassHeroBackdrop(
+                    artworkURL: heroArtwork,
+                    accentColor: app.effectiveAccentColor,
+                    height: 220,
+                    useCoverArtwork: app.settings.dynamicCoverColor
+                )
 
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center, spacing: 14) {
-                        Text("nav.search")
-                            .font(.system(size: 28, weight: .bold))
-                            .tracking(-0.4)
-                            .foregroundStyle(primaryText)
-                            .lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .center, spacing: 12) {
+                            Text("nav.search")
+                                .font(.system(size: 28, weight: .bold))
+                                .tracking(-0.4)
+                                .foregroundStyle(primaryText)
+                                .lineLimit(1)
 
-                        Spacer(minLength: 12)
-
-                        LiquidGlassSegmentPicker(
-                            options: SearchSourceFilter.allCases,
-                            selection: $app.searchSource,
-                            title: { $0.labelKey },
-                            accentColor: app.effectiveAccentColor
-                        )
-                        .onChange(of: app.searchSource) { _, _ in
-                            app.loadHotSearch()
-                            if !app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty {
-                                app.performSearch()
-                            }
-                        }
-                    }
-
-                    HStack(spacing: 10) {
-                        LiquidGlassSearchField(
-                            placeholder: "search.placeholder",
-                            text: $app.searchKeyword,
-                            isLoading: app.isSearching,
-                            focusBinding: isSearchFieldFocused,
-                            onSubmit: {
-                                if let idx = selectedSearchTipIndex,
-                                   showTips,
-                                   idx >= 0,
-                                   idx < app.searchTips.count {
-                                    app.selectSearchKeyword(app.searchTips[idx])
-                                } else {
+                            LiquidGlassSegmentPicker(
+                                options: SearchMode.allCases,
+                                selection: $app.searchMode,
+                                title: { $0.labelKey },
+                                accentColor: app.effectiveAccentColor
+                            )
+                            .onChange(of: app.searchMode) { _, nextMode in
+                                if app.settings.searchMode != nextMode.rawValue {
+                                    app.settings.searchMode = nextMode.rawValue
+                                    app.persistSettings()
+                                }
+                                if !app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty {
                                     app.performSearch()
                                 }
-                                selectedSearchTipIndex = nil
-                            },
-                            onClear: {
-                                selectedSearchTipIndex = nil
-                                app.onSearchKeywordChanged("")
                             }
-                        )
-                        .onChange(of: app.searchKeyword) { _, next in
-                            selectedSearchTipIndex = nil
-                            app.onSearchKeywordChanged(next)
-                        }
-                        .onChange(of: isSearchFieldFocused.wrappedValue) { _, focused in
-                            if focused {
-                                app.onSearchFieldFocused()
-                            } else {
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: .milliseconds(160))
-                                    if !isSearchFieldFocused.wrappedValue {
-                                        app.dismissSearchTips()
-                                    }
+
+                            if app.isLoadingSearchSongListDetail {
+                                ProgressView().controlSize(.small)
+                            }
+
+                            Spacer(minLength: 12)
+
+                            LiquidGlassSegmentPicker(
+                                options: SearchSourceFilter.allCases,
+                                selection: $app.searchSource,
+                                title: { $0.labelKey },
+                                accentColor: app.effectiveAccentColor
+                            )
+                            .onChange(of: app.searchSource) { _, _ in
+                                app.loadHotSearch()
+                                if !app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    app.performSearch()
                                 }
                             }
                         }
-                        .onKeyPress(.downArrow) {
-                            guard showTips else { return .ignored }
-                            if let cur = selectedSearchTipIndex {
-                                selectedSearchTipIndex = (cur + 1) % app.searchTips.count
-                            } else {
-                                selectedSearchTipIndex = 0
-                            }
-                            return .handled
-                        }
-                        .onKeyPress(.upArrow) {
-                            guard showTips else { return .ignored }
-                            if let cur = selectedSearchTipIndex {
-                                selectedSearchTipIndex = (cur - 1 + app.searchTips.count) % app.searchTips.count
-                            } else {
-                                selectedSearchTipIndex = app.searchTips.count - 1
-                            }
-                            return .handled
-                        }
-                        .onKeyPress(.escape) {
-                            guard showTips else { return .ignored }
-                            selectedSearchTipIndex = nil
-                            app.dismissSearchTips()
-                            return .handled
-                        }
-                        .overlay(alignment: .topLeading) {
-                            if showTips {
-                                SearchTipsDropdownView(
-                                    query: app.searchKeyword,
-                                    tips: app.searchTips,
-                                    highlightedIndex: selectedSearchTipIndex,
-                                    accentColor: app.effectiveAccentColor,
-                                    primaryText: primaryText,
-                                    secondaryText: secondaryText,
-                                    onSelect: { tip in
-                                        selectedSearchTipIndex = nil
-                                        isSearchFieldFocused.wrappedValue = false
-                                        app.selectSearchKeyword(tip)
+
+                        HStack(spacing: 10) {
+                            LiquidGlassSearchField(
+                                placeholder: app.searchMode == .songlist ? "search.placeholder.songlist" : "search.placeholder",
+                                text: $app.searchKeyword,
+                                isLoading: app.isSearching,
+                                focusBinding: isSearchFieldFocused,
+                                onSubmit: {
+                                    if let idx = selectedSearchTipIndex,
+                                       showTips,
+                                       idx >= 0,
+                                       idx < app.searchTips.count {
+                                        app.selectSearchKeyword(app.searchTips[idx])
+                                    } else {
+                                        app.performSearch()
                                     }
-                                )
-                                .padding(.top, 46)
-                                .transition(
-                                    .asymmetric(
-                                        insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
-                                        removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
-                                    )
-                                )
+                                    selectedSearchTipIndex = nil
+                                },
+                                onClear: {
+                                    selectedSearchTipIndex = nil
+                                    app.onSearchKeywordChanged("")
+                                }
+                            )
+                            .onChange(of: app.searchKeyword) { _, next in
+                                selectedSearchTipIndex = nil
+                                app.onSearchKeywordChanged(next)
                             }
-                        }
-                        .animation(.spring(response: 0.22, dampingFraction: 0.88), value: showTips)
+                            .onChange(of: isSearchFieldFocused.wrappedValue) { _, focused in
+                                if focused {
+                                    app.onSearchFieldFocused()
+                                } else {
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(160))
+                                        if !isSearchFieldFocused.wrappedValue {
+                                            app.dismissSearchTips()
+                                        }
+                                    }
+                                }
+                            }
+                            .onKeyPress(.downArrow) {
+                                guard showTips else { return .ignored }
+                                if let cur = selectedSearchTipIndex {
+                                    selectedSearchTipIndex = (cur + 1) % app.searchTips.count
+                                } else {
+                                    selectedSearchTipIndex = 0
+                                }
+                                return .handled
+                            }
+                            .onKeyPress(.upArrow) {
+                                guard showTips else { return .ignored }
+                                if let cur = selectedSearchTipIndex {
+                                    selectedSearchTipIndex = (cur - 1 + app.searchTips.count) % app.searchTips.count
+                                } else {
+                                    selectedSearchTipIndex = app.searchTips.count - 1
+                                }
+                                return .handled
+                            }
+                            .onKeyPress(.escape) {
+                                guard showTips else { return .ignored }
+                                selectedSearchTipIndex = nil
+                                app.dismissSearchTips()
+                                return .handled
+                            }
+                            .overlay(alignment: .topLeading) {
+                                if showTips {
+                                    SearchTipsDropdownView(
+                                        query: app.searchKeyword,
+                                        tips: app.searchTips,
+                                        highlightedIndex: selectedSearchTipIndex,
+                                        accentColor: app.effectiveAccentColor,
+                                        primaryText: primaryText,
+                                        secondaryText: secondaryText,
+                                        onSelect: { tip in
+                                            selectedSearchTipIndex = nil
+                                            isSearchFieldFocused.wrappedValue = false
+                                            app.selectSearchKeyword(tip)
+                                        }
+                                    )
+                                    .padding(.top, 46)
+                                    .transition(
+                                        .asymmetric(
+                                            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
+                                            removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top))
+                                        )
+                                    )
+                                }
+                            }
+                            .animation(.spring(response: 0.22, dampingFraction: 0.88), value: showTips)
 
-                        Button("search.action") {
-                            selectedSearchTipIndex = nil
-                            app.performSearch()
+                            Button("search.action") {
+                                selectedSearchTipIndex = nil
+                                app.performSearch()
+                            }
+                            .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
+                            .disabled(app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
-                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
-                        .disabled(app.searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                }
-                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 20)
-                .padding(.bottom, 12)
-                .zIndex(20)
+                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                    .padding(.top, 20)
+                    .padding(.bottom, 12)
+                    .zIndex(20)
 
-                Group {
-                    if app.searchSubmittedKeyword.isEmpty {
-                        ScrollView {
-                            searchDiscoverySection
-                                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                                .padding(.top, 6)
-                                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
-                        }
-                        .scrollEdgeEffectStyle(.soft, for: .all)
-                    } else if app.isSearching && app.searchResults.isEmpty {
-                        VStack(spacing: 12) {
-                            LiquidLoadingSpinner(color: app.effectiveAccentColor, size: 22, lineWidth: 2.4)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .padding(.top, 56)
-                    } else if let err = app.searchError, app.searchResults.isEmpty {
-                        emptyStateView(systemImage: "magnifyingglass", message: err)
+                    Group {
+                        if app.searchSubmittedKeyword.isEmpty {
+                            ScrollView {
+                                searchDiscoverySection
+                                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                                    .padding(.top, 6)
+                                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                            }
+                            .scrollEdgeEffectStyle(.soft, for: .all)
+                        } else if app.searchMode == .songlist {
+                            if app.isSearching && app.searchSongListResults.isEmpty {
+                                VStack(spacing: 12) {
+                                    LiquidLoadingSpinner(color: app.effectiveAccentColor, size: 22, lineWidth: 2.4)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                .padding(.top, 56)
+                            } else if let err = app.searchError, app.searchSongListResults.isEmpty {
+                                emptyStateView(systemImage: "magnifyingglass", message: err)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            } else if app.searchSongListResults.isEmpty {
+                                emptyStateView(systemImage: "square.grid.2x2", message: String(localized: "search.songlist.empty"))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            } else {
+                                ScrollView {
+                                    VStack(spacing: 18) {
+                                        LazyVGrid(
+                                            columns: [GridItem(.adaptive(minimum: 164, maximum: 204), spacing: 20)],
+                                            alignment: .leading,
+                                            spacing: 22
+                                        ) {
+                                            ForEach(app.searchSongListResults, id: \.searchUniqueKey) { item in
+                                                SongListCardView(
+                                                    item: item,
+                                                    accentColor: app.effectiveAccentColor,
+                                                    primaryText: primaryText,
+                                                    secondaryText: secondaryText,
+                                                    showSourceBadge: app.searchSource == .all,
+                                                    onOpen: { app.openSearchSongList(item) }
+                                                )
+                                            }
+                                        }
+
+                                        if app.isLoadingMoreSearchSongLists {
+                                            LiquidLoadingSpinner(color: app.effectiveAccentColor, size: 18, lineWidth: 2.0)
+                                                .padding(.vertical, 8)
+                                        } else if app.searchSongListHasMore {
+                                            Button("action.load_more") {
+                                                app.loadMoreSearchSongLists()
+                                            }
+                                            .buttonStyle(SoftGlassPillButtonStyle(compact: true))
+                                            .padding(.vertical, 4)
+                                        }
+                                    }
+                                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                                    .padding(.top, 10)
+                                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                                }
+                                .scrollEdgeEffectStyle(.soft, for: .all)
+                            }
+                        } else if app.isSearching && app.searchResults.isEmpty {
+                            VStack(spacing: 12) {
+                                LiquidLoadingSpinner(color: app.effectiveAccentColor, size: 22, lineWidth: 2.4)
+                            }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    } else if app.searchResults.isEmpty {
-                        emptyStateView(systemImage: "music.note", message: String(localized: "search.empty"))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    } else {
-                        makeTrackTable(tracks: app.searchResults, removableListId: nil)
+                            .padding(.top, 56)
+                        } else if let err = app.searchError, app.searchResults.isEmpty {
+                            emptyStateView(systemImage: "magnifyingglass", message: err)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        } else if app.searchResults.isEmpty {
+                            emptyStateView(systemImage: "music.note", message: String(localized: "search.empty"))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        } else {
+                            makeTrackTable(tracks: app.searchResults, removableListId: nil)
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .zIndex(1)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .zIndex(1)
             }
-        }
-        .onAppear {
-            if app.hotSearchWords.isEmpty {
-                app.loadHotSearch()
+            .onAppear {
+                if app.hotSearchWords.isEmpty {
+                    app.loadHotSearch()
+                }
             }
         }
     }
@@ -334,116 +418,133 @@ struct MainDetailContentView: View {
     // MARK: - SongLists Square & Apple Music Hero Detail
 
     @ViewBuilder
+    private func songListDetailView(
+        detail: SongListDetailResult,
+        isLoading: Bool,
+        onBack: @escaping () -> Void,
+        onCollect: @escaping () -> Void,
+        onRefresh: @escaping () -> Void
+    ) -> some View {
+        ZStack(alignment: .top) {
+            LiquidGlassHeroBackdrop(
+                artworkURL: detail.info.img,
+                accentColor: app.effectiveAccentColor,
+                height: 320,
+                useCoverArtwork: app.settings.dynamicCoverColor
+            )
+
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Button {
+                        onBack()
+                    } label: {
+                        Label("action.back", systemImage: "chevron.left")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .buttonStyle(SoftGlassPillButtonStyle(compact: true))
+
+                    HStack(alignment: .bottom, spacing: 22) {
+                        CachedAsyncImage(urlString: detail.info.img, maxPixelSize: 360) {
+                            heroArtworkPlaceholder(symbol: "square.grid.2x2.fill", tint: app.effectiveAccentColor)
+                        }
+                        .frame(width: 148, height: 148)
+                        .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.heroCornerRadius, style: .continuous))
+                        .shadow(color: .black.opacity(0.24), radius: 20, y: 10)
+
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(detail.source.uppercased())
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(app.effectiveAccentColor)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(app.effectiveAccentColor.opacity(0.14), in: Capsule())
+
+                            Text(detail.info.name)
+                                .font(.system(size: 25, weight: .bold))
+                                .tracking(-0.3)
+                                .foregroundStyle(primaryText)
+                                .lineLimit(2)
+
+                            if !detail.info.author.isEmpty || !(detail.info.playCount ?? "").isEmpty {
+                                HStack(spacing: 8) {
+                                    if !detail.info.author.isEmpty {
+                                        Text(detail.info.author)
+                                            .fontWeight(.medium)
+                                    }
+                                    if let playCount = detail.info.playCount, !playCount.isEmpty {
+                                        Text(detail.info.author.isEmpty ? playCount : "· \(playCount)")
+                                            .monospacedDigit()
+                                    }
+                                }
+                                .font(.system(size: 13))
+                                .foregroundStyle(secondaryText)
+                            }
+
+                            if let desc = detail.info.desc?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !desc.isEmpty {
+                                Text(desc)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(secondaryText.opacity(0.88))
+                                    .lineLimit(2)
+                            }
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    if let first = detail.list.first {
+                                        app.playTrack(first, fromList: detail.list)
+                                    }
+                                } label: {
+                                    Label("action.play_all", systemImage: "play.fill")
+                                        .font(.system(size: 13, weight: .semibold))
+                                }
+                                .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
+                                .disabled(detail.list.isEmpty)
+
+                                Button {
+                                    onCollect()
+                                } label: {
+                                    Label("songlists.collect", systemImage: "plus.square.on.square")
+                                        .font(.system(size: 13, weight: .medium))
+                                }
+                                .buttonStyle(SoftGlassPillButtonStyle())
+                                .disabled(detail.list.isEmpty)
+
+                                LiquidGlassCircleButton(
+                                    systemImage: "arrow.clockwise",
+                                    fontSize: 13,
+                                    size: 34
+                                ) {
+                                    onRefresh()
+                                }
+                                .help(String(localized: "action.refresh"))
+                                .disabled(isLoading)
+                            }
+                            .padding(.top, 4)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
+
+                makeTrackTable(tracks: detail.list, removableListId: nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+        }
+    }
+
+    @ViewBuilder
     private var songListsScreen: some View {
         @Bindable var app = app
         if let detail = app.activeSongListDetail {
-            ZStack(alignment: .top) {
-                LiquidGlassHeroBackdrop(
-                    artworkURL: detail.info.img,
-                    accentColor: app.effectiveAccentColor,
-                    height: 320,
-                    useCoverArtwork: app.settings.dynamicCoverColor
-                )
-
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Button {
-                            app.closeSongListDetail()
-                        } label: {
-                            Label("action.back", systemImage: "chevron.left")
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .buttonStyle(SoftGlassPillButtonStyle(compact: true))
-
-                        HStack(alignment: .bottom, spacing: 22) {
-                            CachedAsyncImage(urlString: detail.info.img, maxPixelSize: 360) {
-                                heroArtworkPlaceholder(symbol: "square.grid.2x2.fill", tint: app.effectiveAccentColor)
-                            }
-                            .frame(width: 148, height: 148)
-                            .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.heroCornerRadius, style: .continuous))
-                            .shadow(color: .black.opacity(0.24), radius: 20, y: 10)
-
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(detail.source.uppercased())
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(app.effectiveAccentColor)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3)
-                                    .background(app.effectiveAccentColor.opacity(0.14), in: Capsule())
-
-                                Text(detail.info.name)
-                                    .font(.system(size: 25, weight: .bold))
-                                    .tracking(-0.3)
-                                    .foregroundStyle(primaryText)
-                                    .lineLimit(2)
-
-                                if !detail.info.author.isEmpty || !(detail.info.playCount ?? "").isEmpty {
-                                    HStack(spacing: 8) {
-                                        if !detail.info.author.isEmpty {
-                                            Text(detail.info.author)
-                                                .fontWeight(.medium)
-                                        }
-                                        if let playCount = detail.info.playCount, !playCount.isEmpty {
-                                            Text(detail.info.author.isEmpty ? playCount : "· \(playCount)")
-                                                .monospacedDigit()
-                                        }
-                                    }
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(secondaryText)
-                                }
-
-                                if let desc = detail.info.desc?.trimmingCharacters(in: .whitespacesAndNewlines),
-                                   !desc.isEmpty {
-                                    Text(desc)
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(secondaryText.opacity(0.88))
-                                        .lineLimit(2)
-                                }
-
-                                HStack(spacing: 10) {
-                                    Button {
-                                        if let first = detail.list.first {
-                                            app.playTrack(first, fromList: detail.list)
-                                        }
-                                    } label: {
-                                        Label("action.play_all", systemImage: "play.fill")
-                                            .font(.system(size: 13, weight: .semibold))
-                                    }
-                                    .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor))
-                                    .disabled(detail.list.isEmpty)
-
-                                    Button {
-                                        app.collectActiveSongList()
-                                    } label: {
-                                        Label("songlists.collect", systemImage: "plus.square.on.square")
-                                            .font(.system(size: 13, weight: .medium))
-                                    }
-                                    .buttonStyle(SoftGlassPillButtonStyle())
-                                    .disabled(detail.list.isEmpty)
-
-                                    LiquidGlassCircleButton(
-                                        systemImage: "arrow.clockwise",
-                                        fontSize: 13,
-                                        size: 34
-                                    ) {
-                                        app.refreshActiveSongListDetail()
-                                    }
-                                    .help(String(localized: "action.refresh"))
-                                    .disabled(app.isLoadingSongListDetail)
-                                }
-                                .padding(.top, 4)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                    .padding(.top, 16)
-                    .padding(.bottom, 12)
-
-                    makeTrackTable(tracks: detail.list, removableListId: nil)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
-            }
+            songListDetailView(
+                detail: detail,
+                isLoading: app.isLoadingSongListDetail,
+                onBack: { app.closeSongListDetail() },
+                onCollect: { app.collectActiveSongList() },
+                onRefresh: { app.refreshActiveSongListDetail() }
+            )
         } else {
             ZStack(alignment: .top) {
                 LiquidGlassHeroBackdrop(
@@ -1102,11 +1203,18 @@ struct MainDetailContentView: View {
 
 // MARK: - Apple Music Style Grid Card
 
+private extension SongListItem {
+    var searchUniqueKey: String {
+        "\(source)|\(id)"
+    }
+}
+
 private struct SongListCardView: View {
     let item: SongListItem
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
+    var showSourceBadge: Bool = false
     let onOpen: () -> Void
     @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @State private var isHovered = false
@@ -1130,6 +1238,17 @@ private struct SongListCardView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: LiquidGlassMetrics.cardCornerRadius, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    if showSourceBadge, let filter = SearchSourceFilter(rawValue: item.source) {
+                        Text(filter.labelKey)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.46), in: Capsule())
+                            .padding(8)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if let playCount = item.playCount, !playCount.isEmpty {
                         Text(playCount)

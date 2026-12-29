@@ -65,6 +65,22 @@
         }
       }
     },
+    "action.load_more": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load More"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载更多"
+          }
+        }
+      }
+    },
     "action.play_all": {
       "localizations": {
         "en": {
@@ -2177,6 +2193,38 @@
         }
       }
     },
+    "search.mode.music": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Songs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌曲"
+          }
+        }
+      }
+    },
+    "search.mode.songlist": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playlists"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌单"
+          }
+        }
+      }
+    },
     "search.placeholder": {
       "localizations": {
         "en": {
@@ -2189,6 +2237,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索歌曲、歌手、专辑（⌘F）"
+          }
+        }
+      }
+    },
+    "search.placeholder.songlist": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search playlists (⌘F)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索歌单（⌘F）"
+          }
+        }
+      }
+    },
+    "search.songlist.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching playlists found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到匹配的歌单"
           }
         }
       }
