@@ -1,25 +1,12 @@
 package com.startips.xmusic.ui.shell
 
-import android.Manifest
-import android.appwidget.AppWidgetManager
-import android.content.ClipboardManager
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
@@ -39,16 +26,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
-import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -66,54 +50,32 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Leaderboard
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -121,7 +83,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,7 +94,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -144,6 +104,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -158,8 +119,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -171,39 +130,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.PendingExternalImport
-import com.startips.xmusic.core.AppLanguage
-import com.startips.xmusic.core.LocaleManager
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.common.SongListItem
 import com.startips.xmusic.data.musicsdk.common.formatPlayTime
 import com.startips.xmusic.playback.PlaybackNotice
 import com.startips.xmusic.playback.PlaybackProgressState
 import com.startips.xmusic.playback.PlaybackUiState
-import com.startips.xmusic.data.storage.AppSettings
-import com.startips.xmusic.data.storage.CacheManagerRepository
-import com.startips.xmusic.data.storage.ThemeMode
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.storage.UserPlaylistInfo
 import com.startips.xmusic.data.storage.fetchOnlinePlaylistTracks
 import com.startips.xmusic.ui.components.m3e.AnimatedFavoriteIcon
 import com.startips.xmusic.ui.components.m3e.AnimatedPlayPauseIcon
-import com.startips.xmusic.ui.components.m3e.ExpressiveButton
-import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
-import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
-import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
-import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveIconMotion
 import com.startips.xmusic.ui.components.m3e.rememberBouncyClickState
-import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.LocalXmusicHazeState
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
 import com.startips.xmusic.ui.components.m3e.PlayPauseGlowOverlay
 import com.startips.xmusic.ui.components.m3e.rememberPlayPauseGlowController
-import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
-import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicDialog
 import com.startips.xmusic.ui.components.m3e.XmusicFrostedSurface
@@ -241,27 +187,24 @@ import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalHomeBottomInset
 import com.startips.xmusic.ui.theme.LocalXmusicExtraColors
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
-import com.startips.xmusic.ui.theme.SyncDialogSystemBars
 import com.startips.xmusic.ui.theme.XmusicHapticsDispatcher
 import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import com.startips.xmusic.ui.theme.XmusicTheme
-import com.startips.xmusic.ui.theme.XmusicThemeSeeds
 import com.startips.xmusic.ui.theme.resolveHorizontalLayout
-import com.startips.xmusic.core.util.BatteryOptimizationUtil
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
-import com.startips.xmusic.widget.XmusicCapsuleWidgetProvider
-import com.startips.xmusic.widget.XmusicCardWidgetProvider
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.roundToInt
+import com.startips.xmusic.ui.screen.detail.rememberPlayerMorphState
+import com.startips.xmusic.ui.screen.detail.PlayerMorphState
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 private data class PlaylistPickRequest(
   val tracks: List<MusicTrack>,
@@ -389,10 +332,18 @@ fun XmusicApp() {
       AppGraph.playbackManager.togglePlayPause()
     }
 
+    val playerMorph = rememberPlayerMorphState(initiallyOpen = showPlayDetail, reducedMotion = homeReducedMotion)
+    LaunchedEffect(showPlayDetail) {
+      if (showPlayDetail || playerMorph.isPresent) playerMorph.animate(open = showPlayDetail)
+    }
+
     BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
-        .onPlaced { coords -> homeRootCoordsRef[0] = coords }
+        .onPlaced { coords ->
+          homeRootCoordsRef[0] = coords
+          playerMorph.rootCoords = coords
+        }
         .background(scheme.background)
         .semantics { testTagsAsResourceId = true },
     ) {
@@ -472,13 +423,19 @@ fun XmusicApp() {
               },
               onOpenSettings = { showSettingsSheet = true },
             )
+            val headerCollapse = rememberHeaderCollapseState(
+              enabled = rememberCompactLandscape(),
+              resetKey = activeTab,
+            )
             Column(
               modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(end = endInset),
+                .padding(end = endInset)
+                .nestedScroll(headerCollapse.connection),
             ) {
               HomeTopBar(
+                modifier = Modifier.collapsingHeader(headerCollapse),
                 activeTab = activeTab,
                 isHorizontal = true,
                 carMode = isCarLayout,
@@ -503,6 +460,7 @@ fun XmusicApp() {
                   onOpenDetail = { showPlayDetail = true },
                   onTogglePlay = onHomeTogglePlay,
                   onPlayButtonPlaced = { coords -> homePlayCoordsRef[0] = coords },
+                  morph = playerMorph,
                   onPrev = { AppGraph.playbackManager.playPrevious() },
                   onNext = { AppGraph.playbackManager.playNext() },
                   onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
@@ -565,19 +523,10 @@ fun XmusicApp() {
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { bottomDockHeightPx = it.height }
+                // Being hit-testable already keeps touches off the list below. Never consume here:
+                // that cancels child taps and swipes on their first sub-slop move.
                 .pointerInput(Unit) {
-                  awaitEachGesture {
-                    awaitFirstDown(
-                      requireUnconsumed = false,
-                      pass = PointerEventPass.Final,
-                    )
-                    do {
-                      val event = awaitPointerEvent(PointerEventPass.Final)
-                      event.changes.forEach { change ->
-                        if (!change.isConsumed) change.consume()
-                      }
-                    } while (event.changes.any { it.pressed })
-                  }
+                  awaitPointerEventScope { while (true) awaitPointerEvent() }
                 }
                 .padding(bottom = 10.dp + navBottom),
               verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -592,6 +541,7 @@ fun XmusicApp() {
                 onOpenDetail = { showPlayDetail = true },
                 onTogglePlay = onHomeTogglePlay,
                 onPlayButtonPlaced = { coords -> homePlayCoordsRef[0] = coords },
+                  morph = playerMorph,
                 onPrev = { AppGraph.playbackManager.playPrevious() },
                 onNext = { AppGraph.playbackManager.playNext() },
                 onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
@@ -617,35 +567,10 @@ fun XmusicApp() {
         modifier = Modifier.fillMaxSize(),
       )
 
-      val overlayReducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
-      AnimatedVisibility(
-        visible = showPlayDetail,
-        enter = if (overlayReducedMotion) {
-          fadeIn(tween(150))
-        } else {
-          slideInVertically(
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
-            initialOffsetY = { (it * 0.42f).roundToInt() },
-          ) + fadeIn(
-            animationSpec = tween(durationMillis = 200, delayMillis = 20),
-          ) + scaleIn(
-            initialScale = 0.95f,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
-          )
-        },
-        exit = if (overlayReducedMotion) {
-          fadeOut(tween(120))
-        } else {
-          slideOutVertically(
-            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-            targetOffsetY = { (it * 0.35f).roundToInt() },
-          ) + fadeOut(
-            animationSpec = tween(durationMillis = 160),
-          )
-        },
-      ) {
+      if (showPlayDetail || playerMorph.isPresent) {
         PlayDetailOverlay(
           state = playbackState,
+          morph = playerMorph,
           isVisible = showPlayDetail,
           dynamicBg = settings.dynamicBg,
           dynamicCoverColor = settings.dynamicCoverColor,
@@ -1059,68 +984,17 @@ private fun HomeTabContent(
   val context = LocalContext.current
   val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
 
-  AnimatedContent(
-    targetState = activeTab,
-    modifier = modifier.clipToBounds(),
-    transitionSpec = {
-      if (reducedMotion) {
-        (fadeIn(tween(160)) togetherWith fadeOut(tween(120)))
-          .using(SizeTransform(clip = false))
-      } else {
-        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-        val enter = if (isHorizontal) {
-          slideInVertically(
-            animationSpec = XmusicMotion.spatialSmooth(),
-            initialOffsetY = { (it * HomeHeaderMetrics.TAB_VERTICAL_ENTER_FRACTION * dir).roundToInt() },
-          ) + fadeIn(
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_FADE_IN_MS,
-              delayMillis = HomeHeaderMetrics.TAB_FADE_DELAY_MS,
-            ),
-          ) + scaleIn(
-            initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
-            animationSpec = XmusicMotion.spatialSmooth(),
-          )
-        } else {
-          slideInHorizontally(
-            animationSpec = XmusicMotion.spatialSmooth(),
-            initialOffsetX = { (it * HomeHeaderMetrics.TAB_ENTER_OFFSET_FRACTION * dir).roundToInt() },
-          ) + fadeIn(
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_FADE_IN_MS,
-              delayMillis = HomeHeaderMetrics.TAB_FADE_DELAY_MS,
-            ),
-          ) + scaleIn(
-            initialScale = HomeHeaderMetrics.TAB_ENTER_SCALE,
-            animationSpec = XmusicMotion.spatialSmooth(),
-          )
-        }
-        val exit = if (isHorizontal) {
-          slideOutVertically(
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_EXIT_MS,
-              easing = FastOutSlowInEasing,
-            ),
-            targetOffsetY = { -(it * HomeHeaderMetrics.TAB_VERTICAL_EXIT_FRACTION * dir).roundToInt() },
-          ) + fadeOut(
-            animationSpec = tween(durationMillis = HomeHeaderMetrics.TAB_FADE_OUT_MS),
-          )
-        } else {
-          slideOutHorizontally(
-            animationSpec = tween(
-              durationMillis = HomeHeaderMetrics.TAB_EXIT_MS,
-              easing = FastOutSlowInEasing,
-            ),
-            targetOffsetX = { -(it * HomeHeaderMetrics.TAB_EXIT_OFFSET_FRACTION * dir).roundToInt() },
-          ) + fadeOut(
-            animationSpec = tween(durationMillis = HomeHeaderMetrics.TAB_FADE_OUT_MS),
-          )
-        }
-        (enter togetherWith exit).using(SizeTransform(clip = false))
-      }
-    },
-    label = "homeTabContent",
-  ) { tab ->
+  RetainedTabHost(
+    activeTab = activeTab,
+    isHorizontal = isHorizontal,
+    reducedMotion = reducedMotion,
+    modifier = modifier,
+  ) { tab, active ->
+    val currentTrackId = rememberWhileActive(active, currentTrackId)
+    val favoriteIds = rememberWhileActive(active, favoriteIds)
+    val isPlaying = rememberWhileActive(active, isPlaying)
+    val isPrivateRadioActive = rememberWhileActive(active, isPrivateRadioActive)
+    val isPrivateRadioLoading = rememberWhileActive(active, isPrivateRadioLoading)
     when (tab) {
       HomeTab.SEARCH -> SearchScreen(
         currentTrackId = currentTrackId,
@@ -1202,6 +1076,7 @@ private fun HomeTopBar(
   onOpenSettings: () -> Unit,
   carMode: Boolean = false,
   carUiScalePercent: Int = 125,
+  modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
   val extra = LocalXmusicExtraColors.current
@@ -1212,7 +1087,7 @@ private fun HomeTopBar(
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
   Row(
-    modifier = Modifier
+    modifier = modifier
       .fillMaxWidth()
       .padding(top = statusBarTop)
       .height(if (carMode) 56.dp else 52.dp)
@@ -1330,6 +1205,24 @@ private fun HomeTopBar(
   }
 }
 
+/** `1` = next, `-1` = previous, `0` = spring back. A quick flick counts even over a short distance. */
+internal fun resolveSwipeSkip(
+  dragPx: Float,
+  velocityPx: Float,
+  triggerPx: Float,
+  flingMinDragPx: Float,
+  flingVelocityPx: Float,
+): Int {
+  val direction = if (dragPx < 0f) 1 else -1
+  val speedAlongDrag = if (dragPx < 0f) -velocityPx else velocityPx
+  return when {
+    speedAlongDrag <= -flingVelocityPx -> 0
+    abs(dragPx) >= triggerPx -> direction
+    abs(dragPx) >= flingMinDragPx && speedAlongDrag >= flingVelocityPx -> direction
+    else -> 0
+  }
+}
+
 @Composable
 private fun FloatingPlayerBar(
   state: PlaybackUiState,
@@ -1346,6 +1239,7 @@ private fun FloatingPlayerBar(
   onAddToPlaylist: () -> Unit = {},
   carMode: Boolean = false,
   onPlayButtonPlaced: (LayoutCoordinates) -> Unit = {},
+  morph: PlayerMorphState,
 ) {
   val scheme = MaterialTheme.colorScheme
   val extra = LocalXmusicExtraColors.current
@@ -1371,6 +1265,8 @@ private fun FloatingPlayerBar(
   val swipeOffsetPx = remember { Animatable(0f) }
   val maxSwipePx = with(density) { 48.dp.toPx() }
   val triggerSwipePx = with(density) { 36.dp.toPx() }
+  val flingMinDragPx = with(density) { 12.dp.toPx() }
+  val flingVelocityPx = with(density) { 650.dp.toPx() }
   val barBouncy = rememberBouncyClickState(dipScale = 0.95f, dipMs = 55, dampingRatio = 0.40f, stiffness = 440f)
   val latestTrack by rememberUpdatedState(track)
   val latestOnNext by rememberUpdatedState(onNext)
@@ -1394,12 +1290,7 @@ private fun FloatingPlayerBar(
     modifier = Modifier
       .fillMaxWidth()
       .padding(horizontal = dockHorizontalPadding)
-      .graphicsLayer {
-        val s = pressScale * barBouncy.scale
-        scaleX = s
-        scaleY = s
-        translationX = swipeOffsetPx.value
-      }
+      // Outside the translated layer: otherwise the bar moving with the finger cancels the drag.
       .pointerInput(reducedMotion) {
         awaitEachGesture {
           val down = awaitFirstDown(requireUnconsumed = false)
@@ -1413,11 +1304,14 @@ private fun FloatingPlayerBar(
           if (slopChange != null) {
             val elastic0 = computeElasticDragOffset(dragX, maxSwipePx)
             scope.launch { swipeOffsetPx.snapTo(elastic0) }
+            val velocityTracker = VelocityTracker()
+            velocityTracker.addPosition(slopChange.uptimeMillis, Offset(dragX, 0f))
             val completed = horizontalDrag(slopChange.id) { change ->
               val dx = change.positionChange().x
               if (dx != 0f) {
                 change.consume()
                 dragX += dx
+                velocityTracker.addPosition(change.uptimeMillis, Offset(dragX, 0f))
                 val elastic = computeElasticDragOffset(dragX, maxSwipePx)
                 scope.launch { swipeOffsetPx.snapTo(elastic) }
                 val nowCrossed = abs(dragX) >= triggerSwipePx
@@ -1429,13 +1323,14 @@ private fun FloatingPlayerBar(
                 }
               }
             }
-            if (completed && latestTrack != null && abs(dragX) >= triggerSwipePx) {
-              if (dragX < 0f) {
-                latestOnNext()
-              } else {
-                latestOnPrev()
-              }
+            val velocityX = velocityTracker.calculateVelocity().x
+            val skip = if (completed && latestTrack != null) {
+              resolveSwipeSkip(dragX, velocityX, triggerSwipePx, flingMinDragPx, flingVelocityPx)
+            } else {
+              0
             }
+            if (skip != 0 && !crossed) haptics.perform(HapticType.TICK)
+            if (skip > 0) latestOnNext() else if (skip < 0) latestOnPrev()
             scope.launch {
               if (reducedMotion) {
                 swipeOffsetPx.snapTo(0f)
@@ -1446,6 +1341,13 @@ private fun FloatingPlayerBar(
           }
         }
       }
+      .graphicsLayer {
+        val s = pressScale * barBouncy.scale
+        scaleX = s
+        scaleY = s
+        translationX = swipeOffsetPx.value
+      }
+      .onPlaced { coords -> morph.barCoords = coords }
       .clickable(
         enabled = track != null,
         interactionSource = interactionSource,
@@ -1552,6 +1454,8 @@ private fun FloatingPlayerBar(
         Box(
           modifier = Modifier
             .size(if (isCarDriverBar) 50.dp else 44.dp)
+            .onPlaced { coords -> morph.coverCoords = coords }
+            .graphicsLayer { alpha = morph.miniCoverAlpha() }
             .clip(RoundedCornerShape(14.dp))
             .background(scheme.primaryContainer),
           contentAlignment = Alignment.Center,
@@ -2034,6 +1938,8 @@ private fun FloatingNavRail(
   val latestOnSelectTab by rememberUpdatedState(onSelectTab)
 
   var colHeightPx by remember { mutableIntStateOf(0) }
+  // Short car displays (phones in car mode) cannot fit icon + label rows without clipping.
+  val showLabels = with(LocalDensity.current) { colHeightPx.toDp() } / tabs.size >= 44.dp
   val scrub = remember { DockScrubState() }
   val isScrubbing = scrub.isHolding
   val visualActiveIndex = scrub.hoverIndex ?: activeIndex
@@ -2163,16 +2069,18 @@ private fun FloatingNavRail(
                   iconSize = if (carMode) 25.dp else 21.dp,
                   baseScale = { iconScale },
                 )
-                Spacer(Modifier.height(if (carMode) 4.dp else 3.dp))
-                Text(
-                  text = stringResource(tab.labelRes),
-                  color = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                  fontSize = if (carMode) 12.5.sp else 11.sp,
-                  fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.padding(horizontal = 3.dp),
-                )
+                if (showLabels) {
+                  Spacer(Modifier.height(if (carMode) 4.dp else 3.dp))
+                  Text(
+                    text = stringResource(tab.labelRes),
+                    color = if (active) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    fontSize = if (carMode) 12.5.sp else 11.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 3.dp),
+                  )
+                }
               }
             }
           }

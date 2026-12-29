@@ -15,7 +15,7 @@ import com.startips.xmusic.core.util.PowerSaveMonitor
  */
 @Composable
 fun Modifier.xmusicMarquee(enabled: Boolean = true): Modifier {
-  if (!enabled) return this
+  if (!enabled || !LocalContentActive.current) return this
   val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   if (reducedMotion) return this
   return this

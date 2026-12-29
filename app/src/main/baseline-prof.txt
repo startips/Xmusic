@@ -58,3 +58,14 @@ HSPLcom/startips/xmusic/ui/view/WavyProgressView;->**(**)**
 HSPLcom/startips/xmusic/ui/view/SpectrumView;->**(**)**
 HSPLcom/startips/xmusic/ui/dialog/SettingsSheetKt;->**(**)**
 HSPLcom/startips/xmusic/ui/dialog/AboutSheetKt;->**(**)**
+HSPLcom/startips/xmusic/ui/shell/RetainedTabHostKt;->**(**)**
+HSPLcom/startips/xmusic/ui/shell/HeaderCollapseKt;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/detail/PlayerMorphKt;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/detail/PlayerMorphState;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/detail/PlayDetailArtworkKt;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/detail/PlayDetailLyricsKt;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/detail/PlayDetailControlsKt;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/home/LibraryDetailPaneKt;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/home/LibraryBuiltinTilesKt;->**(**)**
+HSPLcom/startips/xmusic/ui/screen/home/LibraryComponentsKt;->**(**)**
+HSPLcom/startips/xmusic/ui/components/player/TrackActionsKt;->**(**)**

@@ -69,7 +69,7 @@ fun XmusicLoadingIndicator(
   containedIndicatorColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
 ) {
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode() || !LocalContentActive.current
 
   val morphPhase: Float
   val rotationDeg: Float
@@ -156,7 +156,7 @@ fun XmusicWavyLinearProgress(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
-  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode() || !LocalContentActive.current
   val clamped = progress().coerceIn(0f, 1f)
   val animateWave = !reducedMotion && clamped > 0.01f && clamped < 0.995f
 

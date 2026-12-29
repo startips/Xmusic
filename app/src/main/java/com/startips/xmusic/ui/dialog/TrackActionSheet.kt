@@ -3,9 +3,7 @@ package com.startips.xmusic.ui.dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,18 +34,14 @@ import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.VerticalAlignTop
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -65,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.startips.xmusic.R
-import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.ui.components.list.QualityTagBadge
@@ -73,12 +66,12 @@ import com.startips.xmusic.ui.components.list.SourceTagBadge
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
-import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
-import com.startips.xmusic.ui.theme.SyncDialogSystemBars
+import com.startips.xmusic.ui.components.player.AlternativeSourcesPanel
+import com.startips.xmusic.ui.components.player.TrackActionRow
+import com.startips.xmusic.ui.components.player.rememberAlternativeSourcesState
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -100,10 +93,7 @@ fun TrackActionSheet(
 ) {
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-  var showSourcePanel by remember(track.id) { mutableStateOf(false) }
-  var loadingSources by remember(track.id) { mutableStateOf(false) }
-  var otherSources by remember(track.id) { mutableStateOf<List<MusicTrack>?>(null) }
+  val alternatives = rememberAlternativeSourcesState(track)
   var copied by remember(track.id) { mutableStateOf(false) }
 
   XmusicBottomSheet(
@@ -271,21 +261,7 @@ fun TrackActionSheet(
             icon = Icons.Rounded.SwapHoriz,
             label = stringResource(R.string.toggle_source),
             testTag = "action_toggle_source",
-            onClick = {
-              showSourcePanel = !showSourcePanel
-              if (showSourcePanel && otherSources == null && !loadingSources) {
-                loadingSources = true
-                scope.launch {
-                  otherSources = try {
-                    AppGraph.musicSdkRegistry.findOtherSources(track)
-                  } catch (_: Exception) {
-                    emptyList()
-                  } finally {
-                    loadingSources = false
-                  }
-                }
-              }
-            },
+            onClick = alternatives::toggle,
           ),
         )
       }
@@ -305,12 +281,13 @@ fun TrackActionSheet(
       SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
         entries.forEachIndexed { idx, entry ->
           SegmentedCardItem(index = idx, count = entries.size, modifier = Modifier.fillMaxWidth()) {
-            ActionSheetRow(
+            TrackActionRow(
               icon = entry.icon,
-              label = entry.label,
-              testTag = entry.testTag,
+              title = entry.label,
               tintPrimary = entry.tintPrimary,
+              trailingIcon = null,
               onClick = entry.onClick,
+              modifier = Modifier.testTag(entry.testTag),
             )
           }
         }
@@ -376,128 +353,27 @@ fun TrackActionSheet(
         SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
           playlistActions.forEachIndexed { idx, entry ->
             SegmentedCardItem(index = idx, count = playlistActions.size, modifier = Modifier.fillMaxWidth()) {
-              ActionSheetRow(
+              TrackActionRow(
                 icon = entry.icon,
-                label = entry.label,
-                testTag = entry.testTag,
+                title = entry.label,
                 tintPrimary = entry.tintPrimary,
+                trailingIcon = null,
                 onClick = entry.onClick,
+                modifier = Modifier.testTag(entry.testTag),
               )
             }
           }
         }
       }
 
-      AnimatedVisibility(visible = showSourcePanel) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = XmusicSpacing.sm)
-            .clip(RoundedCornerShape(XmusicRadius.md))
-            .background(scheme.surfaceContainer)
-            .padding(XmusicSpacing.sm),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          when {
-            loadingSources -> {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                XmusicLoadingIndicator(size = 20.dp, contained = false)
-                Text(
-                  text = stringResource(R.string.toggle_source_try),
-                  color = scheme.onSurfaceVariant,
-                  fontSize = 12.5.sp,
-                )
-              }
-            }
-
-            otherSources.isNullOrEmpty() -> {
-              Text(
-                text = stringResource(R.string.toggle_source_failed),
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
-              )
-            }
-
-            else -> {
-              otherSources.orEmpty().forEach { alt ->
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(XmusicRadius.sm))
-                    .background(scheme.surfaceContainerHigh)
-                    .clickable {
-                      onSwitchSource(track, alt)
-                      sheetScope.dismiss()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  SourceTagBadge(alt.source)
-                  Text(
-                    text = "${alt.name} · ${alt.singer}",
-                    color = scheme.onSurface,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                  )
-                  alt.bestQualityBadge()?.let { QualityTagBadge(it) }
-                  if (alt.interval.isNotBlank()) {
-                    Text(
-                      text = alt.interval,
-                      color = scheme.onSurfaceVariant,
-                      fontSize = 11.sp,
-                      maxLines = 1,
-                    )
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+      AlternativeSourcesPanel(
+        state = alternatives,
+        onSelect = { alt ->
+          onSwitchSource(track, alt)
+          sheetScope.dismiss()
+        },
+        modifier = Modifier.padding(top = XmusicSpacing.sm),
+      )
     }
-  }
-}
-
-@Composable
-private fun ActionSheetRow(
-  icon: ImageVector,
-  label: String,
-  testTag: String,
-  tintPrimary: Boolean = false,
-  onClick: () -> Unit,
-) {
-  val scheme = MaterialTheme.colorScheme
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .testTag(testTag)
-      .clickable(onClick = onClick)
-      .padding(horizontal = XmusicSpacing.md, vertical = 14.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      tint = if (tintPrimary) scheme.primary else scheme.onSurfaceVariant,
-      modifier = Modifier.size(20.dp),
-    )
-    Spacer(Modifier.width(12.dp))
-    Text(
-      text = label,
-      color = scheme.onSurface,
-      fontSize = 14.5.sp,
-      fontWeight = FontWeight.Medium,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f),
-    )
   }
 }

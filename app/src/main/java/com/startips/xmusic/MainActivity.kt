@@ -38,6 +38,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import androidx.compose.ui.contentcapture.ContentCaptureManager
+import androidx.compose.ui.ExperimentalComposeUiApi
 
 class MainActivity : AppCompatActivity() {
 
@@ -284,6 +286,10 @@ class MainActivity : AppCompatActivity() {
       handleIncomingIntent(intent)
     }
 
+    // Content capture re-registers every on-screen text on the main thread after each page change
+    // (10-15 ms on a Pixel 10), which drops a frame on every tab switch.
+    @OptIn(ExperimentalComposeUiApi::class)
+    ContentCaptureManager.isEnabled = false
     setContent {
       LaunchedEffect(Unit) {
         XmusicSplashController.requestHide()

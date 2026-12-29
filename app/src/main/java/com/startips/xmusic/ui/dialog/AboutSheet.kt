@@ -28,9 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -82,6 +85,7 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
 import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
+import com.startips.xmusic.ui.components.m3e.XmusicLoadingIndicator
 import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
 import com.startips.xmusic.ui.components.m3e.XmusicWavyLinearProgress
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
@@ -403,32 +407,46 @@ private fun AboutUpdateCard(
   onInstall: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
-  val statusText = stringResource(
-    when {
-      updateState.isChecking -> R.string.version_title_checking
-      updateState.errorMessage != null -> R.string.version_title_unknown
-      updateState.hasUpdate -> R.string.version_title_new
-      else -> R.string.version_title_latest
-    },
-  )
+  val (statusRes, statusIcon, statusColor) = when {
+    updateState.isChecking -> Triple(R.string.version_title_checking, null, scheme.onSurfaceVariant)
+    updateState.errorMessage != null ->
+      Triple(R.string.version_title_unknown, Icons.Rounded.ErrorOutline, scheme.error)
+    updateState.hasUpdate -> Triple(R.string.version_title_new, Icons.Rounded.NewReleases, scheme.primary)
+    else -> Triple(R.string.version_title_latest, Icons.Rounded.CheckCircle, scheme.primary)
+  }
   Column(
     modifier = Modifier
       .fillMaxWidth()
       .padding(XmusicSpacing.md),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    Text(
-      text = statusText,
-      color = if (updateState.hasUpdate) scheme.primary else scheme.onSurface,
-      fontSize = 14.5.sp,
-      fontWeight = FontWeight.SemiBold,
-      textAlign = TextAlign.Center,
-      maxLines = 2,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier
-        .fillMaxWidth()
-        .testTag("update_status_text"),
-    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+      if (statusIcon != null) {
+        Icon(
+          imageVector = statusIcon,
+          contentDescription = null,
+          tint = statusColor,
+          modifier = Modifier.size(18.dp),
+        )
+      } else {
+        XmusicLoadingIndicator(size = 18.dp, color = statusColor)
+      }
+      Text(
+        text = stringResource(statusRes),
+        color = scheme.onSurface,
+        fontSize = 14.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+          .weight(1f, fill = false)
+          .testTag("update_status_text"),
+      )
+    }
     ExpressiveButtonGroup(
       options = listOf(
         ExpressiveGroupOption("stable", stringResource(R.string.setting_version_channel_stable), testTag = "update_channel_stable"),

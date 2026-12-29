@@ -387,7 +387,7 @@
   <string name="setting_basic_theme" formatted="false">Theme</string>
   <string name="setting_basic_theme_desc" formatted="false">Xmusic Material 3 Expressive palette derived dynamically from the seed color</string>
   <string name="setting_basic_theme_mode" formatted="false">Appearance</string>
-  <string name="setting_basic_theme_mode_system" formatted="false">Follow system</string>
+  <string name="setting_basic_theme_mode_system" formatted="false">System</string>
   <string name="setting_basic_theme_mode_light" formatted="false">Light</string>
   <string name="setting_basic_theme_mode_dark" formatted="false">Dark</string>
   <string name="setting_basic_theme_seed" formatted="false">Seed Color</string>
@@ -594,11 +594,11 @@
   <string name="version_tip_failed" formatted="false">Failed to download the apk. You can either retry or go to the project address and download the new update manually.</string>
   <string name="version_tip_latest" formatted="false">The app is up to date, please enjoy it~🥂</string>
   <string name="version_tip_unknown" formatted="false">Failed to get the latest version information. Recommended to manually go to the project address to check for a new version.</string>
-  <string name="version_title_checking" formatted="false">⏳ Checking for updates ⏳</string>
+  <string name="version_title_checking" formatted="false">Checking for updates…</string>
   <string name="version_title_failed" formatted="false">❌ Failed to download ❌</string>
-  <string name="version_title_latest" formatted="false">🎉 The current version is already the latest 🎊</string>
-  <string name="version_title_new" formatted="false">🌟 New version found 🌟</string>
-  <string name="version_title_unknown" formatted="false">❓ Failed to get the latest version information ❓</string>
+  <string name="version_title_latest" formatted="false">You\'re on the latest version</string>
+  <string name="version_title_new" formatted="false">New version available</string>
+  <string name="version_title_unknown" formatted="false">Couldn\'t check for updates</string>
   <string name="version_title_update" formatted="false">🚀 App update 🚀</string>
   <string name="setting_basic_theme_dynamic_cover_color" formatted="false">Dynamic cover color</string>
   <string name="setting_basic_theme_cover_active" formatted="false">Cover Flow</string>

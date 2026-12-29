@@ -59,6 +59,7 @@ import com.startips.xmusic.ui.theme.HomeHeaderMetrics
 import com.startips.xmusic.ui.theme.LocalHomeBottomInset
 import com.startips.xmusic.ui.theme.XmusicSpacing
 import kotlinx.coroutines.launch
+import com.startips.xmusic.ui.shell.rememberCompactLandscape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,21 +100,40 @@ fun LeaderboardScreen(
     pullUpState.reset()
   }
 
-  Column(modifier = modifier.fillMaxSize()) {
-    SourceSelectorRow(
-      sources = platformSources,
-      selectedSource = selectedSource,
-      onSelect = { src -> vm.selectSource(src) },
-      onReorderSources = { next ->
-        AppGraph.settingsRepository.update {
-          it.copy(sourceOrder = SettingsRepository.mergePlatformSourceOrder(it.sourceOrder, next))
-        }
-      },
-      contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(HomeHeaderMetrics.PrimaryRowHeight),
+  val compactHeader = rememberCompactLandscape()
+  val playAllButton: @Composable () -> Unit = {
+    ExpressiveButton(
+      text = stringResource(R.string.play_all),
+      icon = Icons.Rounded.PlayArrow,
+      variant = ExpressiveButtonVariant.Tonal,
+      size = ExpressiveButtonSize.Sm,
+      onClick = { onPlayTrack(tracks.first(), tracks) },
+      modifier = Modifier.testTag("leaderboard_play_all"),
     )
+  }
+
+  Column(modifier = modifier.fillMaxSize()) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      SourceSelectorRow(
+        sources = platformSources,
+        selectedSource = selectedSource,
+        onSelect = { src -> vm.selectSource(src) },
+        onReorderSources = { next ->
+          AppGraph.settingsRepository.update {
+            it.copy(sourceOrder = SettingsRepository.mergePlatformSourceOrder(it.sourceOrder, next))
+          }
+        },
+        contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
+        modifier = Modifier
+          .weight(1f)
+          .height(HomeHeaderMetrics.PrimaryRowHeight),
+      )
+      if (compactHeader && tracks.isNotEmpty()) {
+        Box(modifier = Modifier.padding(start = 8.dp, end = HomeHeaderMetrics.HorizontalPadding)) {
+          playAllButton()
+        }
+      }
+    }
     Spacer(Modifier.height(HomeHeaderMetrics.RowGap))
     LazyRow(
       contentPadding = PaddingValues(horizontal = HomeHeaderMetrics.HorizontalPadding),
@@ -134,7 +154,7 @@ fun LeaderboardScreen(
 
     Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
 
-    if (tracks.isNotEmpty()) {
+    if (tracks.isNotEmpty() && !compactHeader) {
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -152,14 +172,7 @@ fun LeaderboardScreen(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
-        ExpressiveButton(
-          text = stringResource(R.string.play_all),
-          icon = Icons.Rounded.PlayArrow,
-          variant = ExpressiveButtonVariant.Tonal,
-          size = ExpressiveButtonSize.Sm,
-          onClick = { onPlayTrack(tracks.first(), tracks) },
-          modifier = Modifier.testTag("leaderboard_play_all"),
-        )
+        playAllButton()
       }
       Spacer(Modifier.height(HomeHeaderMetrics.HeaderBottomGap))
     }

@@ -121,6 +121,7 @@ import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import java.util.Locale
+import com.startips.xmusic.ui.components.m3e.LocalContentActive
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -214,8 +215,9 @@ fun SearchScreen(
     vm.submitSearch(clean, targetPage)
   }
 
-  LaunchedEffect(Unit) {
-    vm.reloadIfEmptyAfterRestore()
+  val contentActive = LocalContentActive.current
+  LaunchedEffect(contentActive) {
+    if (contentActive) vm.reloadIfEmptyAfterRestore()
   }
 
   Column(
