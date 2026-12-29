@@ -36,10 +36,10 @@ class SpectrumView(context: Context) : View(context) {
     const val MODE_RIBBON = "ribbon"
     private const val BANDS = AudioSpectrumEngine.BAND_COUNT
     private const val LAYER_COUNT = 3
-    private const val SPOT_COUNT = 8
+    private const val SPOT_COUNT = 12
     private val RIBBON_ALPHAS = floatArrayOf(0.16f, 0.26f, 0.42f)
     private val AMBIENT_STOPS = floatArrayOf(0f, 0.18f, 0.36f, 0.54f, 0.70f, 0.84f, 0.94f, 1.0f)
-    private val AMBIENT_FALLOFF = floatArrayOf(1.0f, 0.86f, 0.62f, 0.38f, 0.19f, 0.08f, 0.02f, 0.0f)
+    private val AMBIENT_FALLOFF = floatArrayOf(1.0f, 0.84f, 0.58f, 0.34f, 0.16f, 0.06f, 0.015f, 0.0f)
 
     private const val AMBIENT_AGSL_SRC = """
       uniform float2 uResolution;
@@ -52,6 +52,10 @@ class SpectrumView(context: Context) : View(context) {
       uniform float4 uSpot5;
       uniform float4 uSpot6;
       uniform float4 uSpot7;
+      uniform float4 uSpot8;
+      uniform float4 uSpot9;
+      uniform float4 uSpot10;
+      uniform float4 uSpot11;
       uniform float3 uCol0;
       uniform float3 uCol1;
       uniform float3 uCol2;
@@ -60,6 +64,10 @@ class SpectrumView(context: Context) : View(context) {
       uniform float3 uCol5;
       uniform float3 uCol6;
       uniform float3 uCol7;
+      uniform float3 uCol8;
+      uniform float3 uCol9;
+      uniform float3 uCol10;
+      uniform float3 uCol11;
 
       float ign(float2 p) {
         return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715))));
@@ -76,7 +84,7 @@ class SpectrumView(context: Context) : View(context) {
         float d = length(p - spot.xy) / spot.z;
         if (d >= 1.0) return;
         float edge = 1.0 - smoothstep(0.0, 1.0, d);
-        float gauss = exp(-(d * d) * 3.1) * edge;
+        float gauss = exp(-(d * d) * 2.4) * edge;
         float a = spot.w * gauss;
         premulSum += col * a;
         alphaSum += a;
@@ -94,16 +102,20 @@ class SpectrumView(context: Context) : View(context) {
         evalSpot(fragCoord, uSpot5, uCol5, premul, aSum);
         evalSpot(fragCoord, uSpot6, uCol6, premul, aSum);
         evalSpot(fragCoord, uSpot7, uCol7, premul, aSum);
+        evalSpot(fragCoord, uSpot8, uCol8, premul, aSum);
+        evalSpot(fragCoord, uSpot9, uCol9, premul, aSum);
+        evalSpot(fragCoord, uSpot10, uCol10, premul, aSum);
+        evalSpot(fragCoord, uSpot11, uCol11, premul, aSum);
 
         if (aSum <= 0.001) {
           return half4(0.0);
         }
 
-        float maxAlpha = mix(0.26, 0.34, uDarkMode);
+        float maxAlpha = mix(0.18, 0.24, uDarkMode);
         float finalAlpha = clamp(aSum, 0.0, maxAlpha);
         float3 rgb = premul / max(aSum, 0.0001);
-        float lumLift = mix(0.02, 0.16, uDarkMode);
-        rgb = clamp(rgb * (1.0 + lumLift) + float3(lumLift * 0.22), 0.0, 1.0);
+        float lumLift = mix(0.02, 0.14, uDarkMode);
+        rgb = clamp(rgb * (1.0 + lumLift) + float3(lumLift * 0.20), 0.0, 1.0);
 
         float dither = (ign(fragCoord) - 0.5) / 255.0;
         rgb = clamp(rgb + dither, 0.0, 1.0);
@@ -395,7 +407,7 @@ class SpectrumView(context: Context) : View(context) {
     crestPaint.color = scaleAlpha(primaryColor, 0.68f * intensity)
 
     val ambientColors = intArrayOf(primaryColor, secondaryColor, tertiaryColor)
-    val ambientPeaks = if (darkMode) intArrayOf(96, 88, 82) else intArrayOf(76, 70, 64)
+    val ambientPeaks = if (darkMode) intArrayOf(66, 60, 56) else intArrayOf(52, 48, 44)
     for (i in 0 until LAYER_COUNT) {
       val base = ambientColors[i]
       val r = Color.red(base)
@@ -563,52 +575,52 @@ class SpectrumView(context: Context) : View(context) {
           slowMid += (mid - slowMid) * (if (mid > slowMid) baseRise else baseFall)
           slowTreble += (treble - slowTreble) * (if (treble > slowTreble) baseRise else baseFall)
 
-          if (bassFlux > 0.052f && bass > 0.16f && bassCooldownSec <= 0f) {
-            val strength = (0.55f + 0.45f * ((bassFlux - 0.052f) / 0.18f).coerceIn(0f, 1f))
-            val colorChoice = if (nextRandFloat() < 0.72f) 0 else 1
+          if (bassFlux > 0.036f && bass > 0.12f && bassCooldownSec <= 0f) {
+            val strength = (0.58f + 0.42f * ((bassFlux - 0.036f) / 0.16f).coerceIn(0f, 1f))
+            val colorChoice = if (nextRandFloat() < 0.70f) 0 else 1
             spawnBeatSpot(
               colorIdx = colorChoice,
-              minRadiusNorm = 0.22f,
-              maxRadiusNorm = 0.34f,
-              minLifeSec = 0.72f,
-              maxLifeSec = 0.98f,
+              minRadiusNorm = 0.32f,
+              maxRadiusNorm = 0.48f,
+              minLifeSec = 0.85f,
+              maxLifeSec = 1.22f,
               peakScale = strength,
             )
-            // Strong kick can occasionally trigger a lighter companion accent across the screen
-            if (bassFlux > 0.15f && nextRandFloat() < 0.48f) {
+            // Often spawn a softer companion glow across the screen for fuller rhythmic density
+            if (bassFlux > 0.09f && nextRandFloat() < 0.72f) {
               spawnBeatSpot(
                 colorIdx = 2,
-                minRadiusNorm = 0.14f,
-                maxRadiusNorm = 0.22f,
-                minLifeSec = 0.56f,
-                maxLifeSec = 0.78f,
-                peakScale = strength * 0.72f,
+                minRadiusNorm = 0.22f,
+                maxRadiusNorm = 0.34f,
+                minLifeSec = 0.68f,
+                maxLifeSec = 0.96f,
+                peakScale = strength * 0.74f,
               )
             }
-            bassCooldownSec = 0.18f
-          } else if ((midFlux > 0.064f || trebleFlux > 0.072f) && accentCooldownSec <= 0f) {
+            bassCooldownSec = 0.13f
+          } else if ((midFlux > 0.044f || trebleFlux > 0.050f) && accentCooldownSec <= 0f) {
             val dominantFlux = max(midFlux, trebleFlux)
-            val strength = (0.48f + 0.42f * ((dominantFlux - 0.064f) / 0.16f).coerceIn(0f, 1f))
+            val strength = (0.52f + 0.42f * ((dominantFlux - 0.044f) / 0.14f).coerceIn(0f, 1f))
             val colorChoice = if (trebleFlux > midFlux) 2 else 1
             spawnBeatSpot(
               colorIdx = colorChoice,
-              minRadiusNorm = 0.14f,
-              maxRadiusNorm = 0.24f,
-              minLifeSec = 0.54f,
-              maxLifeSec = 0.80f,
+              minRadiusNorm = 0.22f,
+              maxRadiusNorm = 0.36f,
+              minLifeSec = 0.68f,
+              maxLifeSec = 1.02f,
               peakScale = strength,
             )
-            accentCooldownSec = 0.22f
-          } else if (sinceLastSpawnSec > 1.10f && max(bass, max(mid, treble)) > 0.10f) {
-            // Soft calm passages still get an understated rhythmic breathing light spot
+            accentCooldownSec = 0.14f
+          } else if (sinceLastSpawnSec > 0.62f && max(bass, max(mid, treble)) > 0.08f) {
+            // Soft calm passages still get gentle, roomy rhythmic breathing light spots
             val colorChoice = (nextRandFloat() * 3f).toInt().coerceIn(0, 2)
             spawnBeatSpot(
               colorIdx = colorChoice,
-              minRadiusNorm = 0.18f,
-              maxRadiusNorm = 0.28f,
-              minLifeSec = 0.95f,
-              maxLifeSec = 1.25f,
-              peakScale = 0.50f,
+              minRadiusNorm = 0.26f,
+              maxRadiusNorm = 0.42f,
+              minLifeSec = 1.05f,
+              maxLifeSec = 1.45f,
+              peakScale = 0.56f,
             )
           }
         }
@@ -737,18 +749,18 @@ class SpectrumView(context: Context) : View(context) {
   private fun computeSpotAlpha(i: Int): Float {
     if (!spotActive[i] || spotLife[i] <= 0f) return 0f
     val p = (spotAge[i] / spotLife[i]).coerceIn(0f, 1f)
-    val fadeIn = (p / 0.14f).coerceIn(0f, 1f)
+    val fadeIn = (p / 0.16f).coerceIn(0f, 1f)
     val smoothIn = fadeIn * fadeIn * (3f - 2f * fadeIn)
     val inv = 1f - p
     val fadeOut = inv * inv
-    val baseMax = if (darkMode) 0.25f else 0.20f
-    return (baseMax * intensity * spotPeak[i] * smoothIn * fadeOut).coerceIn(0f, 0.32f)
+    val baseMax = if (darkMode) 0.16f else 0.13f
+    return (baseMax * intensity * spotPeak[i] * smoothIn * fadeOut).coerceIn(0f, 0.22f)
   }
 
   private fun computeSpotRadiusPx(i: Int, minDim: Float): Float {
     val p = if (spotLife[i] > 0f) (spotAge[i] / spotLife[i]).coerceIn(0f, 1f) else 1f
     val inv = 1f - p
-    val expand = 0.72f + 0.48f * (1f - inv * inv)
+    val expand = 0.78f + 0.54f * (1f - inv * inv)
     return minDim * spotRadiusNorm[i] * expand
   }
 

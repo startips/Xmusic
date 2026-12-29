@@ -110,20 +110,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -189,6 +186,8 @@ import com.startips.xmusic.ui.components.m3e.rememberIconMotionModifier
 import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
+import com.startips.xmusic.ui.components.m3e.PlayPauseGlowOverlay
+import com.startips.xmusic.ui.components.m3e.rememberPlayPauseGlowController
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
@@ -211,59 +210,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import kotlinx.coroutines.launch
-import kotlin.math.max
-import kotlin.math.pow
 import kotlin.math.roundToInt
-
-private data class PlayPauseGlowPulse(
-  val center: Offset,
-  val startRadius: Float,
-  val maxRadius: Float,
-  val color: Color,
-  var startNanos: Long,
-  val durationNanos: Long,
-)
-
-private class PlayPauseGlowController {
-  val pulses = mutableListOf<PlayPauseGlowPulse>()
-  var frameNanos by mutableLongStateOf(0L)
-  var hasActivePulses by mutableStateOf(false)
-
-  fun emit(
-    center: Offset,
-    startRadius: Float,
-    maxRadius: Float,
-    color: Color,
-    durationMs: Long,
-  ) {
-    if (center == Offset.Unspecified || maxRadius <= 0f) return
-    if (pulses.size >= 4) {
-      pulses.removeAt(0)
-    }
-    pulses.add(
-      PlayPauseGlowPulse(
-        center = center,
-        startRadius = startRadius,
-        maxRadius = maxRadius,
-        color = color,
-        startNanos = -1L,
-        durationNanos = durationMs * 1_000_000L,
-      ),
-    )
-    hasActivePulses = true
-  }
-
-  fun tick(nowNanos: Long) {
-    for (pulse in pulses) {
-      if (pulse.startNanos < 0L) {
-        pulse.startNanos = nowNanos
-      }
-    }
-    pulses.removeAll { pulse -> pulse.startNanos >= 0L && nowNanos - pulse.startNanos >= pulse.durationNanos }
-    frameNanos = nowNanos
-    hasActivePulses = pulses.isNotEmpty()
-  }
-}
 
 private data class MiniLyricState(
   val trackId: String?,
@@ -343,15 +290,7 @@ fun PlayDetailOverlay(
 
   val rootCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
   val playCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
-  val playGlowController = remember { PlayPauseGlowController() }
-
-  LaunchedEffect(playGlowController.hasActivePulses) {
-    while (playGlowController.hasActivePulses) {
-      withFrameNanos { now ->
-        playGlowController.tick(now)
-      }
-    }
-  }
+  val playGlowController = rememberPlayPauseGlowController()
 
   BoxWithConstraints(
     modifier = Modifier
@@ -458,43 +397,10 @@ fun PlayDetailOverlay(
     }
 
     // 3b. Subtle Pixel-style half-screen radial glow expanding from Play/Pause button (unclipped, no crisp ring)
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .drawBehind {
-          val now = playGlowController.frameNanos
-          if (now == 0L || playGlowController.pulses.isEmpty()) return@drawBehind
-          val maxAlpha = if (isDarkTheme) 0.18f else 0.14f
-          for (pulse in playGlowController.pulses) {
-            val start = pulse.startNanos
-            if (start < 0L) continue
-            val p = ((now - start).toFloat() / pulse.durationNanos.toFloat()).coerceIn(0f, 1f)
-            val inv = 1f - p
-            val eased = 1f - inv.pow(2.4f)
-            val radius = pulse.startRadius + (pulse.maxRadius - pulse.startRadius) * eased
-            val fadeInRaw = (p / 0.10f).coerceIn(0f, 1f)
-            val fadeIn = fadeInRaw * fadeInRaw * (3f - 2f * fadeInRaw)
-            val fadeOut = inv.pow(1.55f)
-            val alpha = maxAlpha * fadeIn * fadeOut
-            if (alpha <= 0.002f || radius <= 1f) continue
-
-            val softBrush = Brush.radialGradient(
-              0.00f to pulse.color.copy(alpha = alpha * 0.45f),
-              0.28f to pulse.color.copy(alpha = alpha * 0.88f),
-              0.52f to pulse.color.copy(alpha = alpha),
-              0.74f to pulse.color.copy(alpha = alpha * 0.44f),
-              0.90f to pulse.color.copy(alpha = alpha * 0.10f),
-              1.00f to Color.Transparent,
-              center = pulse.center,
-              radius = radius,
-            )
-            drawCircle(
-              brush = softBrush,
-              radius = radius,
-              center = pulse.center,
-            )
-          }
-        },
+    PlayPauseGlowOverlay(
+      controller = playGlowController,
+      isDarkTheme = isDarkTheme,
+      modifier = Modifier.fillMaxSize(),
     )
 
     val timerActive by remember {
@@ -736,25 +642,11 @@ fun PlayDetailOverlay(
           TogglePlayMorphButton(
             isPlaying = state.isPlaying,
             onClick = {
-              val rootCoords = rootCoordsRef[0]
-              val playCoords = playCoordsRef[0]
-              if (
-                !detailReducedMotion &&
-                rootCoords != null && rootCoords.isAttached &&
-                playCoords != null && playCoords.isAttached
-              ) {
-                val center = rootCoords.localPositionOf(
-                  playCoords,
-                  Offset(playCoords.size.width / 2f, playCoords.size.height / 2f),
-                )
-                val btnRadius = max(playCoords.size.width, playCoords.size.height) / 2f
-                val maxDim = max(rootCoords.size.width, rootCoords.size.height).toFloat()
-                playGlowController.emit(
-                  center = center,
-                  startRadius = btnRadius * 0.85f,
-                  maxRadius = maxDim * 0.48f,
+              if (!detailReducedMotion) {
+                playGlowController.emitFromCoordinates(
+                  rootCoords = rootCoordsRef[0],
+                  buttonCoords = playCoordsRef[0],
                   color = playHaloColor,
-                  durationMs = 920L,
                 )
               }
               onTogglePlayPause()

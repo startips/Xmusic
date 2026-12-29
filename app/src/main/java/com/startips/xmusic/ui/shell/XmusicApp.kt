@@ -135,11 +135,14 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -194,6 +197,8 @@ import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
 import com.startips.xmusic.ui.components.m3e.FluidBackdrop
 import com.startips.xmusic.ui.components.m3e.LocalXmusicHazeState
 import com.startips.xmusic.ui.components.m3e.LocalXmusicSnackbar
+import com.startips.xmusic.ui.components.m3e.PlayPauseGlowOverlay
+import com.startips.xmusic.ui.components.m3e.rememberPlayPauseGlowController
 import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
@@ -357,9 +362,33 @@ fun XmusicApp() {
       }
     }
     CompositionLocalProvider(LocalXmusicSnackbar provides snackbarController) {
+    val homeRootCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val homePlayCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val homePlayGlowController = rememberPlayPauseGlowController()
+    val homeReducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+    val homeIsDarkTheme = LocalXmusicExtraColors.current.isDark
+    val homePlayHaloColor = remember(settings.dynamicCoverColor, playbackState.coverPaletteColors, scheme.primary) {
+      if (settings.dynamicCoverColor) {
+        playbackState.coverPaletteColors?.getOrNull(0)?.let { lerp(scheme.primary, it, 0.35f) } ?: scheme.primary
+      } else {
+        scheme.primary
+      }
+    }
+    val onHomeTogglePlay: () -> Unit = {
+      if (!homeReducedMotion && !showPlayDetail) {
+        homePlayGlowController.emitFromCoordinates(
+          rootCoords = homeRootCoordsRef[0],
+          buttonCoords = homePlayCoordsRef[0],
+          color = homePlayHaloColor,
+        )
+      }
+      AppGraph.playbackManager.togglePlayPause()
+    }
+
     BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
+        .onPlaced { coords -> homeRootCoordsRef[0] = coords }
         .background(scheme.background)
         .semantics { testTagsAsResourceId = true },
     ) {
@@ -404,6 +433,14 @@ fun XmusicApp() {
         coverPaletteColors = if (settings.dynamicCoverColor) playbackState.coverPaletteColors else null,
         modifier = Modifier.fillMaxSize(),
       )
+
+      if (isHorizontal) {
+        PlayPauseGlowOverlay(
+          controller = homePlayGlowController,
+          isDarkTheme = homeIsDarkTheme,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
 
       val hazeState = rememberHazeState()
       val realtimeBlur = XmusicGlass.isRealtimeBlurEnabled()
@@ -465,7 +502,8 @@ fun XmusicApp() {
                   dynamicCoverColor = settings.dynamicCoverColor,
                   occluded = showPlayDetail || showSettingsSheet,
                   onOpenDetail = { showPlayDetail = true },
-                  onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
+                  onTogglePlay = onHomeTogglePlay,
+                  onPlayButtonPlaced = { coords -> homePlayCoordsRef[0] = coords },
                   onPrev = { AppGraph.playbackManager.playPrevious() },
                   onNext = { AppGraph.playbackManager.playNext() },
                   onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
@@ -480,6 +518,8 @@ fun XmusicApp() {
           }
         } else {
           Box(modifier = Modifier.fillMaxSize()) {
+            val density = LocalDensity.current
+            var bottomDockHeightPx by remember { mutableIntStateOf(0) }
             Column(
               modifier = Modifier
                 .fillMaxSize()
@@ -493,10 +533,16 @@ fun XmusicApp() {
               )
               homeTabSlot(Modifier.weight(1f).fillMaxWidth(), false)
             }
+            val scrimHeightDp = if (bottomDockHeightPx > 0) {
+              with(density) { bottomDockHeightPx.toDp() } + 14.dp
+            } else {
+              bottomOverlayInset + 14.dp
+            }
             Box(
               modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .height(scrimHeightDp)
                 .background(
                   if (realtimeBlur) {
                     Brush.verticalGradient(
@@ -513,52 +559,58 @@ fun XmusicApp() {
                       1f to scheme.background.copy(alpha = 0.96f),
                     )
                   },
-                )
-                .padding(top = 14.dp),
-            ) {
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .pointerInput(Unit) {
-                    awaitEachGesture {
-                      awaitFirstDown(
-                        requireUnconsumed = false,
-                        pass = androidx.compose.ui.input.pointer.PointerEventPass.Final,
-                      )
-                      do {
-                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
-                        event.changes.forEach { change ->
-                          if (!change.isConsumed) change.consume()
-                        }
-                      } while (event.changes.any { it.pressed })
-                    }
+                ),
+            )
+            PlayPauseGlowOverlay(
+              controller = homePlayGlowController,
+              isDarkTheme = homeIsDarkTheme,
+              modifier = Modifier.fillMaxSize(),
+            )
+            Column(
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .onSizeChanged { bottomDockHeightPx = it.height }
+                .pointerInput(Unit) {
+                  awaitEachGesture {
+                    awaitFirstDown(
+                      requireUnconsumed = false,
+                      pass = androidx.compose.ui.input.pointer.PointerEventPass.Final,
+                    )
+                    do {
+                      val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                      event.changes.forEach { change ->
+                        if (!change.isConsumed) change.consume()
+                      }
+                    } while (event.changes.any { it.pressed })
                   }
-                  .padding(bottom = 10.dp + navBottom),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                FloatingPlayerBar(
-                  state = playbackState,
-                  isFavorite = playbackState.currentTrack?.id in favoriteIds,
-                  isHorizontal = false,
-                  visualizerMode = settings.visualizerMode,
-                  dynamicCoverColor = settings.dynamicCoverColor,
-                  occluded = showPlayDetail || showSettingsSheet,
-                  onOpenDetail = { showPlayDetail = true },
-                  onTogglePlay = { AppGraph.playbackManager.togglePlayPause() },
-                  onPrev = { AppGraph.playbackManager.playPrevious() },
-                  onNext = { AppGraph.playbackManager.playNext() },
-                  onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
-                  onAddToPlaylist = {
-                    playbackState.currentTrack?.let { t ->
-                      pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
-                    }
-                  },
-                )
-                BottomNavBar(
-                  activeTab = activeTab,
-                  onSelectTab = { activeTab = it },
-                )
-              }
+                }
+                .padding(bottom = 10.dp + navBottom),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              FloatingPlayerBar(
+                state = playbackState,
+                isFavorite = playbackState.currentTrack?.id in favoriteIds,
+                isHorizontal = false,
+                visualizerMode = settings.visualizerMode,
+                dynamicCoverColor = settings.dynamicCoverColor,
+                occluded = showPlayDetail || showSettingsSheet,
+                onOpenDetail = { showPlayDetail = true },
+                onTogglePlay = onHomeTogglePlay,
+                onPlayButtonPlaced = { coords -> homePlayCoordsRef[0] = coords },
+                onPrev = { AppGraph.playbackManager.playPrevious() },
+                onNext = { AppGraph.playbackManager.playNext() },
+                onToggleFavorite = { AppGraph.playbackManager.toggleCurrentFavorite() },
+                onAddToPlaylist = {
+                  playbackState.currentTrack?.let { t ->
+                    pendingPlaylistRequest = PlaylistPickRequest(listOf(t), moveFromListId = null)
+                  }
+                },
+              )
+              BottomNavBar(
+                activeTab = activeTab,
+                onSelectTab = { activeTab = it },
+              )
             }
           }
         }
@@ -1297,6 +1349,7 @@ private fun FloatingPlayerBar(
   onToggleFavorite: () -> Unit,
   onAddToPlaylist: () -> Unit = {},
   carMode: Boolean = false,
+  onPlayButtonPlaced: (LayoutCoordinates) -> Unit = {},
 ) {
   val scheme = MaterialTheme.colorScheme
   val extra = LocalXmusicExtraColors.current
@@ -1436,7 +1489,9 @@ private fun FloatingPlayerBar(
             backgroundColor = scheme.primary,
             contentColor = scheme.onPrimary,
             contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
-            modifier = Modifier.testTag("player_bar_toggle"),
+            modifier = Modifier
+              .onPlaced(onPlayButtonPlaced)
+              .testTag("player_bar_toggle"),
           ) {
             AnimatedPlayPauseIcon(
               isPlaying = state.isPlaying,
@@ -1608,7 +1663,9 @@ private fun FloatingPlayerBar(
             backgroundColor = scheme.primary,
             contentColor = scheme.onPrimary,
             contentDescription = stringResource(if (state.isPlaying) R.string.widget_action_pause else R.string.widget_action_play),
-            modifier = Modifier.testTag("player_bar_toggle"),
+            modifier = Modifier
+              .onPlaced(onPlayButtonPlaced)
+              .testTag("player_bar_toggle"),
           ) {
             AnimatedPlayPauseIcon(
               isPlaying = state.isPlaying,
