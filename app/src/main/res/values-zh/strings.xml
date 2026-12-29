@@ -195,4 +195,17 @@
   <string name="external_import_local_script_msg">确认导入并启用自定义音源脚本“%1$s”（作者：%2$s）？\n\n请仅导入你信任来源的脚本。</string>
   <string name="external_import_backup_title">确认恢复完整备份？</string>
   <string name="external_import_backup_msg">恢复备份文件“%1$s”将覆盖当前本地歌单、收藏、设置与听歌统计，是否继续？</string>
+  <string name="settings_auto_switch_api_title">自动切换备用音源</string>
+  <string name="settings_auto_switch_api_desc">失败时优先尝试备用音源脚本保原曲，再跨平台换源</string>
+  <string name="settings_auto_switch_quality_title">音质不达标自动切源</string>
+  <string name="settings_auto_switch_quality_desc">解析音质低于偏好时，自动尝试备用音源或平台获取更高音质</string>
+  <string name="settings_auto_switch_platform_title">跨平台自动换源</string>
+  <string name="settings_auto_switch_platform_desc">原平台解析失败或音质不足时，自动匹配其他平台同名曲目</string>
+  <string name="settings_source_badge_primary">主源</string>
+  <string name="settings_source_badge_cooldown">冷却中</string>
+  <string name="settings_source_badge_failed">失败</string>
+  <string name="settings_source_badge_fallback_off">已排除备用</string>
+  <string name="playback_auto_switched_source_snackbar">已自动切换音源至 %1$s</string>
+  <string name="playback_auto_upgraded_quality_snackbar">已通过 %1$s 升级至 %2$s 音质</string>
+  <string name="playback_auto_promoted_primary_snackbar">主音源不可用，已自动切换至 %1$s</string>
 </resources>

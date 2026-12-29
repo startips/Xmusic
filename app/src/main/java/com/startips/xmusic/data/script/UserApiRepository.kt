@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.log.LogCategory
 import com.startips.xmusic.data.log.LogLevel
+import com.startips.xmusic.data.musicsdk.MusicSdkRegistry
 import com.startips.xmusic.data.musicsdk.common.MusicTrack
 import com.startips.xmusic.data.musicsdk.nativebridge.AndroidHostHttpClient
 import com.startips.xmusic.data.musicsdk.nativebridge.toModel
@@ -16,19 +17,19 @@ import com.startips.xmusic.sdk.NativeXmusicSdk
 import com.startips.xmusic.sdk.parseUserApiScriptHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 @Immutable
@@ -73,12 +74,14 @@ sealed interface UserApiStatus {
 data class ResolvedMusicUrl(
   val url: String,
   val actualQuality: String,
+  val apiId: String = "",
+  val apiName: String = "",
 )
 
 /**
  * Manages imported custom-source scripts (`@user_api__` in SQLite), sync export/import,
- * and delegates sandboxed JS execution + URL resolution + quality fallback + 10-min TTL caching
- * directly to the zero-JIT Rust QuickJS-NG engine inside `startips/xmusic-sdk`.
+ * multi-script QuickJS-NG runtime pooling, health circuit-breaking, and quality-aware
+ * automatic failover backed by `startips/xmusic-sdk` >= 0.3.0.
  */
 class UserApiRepository(
   private val storageEngine: XmusicStorageEngine,
@@ -116,8 +119,19 @@ class UserApiRepository(
   @Volatile
   var onLocalApisMutated: (() -> Unit)? = null
 
+  @Volatile
+  var onAutoPromotedPrimary: ((fromName: String?, toName: String) -> Unit)? = null
+
   private val _status = MutableStateFlow<UserApiStatus>(UserApiStatus.Idle)
   val status: StateFlow<UserApiStatus> = _status.asStateFlow()
+
+  private val _statusesById = MutableStateFlow<Map<String, UserApiStatus>>(emptyMap())
+  val statusesById: StateFlow<Map<String, UserApiStatus>> = _statusesById.asStateFlow()
+
+  val healthTracker = UserApiHealthTracker()
+
+  private val _healthSnapshots = MutableStateFlow<Map<String, UserApiHealthSnapshot>>(emptyMap())
+  val healthSnapshots: StateFlow<Map<String, UserApiHealthSnapshot>> = _healthSnapshots.asStateFlow()
 
   @Volatile
   private var activeApiId: String = ""
@@ -126,12 +140,9 @@ class UserApiRepository(
     get() = activeApiId
 
   private val loadTokenSeq = AtomicLong(0L)
-
-  @Volatile
-  private var activeLoadToken: Long = 0L
-
-  @Volatile
-  private var initWaiter: CompletableDeferred<UserApiStatus>? = null
+  private val slotTokens = ConcurrentHashMap<String, Long>()
+  private val slotInitWaiters = ConcurrentHashMap<String, CompletableDeferred<UserApiStatus>>()
+  private val slotInitLock = Any()
 
   init {
     scope.launch(storageEngine.ioWriteDispatcher) {
@@ -142,8 +153,6 @@ class UserApiRepository(
           if (_apis.value.isEmpty() && preHydrationRemovedIds.isEmpty()) {
             _apis.value = loaded
           } else {
-            // Merge any pre-hydration imports/removals on top of loaded disk scripts so cold-start
-            // external script opens never wipe existing scripts.
             val currentById = _apis.value.associateBy { it.id }
             val merged = ArrayList<UserApiInfo>(loaded.size + _apis.value.size)
             val seen = HashSet<String>()
@@ -167,16 +176,64 @@ class UserApiRepository(
         if (needPersistMerged) {
           runCatching { storageEngine.setItem(KEY_USER_API_LIST, serializeApiList(listToUse)) }
         }
+        refreshHealthSnapshots()
         if (activeApiId.isBlank()) {
           val savedId = settingsRepository.settings.value.apiSource
           if (savedId.isNotBlank() && listToUse.any { it.id == savedId }) {
             activateApi(savedId, fromRemoteSync = true)
           } else if (listToUse.isNotEmpty() && savedId.isBlank()) {
-            activateApi(listToUse.first().id, fromRemoteSync = true)
+            val ordered = UserApiAutoSwitchOrchestrator.orderApisByPriority(
+              listToUse,
+              settingsRepository.settings.value.apiSourcePriority,
+            )
+            activateApi(ordered.first().id, fromRemoteSync = true)
           }
         }
       } finally {
         hydratedDeferred.complete(Unit)
+      }
+    }
+  }
+
+  private fun refreshHealthSnapshots() {
+    val ids = _apis.value.map { it.id }
+    _healthSnapshots.value = healthTracker.snapshots(ids)
+  }
+
+  private fun updateSlotStatus(apiId: String, newStatus: UserApiStatus) {
+    _statusesById.value = _statusesById.value + (apiId to newStatus)
+    if (activeApiId == apiId) {
+      _status.value = newStatus
+    }
+  }
+
+  fun orderedApis(): List<UserApiInfo> = UserApiAutoSwitchOrchestrator.orderApisByPriority(
+    apis = _apis.value,
+    priorityIds = settingsRepository.settings.value.apiSourcePriority,
+  )
+
+  fun statusFor(apiId: String): UserApiStatus {
+    val cached = _statusesById.value[apiId]
+    if (cached != null) return cached
+    val nativeSt = runCatching { nativeSdk.userApiStatusById(apiId).toModel() }.getOrNull()
+    return nativeSt ?: UserApiStatus.Idle
+  }
+
+  fun hasAnyUsableApiForMusicUrl(): Boolean {
+    val list = _apis.value
+    if (list.isEmpty()) return false
+    val st = _status.value
+    if (st is UserApiStatus.Ready && st.sources.values.any { "musicUrl" in it.actions }) return true
+    if (!settingsRepository.settings.value.autoSwitchApiSource) return false
+    val disabled = settingsRepository.settings.value.apiSourceDisabledFallbackIds.toSet()
+    val byId = _statusesById.value
+    return list.any { api ->
+      if (api.id in disabled && api.id != activeApiId) return@any false
+      when (val s = byId[api.id]) {
+        is UserApiStatus.Ready -> s.sources.values.any { "musicUrl" in it.actions }
+        is UserApiStatus.Failed -> false
+        // Idle / Initializing standby scripts can still be lazy-loaded on demand
+        else -> true
       }
     }
   }
@@ -236,7 +293,10 @@ class UserApiRepository(
         ),
       )
     }
-    activateApi(info.id)
+    healthTracker.reset(info.id)
+    refreshHealthSnapshots()
+    // Reload updated script into the native pool and set active
+    activateApi(info.id, forceReload = true)
     appLogRepository?.log(
       LogLevel.INFO,
       LogCategory.USER_API,
@@ -248,75 +308,247 @@ class UserApiRepository(
     info
   }
 
-  fun activateApi(apiId: String, fromRemoteSync: Boolean = false) {
+  fun activateApi(
+    apiId: String,
+    fromRemoteSync: Boolean = false,
+    forceReload: Boolean = false,
+    allowAutoFailoverOnInitError: Boolean = true,
+  ) {
     val target = _apis.value.firstOrNull { it.id == apiId } ?: return
     val prevActiveId = activeApiId
-    val token = loadTokenSeq.incrementAndGet()
-    activeLoadToken = token
     activeApiId = target.id
+    if (!fromRemoteSync) {
+      healthTracker.reset(target.id)
+      refreshHealthSnapshots()
+    }
     settingsRepository.update(notifySync = !fromRemoteSync) { it.copy(apiSource = target.id) }
     if (!fromRemoteSync && prevActiveId != target.id) {
       onLocalApisMutated?.invoke()
     }
 
-    val prevWaiter = initWaiter
-    val waiter = CompletableDeferred<UserApiStatus>()
-    initWaiter = waiter
-    _status.value = UserApiStatus.Initializing(target.id, target.name)
-    prevWaiter?.cancel()
+    // Zero-reload fast path: if already Ready in the Rust multi-script pool, switch instantly!
+    if (!forceReload) {
+      val existingStatus = _statusesById.value[target.id]
+      if (existingStatus is UserApiStatus.Ready &&
+        runCatching { nativeSdk.userApiSetActiveScript(target.id) }.getOrDefault(false)
+      ) {
+        _status.value = existingStatus
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.USER_API,
+          target.name,
+          "Switched active custom source instantly (id=${target.id}, cached in pool)",
+          alwaysRecord = true,
+        )
+        return
+      }
+    }
+
+    scope.launch(Dispatchers.IO) {
+      val resolved = loadScriptSlotInternal(target, setActive = true, forceReload = forceReload)
+      if (resolved is UserApiStatus.Failed &&
+        allowAutoFailoverOnInitError &&
+        !fromRemoteSync &&
+        settingsRepository.settings.value.autoSwitchApiSource &&
+        activeApiId == target.id
+      ) {
+        healthTracker.recordFailure(target.id, "", UserApiFailureKind.INIT_FAILED)
+        refreshHealthSnapshots()
+        tryPromoteStandbyPrimary(failedApiId = target.id, failedApiName = target.name)
+      }
+    }
+  }
+
+  /**
+   * Ensures [apiId] is loaded and ready inside the native multi-script QuickJS pool
+   * without disturbing the currently active primary slot (unless [setActive] is true).
+   */
+  suspend fun ensureApiReady(
+    apiId: String,
+    setActive: Boolean = false,
+    forceReload: Boolean = false,
+  ): UserApiStatus {
+    val target = _apis.value.firstOrNull { it.id == apiId }
+      ?: return UserApiStatus.Failed(apiId, apiId, "Custom source not found")
+
+    if (!forceReload) {
+      val existing = _statusesById.value[apiId]
+      if (existing is UserApiStatus.Ready) {
+        val nativeLive = runCatching { nativeSdk.userApiStatusById(apiId).toModel() }.getOrNull()
+        if (nativeLive is UserApiStatus.Ready) {
+          if (setActive) {
+            runCatching { nativeSdk.userApiSetActiveScript(apiId) }
+            activeApiId = apiId
+            _status.value = nativeLive
+          }
+          return nativeLive
+        }
+      }
+      val inflight = slotInitWaiters[apiId]
+      if (inflight != null && !inflight.isCompleted) {
+        return try {
+          withTimeoutOrNull(18_000L) { inflight.await() }
+            ?: (_statusesById.value[apiId] ?: UserApiStatus.Failed(apiId, target.name, "音源初始化超时"))
+        } catch (ce: CancellationException) {
+          currentCoroutineContext().ensureActive()
+          _statusesById.value[apiId] ?: UserApiStatus.Idle
+        }
+      }
+    }
+
+    return withContext(Dispatchers.IO) {
+      loadScriptSlotInternal(target, setActive = setActive, forceReload = forceReload)
+    }
+  }
+
+  private suspend fun loadScriptSlotInternal(
+    target: UserApiInfo,
+    setActive: Boolean,
+    forceReload: Boolean,
+  ): UserApiStatus {
+    val waiter: CompletableDeferred<UserApiStatus>
+    val token: Long
+    synchronized(slotInitLock) {
+      if (!forceReload) {
+        val existingWaiter = slotInitWaiters[target.id]
+        if (existingWaiter != null && !existingWaiter.isCompleted) {
+          waiter = existingWaiter
+          token = -1L
+        } else {
+          val t = loadTokenSeq.incrementAndGet()
+          slotTokens[target.id] = t
+          val w = CompletableDeferred<UserApiStatus>()
+          slotInitWaiters[target.id] = w
+          waiter = w
+          token = t
+        }
+      } else {
+        val t = loadTokenSeq.incrementAndGet()
+        slotTokens[target.id] = t
+        val prev = slotInitWaiters[target.id]
+        val w = CompletableDeferred<UserApiStatus>()
+        slotInitWaiters[target.id] = w
+        prev?.cancel()
+        waiter = w
+        token = t
+      }
+    }
+
+    if (token < 0L) {
+      return withTimeoutOrNull(18_000L) { waiter.await() }
+        ?: (_statusesById.value[target.id] ?: UserApiStatus.Failed(target.id, target.name, "音源初始化超时"))
+    }
+
+    updateSlotStatus(target.id, UserApiStatus.Initializing(target.id, target.name))
     appLogRepository?.log(
       LogLevel.INFO,
       LogCategory.USER_API,
       target.name,
-      "Activating custom source (id=${target.id})",
-      alwaysRecord = true,
+      "Loading custom source into pool (id=${target.id}, primary=$setActive)",
+      alwaysRecord = setActive,
     )
 
-    scope.launch(Dispatchers.IO) {
-      val script = storageEngine.getItem("$KEY_USER_API_LIST${target.id}")
-      if (activeLoadToken != token) return@launch
-      if (script.isNullOrBlank()) {
-        val failed = UserApiStatus.Failed(target.id, target.name, "Script content not found")
-        _status.value = failed
-        waiter.complete(failed)
-        return@launch
-      }
-      val resolvedStatus = try {
-        nativeSdk.userApiLoadScript(
-          NativeUserApiScriptInfo(
-            id = target.id,
-            name = target.name,
-            description = target.description,
-            version = target.version,
-            author = target.author,
-            homepage = target.homepage,
-            script = script,
-          ),
-          15_000u,
-        ).toModel()
-      } catch (e: Exception) {
-        UserApiStatus.Failed(target.id, target.name, e.message ?: e.javaClass.simpleName)
-      }
-      drainNativeLogs(target.name)
-      if (activeLoadToken != token) return@launch
-      _status.value = resolvedStatus
-      when (resolvedStatus) {
-        is UserApiStatus.Ready -> appLogRepository?.log(
-          LogLevel.INFO,
-          LogCategory.USER_API,
-          target.name,
-          "Ready: sources=[${resolvedStatus.sources.keys.joinToString(",")}]",
-          alwaysRecord = true,
-        )
-        is UserApiStatus.Failed -> appLogRepository?.log(
-          LogLevel.ERROR,
-          LogCategory.USER_API,
-          target.name,
-          "Init failed: ${resolvedStatus.error}",
-        )
-        else -> Unit
-      }
-      waiter.complete(resolvedStatus)
+    val script = storageEngine.getItem("$KEY_USER_API_LIST${target.id}")
+    if (slotTokens[target.id] != token) {
+      return _statusesById.value[target.id] ?: UserApiStatus.Idle
+    }
+    if (script.isNullOrBlank()) {
+      val failed = UserApiStatus.Failed(target.id, target.name, "Script content not found")
+      updateSlotStatus(target.id, failed)
+      waiter.complete(failed)
+      return failed
+    }
+
+    val resolvedStatus = try {
+      nativeSdk.userApiLoadScriptById(
+        NativeUserApiScriptInfo(
+          id = target.id,
+          name = target.name,
+          description = target.description,
+          version = target.version,
+          author = target.author,
+          homepage = target.homepage,
+          script = script,
+        ),
+        15_000u,
+        setActive,
+      ).toModel()
+    } catch (e: Exception) {
+      UserApiStatus.Failed(target.id, target.name, e.message ?: e.javaClass.simpleName)
+    }
+    drainNativeLogs(target.name)
+
+    if (slotTokens[target.id] != token) {
+      return _statusesById.value[target.id] ?: resolvedStatus
+    }
+    updateSlotStatus(target.id, resolvedStatus)
+    when (resolvedStatus) {
+      is UserApiStatus.Ready -> appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.USER_API,
+        target.name,
+        "Ready: sources=[${resolvedStatus.sources.keys.joinToString(",")}]",
+        alwaysRecord = setActive,
+      )
+      is UserApiStatus.Failed -> appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.USER_API,
+        target.name,
+        "Init failed: ${resolvedStatus.error}",
+      )
+      else -> Unit
+    }
+    waiter.complete(resolvedStatus)
+    return resolvedStatus
+  }
+
+  private fun tryPromoteStandbyPrimary(failedApiId: String, failedApiName: String? = null) {
+    val settings = settingsRepository.settings.value
+    if (!settings.autoSwitchApiSource) return
+    if (activeApiId != failedApiId) return
+    val next = UserApiAutoSwitchOrchestrator.pickAutoPromotionTarget(
+      apis = _apis.value,
+      failedApiId = failedApiId,
+      priorityIds = settings.apiSourcePriority,
+      disabledFallbackIds = settings.apiSourceDisabledFallbackIds.toSet(),
+      healthTracker = healthTracker,
+      statusesById = _statusesById.value,
+    ) ?: return
+
+    appLogRepository?.log(
+      LogLevel.WARN,
+      LogCategory.USER_API,
+      "AutoSwitch",
+      "Primary custom source '${failedApiName ?: failedApiId}' entered cooldown/failed; promoting standby '${next.name}'",
+      alwaysRecord = true,
+    )
+    activateApi(next.id, fromRemoteSync = false, allowAutoFailoverOnInitError = false)
+    onAutoPromotedPrimary?.invoke(failedApiName, next.name)
+  }
+
+  fun reorderApis(orderedIds: List<String>) {
+    val currentIds = _apis.value.map { it.id }.toSet()
+    val cleaned = orderedIds.filter { it in currentIds }.distinct()
+    val remainder = _apis.value.map { it.id }.filterNot { it in cleaned }
+    val finalOrder = cleaned + remainder
+    settingsRepository.update { it.copy(apiSourcePriority = finalOrder) }
+  }
+
+  fun setFallbackEnabled(apiId: String, enabled: Boolean) {
+    settingsRepository.update { current ->
+      val nextDisabled = current.apiSourceDisabledFallbackIds.toMutableSet()
+      if (enabled) nextDisabled.remove(apiId) else nextDisabled.add(apiId)
+      current.copy(apiSourceDisabledFallbackIds = nextDisabled.toList())
+    }
+  }
+
+  fun recordPlaybackError(apiId: String?, platform: String?) {
+    if (apiId.isNullOrBlank()) return
+    val cooled = healthTracker.recordFailure(apiId, platform.orEmpty(), UserApiFailureKind.RESOLVE_OR_PLAY_ERROR)
+    refreshHealthSnapshots()
+    if (cooled && apiId == activeApiId) {
+      val name = _apis.value.firstOrNull { it.id == apiId }?.name
+      tryPromoteStandbyPrimary(apiId, name)
     }
   }
 
@@ -327,6 +559,19 @@ class UserApiRepository(
       _apis.value = filtered
       filtered
     }
+    healthTracker.reset(apiId)
+    slotTokens.remove(apiId)
+    slotInitWaiters.remove(apiId)?.cancel()
+    _statusesById.value = _statusesById.value - apiId
+    refreshHealthSnapshots()
+
+    settingsRepository.update { current ->
+      current.copy(
+        apiSourcePriority = current.apiSourcePriority.filterNot { it == apiId },
+        apiSourceDisabledFallbackIds = current.apiSourceDisabledFallbackIds.filterNot { it == apiId },
+      )
+    }
+
     appLogRepository?.log(
       LogLevel.INFO,
       LogCategory.USER_API,
@@ -339,14 +584,18 @@ class UserApiRepository(
       storageEngine.setItem(KEY_USER_API_LIST, serializeApiList(latest))
       storageEngine.removeItem("$KEY_USER_API_LIST$apiId")
     }
+    scope.launch(Dispatchers.IO) {
+      nativeSdk.userApiUnloadScriptById(apiId)
+    }
     if (activeApiId == apiId) {
       activeApiId = ""
       if (next.isNotEmpty()) {
-        activateApi(next.first().id)
+        val ordered = UserApiAutoSwitchOrchestrator.orderApisByPriority(
+          next,
+          settingsRepository.settings.value.apiSourcePriority,
+        )
+        activateApi(ordered.first().id)
       } else {
-        activeLoadToken = loadTokenSeq.incrementAndGet()
-        initWaiter?.cancel()
-        initWaiter = null
         scope.launch(Dispatchers.IO) {
           nativeSdk.userApiUnloadScript()
         }
@@ -413,34 +662,35 @@ class UserApiRepository(
     storageEngine.multiSet(kvPairs)
     for (rmId in removedIds) {
       storageEngine.removeItem("$KEY_USER_API_LIST$rmId")
+      healthTracker.reset(rmId)
+      _statusesById.value = _statusesById.value - rmId
+      scope.launch(Dispatchers.IO) { nativeSdk.userApiUnloadScriptById(rmId) }
     }
     synchronized(apisLock) {
       apisHydrated = true
       preHydrationRemovedIds.clear()
       _apis.value = newList
     }
+    refreshHealthSnapshots()
     hydratedDeferred.complete(Unit)
     val remoteActiveId = remoteObj.optString("activeApiId", "").trim()
     val desiredActive = settingsRepository.settings.value.apiSource
     if (remoteActiveId.isNotBlank() && remoteActiveId in newIds) {
-      activateApi(remoteActiveId, fromRemoteSync = true)
+      activateApi(remoteActiveId, fromRemoteSync = true, forceReload = true)
     } else if (desiredActive.isNotBlank() && desiredActive in newIds) {
-      activateApi(desiredActive, fromRemoteSync = true)
+      activateApi(desiredActive, fromRemoteSync = true, forceReload = true)
     } else if (activeApiId.isNotBlank() && activeApiId !in newIds) {
       if (newList.isNotEmpty()) {
-        activateApi(newList.first().id, fromRemoteSync = true)
+        activateApi(newList.first().id, fromRemoteSync = true, forceReload = true)
       } else {
         activeApiId = ""
-        activeLoadToken = loadTokenSeq.incrementAndGet()
-        initWaiter?.cancel()
-        initWaiter = null
         scope.launch(Dispatchers.IO) {
           nativeSdk.userApiUnloadScript()
         }
         _status.value = UserApiStatus.Idle
       }
     } else if (activeApiId.isBlank() && newList.isNotEmpty()) {
-      activateApi(newList.first().id, fromRemoteSync = true)
+      activateApi(newList.first().id, fromRemoteSync = true, forceReload = true)
     }
   }
 
@@ -449,22 +699,28 @@ class UserApiRepository(
     preferredQuality: String,
     forceRefresh: Boolean = false,
   ): ResolvedMusicUrl {
-    var currentStatus = _status.value
-    if (currentStatus is UserApiStatus.Initializing) {
-      val waiter = initWaiter
-      if (waiter != null) {
-        currentStatus = try {
-          withTimeoutOrNull(18_000L) { waiter.await() } ?: _status.value
-        } catch (ce: CancellationException) {
-          currentCoroutineContext().ensureActive()
-          _status.value
-        }
-      }
+    val active = activeApiId.ifBlank { settingsRepository.settings.value.apiSource }
+    if (active.isBlank()) {
+      throw IllegalStateException("请先在设置中导入并启用自定义音源脚本")
     }
+    return resolveMusicUrlForApi(
+      apiId = active,
+      track = track,
+      preferredQuality = preferredQuality,
+      forceRefresh = forceRefresh,
+    )
+  }
 
-    val ready = when (currentStatus) {
-      is UserApiStatus.Ready -> currentStatus
-      is UserApiStatus.Failed -> throw IllegalStateException(currentStatus.error)
+  suspend fun resolveMusicUrlForApi(
+    apiId: String,
+    track: MusicTrack,
+    preferredQuality: String,
+    forceRefresh: Boolean = false,
+  ): ResolvedMusicUrl {
+    val readyStatus = ensureApiReady(apiId, setActive = (apiId == activeApiId))
+    val ready = when (readyStatus) {
+      is UserApiStatus.Ready -> readyStatus
+      is UserApiStatus.Failed -> throw IllegalStateException(readyStatus.error)
       UserApiStatus.Idle -> throw IllegalStateException("请先在设置中导入并启用自定义音源脚本")
       is UserApiStatus.Initializing -> throw IllegalStateException("音源初始化中，请稍后再试")
     }
@@ -478,11 +734,13 @@ class UserApiRepository(
     val startNs = System.nanoTime()
     return withContext(Dispatchers.IO) {
       try {
-        val resolved = nativeSdk.userApiResolveMusicUrl(
+        val nativeRes = nativeSdk.userApiResolveMusicUrlById(
+          apiId = apiId,
           track = track.toNative(),
           preferredQuality = preferredQuality,
           forceRefresh = forceRefresh,
         ).toModel()
+        val resolved = nativeRes.copy(apiId = apiId, apiName = ready.name)
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
         drainNativeLogs(ready.name)
         appLogRepository?.log(
@@ -496,6 +754,67 @@ class UserApiRepository(
         drainNativeLogs(ready.name)
         throw IllegalStateException(e.message ?: "获取链接失败", e)
       }
+    }
+  }
+
+  /**
+   * Unified auto-switching URL resolver:
+   * - Phase 1: Original track across primary + standby custom source scripts
+   * - Phase 2: Cross-platform matched tracks (sorted by `sourceOrder`) on failure OR quality downgrade
+   * - Phase 3: Last-resort `128k` fallback if nothing playable was found
+   */
+  suspend fun resolveMusicUrlWithAutoSwitch(
+    track: MusicTrack,
+    preferredQuality: String,
+    musicSdkRegistry: MusicSdkRegistry,
+    forceRefresh: Boolean = false,
+    excludedPairs: Set<Pair<String, String>> = emptySet(),
+  ): ResolvedTrackStream {
+    hydratedDeferred.await()
+    val settings = settingsRepository.settings.value
+    val snapshotApis = _apis.value
+    val active = activeApiId.ifBlank { settings.apiSource }
+
+    return try {
+      UserApiAutoSwitchOrchestrator.resolve(
+        track = track,
+        preferredQuality = preferredQuality,
+        forceRefresh = forceRefresh,
+        apis = snapshotApis,
+        activeApiId = active,
+        priorityIds = settings.apiSourcePriority,
+        disabledFallbackIds = settings.apiSourceDisabledFallbackIds.toSet(),
+        autoSwitchApiSource = settings.autoSwitchApiSource,
+        autoSwitchPlatform = settings.autoSwitchPlatform,
+        autoSwitchQuality = settings.autoSwitchQuality,
+        sourceOrder = settings.sourceOrder,
+        healthTracker = healthTracker,
+        excludedPairs = excludedPairs,
+        getCachedStatus = { id -> _statusesById.value[id] ?: UserApiStatus.Idle },
+        ensureApiReady = { id -> ensureApiReady(id, setActive = (id == activeApiId)) },
+        resolveOnApi = { id, target, quality, refresh ->
+          resolveMusicUrlForApi(id, target, quality, refresh)
+        },
+        findOtherSources = { target, allowed ->
+          musicSdkRegistry.findOtherSources(target, allowedSources = allowed)
+        },
+        onApiEnteredGlobalCooldown = { cooledId ->
+          if (cooledId == activeApiId) {
+            val name = _apis.value.firstOrNull { it.id == cooledId }?.name
+            tryPromoteStandbyPrimary(cooledId, name)
+          }
+        },
+        onDiagnosticLog = { level, message ->
+          appLogRepository?.log(
+            if (level == "warn") LogLevel.WARN else LogLevel.INFO,
+            LogCategory.PLAYBACK,
+            "AutoSwitch",
+            message,
+          )
+        },
+      )
+    } finally {
+      refreshHealthSnapshots()
     }
   }
 

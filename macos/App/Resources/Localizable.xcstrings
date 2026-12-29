@@ -4768,6 +4768,210 @@
           }
         }
       }
+    },
+    "settings.sources.auto_switch_api": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Switch Custom Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动切换备用音源"
+          }
+        }
+      }
+    },
+    "settings.sources.auto_switch_api_desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try standby custom source scripts on failure before switching platforms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败时优先尝试备用音源脚本保原曲，再跨平台换源"
+          }
+        }
+      }
+    },
+    "settings.sources.auto_switch_quality": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upgrade When Quality Below Target"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音质不达标自动切源"
+          }
+        }
+      }
+    },
+    "settings.sources.auto_switch_quality_desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Probe standby scripts & platforms when resolved quality is lower than preferred"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解析音质低于偏好时，自动尝试备用音源或平台获取更高音质"
+          }
+        }
+      }
+    },
+    "settings.sources.auto_switch_platform": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cross-Platform Auto-Fallback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跨平台自动换源"
+          }
+        }
+      }
+    },
+    "settings.sources.auto_switch_platform_desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match equivalent tracks on other music platforms if current source fails"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原平台解析失败或音质不足时，自动匹配其他平台同名曲目"
+          }
+        }
+      }
+    },
+    "settings.sources.badge_cooldown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cooldown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冷却中"
+          }
+        }
+      }
+    },
+    "settings.sources.badge_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败"
+          }
+        }
+      }
+    },
+    "settings.sources.badge_fallback_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standby Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已排除备用"
+          }
+        }
+      }
+    },
+    "settings.sources.toggle_fallback_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include or exclude this script from automatic fallback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启或关闭此脚本参与自动切换备用"
+          }
+        }
+      }
+    },
+    "toast.auto_upgraded_quality": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upgraded to %2$@ via %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已通过 %1$@ 升级至 %2$@ 音质"
+          }
+        }
+      }
+    },
+    "toast.auto_promoted_primary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primary source unavailable; switched to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主音源不可用，已自动切换至 %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

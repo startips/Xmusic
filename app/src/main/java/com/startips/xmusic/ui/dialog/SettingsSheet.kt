@@ -64,10 +64,14 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SyncDisabled
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -125,6 +129,7 @@ import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.backup.BackupRepository
 import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.script.UserApiRepository
+import com.startips.xmusic.data.script.UserApiAutoSwitchOrchestrator
 import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.data.storage.AppSettings
 import com.startips.xmusic.data.storage.CacheManagerRepository
@@ -199,6 +204,14 @@ internal fun SettingsSheetContent(
   val scope = rememberCoroutineScope()
   val apis by AppGraph.userApiRepository.apis.collectAsStateWithLifecycle()
   val apiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
+  val apiStatusesById by AppGraph.userApiRepository.statusesById.collectAsStateWithLifecycle()
+  val apiHealthSnapshots by AppGraph.userApiRepository.healthSnapshots.collectAsStateWithLifecycle()
+  val orderedApis = remember(apis, settings.apiSourcePriority) {
+    UserApiAutoSwitchOrchestrator.orderApisByPriority(apis, settings.apiSourcePriority)
+  }
+  val disabledFallbackSet = remember(settings.apiSourceDisabledFallbackIds) {
+    settings.apiSourceDisabledFallbackIds.toSet()
+  }
   val cacheStats by AppGraph.cacheManagerRepository.stats.collectAsStateWithLifecycle()
 
   var urlInput by rememberSaveable { mutableStateOf("") }
@@ -397,7 +410,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_source") {
-        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 8, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -530,11 +543,27 @@ internal fun SettingsSheetContent(
               }
             }
 
-            if (apis.isNotEmpty()) {
+            if (orderedApis.isNotEmpty()) {
               Spacer(Modifier.height(XmusicSpacing.xs))
               Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                apis.forEach { api ->
+                orderedApis.forEachIndexed { idx, api ->
                   val isSelected = settings.apiSource == api.id
+                  val slotStatus = apiStatusesById[api.id]
+                  val health = apiHealthSnapshots[api.id]
+                  val isCooled = health?.isGloballyCooledDown() == true
+                  val isFallbackDisabled = !isSelected && api.id in disabledFallbackSet
+                  val badgeText = when {
+                    isSelected -> stringResource(R.string.settings_source_badge_primary)
+                    isFallbackDisabled -> stringResource(R.string.settings_source_badge_fallback_off)
+                    isCooled -> stringResource(R.string.settings_source_badge_cooldown)
+                    slotStatus is UserApiStatus.Failed -> stringResource(R.string.settings_source_badge_failed)
+                    else -> null
+                  }
+                  val badgeColor = when {
+                    isSelected -> scheme.primary
+                    isCooled || slotStatus is UserApiStatus.Failed -> scheme.error
+                    else -> scheme.onSurfaceVariant
+                  }
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
@@ -559,16 +588,44 @@ internal fun SettingsSheetContent(
                         modifier = Modifier.size(15.dp),
                       )
                       Spacer(Modifier.width(6.dp))
+                    } else if (orderedApis.size > 1) {
+                      Text(
+                        text = "#${idx + 1}",
+                        color = scheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 6.dp),
+                      )
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                      Text(
-                        text = "${api.name} ${api.version}".trim(),
-                        color = scheme.onSurface,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                      ) {
+                        Text(
+                          text = "${api.name} ${api.version}".trim(),
+                          color = if (isFallbackDisabled) scheme.onSurfaceVariant else scheme.onSurface,
+                          fontSize = 13.5.sp,
+                          fontWeight = FontWeight.Medium,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (badgeText != null) {
+                          Text(
+                            text = badgeText,
+                            color = badgeColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                              .clip(CircleShape)
+                              .background(badgeColor.copy(alpha = 0.14f))
+                              .padding(horizontal = 6.dp, vertical = 1.dp),
+                          )
+                        }
+                      }
                       if (api.description.isNotBlank()) {
                         Text(
                           text = api.description,
@@ -580,10 +637,72 @@ internal fun SettingsSheetContent(
                         )
                       }
                     }
+                    if (orderedApis.size > 1) {
+                      if (idx > 0) {
+                        IconButton(
+                          onClick = {
+                            haptics.perform(HapticType.TICK)
+                            val ids = orderedApis.map { it.id }.toMutableList()
+                            val moved = ids.removeAt(idx)
+                            ids.add(idx - 1, moved)
+                            AppGraph.userApiRepository.reorderApis(ids)
+                          },
+                          modifier = Modifier
+                            .size(28.dp)
+                            .testTag("settings_api_up_${api.id}"),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                          )
+                        }
+                      }
+                      if (idx < orderedApis.lastIndex) {
+                        IconButton(
+                          onClick = {
+                            haptics.perform(HapticType.TICK)
+                            val ids = orderedApis.map { it.id }.toMutableList()
+                            val moved = ids.removeAt(idx)
+                            ids.add(idx + 1, moved)
+                            AppGraph.userApiRepository.reorderApis(ids)
+                          },
+                          modifier = Modifier
+                            .size(28.dp)
+                            .testTag("settings_api_down_${api.id}"),
+                        ) {
+                          Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                          )
+                        }
+                      }
+                      if (!isSelected) {
+                        IconButton(
+                          onClick = {
+                            haptics.perform(HapticType.TICK)
+                            AppGraph.userApiRepository.setFallbackEnabled(api.id, isFallbackDisabled)
+                          },
+                          modifier = Modifier
+                            .size(28.dp)
+                            .testTag("settings_api_fallback_toggle_${api.id}"),
+                        ) {
+                          Icon(
+                            imageVector = if (isFallbackDisabled) Icons.Rounded.SyncDisabled else Icons.Rounded.Sync,
+                            contentDescription = null,
+                            tint = if (isFallbackDisabled) scheme.onSurfaceVariant else scheme.primary,
+                            modifier = Modifier.size(15.dp),
+                          )
+                        }
+                      }
+                    }
                     IconButton(
                       onClick = { AppGraph.userApiRepository.removeApi(api.id) },
                       modifier = Modifier
-                        .size(30.dp)
+                        .size(28.dp)
                         .testTag("settings_api_delete_${api.id}"),
                     ) {
                       Icon(
@@ -601,8 +720,50 @@ internal fun SettingsSheetContent(
         }
       }
 
+      item(key = "playback_auto_switch_api") {
+        SegmentedCardItem(index = 1, count = 8, modifier = Modifier.fillMaxWidth()) {
+          SettingsSwitchRow(
+            title = stringResource(R.string.settings_auto_switch_api_title),
+            subtitle = stringResource(R.string.settings_auto_switch_api_desc),
+            checked = settings.autoSwitchApiSource,
+            onCheckedChange = { enabled ->
+              AppGraph.settingsRepository.update { it.copy(autoSwitchApiSource = enabled) }
+            },
+            switchTestTag = "settings_auto_switch_api_switch",
+          )
+        }
+      }
+
+      item(key = "playback_auto_switch_quality") {
+        SegmentedCardItem(index = 2, count = 8, modifier = Modifier.fillMaxWidth()) {
+          SettingsSwitchRow(
+            title = stringResource(R.string.settings_auto_switch_quality_title),
+            subtitle = stringResource(R.string.settings_auto_switch_quality_desc),
+            checked = settings.autoSwitchQuality,
+            onCheckedChange = { enabled ->
+              AppGraph.settingsRepository.update { it.copy(autoSwitchQuality = enabled) }
+            },
+            switchTestTag = "settings_auto_switch_quality_switch",
+          )
+        }
+      }
+
+      item(key = "playback_auto_switch_platform") {
+        SegmentedCardItem(index = 3, count = 8, modifier = Modifier.fillMaxWidth()) {
+          SettingsSwitchRow(
+            title = stringResource(R.string.settings_auto_switch_platform_title),
+            subtitle = stringResource(R.string.settings_auto_switch_platform_desc),
+            checked = settings.autoSwitchPlatform,
+            onCheckedChange = { enabled ->
+              AppGraph.settingsRepository.update { it.copy(autoSwitchPlatform = enabled) }
+            },
+            switchTestTag = "settings_auto_switch_platform_switch",
+          )
+        }
+      }
+
       item(key = "playback_quality") {
-        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 8, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_play_play_quality),
@@ -627,7 +788,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_eq") {
-        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 5, count = 8, modifier = Modifier.fillMaxWidth()) {
           SettingsNavRow(
             icon = Icons.Rounded.Tune,
             title = stringResource(R.string.eq_title),
@@ -643,7 +804,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_crossfade") {
-        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 6, count = 8, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_play_crossfade),
             subtitle = if (settings.crossfadeDurationSec > 0) "2s" else stringResource(R.string.setting_storage_cache_off),
@@ -658,7 +819,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_save_time") {
-        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 7, count = 8, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_player_save_play_time),
             checked = settings.savePlayTime,

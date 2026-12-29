@@ -139,6 +139,9 @@ final class PlaybackStateModel {
     var isPlaying: Bool = false
     var isLoading: Bool = false
     var actualQuality: String = ""
+    var resolvedSource: String?
+    var resolvedApiId: String?
+    var resolvedApiName: String?
     var errorMessage: String?
     var volume: Double = 1.0
 
@@ -249,6 +252,8 @@ final class AppStateModel {
     var userApis: [UserApiInfo] = []
     var activeApiId: String = ""
     var userApiStatus: UserApiStatus = .idle
+    var userApiStatusesById: [String: UserApiStatus] = [:]
+    var userApiHealthSnapshots: [String: UserApiHealthSnapshot] = [:]
     var sourceImportURL: String = ""
     var isImportingSource: Bool = false
     var sourceImportError: String?
@@ -529,6 +534,17 @@ final class AppStateModel {
                 self?.handleUserApiStateChanged(apis: apis, status: status, activeId: activeId, fromRemoteSync: true)
             }
         }
+        userApiRepo.onPoolStateChanged = { [weak self] statusesById, healthSnapshots in
+            Task { @MainActor in
+                self?.userApiStatusesById = statusesById
+                self?.userApiHealthSnapshots = healthSnapshots
+            }
+        }
+        userApiRepo.onAutoPromotedPrimary = { [weak self] _, toName in
+            Task { @MainActor in
+                self?.showToast(String(format: String(localized: "toast.auto_promoted_primary"), toName))
+            }
+        }
         userApiRepo.onLocalApisMutated = { [weak self] in
             Task {
                 await self?.syncClient?.markDirty(.userApis)
@@ -677,13 +693,17 @@ final class AppStateModel {
                 message: "Custom source ready: \(name) [\(sources.keys.sorted().joined(separator: ","))]",
                 alwaysRecord: true
             )
-        case .failed(_, let name, let err):
+        case .failed(let failedId, let name, let err):
             logRepo.log(
                 level: .error,
                 category: .userApi,
                 tag: "UserApi",
                 message: "Custom source failed (\(name)): \(err)"
             )
+            if !fromRemoteSync && settings.autoSwitchApiSource && failedId == activeId {
+                userApiRepo.healthTracker.recordFailure(apiId: failedId, platform: "", kind: .initFailed)
+                userApiRepo.tryPromoteStandbyPrimary(failedApiId: failedId, settings: settings)
+            }
         default:
             break
         }
@@ -2461,6 +2481,9 @@ final class AppStateModel {
         }
         playback.errorMessage = nil
         playback.actualQuality = ""
+        playback.resolvedSource = track.source
+        playback.resolvedApiId = nil
+        playback.resolvedApiName = nil
         playback.isLoading = true
         playback.lyrics = .empty
         playback.activeLyricIndex = -1
@@ -2568,23 +2591,26 @@ final class AppStateModel {
             guard !Task.isCancelled, let self, self.playback.currentTrack?.id == anchorTrackId else { return }
 
             do {
-                let (effectiveTrack, resolved) = try await self.resolvePlayableStream(
+                let stream = try await self.resolvePlayableStream(
                     track: nextTrack,
                     preferredQuality: preferredQuality
                 )
+                let effectiveTrack = stream.effectiveTrack
+                let resolved = stream.resolved
                 guard !Task.isCancelled,
                       self.playback.currentTrack?.id == anchorTrackId,
                       let url = URL(string: resolved.url) else {
                     return
                 }
 
-                let cacheKey = "\(effectiveTrack.id)_\(resolved.actualQuality)"
+                let resolvedApiId = resolved.apiId.isEmpty ? apiId : resolved.apiId
+                let cacheKey = "\(resolvedApiId)_\(effectiveTrack.id)_\(resolved.actualQuality)"
                 self.preparedNextTrack = PreparedNextTrack(
                     trackId: nextTrack.id,
                     effectiveTrack: effectiveTrack,
                     resolved: resolved,
                     preferredQuality: preferredQuality,
-                    apiId: apiId,
+                    apiId: resolvedApiId,
                     cacheKey: cacheKey
                 )
 
@@ -2616,54 +2642,20 @@ final class AppStateModel {
         }
     }
 
-    private func resolvePlayableStream(track: MusicTrack, preferredQuality: String) async throws -> (MusicTrack, ResolvedMusicUrl) {
-        var lastError: Error?
-        do {
-            let r = try await userApiRepo.resolveMusicUrl(
-                track: track,
-                preferredQuality: preferredQuality,
-                forceRefresh: false
-            )
-            return (track, r)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            lastError = error
-        }
-
-        if preferredQuality != "128k" {
-            do {
-                let r = try await userApiRepo.resolveMusicUrl(
-                    track: track,
-                    preferredQuality: "128k",
-                    forceRefresh: true
-                )
-                return (track, r)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-            }
-        }
-
-        let alts = await sdkRegistry.findOtherSources(for: track, limit: 12)
-        for alt in alts.prefix(2) {
-            guard !Task.isCancelled else { throw CancellationError() }
-            do {
-                let r = try await userApiRepo.resolveMusicUrl(
-                    track: alt,
-                    preferredQuality: preferredQuality,
-                    forceRefresh: false
-                )
-                return (alt, r)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                lastError = error
-            }
-        }
-
-        throw lastError ?? UserApiError.invalidResolvedURL
+    private func resolvePlayableStream(
+        track: MusicTrack,
+        preferredQuality: String,
+        forceRefresh: Bool = false,
+        excludedPairs: Set<ApiPlatformPair> = []
+    ) async throws -> ResolvedTrackStream {
+        try await userApiRepo.resolveMusicUrlWithAutoSwitch(
+            track: track,
+            preferredQuality: preferredQuality,
+            sdkRegistry: sdkRegistry,
+            settings: settings,
+            forceRefresh: forceRefresh,
+            excludedPairs: excludedPairs
+        )
     }
 
     private func resolveAndPlayWithFallback(track: MusicTrack, prepared: PreparedNextTrack? = nil) async throws {
@@ -2674,6 +2666,9 @@ final class AppStateModel {
         if let prepared, let url = URL(string: prepared.resolved.url) {
             do {
                 playback.actualQuality = prepared.resolved.actualQuality
+                playback.resolvedSource = prepared.effectiveTrack.source
+                playback.resolvedApiId = prepared.resolved.apiId.isEmpty ? prepared.apiId : prepared.resolved.apiId
+                playback.resolvedApiName = prepared.resolved.apiName.isEmpty ? nil : prepared.resolved.apiName
                 let headers = Self.streamHeaders(for: prepared.effectiveTrack.source)
                 try await audioBackend.load(
                     AudioStreamRequest(url: url, headers: headers, cacheKey: prepared.cacheKey),
@@ -2691,44 +2686,64 @@ final class AppStateModel {
             }
         }
 
-        // 1. Primary attempt at preferred quality
-        do {
-            try await resolveAndLoadSingle(track: track, quality: preferred, forceRefresh: false)
-            return
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            logRepo.log(level: .warn, category: .playback, tag: "Fallback", message: "Primary [\(track.source)/\(preferred)] failed: \(error.localizedDescription)")
-            lastError = error
-        }
-
-        // 2. Fallback to 128k with forceRefresh if preferred wasn't 128k
-        if preferred != "128k" {
+        // Unified auto-switch loop: supports standby scripts, quality-insufficient upgrade,
+        // cross-platform fallback, AND playback-time stream load failure failover (up to 3 attempts).
+        var excludedPairs: Set<ApiPlatformPair> = []
+        for attempt in 0..<3 {
+            try Task.checkCancellation()
+            let stream: ResolvedTrackStream
             do {
-                try await resolveAndLoadSingle(track: track, quality: "128k", forceRefresh: true)
-                return
+                stream = try await resolvePlayableStream(
+                    track: track,
+                    preferredQuality: preferred,
+                    forceRefresh: attempt > 0,
+                    excludedPairs: excludedPairs
+                )
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                logRepo.log(level: .warn, category: .playback, tag: "Fallback", message: "128k retry [\(track.source)] failed: \(error.localizedDescription)")
                 lastError = error
+                break
             }
-        }
 
-        // 3. Automatic cross-source fallback (matches Android PlaybackManager)
-        let alts = await sdkRegistry.findOtherSources(for: track, limit: 12)
-        for alt in alts.prefix(2) {
-            guard !Task.isCancelled else { throw CancellationError() }
+            try Task.checkCancellation()
+            guard let url = URL(string: stream.resolved.url) else {
+                let pair = ApiPlatformPair(apiId: stream.apiId, platform: stream.effectiveTrack.source)
+                excludedPairs.insert(pair)
+                userApiRepo.recordPlaybackError(apiId: stream.apiId, platform: stream.effectiveTrack.source, settings: settings)
+                lastError = UserApiError.invalidResolvedURL
+                continue
+            }
+
             do {
-                try await resolveAndLoadSingle(track: alt, quality: preferred, forceRefresh: false)
-                showToast(String(format: String(localized: "toast.auto_switched_source"), alt.source.uppercased()))
-                logRepo.log(level: .info, category: .playback, tag: "Fallback", message: "Auto-switched [\(track.source)] -> [\(alt.source)] for \(track.name)")
+                playback.actualQuality = stream.resolved.actualQuality
+                playback.resolvedSource = stream.effectiveTrack.source
+                playback.resolvedApiId = stream.apiId
+                playback.resolvedApiName = stream.apiName
+                let cacheKey = "\(stream.apiId)_\(stream.effectiveTrack.id)_\(stream.resolved.actualQuality)"
+                let headers = Self.streamHeaders(for: stream.effectiveTrack.source)
+                try await audioBackend.load(
+                    AudioStreamRequest(url: url, headers: headers, cacheKey: cacheKey),
+                    autoPlay: true
+                )
+                emitAutoSwitchToastIfNeeded(stream)
                 return
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                logRepo.log(level: .warn, category: .playback, tag: "Fallback", message: "Alt source [\(alt.source)] failed: \(error.localizedDescription)")
+                let pair = ApiPlatformPair(apiId: stream.apiId, platform: stream.effectiveTrack.source)
+                excludedPairs.insert(pair)
+                userApiRepo.recordPlaybackError(apiId: stream.apiId, platform: stream.effectiveTrack.source, settings: settings)
+                logRepo.log(
+                    level: .warn,
+                    category: .playback,
+                    tag: "Fallback",
+                    message: "Stream load failed on [\(stream.apiName)/\(stream.effectiveTrack.source)] (attempt \(attempt + 1)): \(error.localizedDescription)"
+                )
                 lastError = error
+                if !settings.autoSwitchApiSource && !settings.autoSwitchPlatform {
+                    break
+                }
             }
         }
 
@@ -2737,23 +2752,21 @@ final class AppStateModel {
         }
     }
 
-    private func resolveAndLoadSingle(track: MusicTrack, quality: String, forceRefresh: Bool) async throws {
-        let resolved = try await userApiRepo.resolveMusicUrl(
-            track: track,
-            preferredQuality: quality,
-            forceRefresh: forceRefresh
-        )
-        try Task.checkCancellation()
-        guard let url = URL(string: resolved.url) else {
-            throw UserApiError.invalidResolvedURL
+    private func emitAutoSwitchToastIfNeeded(_ stream: ResolvedTrackStream) {
+        guard stream.switchedApi || stream.switchedPlatform || stream.upgradedQuality else { return }
+        var parts: [String] = []
+        if stream.switchedPlatform {
+            parts.append(stream.effectiveTrack.source.uppercased())
         }
-        playback.actualQuality = resolved.actualQuality
-        let cacheKey = "\(track.id)_\(resolved.actualQuality)"
-        let headers = Self.streamHeaders(for: track.source)
-        try await audioBackend.load(
-            AudioStreamRequest(url: url, headers: headers, cacheKey: cacheKey),
-            autoPlay: true
-        )
+        if stream.switchedApi && !stream.apiName.isEmpty {
+            parts.append(stream.apiName)
+        }
+        let target = parts.isEmpty ? stream.apiName : parts.joined(separator: " · ")
+        if stream.upgradedQuality {
+            showToast(String(format: String(localized: "toast.auto_upgraded_quality"), target, stream.resolved.actualQuality.uppercased()))
+        } else {
+            showToast(String(format: String(localized: "toast.auto_switched_source"), target))
+        }
     }
 
     private static func streamHeaders(for source: String) -> [String: String] {
@@ -3079,11 +3092,43 @@ final class AppStateModel {
         }
     }
 
+    var orderedUserApis: [UserApiInfo] {
+        UserApiAutoSwitchOrchestrator.orderApisByPriority(userApis, priorityIds: settings.apiSourcePriority)
+    }
+
     func activateSource(_ apiId: String) {
         userApiRepo.activateApi(apiId)
     }
 
+    func reorderSources(_ orderedIds: [String]) {
+        let valid = Set(userApis.map(\.id))
+        var cleaned: [String] = []
+        var seen: Set<String> = []
+        for id in orderedIds where valid.contains(id) && seen.insert(id).inserted {
+            cleaned.append(id)
+        }
+        for api in userApis where seen.insert(api.id).inserted {
+            cleaned.append(api.id)
+        }
+        settings.apiSourcePriority = cleaned
+        persistSettings()
+    }
+
+    func setSourceFallbackEnabled(_ apiId: String, enabled: Bool) {
+        var disabled = Set(settings.apiSourceDisabledFallbackIds)
+        if enabled {
+            disabled.remove(apiId)
+        } else {
+            disabled.insert(apiId)
+        }
+        settings.apiSourceDisabledFallbackIds = Array(disabled).sorted()
+        persistSettings()
+    }
+
     func removeSource(_ apiId: String) {
+        settings.apiSourcePriority.removeAll { $0 == apiId }
+        settings.apiSourceDisabledFallbackIds.removeAll { $0 == apiId }
+        persistSettings()
         userApiRepo.removeApi(apiId)
     }
 

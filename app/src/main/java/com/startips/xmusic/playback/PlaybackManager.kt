@@ -35,6 +35,7 @@ import com.startips.xmusic.data.stats.ListeningStatsSessionTracker
 import com.startips.xmusic.data.storage.PlaylistRepository
 import com.startips.xmusic.data.storage.SettingsRepository
 import com.startips.xmusic.data.script.ResolvedMusicUrl
+import com.startips.xmusic.data.script.ResolvedTrackStream
 import com.startips.xmusic.data.script.UserApiRepository
 import com.startips.xmusic.data.script.UserApiStatus
 import com.startips.xmusic.playback.lyric.DesktopLyricOverlay
@@ -102,6 +103,8 @@ data class PlaybackUiState(
   val isAutoSkipping: Boolean = false,
   val activeQuality: String? = null,
   val resolvedSource: String? = null,
+  val resolvedApiId: String? = null,
+  val resolvedApiName: String? = null,
   val statusHint: String? = null,
   val errorMessage: String? = null,
   val audioFormat: AudioFormatSnapshot? = null,
@@ -125,6 +128,20 @@ sealed interface PlaybackNotice {
 
   data class AutoSkipStopped(
     val reason: String?,
+  ) : PlaybackNotice
+
+  data class AutoSwitchedSource(
+    val apiName: String?,
+    val source: String?,
+    val actualQuality: String?,
+    val switchedApi: Boolean,
+    val switchedPlatform: Boolean,
+    val upgradedQuality: Boolean,
+  ) : PlaybackNotice
+
+  data class AutoPromotedPrimary(
+    val fromName: String?,
+    val toName: String,
   ) : PlaybackNotice
 }
 
@@ -772,6 +789,7 @@ class PlaybackManager(
   private var controllerDeferred = CompletableDeferred<XmusicPlayerController>()
   private val initialSessionRestoreDone = CompletableDeferred<Unit>()
   private var retriedRefreshForTrackId: String? = null
+  private val failedPlaybackPairsByTrackId = HashMap<String, MutableSet<Pair<String, String>>>()
   private var lastWidgetLyric: String? = null
   private val statsSessionTracker = ListeningStatsSessionTracker()
   private var lastStatsTickMs: Long = 0L
@@ -974,6 +992,9 @@ class PlaybackManager(
     }
     hydrateMediaCacheIndex()
     restoreLastPlaybackSession()
+    userApiRepository.onAutoPromotedPrimary = { fromName, toName ->
+      _notices.tryEmit(PlaybackNotice.AutoPromotedPrimary(fromName = fromName, toName = toName))
+    }
   }
 
   private fun currentEffectiveApiId(): String {
@@ -982,8 +1003,12 @@ class PlaybackManager(
       ?: "default"
   }
 
-  private fun buildMediaCacheKey(effectiveTrack: MusicTrack, actualQuality: String): String {
-    val apiId = currentEffectiveApiId()
+  private fun buildMediaCacheKey(
+    effectiveTrack: MusicTrack,
+    actualQuality: String,
+    apiIdOverride: String? = null,
+  ): String {
+    val apiId = apiIdOverride?.takeIf { it.isNotBlank() } ?: currentEffectiveApiId()
     return "${apiId}_${effectiveTrack.id}_${actualQuality}"
   }
 
@@ -1027,7 +1052,7 @@ class PlaybackManager(
   ) {
     if (cacheKey.isNullOrBlank()) return
     if (settingsRepository.settings.value.cacheMaxSizeMb <= 0) return
-    val apiId = currentEffectiveApiId()
+    val apiId = resolved.apiId.takeIf { it.isNotBlank() } ?: currentEffectiveApiId()
     val entry = CachedTrackEntry(
       trackId = track.id,
       apiId = apiId,
@@ -1741,16 +1766,21 @@ class PlaybackManager(
       val loadStartNs = System.nanoTime()
       try {
         val ctrl = awaitController()
-        val (resolved, effectiveTrack) = resolveWithCrossSourceFallback(
+        val stream = resolveWithCrossSourceFallback(
           track = track,
           preferredQuality = targetQuality,
           forceRefresh = true,
         )
+        val resolved = stream.resolved
+        val effectiveTrack = stream.effectiveTrack
         if (playRequestSeq.get() != mySeq || _state.value.currentTrack?.id != track.id) return@launch
-        if (resolved.actualQuality == _state.value.activeQuality && effectiveTrack.source == _state.value.resolvedSource) {
+        if (resolved.actualQuality == _state.value.activeQuality &&
+          effectiveTrack.source == _state.value.resolvedSource &&
+          resolved.apiId == _state.value.resolvedApiId.orEmpty()
+        ) {
           return@launch
         }
-        val cacheKey = buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
+        val cacheKey = buildMediaCacheKey(effectiveTrack, resolved.actualQuality, resolved.apiId)
         PlayerMediaCache.removeResourceSuspending(cacheKey)
         recordMediaCacheEntry(track, targetQuality, resolved, effectiveTrack, cacheKey)
         withContext(Dispatchers.Main) {
@@ -1772,8 +1802,23 @@ class PlaybackManager(
             it.copy(
               activeQuality = resolved.actualQuality,
               resolvedSource = effectiveTrack.source,
+              resolvedApiId = stream.apiId.takeIf { id -> id.isNotBlank() },
+              resolvedApiName = stream.apiName.takeIf { n -> n.isNotBlank() },
+              statusHint = buildAutoSwitchStatusHint(track.source, stream),
               audioFormat = null,
               errorMessage = null,
+            )
+          }
+          if (stream.switchedApi || stream.switchedPlatform || stream.upgradedQuality) {
+            _notices.tryEmit(
+              PlaybackNotice.AutoSwitchedSource(
+                apiName = stream.apiName.takeIf { it.isNotBlank() },
+                source = effectiveTrack.source.takeIf { stream.switchedPlatform },
+                actualQuality = resolved.actualQuality,
+                switchedApi = stream.switchedApi,
+                switchedPlatform = stream.switchedPlatform,
+                upgradedQuality = stream.upgradedQuality,
+              ),
             )
           }
           val elapsedMs = (System.nanoTime() - loadStartNs) / 1_000_000L
@@ -1896,10 +1941,8 @@ class PlaybackManager(
     failedTrackIdsInStreak.clear()
   }
 
-  private fun isUserApiReadyWithMusicUrl(): Boolean {
-    val st = userApiRepository.status.value
-    return st is UserApiStatus.Ready && st.sources.values.any { "musicUrl" in it.actions }
-  }
+  private fun isUserApiReadyWithMusicUrl(): Boolean =
+    userApiRepository.hasAnyUsableApiForMusicUrl()
 
   private fun handlePlaybackFailure(
     failedTrack: MusicTrack?,
@@ -2070,6 +2113,7 @@ class PlaybackManager(
     startTimeSec: Double = 0.0,
     resetAutoSkipStreak: Boolean = true,
     evictMediaCache: Boolean = forceRefreshUrl,
+    excludedPairs: Set<Pair<String, String>> = emptySet(),
   ) {
     val st = _state.value
     val track = st.currentTrack ?: return
@@ -2085,6 +2129,7 @@ class PlaybackManager(
         resetAutoSkipStreak = resetAutoSkipStreak,
         shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
         evictMediaCache = evictMediaCache,
+        excludedPairs = excludedPairs,
       )
     } else {
       playAtIndex(
@@ -2095,6 +2140,7 @@ class PlaybackManager(
         resetAutoSkipStreak = resetAutoSkipStreak,
         shuffleSyncMode = ShuffleSyncMode.ALREADY_ALIGNED,
         evictMediaCache = evictMediaCache,
+        excludedPairs = excludedPairs,
       )
     }
   }
@@ -2107,6 +2153,7 @@ class PlaybackManager(
     resetAutoSkipStreak: Boolean = true,
     shuffleSyncMode: ShuffleSyncMode = ShuffleSyncMode.USER_SELECT,
     evictMediaCache: Boolean = forceRefreshUrl,
+    excludedPairs: Set<Pair<String, String>> = emptySet(),
   ) {
     val track = queue.getOrNull(index) ?: return
     playTrackInternal(
@@ -2120,6 +2167,7 @@ class PlaybackManager(
       resetAutoSkipStreak = resetAutoSkipStreak,
       shuffleSyncMode = shuffleSyncMode,
       evictMediaCache = evictMediaCache,
+      excludedPairs = excludedPairs,
     )
   }
 
@@ -2134,6 +2182,7 @@ class PlaybackManager(
     resetAutoSkipStreak: Boolean = true,
     shuffleSyncMode: ShuffleSyncMode = ShuffleSyncMode.USER_SELECT,
     evictMediaCache: Boolean = forceRefreshUrl,
+    excludedPairs: Set<Pair<String, String>> = emptySet(),
   ) {
     val initialPos = startTimeSec.coerceAtLeast(0.0)
     pendingRestoreTrackId = null
@@ -2160,6 +2209,7 @@ class PlaybackManager(
     paletteJob?.cancel()
     if (!forceRefreshUrl) {
       retriedRefreshForTrackId = null
+      failedPlaybackPairsByTrackId.remove(track.id)
     }
     playlistRepository.recordPlayedTrack(track)
     lastWidgetLyric = ""
@@ -2177,6 +2227,8 @@ class PlaybackManager(
         isAutoSkipping = false,
         activeQuality = null,
         resolvedSource = track.source,
+        resolvedApiId = null,
+        resolvedApiName = null,
         statusHint = null,
         errorMessage = null,
         audioFormat = null,
@@ -2214,6 +2266,7 @@ class PlaybackManager(
         }
         var recoveryCacheKeyOverride: String? = null
         val fromMediaCache = cachedHit != null
+        var autoSwitchStream: ResolvedTrackStream? = null
         val (resolved, effectiveTrack) = when {
           localPlayable != null -> {
             ResolvedMusicUrl(
@@ -2234,11 +2287,14 @@ class PlaybackManager(
               }
             }
             try {
-              resolveWithCrossSourceFallback(
+              val stream = resolveWithCrossSourceFallback(
                 track = track,
                 preferredQuality = preferredQuality,
                 forceRefresh = forceRefreshUrl,
+                excludedPairs = excludedPairs,
               )
+              autoSwitchStream = stream
+              stream.resolved to stream.effectiveTrack
             } catch (resolveErr: Exception) {
               if (resolveErr is CancellationException && resolveErr !is TimeoutCancellationException) throw resolveErr
               val rec = if (!forceRefreshUrl) PlaybackRecoveryStore.load(appContext) else null
@@ -2260,7 +2316,7 @@ class PlaybackManager(
         val mediaCacheKey = when {
           localPlayable != null -> null
           recoveryCacheKeyOverride != null -> recoveryCacheKeyOverride
-          else -> buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
+          else -> buildMediaCacheKey(effectiveTrack, resolved.actualQuality, resolved.apiId)
         }
         if (evictMediaCache && !mediaCacheKey.isNullOrBlank()) {
           PlayerMediaCache.removeResourceSuspending(mediaCacheKey)
@@ -2306,9 +2362,28 @@ class PlaybackManager(
               isLoadingUrl = false,
               activeQuality = resolved.actualQuality,
               resolvedSource = if (localPlayable != null && track.isLocal) "local" else effectiveTrack.source,
-              statusHint = if (localPlayable == null && effectiveTrack.source != track.source) "${track.source} -> ${effectiveTrack.source}" else null,
+              resolvedApiId = resolved.apiId.takeIf { id -> id.isNotBlank() },
+              resolvedApiName = resolved.apiName.takeIf { n -> n.isNotBlank() },
+              statusHint = if (localPlayable == null) {
+                autoSwitchStream?.let { s -> buildAutoSwitchStatusHint(track.source, s) }
+                  ?: if (effectiveTrack.source != track.source) "${track.source} -> ${effectiveTrack.source}" else null
+              } else null,
               errorMessage = null,
             )
+          }
+          autoSwitchStream?.let { s ->
+            if (s.switchedApi || s.switchedPlatform || s.upgradedQuality) {
+              _notices.tryEmit(
+                PlaybackNotice.AutoSwitchedSource(
+                  apiName = s.apiName.takeIf { it.isNotBlank() },
+                  source = effectiveTrack.source.takeIf { s.switchedPlatform },
+                  actualQuality = resolved.actualQuality,
+                  switchedApi = s.switchedApi,
+                  switchedPlatform = s.switchedPlatform,
+                  upgradedQuality = s.upgradedQuality,
+                ),
+              )
+            }
           }
           val elapsedMs = (System.nanoTime() - loadStartNs) / 1_000_000L
           val srcDesc = if (localPlayable != null) {
@@ -2371,67 +2446,33 @@ class PlaybackManager(
     }
   }
 
+  private fun buildAutoSwitchStatusHint(
+    originalSource: String,
+    stream: ResolvedTrackStream,
+  ): String? {
+    val parts = ArrayList<String>(2)
+    if (stream.effectiveTrack.source != originalSource) {
+      parts.add("$originalSource -> ${stream.effectiveTrack.source}")
+    }
+    if (stream.switchedApi && stream.apiName.isNotBlank()) {
+      parts.add(stream.apiName)
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+  }
+
   private suspend fun resolveWithCrossSourceFallback(
     track: MusicTrack,
     preferredQuality: String,
     forceRefresh: Boolean,
-  ): Pair<ResolvedMusicUrl, MusicTrack> {
-    val firstError = try {
-      val primary = userApiRepository.resolveMusicUrl(
-        track = track,
-        preferredQuality = preferredQuality,
-        forceRefresh = forceRefresh,
-      )
-      return primary to track
-    } catch (e: TimeoutCancellationException) {
-      e
-    } catch (ce: CancellationException) {
-      throw ce
-    } catch (e: Exception) {
-      e
-    }
-
-    val status = userApiRepository.status.value
-    val allowedOtherSources = if (status is UserApiStatus.Ready) {
-      status.sources.filterValues { "musicUrl" in it.actions }.keys.filter { it != track.source }.toSet()
-    } else {
-      emptySet()
-    }
-    if (allowedOtherSources.isEmpty()) throw firstError
-
-    val alternatives = try {
-      musicSdkRegistry.findOtherSources(track, allowedSources = allowedOtherSources)
-    } catch (_: TimeoutCancellationException) {
-      emptyList()
-    } catch (ce: CancellationException) {
-      throw ce
-    } catch (_: Exception) {
-      emptyList()
-    }
-
-    for (alt in alternatives) {
-      try {
-        val altResolved = userApiRepository.resolveMusicUrl(
-          track = alt,
-          preferredQuality = preferredQuality,
-          forceRefresh = forceRefresh,
-        )
-        appLogRepository?.log(
-          LogLevel.WARN,
-          LogCategory.PLAYBACK,
-          "Fallback",
-          "Switched [${track.source}] ${track.name} -> [${alt.source}] (${altResolved.actualQuality})",
-        )
-        return altResolved to alt
-      } catch (_: TimeoutCancellationException) {
-        // Try next matched source
-      } catch (ce: CancellationException) {
-        throw ce
-      } catch (_: Exception) {
-        // Try next matched source
-      }
-    }
-    throw firstError
+    excludedPairs: Set<Pair<String, String>> = emptySet(),
+  ): ResolvedTrackStream {
+    return userApiRepository.resolveMusicUrlWithAutoSwitch(
+      track = track,
+      preferredQuality = preferredQuality,
+      musicSdkRegistry = musicSdkRegistry,
+      forceRefresh = forceRefresh,
+      excludedPairs = excludedPairs,
+    )
   }
 
   private suspend fun loadLyricsForTrack(track: MusicTrack) {
@@ -2871,18 +2912,19 @@ class PlaybackManager(
           }
           cachedHit != null -> cachedHit.resolved to cachedHit.effectiveTrack
           else -> {
-            resolveWithCrossSourceFallback(
+            val stream = resolveWithCrossSourceFallback(
               track = nextTrack,
               preferredQuality = preferredQuality,
               forceRefresh = false,
             )
+            stream.resolved to stream.effectiveTrack
           }
         }
         if (_state.value.currentTrack?.id != anchorTrackId) return@launch
         val cacheKey = when {
           localPlayable != null -> null
           cachedHit != null -> cachedHit.cacheKey
-          else -> buildMediaCacheKey(effectiveTrack, resolved.actualQuality)
+          else -> buildMediaCacheKey(effectiveTrack, resolved.actualQuality, resolved.apiId)
         }
         if (localPlayable == null && cachedHit == null && !cacheKey.isNullOrBlank()) {
           recordMediaCacheEntry(nextTrack, preferredQuality, resolved, effectiveTrack, cacheKey)
@@ -3218,11 +3260,27 @@ class PlaybackManager(
           PlayerMediaCache.removeResourceAsync(event.cacheKey)
           removeMediaCacheIndexByCacheKey(event.cacheKey)
         }
+        val isRemoteTrack = track != null && !track.isLocal && resolveLocalPlayableUri(track) == null
         val canAutoRefresh = event.code == "playback-source" &&
-          track != null &&
-          !track.isLocal &&
-          resolveLocalPlayableUri(track) == null &&
-          retriedRefreshForTrackId != track.id
+          isRemoteTrack &&
+          retriedRefreshForTrackId != track!!.id
+        val currentPair = if (track != null) {
+          (s.resolvedApiId?.takeIf { it.isNotBlank() } ?: currentEffectiveApiId()) to (s.resolvedSource ?: track.source)
+        } else {
+          null
+        }
+        val failedPairs = if (track != null) {
+          failedPlaybackPairsByTrackId.getOrPut(track.id) { LinkedHashSet() }
+        } else {
+          null
+        }
+        val canFailoverSource = event.code == "playback-source" &&
+          isRemoteTrack &&
+          !canAutoRefresh &&
+          currentPair != null &&
+          failedPairs != null &&
+          failedPairs.size < 3 &&
+          (settingsRepository.settings.value.autoSwitchApiSource || settingsRepository.settings.value.autoSwitchPlatform)
         if (canAutoRefresh) {
           retriedRefreshForTrackId = track!!.id
           val prog = _progress.value
@@ -3244,6 +3302,31 @@ class PlaybackManager(
             startTimeSec = resumeSec,
             resetAutoSkipStreak = false,
             evictMediaCache = event.evictCache,
+            excludedPairs = failedPairs?.toSet().orEmpty(),
+          )
+        } else if (canFailoverSource) {
+          failedPairs!!.add(currentPair!!)
+          userApiRepository.recordPlaybackError(currentPair.first, currentPair.second)
+          val prog = _progress.value
+          val ctrlPos = runCatching { binder?.controller?.getPositionSec() }.getOrNull() ?: 0.0
+          val effectiveDur = prog.durationSec.takeIf { it.isFinite() && it > 0.0 } ?: track!!.durationSec
+          val resumeSec = computeSourceErrorResumeSec(
+            controllerPositionSec = ctrlPos,
+            uiPositionSec = prog.positionSec,
+            durationSec = effectiveDur,
+          )
+          appLogRepository?.log(
+            LogLevel.WARN,
+            LogCategory.PLAYBACK,
+            "Player",
+            "Stream failed after refresh on (${currentPair.first}/${currentPair.second}) for ${track!!.name}; auto-switching away (excluded=${failedPairs.size})",
+          )
+          replayCurrentTrack(
+            forceRefreshUrl = true,
+            startTimeSec = resumeSec,
+            resetAutoSkipStreak = false,
+            evictMediaCache = true,
+            excludedPairs = failedPairs.toSet(),
           )
         } else {
           appLogRepository?.log(

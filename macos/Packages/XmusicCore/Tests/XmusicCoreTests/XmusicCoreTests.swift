@@ -1467,4 +1467,144 @@ extension XmusicCoreTests {
         XCTAssertTrue(logRepo.snapshot().entries.isEmpty)
         XCTAssertEqual(logRepo.snapshot().fileSizeBytes, 0)
     }
+
+    func testUserApiAutoSwitchEngineStandbyQualityAndHealth() async throws {
+        let apiA = UserApiInfo(id: "api_a", name: "Source A", description: "", version: "1.0", author: "T", homepage: "")
+        let apiB = UserApiInfo(id: "api_b", name: "Source B", description: "", version: "1.0", author: "T", homepage: "")
+        let apiC = UserApiInfo(id: "api_c", name: "Source C", description: "", version: "1.0", author: "T", homepage: "")
+
+        let trackWy = MusicTrack(
+            id: "wy_100",
+            source: "wy",
+            songId: "100",
+            name: "晴天",
+            singer: "周杰伦",
+            albumName: "叶惠美",
+            interval: "04:29",
+            durationSec: 269
+        )
+
+        // 1. Standby script tried before cross-platform when primary fails
+        let statuses1: [String: UserApiStatus] = [
+            "api_a": .ready(apiId: "api_a", name: "Source A", sources: ["wy": UserApiSourceCap(actions: ["musicUrl"], qualities: ["128k", "320k"])]),
+            "api_b": .ready(apiId: "api_b", name: "Source B", sources: ["wy": UserApiSourceCap(actions: ["musicUrl"], qualities: ["128k", "320k"])]),
+        ]
+        let health1 = UserApiHealthTracker()
+        var crossPlatformCalled = false
+        let res1 = try await UserApiAutoSwitchOrchestrator.resolve(
+            track: trackWy,
+            preferredQuality: "320k",
+            forceRefresh: false,
+            apis: [apiA, apiB],
+            activeApiId: "api_a",
+            priorityIds: ["api_a", "api_b"],
+            disabledFallbackIds: [],
+            autoSwitchApiSource: true,
+            autoSwitchPlatform: true,
+            autoSwitchQuality: true,
+            sourceOrder: SettingsCodec.allSourceIds,
+            healthTracker: health1,
+            getCachedStatus: { statuses1[$0] ?? .idle },
+            ensureApiReady: { statuses1[$0] ?? .idle },
+            resolveOnApi: { apiId, _, _, _ in
+                if apiId == "api_a" { throw UserApiError.failed("Primary failed") }
+                return ResolvedMusicUrl(url: "https://cdn.example.com/b.mp3", actualQuality: "320k", apiId: apiId, apiName: "Source B")
+            },
+            findOtherSources: { _, _ in
+                crossPlatformCalled = true
+                return []
+            }
+        )
+        XCTAssertFalse(crossPlatformCalled)
+        XCTAssertEqual(res1.apiId, "api_b")
+        XCTAssertEqual(res1.effectiveTrack.source, "wy")
+        XCTAssertTrue(res1.switchedApi)
+        XCTAssertFalse(res1.switchedPlatform)
+
+        // 2. Quality-insufficient auto-switch upgrades from 128k to flac via standby script
+        let statuses2: [String: UserApiStatus] = [
+            "api_a": .ready(apiId: "api_a", name: "Source A", sources: ["wy": UserApiSourceCap(actions: ["musicUrl"], qualities: ["128k"])]),
+            "api_b": .ready(apiId: "api_b", name: "Source B", sources: ["wy": UserApiSourceCap(actions: ["musicUrl"], qualities: ["128k"])]),
+            "api_c": .ready(apiId: "api_c", name: "Source C", sources: ["wy": UserApiSourceCap(actions: ["musicUrl"], qualities: ["128k", "320k", "flac"])]),
+        ]
+        var calledApis: [String] = []
+        let res2 = try await UserApiAutoSwitchOrchestrator.resolve(
+            track: trackWy,
+            preferredQuality: "flac",
+            forceRefresh: false,
+            apis: [apiA, apiB, apiC],
+            activeApiId: "api_a",
+            priorityIds: ["api_a", "api_b", "api_c"],
+            disabledFallbackIds: [],
+            autoSwitchApiSource: true,
+            autoSwitchPlatform: true,
+            autoSwitchQuality: true,
+            sourceOrder: SettingsCodec.allSourceIds,
+            healthTracker: UserApiHealthTracker(),
+            getCachedStatus: { statuses2[$0] ?? .idle },
+            ensureApiReady: { statuses2[$0] ?? .idle },
+            resolveOnApi: { apiId, _, _, _ in
+                calledApis.append(apiId)
+                if apiId == "api_a" {
+                    return ResolvedMusicUrl(url: "https://cdn.example.com/a128.mp3", actualQuality: "128k", apiId: apiId, apiName: "Source A")
+                }
+                return ResolvedMusicUrl(url: "https://cdn.example.com/c.flac", actualQuality: "flac", apiId: apiId, apiName: "Source C")
+            },
+            findOtherSources: { _, _ in [] }
+        )
+        XCTAssertEqual(calledApis, ["api_a", "api_c"])
+        XCTAssertEqual(res2.apiId, "api_c")
+        XCTAssertEqual(res2.resolved.actualQuality, "flac")
+        XCTAssertTrue(res2.upgradedQuality)
+
+        // 3. Health tracker platform vs global cooldown and auto-promotion
+        final class FakeClock: @unchecked Sendable {
+            var now: Int64 = 1_000_000
+        }
+        let clock = FakeClock()
+        let tracker = UserApiHealthTracker(clockMs: { clock.now })
+        XCTAssertFalse(tracker.recordFailure(apiId: "api_a", platform: "tx", kind: .resolveOrPlayError))
+        XCTAssertFalse(tracker.recordFailure(apiId: "api_a", platform: "tx", kind: .resolveOrPlayError))
+        XCTAssertFalse(tracker.isAvailable(apiId: "api_a", platform: "tx", nowMs: clock.now))
+        XCTAssertTrue(tracker.isAvailable(apiId: "api_a", platform: "wy", nowMs: clock.now))
+        XCTAssertTrue(tracker.recordFailure(apiId: "api_a", platform: "wy", kind: .resolveOrPlayError))
+        XCTAssertTrue(tracker.isGloballyCooledDown(apiId: "api_a", nowMs: clock.now))
+
+        let promoted = UserApiAutoSwitchOrchestrator.pickAutoPromotionTarget(
+            apis: [apiA, apiB, apiC],
+            failedApiId: "api_a",
+            priorityIds: ["api_a", "api_b", "api_c"],
+            disabledFallbackIds: ["api_b"],
+            healthTracker: tracker,
+            statusesById: statuses2,
+            nowMs: clock.now
+        )
+        XCTAssertEqual(promoted?.id, "api_c")
+
+        clock.now += 61_000
+        XCTAssertFalse(tracker.isGloballyCooledDown(apiId: "api_a", nowMs: clock.now))
+
+        // 4. SettingsCodec round-trip & includeApiSource sync gating
+        var s = AppSettings()
+        s.apiSource = "api_a"
+        s.autoSwitchApiSource = false
+        s.autoSwitchQuality = false
+        s.autoSwitchPlatform = true
+        s.apiSourcePriority = ["api_a", "api_c"]
+        s.apiSourceDisabledFallbackIds = ["api_b"]
+        let raw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: nil, settings: s)
+        let parsed = SettingsCodec.parseSettingsJSON(raw)
+        XCTAssertFalse(parsed.autoSwitchApiSource)
+        XCTAssertFalse(parsed.autoSwitchQuality)
+        XCTAssertTrue(parsed.autoSwitchPlatform)
+        XCTAssertEqual(parsed.apiSourcePriority, ["api_a", "api_c"])
+        XCTAssertEqual(parsed.apiSourceDisabledFallbackIds, ["api_b"])
+
+        let exportedNoApi = SettingsCodec.exportSyncableSettings(rawJSON: raw, includeApiSource: false)
+        XCTAssertNil(exportedNoApi["common.apiSource"])
+        XCTAssertNil(exportedNoApi["common.apiSourcePriority"])
+        XCTAssertNil(exportedNoApi["common.apiSourceDisabledFallbackIds"])
+        XCTAssertEqual(exportedNoApi["player.autoSwitchApiSource"] as? Bool, false)
+        XCTAssertEqual(exportedNoApi["player.autoSwitchQuality"] as? Bool, false)
+    }
 }

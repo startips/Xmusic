@@ -76,10 +76,14 @@ public enum UserApiStatus: Equatable, Sendable {
 public struct ResolvedMusicUrl: Equatable, Sendable {
     public let url: String
     public let actualQuality: String
+    public let apiId: String
+    public let apiName: String
 
-    public init(url: String, actualQuality: String) {
+    public init(url: String, actualQuality: String, apiId: String = "", apiName: String = "") {
         self.url = url
         self.actualQuality = actualQuality
+        self.apiId = apiId
+        self.apiName = apiName
     }
 }
 
@@ -106,30 +110,36 @@ public enum UserApiError: Error, LocalizedError, Sendable {
 }
 
 /// Manages imported custom-source scripts (`@user_api__` in SQLite), sync export/import,
-/// and delegates sandboxed JS execution + URL resolution + quality fallback + 10-min TTL caching
-/// to the zero-JIT Rust QuickJS-NG engine inside `startips/xmusic-sdk`.
+/// multi-script QuickJS-NG pooling, health circuit-breaking, and quality-aware automatic failover
+/// backed by `startips/xmusic-sdk` >= 0.3.0.
 public final class UserApiRepository: @unchecked Sendable {
     public static let keyUserApiList = "@user_api__"
     public static let urlCacheTTLSec: TimeInterval = 600.0
 
     public var onStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
     public var onRemoteStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
+    public var onPoolStateChanged: (@Sendable ([String: UserApiStatus], [String: UserApiHealthSnapshot]) -> Void)?
+    public var onAutoPromotedPrimary: (@Sendable (String?, String) -> Void)?
     public var onLog: (@Sendable (String, String) -> Void)?
     public var onLocalApisMutated: (@Sendable () -> Void)?
 
+    public let healthTracker = UserApiHealthTracker()
+
     private let storage: XmusicStorageEngine?
     public let nativeSdk: NativeXmusicSdk
-    private let runtimeQueue = DispatchQueue(label: "com.startips.xmusic.userapi.runtime", qos: .userInitiated)
+    private let runtimeQueue = DispatchQueue(label: "com.startips.xmusic.userapi.runtime", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock()
     private var apis: [UserApiInfo] = []
     private var status: UserApiStatus = .idle
+    private var statusesById: [String: UserApiStatus] = [:]
     private var activeApiId: String = ""
-    private var activeLoadToken: Int64 = 0
-    private var activeLoadFromRemoteSync = false
-    private var initWaiters: [UUID: CheckedContinuation<UserApiStatus, Error>] = [:]
+    private var loadTokenSeq: Int64 = 0
+    private var slotTokens: [String: Int64] = [:]
+    private var slotFromRemoteSync: [String: Bool] = [:]
+    private var slotInitWaiters: [String: [UUID: CheckedContinuation<UserApiStatus, Error>]] = [:]
 
-    private func isCurrentToken(_ token: Int64) -> Bool {
-        lock.withLock { activeLoadToken == token }
+    private func isCurrentSlotToken(apiId: String, token: Int64) -> Bool {
+        lock.withLock { slotTokens[apiId] == token }
     }
 
     private func emitState(_ list: [UserApiInfo], _ newStatus: UserApiStatus, _ apiId: String, fromRemoteSync: Bool) {
@@ -138,6 +148,15 @@ public final class UserApiRepository: @unchecked Sendable {
         } else {
             onStateChanged?(list, newStatus, apiId)
         }
+        emitPoolState()
+    }
+
+    private func emitPoolState() {
+        let (stMap, ids): ([String: UserApiStatus], [String]) = lock.withLock {
+            (statusesById, apis.map(\.id))
+        }
+        let health = healthTracker.snapshots(for: ids)
+        onPoolStateChanged?(stMap, health)
     }
 
     public init(storage: XmusicStorageEngine? = nil, nativeSdk: NativeXmusicSdk? = nil) {
@@ -162,6 +181,19 @@ public final class UserApiRepository: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return (apis, status, activeApiId)
+    }
+
+    public func statusFor(_ apiId: String) -> UserApiStatus {
+        lock.withLock { statusesById[apiId] ?? .idle }
+    }
+
+    public func statusesSnapshot() -> [String: UserApiStatus] {
+        lock.withLock { statusesById }
+    }
+
+    public func healthSnapshots() -> [String: UserApiHealthSnapshot] {
+        let ids = lock.withLock { apis.map(\.id) }
+        return healthTracker.snapshots(for: ids)
     }
 
     public static func parseScriptHeader(_ script: String) -> ParsedUserApiMeta? {
@@ -216,38 +248,115 @@ public final class UserApiRepository: @unchecked Sendable {
             try storage.setItem(Self.keyUserApiList, value: String(decoding: listData, as: UTF8.self))
             try storage.setItem("\(Self.keyUserApiList)\(info.id)", value: script)
         }
-        activateApi(info.id, inMemoryScript: script)
+        healthTracker.reset(apiId: info.id)
+        activateApi(info.id, inMemoryScript: script, forceReload: true)
         onLocalApisMutated?()
         return info
     }
 
-    public func activateApi(_ apiId: String, inMemoryScript: String? = nil, fromRemoteSync: Bool = false) {
-        lock.lock()
-        guard let target = apis.first(where: { $0.id == apiId }) else {
-            lock.unlock()
-            return
+    public func activateApi(
+        _ apiId: String,
+        inMemoryScript: String? = nil,
+        fromRemoteSync: Bool = false,
+        forceReload: Bool = false
+    ) {
+        if !fromRemoteSync {
+            healthTracker.reset(apiId: apiId)
         }
-        activeLoadToken += 1
-        let token = activeLoadToken
-        activeLoadFromRemoteSync = fromRemoteSync
-        activeApiId = target.id
-        status = .initializing(apiId: target.id, name: target.name)
-        let listCopy = apis
-        let statusCopy = status
+
+        // Zero-reload fast path when script is already Ready inside the native multi-script pool
+        if !forceReload, inMemoryScript == nil {
+            let cachedReady: (UserApiStatus, [UserApiInfo])? = lock.withLock {
+                guard apis.contains(where: { $0.id == apiId }),
+                      case .ready = statusesById[apiId] else {
+                    return nil
+                }
+                return (statusesById[apiId]!, apis)
+            }
+            if let (readyStatus, listCopy) = cachedReady, nativeSdk.userApiSetActiveScript(apiId: apiId) {
+                lock.withLock {
+                    activeApiId = apiId
+                    status = readyStatus
+                }
+                emitState(listCopy, readyStatus, apiId, fromRemoteSync: fromRemoteSync)
+                return
+            }
+        }
+
+        startLoadingSlot(
+            apiId: apiId,
+            setActive: true,
+            inMemoryScript: inMemoryScript,
+            fromRemoteSync: fromRemoteSync,
+            forceReload: forceReload
+        )
+    }
+
+    @discardableResult
+    private func startLoadingSlot(
+        apiId: String,
+        setActive: Bool,
+        inMemoryScript: String? = nil,
+        fromRemoteSync: Bool = false,
+        forceReload: Bool = false
+    ) -> Bool {
+        let target: UserApiInfo
+        let token: Int64
+        let listCopy: [UserApiInfo]
+        let initStatus: UserApiStatus
+
+        lock.lock()
+        guard let found = apis.first(where: { $0.id == apiId }) else {
+            lock.unlock()
+            return false
+        }
+        if !forceReload, case .initializing = statusesById[apiId] {
+            if setActive {
+                activeApiId = apiId
+                status = statusesById[apiId]!
+                let st = status
+                let copy = apis
+                lock.unlock()
+                emitState(copy, st, apiId, fromRemoteSync: fromRemoteSync)
+            } else {
+                lock.unlock()
+            }
+            return true
+        }
+        target = found
+        loadTokenSeq += 1
+        token = loadTokenSeq
+        slotTokens[apiId] = token
+        slotFromRemoteSync[apiId] = fromRemoteSync
+        initStatus = .initializing(apiId: target.id, name: target.name)
+        statusesById[apiId] = initStatus
+        if setActive {
+            activeApiId = target.id
+            status = initStatus
+        }
+        listCopy = apis
         lock.unlock()
 
-        emitState(listCopy, statusCopy, target.id, fromRemoteSync: fromRemoteSync)
+        if setActive {
+            emitState(listCopy, initStatus, target.id, fromRemoteSync: fromRemoteSync)
+        } else {
+            emitPoolState()
+        }
 
         let scriptText = inMemoryScript ?? (try? storage?.getItem("\(Self.keyUserApiList)\(target.id)"))
         guard let scriptText, !scriptText.isEmpty else {
-            completeInit(token: token, newStatus: .failed(apiId: target.id, name: target.name, error: "Script content not found"))
-            return
+            completeSlotInit(
+                apiId: target.id,
+                token: token,
+                newStatus: .failed(apiId: target.id, name: target.name, error: "Script content not found")
+            )
+            return true
         }
 
         let sdk = self.nativeSdk
         runtimeQueue.async { [weak self] in
-            guard let self, self.isCurrentToken(token) else { return }
-            let nativeStatus = sdk.userApiLoadScript(
+            guard let self, self.isCurrentSlotToken(apiId: target.id, token: token) else { return }
+            let nativeStatus = sdk.userApiLoadScriptById(
                 info: NativeUserApiScriptInfo(
                     id: target.id,
                     name: target.name,
@@ -257,49 +366,86 @@ public final class UserApiRepository: @unchecked Sendable {
                     homepage: target.homepage,
                     script: scriptText
                 ),
-                timeoutMs: 15_000
+                timeoutMs: 15_000,
+                setActive: setActive
             )
             self.drainNativeLogs()
-            self.completeInit(token: token, newStatus: nativeStatus.toModel())
+            self.completeSlotInit(apiId: target.id, token: token, newStatus: nativeStatus.toModel())
         }
+        return true
+    }
+
+    public func ensureApiReady(
+        _ apiId: String,
+        setActive: Bool = false,
+        forceReload: Bool = false,
+        timeoutSec: TimeInterval = 18.0
+    ) async throws -> UserApiStatus {
+        if !forceReload {
+            let cached = statusFor(apiId)
+            if case .ready = cached {
+                let nativeLive = nativeSdk.userApiStatusById(apiId: apiId).toModel()
+                if case .ready = nativeLive {
+                    if setActive {
+                        _ = nativeSdk.userApiSetActiveScript(apiId: apiId)
+                        let listCopy: [UserApiInfo] = lock.withLock {
+                            activeApiId = apiId
+                            status = nativeLive
+                            return apis
+                        }
+                        emitState(listCopy, nativeLive, apiId, fromRemoteSync: false)
+                    }
+                    return nativeLive
+                }
+            }
+            if case .initializing = cached {
+                return try await waitForSlotInit(apiId: apiId, timeoutSec: timeoutSec)
+            }
+        }
+
+        guard startLoadingSlot(apiId: apiId, setActive: setActive, forceReload: forceReload) else {
+            return .failed(apiId: apiId, name: apiId, error: "Custom source not found")
+        }
+        return try await waitForSlotInit(apiId: apiId, timeoutSec: timeoutSec)
     }
 
     public func removeApi(_ apiId: String) {
-        lock.lock()
-        apis.removeAll { $0.id == apiId }
-        let listCopy = apis
-        let wasActive = activeApiId == apiId
-        if wasActive {
-            activeApiId = ""
+        let (listCopy, wasActive, waitersToResume): ([UserApiInfo], Bool, [CheckedContinuation<UserApiStatus, Error>]) = lock.withLock {
+            apis.removeAll { $0.id == apiId }
+            statusesById.removeValue(forKey: apiId)
+            slotTokens.removeValue(forKey: apiId)
+            slotFromRemoteSync.removeValue(forKey: apiId)
+            let pending = Array((slotInitWaiters.removeValue(forKey: apiId) ?? [:]).values)
+            let wasAct = activeApiId == apiId
+            if wasAct { activeApiId = "" }
+            return (apis, wasAct, pending)
         }
-        lock.unlock()
+        healthTracker.reset(apiId: apiId)
+        waitersToResume.forEach { $0.resume(returning: .idle) }
 
         if let storage, let data = try? JSONEncoder().encode(listCopy) {
             try? storage.setItem(Self.keyUserApiList, value: String(decoding: data, as: UTF8.self))
             try? storage.removeItem("\(Self.keyUserApiList)\(apiId)")
         }
+
+        let sdk = self.nativeSdk
+        runtimeQueue.async {
+            sdk.userApiUnloadScriptById(apiId: apiId)
+        }
+
         if wasActive {
             if let next = listCopy.first {
                 activateApi(next.id)
             } else {
-                lock.lock()
-                activeLoadToken += 1
-                let token = activeLoadToken
-                status = .idle
-                let waiters = Array(initWaiters.values)
-                initWaiters.removeAll()
-                lock.unlock()
-                waiters.forEach { $0.resume(returning: .idle) }
-                let sdk = self.nativeSdk
-                runtimeQueue.async { [weak self] in
-                    guard let self, self.isCurrentToken(token) else { return }
+                lock.withLock { status = .idle }
+                runtimeQueue.async {
                     sdk.userApiUnloadScript()
                 }
-                onStateChanged?(listCopy, .idle, "")
+                emitState(listCopy, .idle, "", fromRemoteSync: false)
             }
         } else {
             let snap = snapshot()
-            onStateChanged?(snap.apis, snap.status, snap.activeApiId)
+            emitState(snap.apis, snap.status, snap.activeApiId, fromRemoteSync: false)
         }
         onLocalApisMutated?()
     }
@@ -374,9 +520,18 @@ public final class UserApiRepository: @unchecked Sendable {
             }
         }
 
+        let sdk = self.nativeSdk
         let currentActive: String = lock.withLock {
             apis = newList
+            for rmId in removedIds {
+                statusesById.removeValue(forKey: rmId)
+                slotTokens.removeValue(forKey: rmId)
+            }
             return activeApiId
+        }
+        for rmId in removedIds {
+            healthTracker.reset(apiId: rmId)
+            runtimeQueue.async { sdk.userApiUnloadScriptById(apiId: rmId) }
         }
 
         let remoteActiveId = (remoteObj["activeApiId"] as? String)?
@@ -391,30 +546,23 @@ public final class UserApiRepository: @unchecked Sendable {
         }
 
         if let preferredActiveId {
-            activateApi(preferredActiveId, inMemoryScript: scripts[preferredActiveId], fromRemoteSync: true)
+            activateApi(preferredActiveId, inMemoryScript: scripts[preferredActiveId], fromRemoteSync: true, forceReload: true)
         } else if currentActive.isEmpty, let first = newList.first {
-            activateApi(first.id, inMemoryScript: scripts[first.id], fromRemoteSync: true)
+            activateApi(first.id, inMemoryScript: scripts[first.id], fromRemoteSync: true, forceReload: true)
         } else if !currentActive.isEmpty, !newIds.contains(currentActive) {
             if let first = newList.first {
-                activateApi(first.id, inMemoryScript: scripts[first.id], fromRemoteSync: true)
+                activateApi(first.id, inMemoryScript: scripts[first.id], fromRemoteSync: true, forceReload: true)
             } else {
-                var token: Int64 = 0
                 let waiters: [CheckedContinuation<UserApiStatus, Error>] = lock.withLock {
                     activeApiId = ""
-                    activeLoadToken += 1
-                    activeLoadFromRemoteSync = true
-                    token = activeLoadToken
                     status = .idle
-                    let pending = Array(initWaiters.values)
-                    initWaiters.removeAll()
-                    return pending
+                    statusesById.removeAll()
+                    let all = slotInitWaiters.values.flatMap(\.values)
+                    slotInitWaiters.removeAll()
+                    return Array(all)
                 }
                 waiters.forEach { $0.resume(returning: .idle) }
-                let sdk = self.nativeSdk
-                runtimeQueue.async { [weak self] in
-                    guard let self, self.isCurrentToken(token) else { return }
-                    sdk.userApiUnloadScript()
-                }
+                runtimeQueue.async { sdk.userApiUnloadScript() }
                 emitState(newList, .idle, "", fromRemoteSync: true)
             }
         } else {
@@ -429,11 +577,28 @@ public final class UserApiRepository: @unchecked Sendable {
         forceRefresh: Bool = false,
         timeoutSec: TimeInterval = 22.0
     ) async throws -> ResolvedMusicUrl {
-        var currentStatus = snapshot().status
-        if case .initializing = currentStatus {
-            currentStatus = try await waitForInit(timeoutSec: min(timeoutSec, 15.0))
+        let active = snapshot().activeApiId
+        guard !active.isEmpty else {
+            throw UserApiError.notReady("Please import and enable a custom source script in Settings")
         }
-        guard case .ready(_, _, let sources) = currentStatus else {
+        return try await resolveMusicUrlForApi(
+            active,
+            track: track,
+            preferredQuality: preferredQuality,
+            forceRefresh: forceRefresh,
+            timeoutSec: timeoutSec
+        )
+    }
+
+    public func resolveMusicUrlForApi(
+        _ apiId: String,
+        track: MusicTrack,
+        preferredQuality: String,
+        forceRefresh: Bool = false,
+        timeoutSec: TimeInterval = 22.0
+    ) async throws -> ResolvedMusicUrl {
+        let currentStatus = try await ensureApiReady(apiId, setActive: (apiId == snapshot().activeApiId), timeoutSec: min(timeoutSec, 18.0))
+        guard case .ready(_, let apiName, let sources) = currentStatus else {
             switch currentStatus {
             case .failed(_, _, let err): throw UserApiError.notReady(err)
             case .idle: throw UserApiError.notReady("Please import and enable a custom source script in Settings")
@@ -449,12 +614,13 @@ public final class UserApiRepository: @unchecked Sendable {
         let nativeTrack = track.toNative()
         do {
             let res = try await runBlocking {
-                let r = try sdk.userApiResolveMusicUrl(
+                let r = try sdk.userApiResolveMusicUrlById(
+                    apiId: apiId,
                     track: nativeTrack,
                     preferredQuality: preferredQuality,
                     forceRefresh: forceRefresh
                 )
-                return ResolvedMusicUrl(url: r.url, actualQuality: r.actualQuality)
+                return ResolvedMusicUrl(url: r.url, actualQuality: r.actualQuality, apiId: apiId, apiName: apiName)
             }
             drainNativeLogs()
             return res
@@ -479,6 +645,83 @@ public final class UserApiRepository: @unchecked Sendable {
         }
     }
 
+    public func resolveMusicUrlWithAutoSwitch(
+        track: MusicTrack,
+        preferredQuality: String,
+        sdkRegistry: MusicSdkRegistry,
+        settings: AppSettings,
+        forceRefresh: Bool = false,
+        excludedPairs: Set<ApiPlatformPair> = []
+    ) async throws -> ResolvedTrackStream {
+        let snap = snapshot()
+        let active = snap.activeApiId.isEmpty ? settings.apiSource : snap.activeApiId
+        defer { emitPoolState() }
+        return try await UserApiAutoSwitchOrchestrator.resolve(
+            track: track,
+            preferredQuality: preferredQuality,
+            forceRefresh: forceRefresh,
+            apis: snap.apis,
+            activeApiId: active,
+            priorityIds: settings.apiSourcePriority,
+            disabledFallbackIds: Set(settings.apiSourceDisabledFallbackIds),
+            autoSwitchApiSource: settings.autoSwitchApiSource,
+            autoSwitchPlatform: settings.autoSwitchPlatform,
+            autoSwitchQuality: settings.autoSwitchQuality,
+            sourceOrder: settings.sourceOrder,
+            healthTracker: healthTracker,
+            excludedPairs: excludedPairs,
+            getCachedStatus: { [weak self] id in
+                self?.statusFor(id) ?? .idle
+            },
+            ensureApiReady: { [weak self] id in
+                guard let self else { return .idle }
+                return try await self.ensureApiReady(id, setActive: (id == self.snapshot().activeApiId))
+            },
+            resolveOnApi: { [weak self] id, target, quality, refresh in
+                guard let self else { throw UserApiError.notReady("Repository deallocated") }
+                return try await self.resolveMusicUrlForApi(id, track: target, preferredQuality: quality, forceRefresh: refresh)
+            },
+            findOtherSources: { target, allowed in
+                await sdkRegistry.findOtherSources(for: target, allowedSources: Set(allowed), limit: 12)
+            },
+            onApiEnteredGlobalCooldown: { [weak self] cooledId in
+                self?.tryPromoteStandbyPrimary(failedApiId: cooledId, settings: settings)
+            },
+            onDiagnosticLog: { [weak self] level, msg in
+                self?.onLog?(level, msg)
+            }
+        )
+    }
+
+    public func recordPlaybackError(apiId: String?, platform: String?, settings: AppSettings) {
+        guard let apiId, !apiId.isEmpty else { return }
+        let cooled = healthTracker.recordFailure(apiId: apiId, platform: platform ?? "", kind: .resolveOrPlayError)
+        emitPoolState()
+        if cooled {
+            tryPromoteStandbyPrimary(failedApiId: apiId, settings: settings)
+        }
+    }
+
+    public func tryPromoteStandbyPrimary(failedApiId: String, settings: AppSettings) {
+        guard settings.autoSwitchApiSource else { return }
+        let snap = snapshot()
+        guard snap.activeApiId == failedApiId else { return }
+        let failedName = snap.apis.first(where: { $0.id == failedApiId })?.name
+        guard let next = UserApiAutoSwitchOrchestrator.pickAutoPromotionTarget(
+            apis: snap.apis,
+            failedApiId: failedApiId,
+            priorityIds: settings.apiSourcePriority,
+            disabledFallbackIds: Set(settings.apiSourceDisabledFallbackIds),
+            healthTracker: healthTracker,
+            statusesById: statusesSnapshot()
+        ) else {
+            return
+        }
+        onLog?("warn", "Primary custom source '\(failedName ?? failedApiId)' entered cooldown/failed; promoting standby '\(next.name)'")
+        activateApi(next.id, fromRemoteSync: false)
+        onAutoPromotedPrimary?(failedName, next.name)
+    }
+
     private func drainNativeLogs() {
         let entries = nativeSdk.userApiDrainLogs()
         for entry in entries {
@@ -486,7 +729,7 @@ public final class UserApiRepository: @unchecked Sendable {
         }
     }
 
-    private func waitForInit(timeoutSec: TimeInterval) async throws -> UserApiStatus {
+    private func waitForSlotInit(apiId: String, timeoutSec: TimeInterval) async throws -> UserApiStatus {
         let waiterId = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
@@ -496,18 +739,22 @@ public final class UserApiRepository: @unchecked Sendable {
                     cont.resume(throwing: CancellationError())
                     return
                 }
-                if case .initializing = status {
-                    initWaiters[waiterId] = cont
+                let cur = statusesById[apiId] ?? .idle
+                if case .initializing = cur {
+                    var slotMap = slotInitWaiters[apiId] ?? [:]
+                    slotMap[waiterId] = cont
+                    slotInitWaiters[apiId] = slotMap
                     lock.unlock()
                     DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSec) { [weak self] in
                         guard let self else { return }
                         self.lock.lock()
-                        let pending = self.initWaiters.removeValue(forKey: waiterId)
+                        var slotMap = self.slotInitWaiters[apiId] ?? [:]
+                        let pending = slotMap.removeValue(forKey: waiterId)
+                        self.slotInitWaiters[apiId] = slotMap
                         self.lock.unlock()
                         pending?.resume(throwing: UserApiError.timeout)
                     }
                 } else {
-                    let cur = status
                     lock.unlock()
                     cont.resume(returning: cur)
                 }
@@ -515,28 +762,33 @@ public final class UserApiRepository: @unchecked Sendable {
         } onCancel: { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            let pending = self.initWaiters.removeValue(forKey: waiterId)
+            var slotMap = self.slotInitWaiters[apiId] ?? [:]
+            let pending = slotMap.removeValue(forKey: waiterId)
+            self.slotInitWaiters[apiId] = slotMap
             self.lock.unlock()
             pending?.resume(throwing: CancellationError())
         }
     }
 
-    private func completeInit(token: Int64, newStatus: UserApiStatus) {
-        lock.lock()
-        guard token == activeLoadToken else {
-            lock.unlock()
-            return
+    private func completeSlotInit(apiId: String, token: Int64, newStatus: UserApiStatus) {
+        let result: (waiters: [CheckedContinuation<UserApiStatus, Error>], shouldEmitPrimary: Bool, fromRemote: Bool, listCopy: [UserApiInfo], activeId: String)? = lock.withLock {
+            guard slotTokens[apiId] == token else { return nil }
+            statusesById[apiId] = newStatus
+            let isPrimary = (activeApiId == apiId)
+            if isPrimary {
+                status = newStatus
+            }
+            let fromRemote = slotFromRemoteSync[apiId] ?? false
+            let pending = Array((slotInitWaiters.removeValue(forKey: apiId) ?? [:]).values)
+            return (pending, isPrimary, fromRemote, apis, activeApiId)
         }
-        status = newStatus
-        let fromRemote = activeLoadFromRemoteSync
-        let waiters = Array(initWaiters.values)
-        initWaiters.removeAll()
-        let listCopy = apis
-        let apiId = activeApiId
-        lock.unlock()
-
-        waiters.forEach { $0.resume(returning: newStatus) }
-        emitState(listCopy, newStatus, apiId, fromRemoteSync: fromRemote)
+        guard let result else { return }
+        result.waiters.forEach { $0.resume(returning: newStatus) }
+        if result.shouldEmitPrimary {
+            emitState(result.listCopy, newStatus, result.activeId, fromRemoteSync: result.fromRemote)
+        } else {
+            emitPoolState()
+        }
     }
 
     private func loadStoredApiList() -> [UserApiInfo]? {

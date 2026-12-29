@@ -38,6 +38,11 @@ data class AppSettings(
   val autoHidePlayBar: Boolean = true,
   val alwaysKeepStatusbarHeight: Boolean = false,
   val apiSource: String = "",
+  val autoSwitchApiSource: Boolean = true,
+  val autoSwitchPlatform: Boolean = true,
+  val autoSwitchQuality: Boolean = true,
+  val apiSourcePriority: List<String> = emptyList(),
+  val apiSourceDisabledFallbackIds: List<String> = emptyList(),
   val playQuality: String = "320k",
   val showLyricTranslation: Boolean = true,
   val showLyricRoma: Boolean = false,
@@ -238,6 +243,11 @@ class SettingsRepository(
         autoHidePlayBar = obj.optBoolean("common.autoHidePlayBar", true),
         alwaysKeepStatusbarHeight = obj.optBoolean("common.alwaysKeepStatusbarHeight", false),
         apiSource = obj.optString("common.apiSource", ""),
+        autoSwitchApiSource = obj.optBoolean("player.autoSwitchApiSource", true),
+        autoSwitchPlatform = obj.optBoolean("player.autoSwitchPlatform", true),
+        autoSwitchQuality = obj.optBoolean("player.autoSwitchQuality", true),
+        apiSourcePriority = parseStringList(obj.optJSONArray("common.apiSourcePriority")),
+        apiSourceDisabledFallbackIds = parseStringList(obj.optJSONArray("common.apiSourceDisabledFallbackIds")),
         playQuality = obj.optString("player.playQuality", "320k").ifBlank { "320k" },
         showLyricTranslation = obj.optBoolean("player.isShowLyricTranslation", true),
         showLyricRoma = obj.optBoolean("player.isShowLyricRoma", false),
@@ -317,6 +327,15 @@ class SettingsRepository(
       obj.put("common.autoHidePlayBar", settings.autoHidePlayBar)
       obj.put("common.alwaysKeepStatusbarHeight", settings.alwaysKeepStatusbarHeight)
       obj.put("common.apiSource", settings.apiSource)
+      obj.put("player.autoSwitchApiSource", settings.autoSwitchApiSource)
+      obj.put("player.autoSwitchPlatform", settings.autoSwitchPlatform)
+      obj.put("player.autoSwitchQuality", settings.autoSwitchQuality)
+      obj.put("common.apiSourcePriority", JSONArray().apply {
+        settings.apiSourcePriority.distinct().forEach { put(it) }
+      })
+      obj.put("common.apiSourceDisabledFallbackIds", JSONArray().apply {
+        settings.apiSourceDisabledFallbackIds.distinct().forEach { put(it) }
+      })
       obj.put("player.playQuality", settings.playQuality)
       obj.put("player.isShowLyricTranslation", settings.showLyricTranslation)
       obj.put("player.isShowLyricRoma", settings.showLyricRoma)
@@ -385,6 +404,12 @@ class SettingsRepository(
       "car.ignoreAudioFocus",
     )
 
+    val API_SOURCE_SETTING_KEYS: Set<String> = setOf(
+      "common.apiSource",
+      "common.apiSourcePriority",
+      "common.apiSourceDisabledFallbackIds",
+    )
+
     internal fun isLocalOnlyKey(key: String): Boolean =
       key in LOCAL_ONLY_SETTING_KEYS || key.startsWith("macos.")
 
@@ -399,7 +424,7 @@ class SettingsRepository(
       while (keys.hasNext()) {
         val k = keys.next()
         if (isLocalOnlyKey(k)) continue
-        if (!includeApiSource && k == "common.apiSource") continue
+        if (!includeApiSource && k in API_SOURCE_SETTING_KEYS) continue
         out.put(k, src.get(k))
       }
       return out
@@ -427,7 +452,7 @@ class SettingsRepository(
       while (rKeys.hasNext()) {
         val k = rKeys.next()
         if (isLocalOnlyKey(k)) continue
-        if (!includeApiSource && k == "common.apiSource") continue
+        if (!includeApiSource && k in API_SOURCE_SETTING_KEYS) continue
         merged.put(k, remoteObj.get(k))
       }
       if (!merged.has("version")) merged.put("version", "2.1")

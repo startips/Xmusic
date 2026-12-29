@@ -1010,47 +1010,13 @@ class TrackDownloadManager(
     track: MusicTrack,
     preferredQuality: String,
   ): Pair<ResolvedMusicUrl, MusicTrack> {
-    val firstErr = try {
-      return userApiRepository.resolveMusicUrl(
-        track = track,
-        preferredQuality = preferredQuality,
-        forceRefresh = false,
-      ) to track
-    } catch (ce: CancellationException) {
-      throw ce
-    } catch (e: Exception) {
-      e
-    }
-
-    val status = userApiRepository.status.value
-    val allowed = if (status is UserApiStatus.Ready) {
-      status.sources.filterValues { "musicUrl" in it.actions }.keys.filter { it != track.source }.toSet()
-    } else {
-      emptySet()
-    }
-    if (allowed.isEmpty()) throw firstErr
-
-    val alternatives = try {
-      musicSdkRegistry.findOtherSources(track, allowedSources = allowed)
-    } catch (ce: CancellationException) {
-      throw ce
-    } catch (_: Exception) {
-      emptyList()
-    }
-    for (alt in alternatives) {
-      try {
-        val resolved = userApiRepository.resolveMusicUrl(
-          track = alt,
-          preferredQuality = preferredQuality,
-          forceRefresh = false,
-        )
-        return resolved to alt
-      } catch (ce: CancellationException) {
-        throw ce
-      } catch (_: Exception) {
-      }
-    }
-    throw firstErr
+    val stream = userApiRepository.resolveMusicUrlWithAutoSwitch(
+      track = track,
+      preferredQuality = preferredQuality,
+      musicSdkRegistry = musicSdkRegistry,
+      forceRefresh = false,
+    )
+    return stream.resolved to stream.effectiveTrack
   }
 
   private fun upsertTask(item: DownloadTaskItem) {

@@ -24,6 +24,11 @@ public struct AppSettings: Equatable, Sendable {
     public var dynamicCoverColor: Bool
     public var langId: String?
     public var apiSource: String
+    public var autoSwitchApiSource: Bool
+    public var autoSwitchPlatform: Bool
+    public var autoSwitchQuality: Bool
+    public var apiSourcePriority: [String]
+    public var apiSourceDisabledFallbackIds: [String]
     public var playQuality: String
     public var showLyricTranslation: Bool
     public var showLyricRoma: Bool
@@ -66,6 +71,11 @@ public struct AppSettings: Equatable, Sendable {
         dynamicCoverColor: Bool = true,
         langId: String? = nil,
         apiSource: String = "",
+        autoSwitchApiSource: Bool = true,
+        autoSwitchPlatform: Bool = true,
+        autoSwitchQuality: Bool = true,
+        apiSourcePriority: [String] = [],
+        apiSourceDisabledFallbackIds: [String] = [],
         playQuality: String = "320k",
         showLyricTranslation: Bool = true,
         showLyricRoma: Bool = false,
@@ -105,6 +115,11 @@ public struct AppSettings: Equatable, Sendable {
         self.dynamicCoverColor = dynamicCoverColor
         self.langId = langId
         self.apiSource = apiSource
+        self.autoSwitchApiSource = autoSwitchApiSource
+        self.autoSwitchPlatform = autoSwitchPlatform
+        self.autoSwitchQuality = autoSwitchQuality
+        self.apiSourcePriority = apiSourcePriority
+        self.apiSourceDisabledFallbackIds = apiSourceDisabledFallbackIds
         self.playQuality = playQuality
         self.showLyricTranslation = showLyricTranslation
         self.showLyricRoma = showLyricRoma
@@ -161,6 +176,12 @@ public enum SettingsCodec {
         "car.ignoreAudioFocus",
     ]
 
+    public static let apiSourceSettingKeys: Set<String> = [
+        "common.apiSource",
+        "common.apiSourcePriority",
+        "common.apiSourceDisabledFallbackIds",
+    ]
+
     public static func isLocalOnlyKey(_ key: String) -> Bool {
         localOnlySettingKeys.contains(key) || key.hasPrefix(macLocalPrefix)
     }
@@ -213,6 +234,10 @@ public enum SettingsCodec {
             platformSourceIds.contains($0) ? $0 : nil
         } ?? "wy"
         let rawSourceOrder = (obj["browse.sourceOrder"] as? [String]) ?? []
+        let rawApiPriority = ((obj["common.apiSourcePriority"] as? [Any]) ?? [])
+            .compactMap { nonEmptyString($0) }
+        let rawApiDisabledFallback = ((obj["common.apiSourceDisabledFallbackIds"] as? [Any]) ?? [])
+            .compactMap { nonEmptyString($0) }
 
         return AppSettings(
             themeMode: ThemeMode.fromSetting(nonEmptyString(obj["common.themeMode"])),
@@ -222,6 +247,11 @@ public enum SettingsCodec {
             dynamicCoverColor: boolValue(obj["theme.dynamicCoverColor"]) ?? true,
             langId: nonEmptyString(obj["common.langId"]),
             apiSource: stringValue(obj["common.apiSource"]) ?? "",
+            autoSwitchApiSource: boolValue(obj["player.autoSwitchApiSource"]) ?? true,
+            autoSwitchPlatform: boolValue(obj["player.autoSwitchPlatform"]) ?? true,
+            autoSwitchQuality: boolValue(obj["player.autoSwitchQuality"]) ?? true,
+            apiSourcePriority: rawApiPriority,
+            apiSourceDisabledFallbackIds: rawApiDisabledFallback,
             playQuality: nonEmptyString(obj["player.playQuality"]) ?? "320k",
             showLyricTranslation: boolValue(obj["player.isShowLyricTranslation"]) ?? true,
             showLyricRoma: boolValue(obj["player.isShowLyricRoma"]) ?? false,
@@ -279,6 +309,11 @@ public enum SettingsCodec {
         obj["theme.dynamicCoverColor"] = settings.dynamicCoverColor
         obj["common.langId"] = settings.langId.flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
         obj["common.apiSource"] = settings.apiSource
+        obj["player.autoSwitchApiSource"] = settings.autoSwitchApiSource
+        obj["player.autoSwitchPlatform"] = settings.autoSwitchPlatform
+        obj["player.autoSwitchQuality"] = settings.autoSwitchQuality
+        obj["common.apiSourcePriority"] = deduplicated(settings.apiSourcePriority)
+        obj["common.apiSourceDisabledFallbackIds"] = deduplicated(settings.apiSourceDisabledFallbackIds)
         obj["player.playQuality"] = settings.playQuality
         obj["player.isShowLyricTranslation"] = settings.showLyricTranslation
         obj["player.isShowLyricRoma"] = settings.showLyricRoma
@@ -329,7 +364,7 @@ public enum SettingsCodec {
         var out: [String: Any] = [:]
         for (key, value) in src {
             if isLocalOnlyKey(key) { continue }
-            if !includeApiSource && key == "common.apiSource" { continue }
+            if !includeApiSource && apiSourceSettingKeys.contains(key) { continue }
             out[key] = value
         }
         return out
@@ -345,7 +380,7 @@ public enum SettingsCodec {
         var merged = current
         for (key, value) in remoteObj {
             if isLocalOnlyKey(key) { continue }
-            if !includeApiSource && key == "common.apiSource" { continue }
+            if !includeApiSource && apiSourceSettingKeys.contains(key) { continue }
             merged[key] = value
         }
         if merged["version"] == nil {
@@ -366,6 +401,18 @@ public enum SettingsCodec {
 
     private static func clamp(_ v: Int, _ minV: Int, _ maxV: Int) -> Int {
         min(max(v, minV), maxV)
+    }
+
+    private static func deduplicated(_ items: [String]) -> [String] {
+        var seen: Set<String> = []
+        var out: [String] = []
+        for item in items {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && seen.insert(trimmed).inserted {
+                out.append(trimmed)
+            }
+        }
+        return out
     }
 
     private static func stringValue(_ value: Any?) -> String? {

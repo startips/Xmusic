@@ -376,27 +376,109 @@ struct SettingsView: View {
 
                 statusBanner
 
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(isOn: Binding(
+                        get: { app.settings.autoSwitchApiSource },
+                        set: { app.settings.autoSwitchApiSource = $0; app.persistSettings() }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("settings.sources.auto_switch_api")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("settings.sources.auto_switch_api_desc")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { app.settings.autoSwitchQuality },
+                        set: { app.settings.autoSwitchQuality = $0; app.persistSettings() }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("settings.sources.auto_switch_quality")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("settings.sources.auto_switch_quality_desc")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { app.settings.autoSwitchPlatform },
+                        set: { app.settings.autoSwitchPlatform = $0; app.persistSettings() }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("settings.sources.auto_switch_platform")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("settings.sources.auto_switch_platform_desc")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+
                 Divider()
 
-                if app.userApis.isEmpty {
+                let orderedApis = app.orderedUserApis
+                let disabledFallback = Set(app.settings.apiSourceDisabledFallbackIds)
+
+                if orderedApis.isEmpty {
                     Text("settings.sources.empty")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 20)
                 } else {
-                    ForEach(app.userApis) { api in
+                    ForEach(Array(orderedApis.enumerated()), id: \.element.id) { idx, api in
                         let isActive = api.id == app.activeApiId
+                        let isFallbackOff = !isActive && disabledFallback.contains(api.id)
+                        let isCooled = app.userApiHealthSnapshots[api.id]?.isGloballyCooledDown() == true
+                        let isFailed: Bool = {
+                            if case .failed = app.userApiStatusesById[api.id] { return true }
+                            return false
+                        }()
+
                         HStack(spacing: 10) {
+                            if orderedApis.count > 1 {
+                                Text("#\(idx + 1)")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 22, alignment: .leading)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(api.name)
                                         .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(isFallbackOff ? .secondary : .primary)
                                     if !api.version.isEmpty {
                                         Text("v\(api.version)")
                                             .font(.system(size: 11))
                                             .monospacedDigit()
                                             .foregroundStyle(.secondary)
+                                    }
+                                    if isCooled {
+                                        Text("settings.sources.badge_cooldown")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(.orange)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(Color.orange.opacity(0.14), in: Capsule())
+                                    } else if isFailed {
+                                        Text("settings.sources.badge_failed")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(.red)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(Color.red.opacity(0.14), in: Capsule())
+                                    } else if isFallbackOff {
+                                        Text("settings.sources.badge_fallback_off")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(Color.secondary.opacity(0.14), in: Capsule())
                                     }
                                 }
                                 if !api.description.isEmpty {
@@ -407,11 +489,47 @@ struct SettingsView: View {
                                 }
                             }
                             Spacer()
+                            if orderedApis.count > 1 {
+                                HStack(spacing: 4) {
+                                    Button {
+                                        var ids = orderedApis.map(\.id)
+                                        let moved = ids.remove(at: idx)
+                                        ids.insert(moved, at: max(0, idx - 1))
+                                        app.reorderSources(ids)
+                                    } label: {
+                                        Image(systemName: "chevron.up")
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(idx == 0)
+
+                                    Button {
+                                        var ids = orderedApis.map(\.id)
+                                        let moved = ids.remove(at: idx)
+                                        ids.insert(moved, at: min(ids.count, idx + 1))
+                                        app.reorderSources(ids)
+                                    } label: {
+                                        Image(systemName: "chevron.down")
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(idx == orderedApis.count - 1)
+                                }
+                            }
                             if isActive {
                                 Text("settings.sources.active")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(app.effectiveAccentColor)
                             } else {
+                                Button {
+                                    app.setSourceFallbackEnabled(api.id, enabled: isFallbackOff)
+                                } label: {
+                                    Image(systemName: isFallbackOff ? "arrow.triangle.2.circlepath.circle" : "arrow.triangle.2.circlepath.circle.fill")
+                                        .foregroundStyle(isFallbackOff ? Color.secondary : app.effectiveAccentColor)
+                                }
+                                .buttonStyle(.plain)
+                                .help(Text("settings.sources.toggle_fallback_help"))
+
                                 Button("settings.sources.activate") {
                                     app.activateSource(api.id)
                                 }

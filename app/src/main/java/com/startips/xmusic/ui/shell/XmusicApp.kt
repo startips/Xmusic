@@ -350,6 +350,29 @@ fun XmusicApp() {
           is PlaybackNotice.AutoSkipStopped -> currentResources.getString(
             R.string.playback_auto_skip_stopped_snackbar,
           )
+          is PlaybackNotice.AutoSwitchedSource -> {
+            val labelParts = buildList {
+              notice.source?.uppercase()?.let { add(it) }
+              notice.apiName?.takeIf { notice.switchedApi && it.isNotBlank() }?.let { add(it) }
+            }
+            val target = labelParts.joinToString(" · ").ifBlank { notice.apiName.orEmpty() }
+            if (notice.upgradedQuality && !notice.actualQuality.isNullOrBlank()) {
+              currentResources.getString(
+                R.string.playback_auto_upgraded_quality_snackbar,
+                target,
+                notice.actualQuality.uppercase(),
+              )
+            } else {
+              currentResources.getString(
+                R.string.playback_auto_switched_source_snackbar,
+                target,
+              )
+            }
+          }
+          is PlaybackNotice.AutoPromotedPrimary -> currentResources.getString(
+            R.string.playback_auto_promoted_primary_snackbar,
+            notice.toName,
+          )
         }
         snackbarController.show(msg)
       }
