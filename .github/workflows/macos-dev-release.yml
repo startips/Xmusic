@@ -139,6 +139,15 @@ jobs:
             echo "> **首次打开说明（Ad-hoc 签名预览版）**：若 macOS 提示无法验证开发者，请在终端执行 \`xattr -dr com.apple.quarantine /Applications/Xmusic.app\` 后打开。"
           } > "$NOTES_FILE"
 
+      # Without an existing tag, the release step would tag the default branch instead of the built commit.
+      # `target_commitish` is not an option: GITHUB_TOKEN is refused when workflow files differ from master.
+      - name: Tag built commit
+        continue-on-error: true
+        shell: bash
+        run: |
+          git tag "${TAG_NAME}" "$GITHUB_SHA"
+          git push origin "refs/tags/${TAG_NAME}"
+
       - name: Publish macOS Dev Pre-release
         uses: softprops/action-gh-release@v3
         with:

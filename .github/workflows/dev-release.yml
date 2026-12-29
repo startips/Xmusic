@@ -146,7 +146,7 @@ jobs:
             if [ -n "$INPUT_RELEASE_NOTES" ]; then
               printf '%s\n' "$INPUT_RELEASE_NOTES"
             else
-              LAST_TAG="$(git describe --tags --match "v*" --abbrev=0 2>/dev/null || true)"
+              LAST_TAG="$(git describe --tags --match "v*" --exclude "*-dev.*" --abbrev=0 2>/dev/null || true)"
               echo "### Recent Changes"
               if [ -n "$LAST_TAG" ]; then
                 git log "${LAST_TAG}..HEAD" --pretty=format:"- %s (%h)" -n 20 -- . ':!macos'
@@ -163,6 +163,15 @@ jobs:
             echo ""
             echo "> 仅向设置中开启「开发版」更新通道的用户推送，不影响正式版（稳定版）更新。"
           } > "$NOTES_FILE"
+
+      # Without an existing tag, the release step would tag the default branch instead of the built commit.
+      # `target_commitish` is not an option: GITHUB_TOKEN is refused when workflow files differ from master.
+      - name: Tag built commit
+        continue-on-error: true
+        shell: bash
+        run: |
+          git tag "v${FULL_VERSION}" "$GITHUB_SHA"
+          git push origin "refs/tags/v${FULL_VERSION}"
 
       - name: Publish Dev Pre-release
         uses: softprops/action-gh-release@v3
