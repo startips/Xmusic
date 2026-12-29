@@ -130,7 +130,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -138,8 +137,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -216,18 +215,17 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-private data class TransportHaloPulse(
+private data class PlayPauseGlowPulse(
   val center: Offset,
   val startRadius: Float,
   val maxRadius: Float,
   val color: Color,
   var startNanos: Long,
   val durationNanos: Long,
-  val isPrimary: Boolean,
 )
 
-private class TransportHaloRippleController {
-  val pulses = mutableListOf<TransportHaloPulse>()
+private class PlayPauseGlowController {
+  val pulses = mutableListOf<PlayPauseGlowPulse>()
   var frameNanos by mutableLongStateOf(0L)
   var hasActivePulses by mutableStateOf(false)
 
@@ -237,21 +235,19 @@ private class TransportHaloRippleController {
     maxRadius: Float,
     color: Color,
     durationMs: Long,
-    isPrimary: Boolean,
   ) {
     if (center == Offset.Unspecified || maxRadius <= 0f) return
-    if (pulses.size >= 6) {
+    if (pulses.size >= 4) {
       pulses.removeAt(0)
     }
     pulses.add(
-      TransportHaloPulse(
+      PlayPauseGlowPulse(
         center = center,
         startRadius = startRadius,
         maxRadius = maxRadius,
         color = color,
         startNanos = -1L,
         durationNanos = durationMs * 1_000_000L,
-        isPrimary = isPrimary,
       ),
     )
     hasActivePulses = true
@@ -345,9 +341,22 @@ fun PlayDetailOverlay(
     }
   }
 
+  val rootCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+  val playCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+  val playGlowController = remember { PlayPauseGlowController() }
+
+  LaunchedEffect(playGlowController.hasActivePulses) {
+    while (playGlowController.hasActivePulses) {
+      withFrameNanos { now ->
+        playGlowController.tick(now)
+      }
+    }
+  }
+
   BoxWithConstraints(
     modifier = Modifier
       .fillMaxSize()
+      .onPlaced { coords -> rootCoordsRef[0] = coords }
       .graphicsLayer {
         val dy = dismissOffsetPx.value
         if (dy > 0.5f) {
@@ -447,6 +456,46 @@ fun PlayDetailOverlay(
           ),
       )
     }
+
+    // 3b. Subtle Pixel-style half-screen radial glow expanding from Play/Pause button (unclipped, no crisp ring)
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .drawBehind {
+          val now = playGlowController.frameNanos
+          if (now == 0L || playGlowController.pulses.isEmpty()) return@drawBehind
+          val maxAlpha = if (isDarkTheme) 0.18f else 0.14f
+          for (pulse in playGlowController.pulses) {
+            val start = pulse.startNanos
+            if (start < 0L) continue
+            val p = ((now - start).toFloat() / pulse.durationNanos.toFloat()).coerceIn(0f, 1f)
+            val inv = 1f - p
+            val eased = 1f - inv.pow(2.4f)
+            val radius = pulse.startRadius + (pulse.maxRadius - pulse.startRadius) * eased
+            val fadeInRaw = (p / 0.10f).coerceIn(0f, 1f)
+            val fadeIn = fadeInRaw * fadeInRaw * (3f - 2f * fadeInRaw)
+            val fadeOut = inv.pow(1.55f)
+            val alpha = maxAlpha * fadeIn * fadeOut
+            if (alpha <= 0.002f || radius <= 1f) continue
+
+            val softBrush = Brush.radialGradient(
+              0.00f to pulse.color.copy(alpha = alpha * 0.45f),
+              0.28f to pulse.color.copy(alpha = alpha * 0.88f),
+              0.52f to pulse.color.copy(alpha = alpha),
+              0.74f to pulse.color.copy(alpha = alpha * 0.44f),
+              0.90f to pulse.color.copy(alpha = alpha * 0.10f),
+              1.00f to Color.Transparent,
+              center = pulse.center,
+              radius = radius,
+            )
+            drawCircle(
+              brush = softBrush,
+              radius = radius,
+              center = pulse.center,
+            )
+          }
+        },
+    )
 
     val timerActive by remember {
       AppGraph.playbackManager.sleepTimerRemainingSec.map { it != null }.distinctUntilChanged()
@@ -658,106 +707,12 @@ fun PlayDetailOverlay(
 
         Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
 
-        val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
-        val rippleController = remember { TransportHaloRippleController() }
-        val prevCenterRef = remember { arrayOf(Offset.Unspecified) }
-        val playCenterRef = remember { arrayOf(Offset.Unspecified) }
-        val nextCenterRef = remember { arrayOf(Offset.Unspecified) }
-        val prevRadiusRef = remember { floatArrayOf(0f) }
-        val playRadiusRef = remember { floatArrayOf(0f) }
-        val nextRadiusRef = remember { floatArrayOf(0f) }
-
-        LaunchedEffect(rippleController.hasActivePulses) {
-          while (rippleController.hasActivePulses) {
-            withFrameNanos { now ->
-              rippleController.tick(now)
-            }
-          }
-        }
-
         val playHaloColor = remember(effectivePalette, scheme.primary) {
           effectivePalette?.getOrNull(0)?.let { lerp(scheme.primary, it, 0.35f) } ?: scheme.primary
         }
-        val prevHaloColor = remember(effectivePalette, scheme.primary, scheme.tertiary) {
-          effectivePalette?.getOrNull(1)?.let { lerp(scheme.primary, it, 0.45f) } ?: scheme.tertiary
-        }
-        val nextHaloColor = remember(effectivePalette, scheme.primary, scheme.secondary) {
-          effectivePalette?.getOrNull(2)?.let { lerp(scheme.primary, it, 0.45f) } ?: scheme.secondary
-        }
 
         Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .drawBehind {
-              val now = rippleController.frameNanos
-              if (now == 0L || rippleController.pulses.isEmpty()) return@drawBehind
-              val baseAlphaScale = if (isDarkTheme) 1.0f else 0.92f
-              val highlightMix = if (isDarkTheme) 0.36f else 0.0f
-              for (pulse in rippleController.pulses) {
-                val start = pulse.startNanos
-                if (start < 0L) continue
-                val p = ((now - start).toFloat() / pulse.durationNanos.toFloat()).coerceIn(0f, 1f)
-                val inv = 1f - p
-                val eased = 1f - inv * inv * inv
-                val radius = pulse.startRadius + (pulse.maxRadius - pulse.startRadius) * eased
-                val fadeIn = (p / 0.08f).coerceIn(0f, 1f)
-                val fadeOut = inv.pow(1.45f)
-                val peakAlpha = (if (pulse.isPrimary) 0.62f else 0.52f) * baseAlphaScale * fadeIn * fadeOut
-                if (peakAlpha <= 0.004f || radius <= 1f) continue
-
-                val luminousColor = if (highlightMix > 0f) {
-                  lerp(pulse.color, Color.White, highlightMix * (0.40f + 0.60f * inv))
-                } else {
-                  pulse.color
-                }
-
-                // Layer 1: Soft outward-blooming feathered radial halo ring
-                val haloBrush = Brush.radialGradient(
-                  0.00f to Color.Transparent,
-                  0.32f to Color.Transparent,
-                  0.56f to pulse.color.copy(alpha = peakAlpha * 0.38f),
-                  0.76f to luminousColor.copy(alpha = peakAlpha * 0.95f),
-                  0.92f to pulse.color.copy(alpha = peakAlpha * 0.40f),
-                  1.00f to Color.Transparent,
-                  center = pulse.center,
-                  radius = radius,
-                )
-                drawCircle(
-                  brush = haloBrush,
-                  radius = radius,
-                  center = pulse.center,
-                )
-
-                // Layer 2: Crisp shimmering inner crest wave
-                val crestRadius = radius * 0.84f
-                val crestStroke = (3.0.dp.toPx() * (0.35f + 0.65f * inv)).coerceAtLeast(1.2f)
-                drawCircle(
-                  color = luminousColor.copy(alpha = peakAlpha * 0.68f),
-                  radius = crestRadius,
-                  center = pulse.center,
-                  style = Stroke(width = crestStroke),
-                )
-
-                // Layer 3: Soft core glow flash radiating outward right at tap onset
-                if (p < 0.42f) {
-                  val coreT = 1f - (p / 0.42f)
-                  val coreRadius = pulse.startRadius * (1.20f + 0.60f * eased)
-                  val coreAlpha = (if (pulse.isPrimary) 0.42f else 0.34f) * baseAlphaScale * coreT * coreT
-                  val coreBrush = Brush.radialGradient(
-                    0.00f to luminousColor.copy(alpha = coreAlpha),
-                    0.58f to pulse.color.copy(alpha = coreAlpha * 0.48f),
-                    1.00f to Color.Transparent,
-                    center = pulse.center,
-                    radius = coreRadius,
-                  )
-                  drawCircle(
-                    brush = coreBrush,
-                    radius = coreRadius,
-                    center = pulse.center,
-                  )
-                }
-              }
-            },
+          modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(
             when {
@@ -772,80 +727,51 @@ fun PlayDetailOverlay(
             icon = Icons.Rounded.SkipPrevious,
             leftRadius = XmusicRadius.full,
             rightRadius = if (compact) 15.dp else 18.dp,
-            onClick = {
-              if (!reducedMotion && prevRadiusRef[0] > 0f) {
-                rippleController.emit(
-                  center = prevCenterRef[0],
-                  startRadius = prevRadiusRef[0] * 0.72f,
-                  maxRadius = prevRadiusRef[0] * 2.45f,
-                  color = prevHaloColor,
-                  durationMs = 680L,
-                  isPrimary = false,
-                )
-              }
-              onPrev()
-            },
+            onClick = onPrev,
             compact = compact,
             largeCar = largeCar,
             iconMotion = ExpressiveIconMotion.NudgeLeft,
-            modifier = Modifier
-              .onPlaced { coords ->
-                val pos = coords.positionInParent()
-                prevCenterRef[0] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
-                prevRadiusRef[0] = max(coords.size.width, coords.size.height) / 2f
-              }
-              .testTag("play_detail_prev"),
+            modifier = Modifier.testTag("play_detail_prev"),
           )
           TogglePlayMorphButton(
             isPlaying = state.isPlaying,
             onClick = {
-              if (!reducedMotion && playRadiusRef[0] > 0f) {
-                rippleController.emit(
-                  center = playCenterRef[0],
-                  startRadius = playRadiusRef[0] * 0.70f,
-                  maxRadius = playRadiusRef[0] * 2.65f,
+              val rootCoords = rootCoordsRef[0]
+              val playCoords = playCoordsRef[0]
+              if (
+                !detailReducedMotion &&
+                rootCoords != null && rootCoords.isAttached &&
+                playCoords != null && playCoords.isAttached
+              ) {
+                val center = rootCoords.localPositionOf(
+                  playCoords,
+                  Offset(playCoords.size.width / 2f, playCoords.size.height / 2f),
+                )
+                val btnRadius = max(playCoords.size.width, playCoords.size.height) / 2f
+                val maxDim = max(rootCoords.size.width, rootCoords.size.height).toFloat()
+                playGlowController.emit(
+                  center = center,
+                  startRadius = btnRadius * 0.85f,
+                  maxRadius = maxDim * 0.48f,
                   color = playHaloColor,
-                  durationMs = 760L,
-                  isPrimary = true,
+                  durationMs = 920L,
                 )
               }
               onTogglePlayPause()
             },
             compact = compact,
             largeCar = largeCar,
-            modifier = Modifier.onPlaced { coords ->
-              val pos = coords.positionInParent()
-              playCenterRef[0] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
-              playRadiusRef[0] = max(coords.size.width, coords.size.height) / 2f
-            },
+            modifier = Modifier.onPlaced { coords -> playCoordsRef[0] = coords },
           )
           WingTransportButton(
             icon = Icons.Rounded.SkipNext,
             leftRadius = if (compact) 15.dp else 18.dp,
             rightRadius = XmusicRadius.full,
-            onClick = {
-              if (!reducedMotion && nextRadiusRef[0] > 0f) {
-                rippleController.emit(
-                  center = nextCenterRef[0],
-                  startRadius = nextRadiusRef[0] * 0.72f,
-                  maxRadius = nextRadiusRef[0] * 2.45f,
-                  color = nextHaloColor,
-                  durationMs = 680L,
-                  isPrimary = false,
-                )
-              }
-              onNext()
-            },
+            onClick = onNext,
             compact = compact,
             largeCar = largeCar,
             iconMotion = ExpressiveIconMotion.NudgeRight,
-            modifier = Modifier
-              .onPlaced { coords ->
-                val pos = coords.positionInParent()
-                nextCenterRef[0] = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
-                nextRadiusRef[0] = max(coords.size.width, coords.size.height) / 2f
-              }
-              .testTag("play_detail_next"),
+            modifier = Modifier.testTag("play_detail_next"),
           )
         }
       }

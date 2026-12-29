@@ -36,82 +36,79 @@ class SpectrumView(context: Context) : View(context) {
     const val MODE_RIBBON = "ribbon"
     private const val BANDS = AudioSpectrumEngine.BAND_COUNT
     private const val LAYER_COUNT = 3
+    private const val SPOT_COUNT = 8
     private val RIBBON_ALPHAS = floatArrayOf(0.16f, 0.26f, 0.42f)
-    private val AMBIENT_STOPS = floatArrayOf(0f, 0.16f, 0.32f, 0.48f, 0.64f, 0.78f, 0.90f, 1.0f)
-    private val AMBIENT_FALLOFF = floatArrayOf(1.0f, 0.93f, 0.78f, 0.58f, 0.37f, 0.19f, 0.06f, 0.0f)
+    private val AMBIENT_STOPS = floatArrayOf(0f, 0.18f, 0.36f, 0.54f, 0.70f, 0.84f, 0.94f, 1.0f)
+    private val AMBIENT_FALLOFF = floatArrayOf(1.0f, 0.86f, 0.62f, 0.38f, 0.19f, 0.08f, 0.02f, 0.0f)
 
     private const val AMBIENT_AGSL_SRC = """
       uniform float2 uResolution;
-      uniform float uTime;
-      uniform float uBass;
-      uniform float uMid;
-      uniform float uTreble;
-      uniform float uPunch;
-      uniform float uVisibility;
-      uniform float uIntensity;
       uniform float uDarkMode;
-      uniform float3 uColor1;
-      uniform float3 uColor2;
-      uniform float3 uColor3;
+      uniform float4 uSpot0;
+      uniform float4 uSpot1;
+      uniform float4 uSpot2;
+      uniform float4 uSpot3;
+      uniform float4 uSpot4;
+      uniform float4 uSpot5;
+      uniform float4 uSpot6;
+      uniform float4 uSpot7;
+      uniform float3 uCol0;
+      uniform float3 uCol1;
+      uniform float3 uCol2;
+      uniform float3 uCol3;
+      uniform float3 uCol4;
+      uniform float3 uCol5;
+      uniform float3 uCol6;
+      uniform float3 uCol7;
 
       float ign(float2 p) {
         return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715))));
       }
 
+      void evalSpot(
+        float2 p,
+        float4 spot,
+        float3 col,
+        inout float3 premulSum,
+        inout float alphaSum
+      ) {
+        if (spot.w <= 0.001 || spot.z <= 1.0) return;
+        float d = length(p - spot.xy) / spot.z;
+        if (d >= 1.0) return;
+        float edge = 1.0 - smoothstep(0.0, 1.0, d);
+        float gauss = exp(-(d * d) * 3.1) * edge;
+        float a = spot.w * gauss;
+        premulSum += col * a;
+        alphaSum += a;
+      }
+
       half4 main(float2 fragCoord) {
-        float2 safeRes = max(uResolution, float2(1.0));
-        float2 uv = fragCoord / safeRes;
-        float t = uTime;
+        float3 premul = float3(0.0);
+        float aSum = 0.0;
 
-        float2 q = uv * 1.55;
-        float w1 = sin(q.x * 2.2 + t * 0.62 + cos(q.y * 1.9 - t * 0.46));
-        float w2 = cos(q.y * 2.4 - t * 0.54 + sin(q.x * 2.0 + t * 0.41));
-        float2 warped = uv + (0.12 + 0.05 * uBass) * float2(w1, w2);
+        evalSpot(fragCoord, uSpot0, uCol0, premul, aSum);
+        evalSpot(fragCoord, uSpot1, uCol1, premul, aSum);
+        evalSpot(fragCoord, uSpot2, uCol2, premul, aSum);
+        evalSpot(fragCoord, uSpot3, uCol3, premul, aSum);
+        evalSpot(fragCoord, uSpot4, uCol4, premul, aSum);
+        evalSpot(fragCoord, uSpot5, uCol5, premul, aSum);
+        evalSpot(fragCoord, uSpot6, uCol6, premul, aSum);
+        evalSpot(fragCoord, uSpot7, uCol7, premul, aSum);
 
-        // Multi-directional drifting color fields
-        float fieldA = 0.5 + 0.5 * sin(warped.y * 2.6 - warped.x * 1.25 + t * 0.44);
-        float fieldB = 0.5 + 0.5 * cos(warped.x * 2.4 + warped.y * 1.45 - t * 0.38);
-        float fieldC = 0.5 + 0.5 * sin((warped.x - warped.y) * 2.3 + t * 0.50);
+        if (aSum <= 0.001) {
+          return half4(0.0);
+        }
 
-        float e1 = (0.30 + 0.70 * fieldA) * (0.42 + 0.58 * uBass);
-        float e2 = (0.30 + 0.70 * fieldB) * (0.38 + 0.62 * uMid);
-        float e3 = (0.28 + 0.72 * fieldC) * (0.34 + 0.66 * uTreble);
-        float eSum = max(e1 + e2 + e3, 0.001);
-        float3 rgb = (uColor1 * e1 + uColor2 * e2 + uColor3 * e3) / eSum;
-
-        // Luminous edge-focused perimeter aura + breathing stage pools
-        float2 centered = (uv - 0.5) * 2.0;
-        float radialDist = length(centered * float2(1.02, 0.86));
-        float edgeAura = smoothstep(0.24, 1.32, radialDist);
-
-        float2 topPoolPos = float2(0.5 + 0.24 * sin(t * 0.42), 0.26 + 0.08 * cos(t * 0.35));
-        float topPool = exp(-dot(uv - topPoolPos, uv - topPoolPos) * (4.2 - 1.3 * uBass));
-
-        float2 botPoolPos = float2(0.5 + 0.26 * cos(t * 0.36 + 1.4), 0.86 + 0.06 * sin(t * 0.31));
-        float botPool = exp(-dot(uv - botPoolPos, uv - botPoolPos) * (4.8 - 1.5 * uMid));
-
-        // Beat-reactive expanding halo crest
-        float ringRadius = 0.56 + 0.34 * uBass + 0.20 * uPunch;
-        float ringDelta = (radialDist - ringRadius) / 0.34;
-        float ringBand = exp(-(ringDelta * ringDelta)) * (0.25 + 0.75 * uPunch);
-
-        float overallEnergy = clamp(uBass * 0.52 + uMid * 0.32 + uTreble * 0.16, 0.0, 1.0);
-        float waveMod = 0.82 + 0.18 * (0.5 + 0.5 * sin(warped.x * 3.1 + warped.y * 2.8 + t * 0.75));
-
-        float shapeWeight = (0.36 + 0.72 * edgeAura) + 0.38 * topPool + 0.30 * botPool + 0.42 * ringBand;
-        float energyWeight = 0.18 + 0.42 * overallEnergy + 0.22 * uPunch;
-        float modeScale = mix(0.84, 1.12, uDarkMode);
-        float maxAlpha = mix(0.46, 0.64, uDarkMode);
-        float alpha = clamp(energyWeight * shapeWeight * waveMod * modeScale * uIntensity * uVisibility, 0.0, maxAlpha);
-
-        // Luminous boost in dark mode so the halo clearly glows rather than looking muddy
-        float lumLift = mix(0.06, 0.24, uDarkMode) * (0.45 + 0.55 * overallEnergy + 0.50 * uPunch);
-        rgb = clamp(rgb * (1.0 + lumLift) + float3(lumLift * 0.32), 0.0, 1.0);
+        float maxAlpha = mix(0.26, 0.34, uDarkMode);
+        float finalAlpha = clamp(aSum, 0.0, maxAlpha);
+        float3 rgb = premul / max(aSum, 0.0001);
+        float lumLift = mix(0.02, 0.16, uDarkMode);
+        rgb = clamp(rgb * (1.0 + lumLift) + float3(lumLift * 0.22), 0.0, 1.0);
 
         float dither = (ign(fragCoord) - 0.5) / 255.0;
         rgb = clamp(rgb + dither, 0.0, 1.0);
 
-        return half4(half3(rgb * alpha), half(alpha));
+        return half4(half3(rgb * finalAlpha), half(finalAlpha));
       }
     """
   }
@@ -155,16 +152,28 @@ class SpectrumView(context: Context) : View(context) {
   private val pointX = FloatArray(BANDS + 2)
   private val pointY = FloatArray(BANDS + 2)
 
-  // Zero-GC state for "ambient" atmospheric halo mode
+  // Zero-GC state for "ambient" rhythmic beat-triggered light spots
   private val energyBuf = FloatArray(3)
-  private var smoothBass = 0f
   private var slowBass = 0f
-  private var bassPunch = 0f
-  private var smoothMid = 0f
-  private var smoothTreble = 0f
-  private var ambientVisibility = 0f
+  private var slowMid = 0f
+  private var slowTreble = 0f
   private var hadAmbientAudio = false
-  private var ambientPhase = 0f
+  private var bassCooldownSec = 0f
+  private var accentCooldownSec = 0f
+  private var sinceLastSpawnSec = 0f
+  private var rngState: Int = (System.nanoTime() xor 0x5DEECE66DL).toInt().let { if (it == 0) 0x1234567 else it }
+  private val spotActive = BooleanArray(SPOT_COUNT)
+  private val spotX = FloatArray(SPOT_COUNT)
+  private val spotY = FloatArray(SPOT_COUNT)
+  private val spotDriftX = FloatArray(SPOT_COUNT)
+  private val spotDriftY = FloatArray(SPOT_COUNT)
+  private val spotRadiusNorm = FloatArray(SPOT_COUNT)
+  private val spotAge = FloatArray(SPOT_COUNT)
+  private val spotLife = FloatArray(SPOT_COUNT)
+  private val spotPeak = FloatArray(SPOT_COUNT)
+  private val spotColorIdx = IntArray(SPOT_COUNT)
+  private val spotUniformNames = Array(SPOT_COUNT) { i -> "uSpot$i" }
+  private val spotColUniformNames = Array(SPOT_COUNT) { i -> "uCol$i" }
   private val ambientPaints = Array(LAYER_COUNT) { Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG) }
   private val ambientShaders = arrayOfNulls<RadialGradient>(LAYER_COUNT)
   private val ambientMatrix = Matrix()
@@ -219,14 +228,15 @@ class SpectrumView(context: Context) : View(context) {
       smoothBands.fill(0f)
       displayBands.fill(0f)
       hadAmbientAudio = false
+      bassCooldownSec = 0.14f
+      accentCooldownSec = 0.18f
+      sinceLastSpawnSec = 0f
     } else {
-      smoothBass = 0f
       slowBass = 0f
-      bassPunch = 0f
-      smoothMid = 0f
-      smoothTreble = 0f
-      ambientVisibility = 0f
+      slowMid = 0f
+      slowTreble = 0f
       hadAmbientAudio = false
+      spotActive.fill(false)
     }
     shadersDirty = true
     invalidate()
@@ -242,6 +252,10 @@ class SpectrumView(context: Context) : View(context) {
     this.playing = playing
     if (!playing) {
       hadAmbientAudio = false
+    } else {
+      bassCooldownSec = 0.16f
+      accentCooldownSec = 0.22f
+      sinceLastSpawnSec = 0f
     }
     if (!frameScheduled) {
       lastFrameNs = 0L
@@ -381,7 +395,7 @@ class SpectrumView(context: Context) : View(context) {
     crestPaint.color = scaleAlpha(primaryColor, 0.68f * intensity)
 
     val ambientColors = intArrayOf(primaryColor, secondaryColor, tertiaryColor)
-    val ambientPeaks = if (darkMode) intArrayOf(132, 118, 108) else intArrayOf(102, 92, 84)
+    val ambientPeaks = if (darkMode) intArrayOf(96, 88, 82) else intArrayOf(76, 70, 64)
     for (i in 0 until LAYER_COUNT) {
       val base = ambientColors[i]
       val r = Color.red(base)
@@ -412,13 +426,84 @@ class SpectrumView(context: Context) : View(context) {
 
   private fun maxDisplayEnergy(): Float {
     if (mode == MODE_AMBIENT) {
-      return max(ambientVisibility, max(smoothBass, max(smoothMid, smoothTreble)))
+      for (i in 0 until SPOT_COUNT) {
+        if (spotActive[i]) return 1f
+      }
+      return 0f
     }
     var m = 0f
     for (i in 0 until BANDS) {
       if (smoothBands[i] > m) m = smoothBands[i]
     }
     return m
+  }
+
+  private fun nextRandFloat(): Float {
+    var x = rngState
+    x = x xor (x shl 13)
+    x = x xor (x ushr 17)
+    x = x xor (x shl 5)
+    rngState = if (x == 0) 0x2468ACE1 else x
+    return (rngState ushr 8).toFloat() / 16777216f
+  }
+
+  private fun spawnBeatSpot(
+    colorIdx: Int,
+    minRadiusNorm: Float,
+    maxRadiusNorm: Float,
+    minLifeSec: Float,
+    maxLifeSec: Float,
+    peakScale: Float,
+  ) {
+    // Pick a free slot, or recycle the oldest fading spot
+    var slot = -1
+    var maxProgress = -1f
+    for (i in 0 until SPOT_COUNT) {
+      if (!spotActive[i]) {
+        slot = i
+        break
+      }
+      val prog = if (spotLife[i] > 0f) spotAge[i] / spotLife[i] else 1f
+      if (prog > maxProgress) {
+        maxProgress = prog
+        slot = i
+      }
+    }
+    if (slot < 0) return
+
+    // Pick a well-spaced random point across the screen (avoid clumping on top of active spots)
+    var bestX = 0.5f
+    var bestY = 0.5f
+    var bestMinDistSq = -1f
+    for (attempt in 0 until 6) {
+      val cx = 0.08f + nextRandFloat() * 0.84f
+      val cy = 0.08f + nextRandFloat() * 0.84f
+      var minDistSq = Float.MAX_VALUE
+      for (i in 0 until SPOT_COUNT) {
+        if (!spotActive[i] || i == slot) continue
+        val dx = cx - spotX[i]
+        val dy = cy - spotY[i]
+        val d2 = dx * dx + dy * dy
+        if (d2 < minDistSq) minDistSq = d2
+      }
+      if (minDistSq > bestMinDistSq) {
+        bestMinDistSq = minDistSq
+        bestX = cx
+        bestY = cy
+      }
+    }
+
+    spotActive[slot] = true
+    spotX[slot] = bestX
+    spotY[slot] = bestY
+    spotDriftX[slot] = (nextRandFloat() - 0.5f) * 0.032f
+    spotDriftY[slot] = (nextRandFloat() - 0.5f) * 0.024f
+    spotRadiusNorm[slot] = minRadiusNorm + nextRandFloat() * (maxRadiusNorm - minRadiusNorm)
+    spotAge[slot] = 0f
+    spotLife[slot] = minLifeSec + nextRandFloat() * (maxLifeSec - minLifeSec)
+    spotPeak[slot] = peakScale.coerceIn(0.35f, 1.0f)
+    spotColorIdx[slot] = colorIdx.coerceIn(0, 2)
+    sinceLastSpawnSec = 0f
   }
 
   override fun onDraw(canvas: Canvas) {
@@ -439,50 +524,102 @@ class SpectrumView(context: Context) : View(context) {
 
     if (mode == MODE_AMBIENT) {
       val active = playing && !powerSaveMode
-      val visTarget = if (active) 1f else 0f
-      val visRate = if (active) 1.0f - exp(-dtSec * 8.5f) else 1.0f - exp(-dtSec * 4.8f)
-      ambientVisibility += (visTarget - ambientVisibility) * visRate
-      if (!active && ambientVisibility < 0.002f) ambientVisibility = 0f
-
       val hasAudio = active &&
         AudioSpectrumEngine.sampleSpectrum(null, energyBuf, nowNs)
-      if (hasAudio) {
-        val atk = 1.0f - exp(-dtSec * 16.0f)
-        val dec = 1.0f - exp(-dtSec * 5.0f)
-        val slowDec = 1.0f - exp(-dtSec * 2.2f)
-        val bass = energyBuf[0]
-        if (!hadAmbientAudio) {
-          // Warm-start slowBass from the first live frame so cold playback never spikes bassPunch
-          hadAmbientAudio = true
-          slowBass = bass
-          bassPunch = 0f
-        } else {
-          slowBass = if (bass > slowBass) {
-            slowBass + (bass - slowBass) * (1.0f - exp(-dtSec * 4.5f))
-          } else {
-            slowBass - (slowBass - bass) * slowDec
-          }
-          val rawPunch = (max(0f, bass - slowBass * 0.88f) * 2.4f).coerceIn(0f, 1f)
-          val punchRate = if (rawPunch > bassPunch) 1.0f - exp(-dtSec * 22.0f) else 1.0f - exp(-dtSec * 6.5f)
-          bassPunch += (rawPunch - bassPunch) * punchRate
-        }
 
-        smoothBass += (bass - smoothBass) * (if (bass > smoothBass) atk else dec)
-        smoothMid += (energyBuf[1] - smoothMid) * (if (energyBuf[1] > smoothMid) atk else dec)
-        smoothTreble += (energyBuf[2] - smoothTreble) * (if (energyBuf[2] > smoothTreble) atk else dec)
-        ambientPhase += dtSec * (0.52f + smoothBass * 1.05f + bassPunch * 0.35f)
-      } else {
-        if (!active) hadAmbientAudio = false
-        val dec = 1.0f - exp(-dtSec * 5.2f)
-        smoothBass -= smoothBass * dec
-        slowBass -= slowBass * dec
-        bassPunch -= bassPunch * dec
-        smoothMid -= smoothMid * dec
-        smoothTreble -= smoothTreble * dec
-        if (ambientVisibility > 0.002f) {
-          ambientPhase += dtSec * (0.35f * ambientVisibility)
+      // Advance existing beat spots smoothly (naturally fade out on pause without cut-off)
+      for (i in 0 until SPOT_COUNT) {
+        if (!spotActive[i]) continue
+        spotAge[i] += dtSec
+        spotX[i] = (spotX[i] + spotDriftX[i] * dtSec).coerceIn(0.04f, 0.96f)
+        spotY[i] = (spotY[i] + spotDriftY[i] * dtSec).coerceIn(0.04f, 0.96f)
+        if (spotAge[i] >= spotLife[i]) {
+          spotActive[i] = false
         }
       }
+
+      if (hasAudio) {
+        bassCooldownSec = max(0f, bassCooldownSec - dtSec)
+        accentCooldownSec = max(0f, accentCooldownSec - dtSec)
+        sinceLastSpawnSec += dtSec
+
+        val bass = energyBuf[0]
+        val mid = energyBuf[1]
+        val treble = energyBuf[2]
+        if (!hadAmbientAudio) {
+          // Warm-start baselines on first live frame so tapping Play never flashes
+          hadAmbientAudio = true
+          slowBass = bass
+          slowMid = mid
+          slowTreble = treble
+        } else {
+          val bassFlux = max(0f, bass - slowBass * 1.05f)
+          val midFlux = max(0f, mid - slowMid * 1.08f)
+          val trebleFlux = max(0f, treble - slowTreble * 1.10f)
+
+          val baseRise = 1.0f - exp(-dtSec * 5.2f)
+          val baseFall = 1.0f - exp(-dtSec * 2.6f)
+          slowBass += (bass - slowBass) * (if (bass > slowBass) baseRise else baseFall)
+          slowMid += (mid - slowMid) * (if (mid > slowMid) baseRise else baseFall)
+          slowTreble += (treble - slowTreble) * (if (treble > slowTreble) baseRise else baseFall)
+
+          if (bassFlux > 0.052f && bass > 0.16f && bassCooldownSec <= 0f) {
+            val strength = (0.55f + 0.45f * ((bassFlux - 0.052f) / 0.18f).coerceIn(0f, 1f))
+            val colorChoice = if (nextRandFloat() < 0.72f) 0 else 1
+            spawnBeatSpot(
+              colorIdx = colorChoice,
+              minRadiusNorm = 0.22f,
+              maxRadiusNorm = 0.34f,
+              minLifeSec = 0.72f,
+              maxLifeSec = 0.98f,
+              peakScale = strength,
+            )
+            // Strong kick can occasionally trigger a lighter companion accent across the screen
+            if (bassFlux > 0.15f && nextRandFloat() < 0.48f) {
+              spawnBeatSpot(
+                colorIdx = 2,
+                minRadiusNorm = 0.14f,
+                maxRadiusNorm = 0.22f,
+                minLifeSec = 0.56f,
+                maxLifeSec = 0.78f,
+                peakScale = strength * 0.72f,
+              )
+            }
+            bassCooldownSec = 0.18f
+          } else if ((midFlux > 0.064f || trebleFlux > 0.072f) && accentCooldownSec <= 0f) {
+            val dominantFlux = max(midFlux, trebleFlux)
+            val strength = (0.48f + 0.42f * ((dominantFlux - 0.064f) / 0.16f).coerceIn(0f, 1f))
+            val colorChoice = if (trebleFlux > midFlux) 2 else 1
+            spawnBeatSpot(
+              colorIdx = colorChoice,
+              minRadiusNorm = 0.14f,
+              maxRadiusNorm = 0.24f,
+              minLifeSec = 0.54f,
+              maxLifeSec = 0.80f,
+              peakScale = strength,
+            )
+            accentCooldownSec = 0.22f
+          } else if (sinceLastSpawnSec > 1.10f && max(bass, max(mid, treble)) > 0.10f) {
+            // Soft calm passages still get an understated rhythmic breathing light spot
+            val colorChoice = (nextRandFloat() * 3f).toInt().coerceIn(0, 2)
+            spawnBeatSpot(
+              colorIdx = colorChoice,
+              minRadiusNorm = 0.18f,
+              maxRadiusNorm = 0.28f,
+              minLifeSec = 0.95f,
+              maxLifeSec = 1.25f,
+              peakScale = 0.50f,
+            )
+          }
+        }
+      } else if (!active) {
+        hadAmbientAudio = false
+        val dec = 1.0f - exp(-dtSec * 4.5f)
+        slowBass -= slowBass * dec
+        slowMid -= slowMid * dec
+        slowTreble -= slowTreble * dec
+      }
+
       drawAmbientHalo(canvas, w.toFloat(), h.toFloat())
       scheduleNextFrame(force = false)
       return
@@ -591,23 +728,47 @@ class SpectrumView(context: Context) : View(context) {
     }
   }
 
-  private fun drawAmbientHalo(canvas: Canvas, w: Float, h: Float) {
-    val vis = ambientVisibility.coerceIn(0f, 1f)
-    if (vis <= 0.002f) return
+  private fun spotColorFor(idx: Int): Int = when (idx) {
+    1 -> secondaryColor
+    2 -> tertiaryColor
+    else -> primaryColor
+  }
 
-    val bassDrive = (smoothBass * 0.72f + bassPunch * 0.55f).coerceIn(0f, 1f)
-    val midDrive = smoothMid.coerceIn(0f, 1f)
-    val trebleDrive = smoothTreble.coerceIn(0f, 1f)
-    val punchDrive = bassPunch.coerceIn(0f, 1f)
-    val phase = ambientPhase.toDouble()
+  private fun computeSpotAlpha(i: Int): Float {
+    if (!spotActive[i] || spotLife[i] <= 0f) return 0f
+    val p = (spotAge[i] / spotLife[i]).coerceIn(0f, 1f)
+    val fadeIn = (p / 0.14f).coerceIn(0f, 1f)
+    val smoothIn = fadeIn * fadeIn * (3f - 2f * fadeIn)
+    val inv = 1f - p
+    val fadeOut = inv * inv
+    val baseMax = if (darkMode) 0.25f else 0.20f
+    return (baseMax * intensity * spotPeak[i] * smoothIn * fadeOut).coerceIn(0f, 0.32f)
+  }
+
+  private fun computeSpotRadiusPx(i: Int, minDim: Float): Float {
+    val p = if (spotLife[i] > 0f) (spotAge[i] / spotLife[i]).coerceIn(0f, 1f) else 1f
+    val inv = 1f - p
+    val expand = 0.72f + 0.48f * (1f - inv * inv)
+    return minDim * spotRadiusNorm[i] * expand
+  }
+
+  private fun drawAmbientHalo(canvas: Canvas, w: Float, h: Float) {
+    var anyVisible = false
+    for (i in 0 until SPOT_COUNT) {
+      if (spotActive[i]) {
+        anyVisible = true
+        break
+      }
+    }
+    if (!anyVisible) return
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !agslFailed) {
-      if (drawAmbientAgsl(canvas, w, h, bassDrive, midDrive, trebleDrive, punchDrive, vis)) {
+      if (drawAmbientAgsl(canvas, w, h)) {
         return
       }
     }
 
-    drawAmbientFallback(canvas, w, h, bassDrive, midDrive, trebleDrive, punchDrive, phase, vis)
+    drawAmbientFallback(canvas, w, h)
   }
 
   @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -615,11 +776,6 @@ class SpectrumView(context: Context) : View(context) {
     canvas: Canvas,
     w: Float,
     h: Float,
-    bassDrive: Float,
-    midDrive: Float,
-    trebleDrive: Float,
-    punchDrive: Float,
-    visibility: Float,
   ): Boolean {
     val shader = try {
       (agslShader as? RuntimeShader) ?: RuntimeShader(AMBIENT_AGSL_SRC).also {
@@ -631,33 +787,28 @@ class SpectrumView(context: Context) : View(context) {
       return false
     }
 
+    val minDim = min(w, h)
     shader.setFloatUniform("uResolution", w, h)
-    shader.setFloatUniform("uTime", ambientPhase)
-    shader.setFloatUniform("uBass", bassDrive)
-    shader.setFloatUniform("uMid", midDrive)
-    shader.setFloatUniform("uTreble", trebleDrive)
-    shader.setFloatUniform("uPunch", punchDrive)
-    shader.setFloatUniform("uVisibility", visibility)
-    shader.setFloatUniform("uIntensity", intensity)
     shader.setFloatUniform("uDarkMode", if (darkMode) 1f else 0f)
-    shader.setFloatUniform(
-      "uColor1",
-      Color.red(primaryColor) / 255f,
-      Color.green(primaryColor) / 255f,
-      Color.blue(primaryColor) / 255f,
-    )
-    shader.setFloatUniform(
-      "uColor2",
-      Color.red(secondaryColor) / 255f,
-      Color.green(secondaryColor) / 255f,
-      Color.blue(secondaryColor) / 255f,
-    )
-    shader.setFloatUniform(
-      "uColor3",
-      Color.red(tertiaryColor) / 255f,
-      Color.green(tertiaryColor) / 255f,
-      Color.blue(tertiaryColor) / 255f,
-    )
+    for (i in 0 until SPOT_COUNT) {
+      val alpha = computeSpotAlpha(i)
+      if (alpha > 0.001f) {
+        val cx = spotX[i] * w
+        val cy = spotY[i] * h
+        val r = computeSpotRadiusPx(i, minDim)
+        val col = spotColorFor(spotColorIdx[i])
+        shader.setFloatUniform(spotUniformNames[i], cx, cy, r, alpha)
+        shader.setFloatUniform(
+          spotColUniformNames[i],
+          Color.red(col) / 255f,
+          Color.green(col) / 255f,
+          Color.blue(col) / 255f,
+        )
+      } else {
+        shader.setFloatUniform(spotUniformNames[i], 0f, 0f, 0f, 0f)
+        shader.setFloatUniform(spotColUniformNames[i], 0f, 0f, 0f)
+      }
+    }
 
     canvas.drawRect(0f, 0f, w, h, agslPaint)
     return true
@@ -667,105 +818,26 @@ class SpectrumView(context: Context) : View(context) {
     canvas: Canvas,
     w: Float,
     h: Float,
-    bassDrive: Float,
-    midDrive: Float,
-    trebleDrive: Float,
-    punchDrive: Float,
-    phase: Double,
-    visibility: Float,
   ) {
-    val presence = visibility.coerceIn(0f, 1f)
-    if (presence <= 0.002f) return
-    val maxDim = max(w, h)
-    val boost = 1f + 0.28f * punchDrive
-
-    // 1. Top-left outer diffuse wash (mid/vocal)
-    drawBloom(
-      canvas = canvas,
-      shader = ambientShaders[1],
-      paint = ambientPaints[1],
-      w = w,
-      h = h,
-      cx = w * (0.08f + 0.09f * cos(phase * 0.55).toFloat()),
-      cy = h * (0.06f + 0.06f * sin(phase * 0.43).toFloat()),
-      rx = maxDim * (0.94f + 0.16f * midDrive),
-      ry = maxDim * (0.94f + 0.16f * midDrive),
-      alpha = ((125f + 120f * midDrive) * boost * presence).roundToInt().coerceIn(0, 255),
-    )
-
-    // 2. Top-right outer diffuse wash (treble)
-    drawBloom(
-      canvas = canvas,
-      shader = ambientShaders[2],
-      paint = ambientPaints[2],
-      w = w,
-      h = h,
-      cx = w * (0.92f + 0.09f * sin(phase * 0.49 + 1.1).toFloat()),
-      cy = h * (0.10f + 0.06f * cos(phase * 0.41).toFloat()),
-      rx = maxDim * (0.92f + 0.16f * trebleDrive),
-      ry = maxDim * (0.92f + 0.16f * trebleDrive),
-      alpha = ((115f + 120f * trebleDrive) * boost * presence).roundToInt().coerceIn(0, 255),
-    )
-
-    // 3. Mid-left outer diffuse wash (bass/mid bridge)
-    drawBloom(
-      canvas = canvas,
-      shader = ambientShaders[1],
-      paint = ambientPaints[1],
-      w = w,
-      h = h,
-      cx = w * (-0.06f + 0.08f * sin(phase * 0.37 + 2.0).toFloat()),
-      cy = h * (0.48f + 0.08f * cos(phase * 0.31).toFloat()),
-      rx = maxDim * (0.96f + 0.16f * (bassDrive * 0.5f + midDrive * 0.5f)),
-      ry = maxDim * (0.96f + 0.16f * (bassDrive * 0.5f + midDrive * 0.5f)),
-      alpha = ((105f + 115f * midDrive) * boost * presence).roundToInt().coerceIn(0, 255),
-    )
-
-    // 4. Mid-right outer diffuse wash (mid/treble bridge)
-    drawBloom(
-      canvas = canvas,
-      shader = ambientShaders[0],
-      paint = ambientPaints[0],
-      w = w,
-      h = h,
-      cx = w * (1.06f + 0.08f * cos(phase * 0.39 + 0.7).toFloat()),
-      cy = h * (0.52f + 0.08f * sin(phase * 0.33 + 1.5).toFloat()),
-      rx = maxDim * (0.96f + 0.16f * (midDrive * 0.5f + trebleDrive * 0.5f)),
-      ry = maxDim * (0.96f + 0.16f * (midDrive * 0.5f + trebleDrive * 0.5f)),
-      alpha = ((105f + 115f * trebleDrive) * boost * presence).roundToInt().coerceIn(0, 255),
-    )
-
-    // 5. Bottom-left outer diffuse wash (bass)
-    drawBloom(
-      canvas = canvas,
-      shader = ambientShaders[0],
-      paint = ambientPaints[0],
-      w = w,
-      h = h,
-      cx = w * (0.14f + 0.10f * sin(phase * 0.45 + 3.1).toFloat()),
-      cy = h * (0.94f + 0.05f * cos(phase * 0.35).toFloat()),
-      rx = maxDim * (1.04f + 0.22f * bassDrive + 0.10f * punchDrive),
-      ry = maxDim * (1.04f + 0.22f * bassDrive + 0.10f * punchDrive),
-      alpha = ((130f + 125f * bassDrive) * boost * presence).roundToInt().coerceIn(0, 255),
-    )
-
-    // 6. Bottom-right outer diffuse wash (bass/mid)
-    drawBloom(
-      canvas = canvas,
-      shader = ambientShaders[2],
-      paint = ambientPaints[2],
-      w = w,
-      h = h,
-      cx = w * (0.86f + 0.10f * cos(phase * 0.47 + 4.2).toFloat()),
-      cy = h * (0.92f + 0.05f * sin(phase * 0.38).toFloat()),
-      rx = maxDim * (1.02f + 0.18f * (bassDrive * 0.7f + midDrive * 0.3f) + 0.08f * punchDrive),
-      ry = maxDim * (1.02f + 0.18f * (bassDrive * 0.7f + midDrive * 0.3f) + 0.08f * punchDrive),
-      alpha = ((120f + 120f * bassDrive) * boost * presence).roundToInt().coerceIn(0, 255),
-    )
-
-    if (noisePaint.shader != null) {
-      noisePaint.alpha = (255f * presence).roundToInt().coerceIn(0, 255)
-      canvas.drawRect(0f, 0f, w, h, noisePaint)
+    val minDim = min(w, h)
+    for (i in 0 until SPOT_COUNT) {
+      val alpha = computeSpotAlpha(i)
+      if (alpha <= 0.002f) continue
+      val cIdx = spotColorIdx[i].coerceIn(0, LAYER_COUNT - 1)
+      val r = computeSpotRadiusPx(i, minDim)
+      val paintAlpha = ((alpha / 0.30f) * 255f).roundToInt().coerceIn(0, 255)
+      drawBloom(
+        canvas = canvas,
+        shader = ambientShaders[cIdx],
+        paint = ambientPaints[cIdx],
+        w = w,
+        h = h,
+        cx = spotX[i] * w,
+        cy = spotY[i] * h,
+        rx = r,
+        ry = r,
+        alpha = paintAlpha,
+      )
     }
   }
 
