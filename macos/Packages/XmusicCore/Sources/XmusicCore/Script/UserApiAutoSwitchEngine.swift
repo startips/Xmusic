@@ -347,6 +347,7 @@ public enum UserApiAutoSwitchOrchestrator {
         sourceOrder: [String],
         healthTracker: UserApiHealthTracker,
         excludedPairs: Set<ApiPlatformPair> = [],
+        reasonTag: String = "play",
         getCachedStatus: (String) -> UserApiStatus,
         ensureApiReady: (String) async throws -> UserApiStatus,
         resolveOnApi: (String, MusicTrack, String, Bool) async throws -> ResolvedMusicUrl,
@@ -364,6 +365,15 @@ public enum UserApiAutoSwitchOrchestrator {
 
         var best: ResolvedTrackStream? = nil
         var firstError: Error? = nil
+        var trail: [String] = []
+
+        func emitTrailSummary(level: String, outcome: String) {
+            guard !trail.isEmpty else { return }
+            onDiagnosticLog(
+                level,
+                "[\(reasonTag)] [\(track.source)] \(track.name) (want \(preferredQuality)): \(trail.joined(separator: " -> ")) => \(outcome)"
+            )
+        }
 
         func considerCandidate(
             api: UserApiInfo,
@@ -440,6 +450,7 @@ public enum UserApiAutoSwitchOrchestrator {
                     if case .failed(_, _, let errMsg) = readyStatus {
                         let cooled = healthTracker.recordFailure(apiId: api.id, platform: targetTrack.source, kind: .initFailed)
                         if cooled { onApiEnteredGlobalCooldown(api.id) }
+                        trail.append("\(api.name)/\(targetTrack.source):init-failed")
                         if firstError == nil { firstError = UserApiError.notReady(errMsg) }
                     } else if firstError == nil {
                         firstError = UserApiError.notReady("Custom source \(api.name) is not ready")
@@ -461,25 +472,15 @@ public enum UserApiAutoSwitchOrchestrator {
                 do {
                     let resolved = try await resolveOnApi(api.id, targetTrack, qualityToRequest, forceRefreshOverride)
                     healthTracker.recordSuccess(apiId: api.id, platform: targetTrack.source)
-                    let prevBest = best
+                    trail.append("\(api.name)/\(targetTrack.source):\(resolved.actualQuality)")
                     let done = considerCandidate(api: api, effectiveTrack: targetTrack, resolved: resolved)
-                    if let prevBest, let curBest = best, curBest != prevBest {
-                        onDiagnosticLog(
-                            "info",
-                            "Upgraded quality for [\(targetTrack.source)] \(targetTrack.name): \(prevBest.resolved.actualQuality) (\(prevBest.apiName)) -> \(resolved.actualQuality) (\(api.name))"
-                        )
-                    } else if prevBest == nil && api.id != primaryApiId {
-                        onDiagnosticLog(
-                            "warn",
-                            "Auto-switched custom source for [\(targetTrack.source)] \(targetTrack.name): \(primaryApi.name) -> \(api.name) (\(resolved.actualQuality))"
-                        )
-                    }
                     if done { return true }
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     let cooled = healthTracker.recordFailure(apiId: api.id, platform: targetTrack.source, kind: .resolveOrPlayError)
                     if cooled { onApiEnteredGlobalCooldown(api.id) }
+                    trail.append("\(api.name)/\(targetTrack.source):err")
                     if firstError == nil { firstError = error }
                 }
             }
@@ -488,7 +489,14 @@ public enum UserApiAutoSwitchOrchestrator {
 
         // Phase 1: Original track across primary + standby custom source scripts
         if try await tryTrackOnCandidates(targetTrack: track, qualityToRequest: preferredQuality, forceRefreshOverride: forceRefresh) {
-            return best!
+            let win = best!
+            if win.switchedApi || win.upgradedQuality || trail.count > 1 {
+                emitTrailSummary(
+                    level: win.upgradedQuality ? "info" : "warn",
+                    outcome: "\(win.apiName)/\(win.effectiveTrack.source) (\(win.resolved.actualQuality))"
+                )
+            }
+            return win
         }
 
         // Phase 2: Cross-platform fallback on failure OR quality downgrade
@@ -532,7 +540,12 @@ public enum UserApiAutoSwitchOrchestrator {
                     }
                     probed += 1
                     if try await tryTrackOnCandidates(targetTrack: alt, qualityToRequest: preferredQuality, forceRefreshOverride: forceRefresh) {
-                        return best!
+                        let win = best!
+                        emitTrailSummary(
+                            level: win.upgradedQuality ? "info" : "warn",
+                            outcome: "\(win.apiName)/\(win.effectiveTrack.source) (\(win.resolved.actualQuality))"
+                        )
+                        return win
                     }
                 }
             }
@@ -541,13 +554,19 @@ public enum UserApiAutoSwitchOrchestrator {
         // Phase 3: Last-resort 128k fallback on original track if nothing playable was found
         if best == nil && preferredQuality != "128k" {
             if try await tryTrackOnCandidates(targetTrack: track, qualityToRequest: "128k", forceRefreshOverride: true) {
-                return best!
+                let win = best!
+                emitTrailSummary(level: "warn", outcome: "\(win.apiName)/\(win.effectiveTrack.source) (128k-fallback)")
+                return win
             }
         }
 
-        if let best {
-            return best
+        if let win = best {
+            if win.switchedApi || win.switchedPlatform || win.upgradedQuality || trail.count > 1 {
+                emitTrailSummary(level: "info", outcome: "\(win.apiName)/\(win.effectiveTrack.source) (\(win.resolved.actualQuality))")
+            }
+            return win
         }
+        emitTrailSummary(level: "warn", outcome: "failed")
         throw firstError ?? UserApiError.invalidResolvedURL
     }
 }

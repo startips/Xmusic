@@ -440,6 +440,9 @@ final class AppStateModel {
         self.userApiRepo.onLog = { level, message in
             logger.log(level: LogLevel.fromToken(level), category: .userApi, tag: "UserApi", message: message)
         }
+        self.userApiRepo.onAutoSwitchLog = { level, message in
+            logger.log(level: LogLevel.fromToken(level), category: .playback, tag: "AutoSwitch", message: message)
+        }
         self.audioBackend.onDiagnosticLog = { level, tag, message in
             logger.log(level: level, category: .playback, tag: tag, message: message)
         }
@@ -540,9 +543,14 @@ final class AppStateModel {
                 self?.userApiHealthSnapshots = healthSnapshots
             }
         }
-        userApiRepo.onAutoPromotedPrimary = { [weak self] _, toName in
+        userApiRepo.onAutoPromotedPrimary = { [weak self] fromName, toName in
             Task { @MainActor in
-                self?.showToast(String(format: String(localized: "toast.auto_promoted_primary"), toName))
+                self?.logRepo.log(
+                    level: .warn,
+                    category: .playback,
+                    tag: "AutoSwitch",
+                    message: "Primary source unavailable (\(fromName ?? "?")); promoted standby -> \(toName)"
+                )
             }
         }
         userApiRepo.onLocalApisMutated = { [weak self] in
@@ -648,6 +656,10 @@ final class AppStateModel {
         scheduleStartupAutoRefresh()
     }
 
+    var sdkCoreVersion: String {
+        MusicSdkRegistry.coreVersion
+    }
+
     var effectiveAccentColor: Color {
         if settings.dynamicCoverColor, let coverRGB = dynamicCoverAccent {
             return Color(red: coverRGB.r, green: coverRGB.g, blue: coverRGB.b)
@@ -726,16 +738,7 @@ final class AppStateModel {
     }
 
     private func activeApiDiagnosticSummary() -> String? {
-        switch userApiStatus {
-        case .ready(_, let name, let sources):
-            return "\(name) (ready: \(sources.keys.sorted().joined(separator: ",")))"
-        case .initializing(_, let name):
-            return "\(name) (initializing)"
-        case .failed(_, let name, let err):
-            return "\(name) (failed: \(err))"
-        case .idle:
-            return userApis.isEmpty ? "none" : "idle (\(userApis.count) installed)"
-        }
+        userApiRepo.buildMultiSourceDiagnosticSummary(settings: settings)
     }
 
     func refreshLogsFromDisk() {
@@ -755,7 +758,8 @@ final class AppStateModel {
             includeHeader: true,
             appVersion: ver,
             buildNumber: build,
-            activeApiSummary: activeApiDiagnosticSummary()
+            activeApiSummary: activeApiDiagnosticSummary(),
+            sdkVersion: sdkCoreVersion
         )
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -769,7 +773,8 @@ final class AppStateModel {
         return logRepo.readFullDiskLogWithHeader(
             appVersion: ver,
             buildNumber: build,
-            activeApiSummary: activeApiDiagnosticSummary()
+            activeApiSummary: activeApiDiagnosticSummary(),
+            sdkVersion: sdkCoreVersion
         )
     }
 
@@ -2593,7 +2598,8 @@ final class AppStateModel {
             do {
                 let stream = try await self.resolvePlayableStream(
                     track: nextTrack,
-                    preferredQuality: preferredQuality
+                    preferredQuality: preferredQuality,
+                    reasonTag: "prefetch"
                 )
                 let effectiveTrack = stream.effectiveTrack
                 let resolved = stream.resolved
@@ -2646,7 +2652,8 @@ final class AppStateModel {
         track: MusicTrack,
         preferredQuality: String,
         forceRefresh: Bool = false,
-        excludedPairs: Set<ApiPlatformPair> = []
+        excludedPairs: Set<ApiPlatformPair> = [],
+        reasonTag: String = "play"
     ) async throws -> ResolvedTrackStream {
         try await userApiRepo.resolveMusicUrlWithAutoSwitch(
             track: track,
@@ -2654,7 +2661,8 @@ final class AppStateModel {
             sdkRegistry: sdkRegistry,
             settings: settings,
             forceRefresh: forceRefresh,
-            excludedPairs: excludedPairs
+            excludedPairs: excludedPairs,
+            reasonTag: reasonTag
         )
     }
 
@@ -2674,9 +2682,16 @@ final class AppStateModel {
                     AudioStreamRequest(url: url, headers: headers, cacheKey: prepared.cacheKey),
                     autoPlay: true
                 )
-                if prepared.effectiveTrack.source != track.source {
-                    showToast(String(format: String(localized: "toast.auto_switched_source"), prepared.effectiveTrack.source.uppercased()))
-                }
+                let srcDesc = prepared.effectiveTrack.source != track.source
+                    ? "\(track.source)->\(prepared.effectiveTrack.source)"
+                    : prepared.effectiveTrack.source
+                let apiLabel = prepared.resolved.apiName.isEmpty ? prepared.apiId : prepared.resolved.apiName
+                logRepo.log(
+                    level: .info,
+                    category: .playback,
+                    tag: "Play",
+                    message: "Loaded prefetched [\(srcDesc)] \(track.name) (\(prepared.resolved.actualQuality) via \(apiLabel))"
+                )
                 return
             } catch is CancellationError {
                 throw CancellationError()
@@ -2726,7 +2741,7 @@ final class AppStateModel {
                     AudioStreamRequest(url: url, headers: headers, cacheKey: cacheKey),
                     autoPlay: true
                 )
-                emitAutoSwitchToastIfNeeded(stream)
+                logResolvedPlaybackStream(track: track, stream: stream)
                 return
             } catch is CancellationError {
                 throw CancellationError()
@@ -2752,21 +2767,22 @@ final class AppStateModel {
         }
     }
 
-    private func emitAutoSwitchToastIfNeeded(_ stream: ResolvedTrackStream) {
-        guard stream.switchedApi || stream.switchedPlatform || stream.upgradedQuality else { return }
-        var parts: [String] = []
-        if stream.switchedPlatform {
-            parts.append(stream.effectiveTrack.source.uppercased())
-        }
-        if stream.switchedApi && !stream.apiName.isEmpty {
-            parts.append(stream.apiName)
-        }
-        let target = parts.isEmpty ? stream.apiName : parts.joined(separator: " · ")
-        if stream.upgradedQuality {
-            showToast(String(format: String(localized: "toast.auto_upgraded_quality"), target, stream.resolved.actualQuality.uppercased()))
-        } else {
-            showToast(String(format: String(localized: "toast.auto_switched_source"), target))
-        }
+    private func logResolvedPlaybackStream(track: MusicTrack, stream: ResolvedTrackStream) {
+        let srcDesc = stream.switchedPlatform
+            ? "\(track.source)->\(stream.effectiveTrack.source)"
+            : stream.effectiveTrack.source
+        let apiPart = stream.apiName.isEmpty ? "" : " via \(stream.apiName)"
+        var flags: [String] = []
+        if stream.switchedApi { flags.append("api") }
+        if stream.switchedPlatform { flags.append("platform") }
+        if stream.upgradedQuality { flags.append("quality-upgrade") }
+        let flagPart = flags.isEmpty ? "" : " [auto:\(flags.joined(separator: ","))]"
+        logRepo.log(
+            level: .info,
+            category: .playback,
+            tag: flags.isEmpty ? "Play" : "AutoSwitch",
+            message: "Loaded [\(srcDesc)] \(track.name) (\(stream.resolved.actualQuality)\(apiPart)\(flagPart))"
+        )
     }
 
     private static func streamHeaders(for source: String) -> [String: String] {

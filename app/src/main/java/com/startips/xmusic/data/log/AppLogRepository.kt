@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.startips.xmusic.BuildConfig
 import com.startips.xmusic.data.storage.SettingsRepository
+import com.startips.xmusic.sdk.sdkCoreVersion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +91,14 @@ class AppLogRepository(
     private val LINE_REGEX = Regex(
       """^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) \[([IWE])] \[([A-Z_]+)/([^\]]+)] (.*)$""",
     )
+    private val ENTRY_TIME_FMT = object : ThreadLocal<SimpleDateFormat>() {
+      override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+    }
+    private val HEADER_TIME_FMT = object : ThreadLocal<SimpleDateFormat>() {
+      override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    }
     private val AUTH_HEADER_REGEX = Regex("""(?i)\b(Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,;]+""")
     private val BARE_BEARER_REGEX = Regex("""(?i)\b(Bearer\s+)[^\s,;]+""")
     private val URL_USERINFO_REGEX = Regex("""(https?://[^/\s:@]+:)[^@\s/]+(@)""")
@@ -127,7 +136,7 @@ class AppLogRepository(
     }
 
     internal fun formatEntryLine(entry: LogEntry): String {
-      val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(entry.timestampMs))
+      val ts = ENTRY_TIME_FMT.get()!!.format(Date(entry.timestampMs))
       val safeTag = entry.tag.replace(']', '_').replace('\n', ' ').trim().ifEmpty { "Core" }
       val safeMsg = entry.message.replace("\r\n", "\n").replace('\r', '\n').replace("\n", " | ")
       return "$ts [${entry.level.code}] [${entry.category.id}/$safeTag] $safeMsg"
@@ -144,7 +153,7 @@ class AppLogRepository(
         val tag = match.groupValues[4]
         val msg = match.groupValues[5].replace(" | ", "\n")
         val ts = runCatching {
-          SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).parse(tsStr)?.time
+          ENTRY_TIME_FMT.get()!!.parse(tsStr)?.time
         }.getOrNull() ?: System.currentTimeMillis()
         return LogEntry(
           id = id,
@@ -331,18 +340,24 @@ class AppLogRepository(
     }
   }
 
+  fun flushSync() {
+    runCatching { ioExecutor.submit {}.get() }
+  }
+
   fun buildDiagnosticsHeader(activeApiSummary: String? = null): String {
     val st = settingsRepository.settings.value
-    val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+    val ts = HEADER_TIME_FMT.get()!!.format(Date())
+    val sdkVer = runCatching { sdkCoreVersion() }.getOrNull().orEmpty()
     return buildString {
       appendLine("=== Xmusic Runtime Diagnostics ===")
       appendLine("Exported: $ts")
-      appendLine("App: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+      val sdkPart = if (sdkVer.isNotBlank()) " · SDK v$sdkVer" else ""
+      appendLine("App: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})$sdkPart")
       appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
       appendLine("Locale: ${st.langId ?: "system"} · Theme: ${st.themeMode}/${st.themeSeedId} · Quality: ${st.playQuality}")
       appendLine("CarMode: ${st.carMode} (scale=${st.carUiScalePercent}%, keepScreenOn=${st.carKeepScreenOn}, ignoreAudioFocus=${st.carIgnoreAudioFocus})")
       if (!activeApiSummary.isNullOrBlank()) {
-        appendLine("UserApi: $activeApiSummary")
+        appendLine("UserApis: $activeApiSummary")
       }
       append("==================================")
     }
@@ -374,6 +389,7 @@ class AppLogRepository(
 
   fun shareLogFile(context: Context, title: String, activeApiSummary: String? = null) {
     scope.launch(Dispatchers.IO) {
+      flushSync()
       val exportFile = File(File(appContext.cacheDir, "logs"), "xmusic-runtime-log.txt")
       synchronized(fileLock) {
         exportFile.parentFile?.mkdirs()

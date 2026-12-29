@@ -15,7 +15,7 @@
 
 | 路径 | 职责 |
 | :--- | :--- |
-| `Packages/XmusicCore/` | 平台无关纯 Swift 核心库（`xmusic-sdk` 桥接、跨源匹配、自定义源宿主代理、私人电台、SQLite 存储、Keychain + 云同步客户端、DSP/色彩引擎与单元测试），预留未来 iOS 端复用 |
+| `Packages/XmusicCore/` | 平台无关纯 Swift 核心库（`xmusic-sdk` 桥接、多脚本并发池与自动切换/音质升级/熔断、跨源匹配、自定义源宿主代理、私人电台、SQLite 存储、Keychain + 云同步客户端、DSP/色彩引擎与单元测试），预留未来 iOS 端复用 |
 | `App/Sources/` | macOS 原生界面（SwiftUI + AppKit）、Metal 着色器、CoreAudio 播放实现与系统集成 |
 | `App/Resources/` | `Localizable.xcstrings`（简体中文 / English）、`Info.plist` / Entitlements 与应用图标 |
 | `App/UITests/` | XCUITest 多窗口尺寸 / 双语 / 亮暗色自动截屏回归测试 |

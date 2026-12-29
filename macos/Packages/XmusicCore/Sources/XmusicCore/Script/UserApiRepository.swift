@@ -120,6 +120,7 @@ public final class UserApiRepository: @unchecked Sendable {
     public var onRemoteStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
     public var onPoolStateChanged: (@Sendable ([String: UserApiStatus], [String: UserApiHealthSnapshot]) -> Void)?
     public var onAutoPromotedPrimary: (@Sendable (String?, String) -> Void)?
+    public var onAutoSwitchLog: (@Sendable (String, String) -> Void)?
     public var onLog: (@Sendable (String, String) -> Void)?
     public var onLocalApisMutated: (@Sendable () -> Void)?
 
@@ -194,6 +195,33 @@ public final class UserApiRepository: @unchecked Sendable {
     public func healthSnapshots() -> [String: UserApiHealthSnapshot] {
         let ids = lock.withLock { apis.map(\.id) }
         return healthTracker.snapshots(for: ids)
+    }
+
+    public func buildMultiSourceDiagnosticSummary(settings: AppSettings) -> String {
+        let snap = snapshot()
+        let ordered = UserApiAutoSwitchOrchestrator.orderApisByPriority(snap.apis, priorityIds: settings.apiSourcePriority)
+        guard !ordered.isEmpty else { return "none" }
+        let disabled = Set(settings.apiSourceDisabledFallbackIds)
+        let byId = statusesSnapshot()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let active = snap.activeApiId.isEmpty ? settings.apiSource : snap.activeApiId
+        return ordered.enumerated().map { idx, api in
+            let role = (api.id == active) ? "Primary" : (disabled.contains(api.id) ? "Disabled" : "Standby")
+            let statusStr: String
+            switch byId[api.id] {
+            case .ready(_, _, let sources):
+                statusStr = "Ready(\(sources.keys.sorted().joined(separator: ",")))"
+            case .failed:
+                statusStr = "Failed"
+            case .initializing:
+                statusStr = "Init"
+            default:
+                statusStr = "Idle"
+            }
+            let coolUntil = healthTracker.cooldownUntilMs(apiId: api.id, platform: nil, nowMs: nowMs)
+            let coolStr = coolUntil > nowMs ? ",Cooldown(\((coolUntil - nowMs) / 1000)s)" : ""
+            return "#\(idx + 1) \(api.name)[\(role),\(statusStr)\(coolStr)]"
+        }.joined(separator: " | ")
     }
 
     public static func parseScriptHeader(_ script: String) -> ParsedUserApiMeta? {
@@ -651,7 +679,8 @@ public final class UserApiRepository: @unchecked Sendable {
         sdkRegistry: MusicSdkRegistry,
         settings: AppSettings,
         forceRefresh: Bool = false,
-        excludedPairs: Set<ApiPlatformPair> = []
+        excludedPairs: Set<ApiPlatformPair> = [],
+        reasonTag: String = "play"
     ) async throws -> ResolvedTrackStream {
         let snap = snapshot()
         let active = snap.activeApiId.isEmpty ? settings.apiSource : snap.activeApiId
@@ -670,6 +699,7 @@ public final class UserApiRepository: @unchecked Sendable {
             sourceOrder: settings.sourceOrder,
             healthTracker: healthTracker,
             excludedPairs: excludedPairs,
+            reasonTag: reasonTag,
             getCachedStatus: { [weak self] id in
                 self?.statusFor(id) ?? .idle
             },
@@ -688,7 +718,11 @@ public final class UserApiRepository: @unchecked Sendable {
                 self?.tryPromoteStandbyPrimary(failedApiId: cooledId, settings: settings)
             },
             onDiagnosticLog: { [weak self] level, msg in
-                self?.onLog?(level, msg)
+                if let handler = self?.onAutoSwitchLog {
+                    handler(level, msg)
+                } else {
+                    self?.onLog?(level, msg)
+                }
             }
         )
     }

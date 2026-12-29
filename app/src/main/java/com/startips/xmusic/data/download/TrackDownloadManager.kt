@@ -1015,6 +1015,7 @@ class TrackDownloadManager(
       preferredQuality = preferredQuality,
       musicSdkRegistry = musicSdkRegistry,
       forceRefresh = false,
+      reasonTag = "download",
     )
     return stream.resolved to stream.effectiveTrack
   }

@@ -66,9 +66,6 @@ import com.startips.xmusic.data.storage.AppSettings
 import com.startips.xmusic.ui.components.m3e.ExpressiveButton
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
 import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
-import com.startips.xmusic.ui.components.m3e.ExpressiveSwitch
-import com.startips.xmusic.ui.components.m3e.SegmentedCardGroup
-import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicFilledTextField
 import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
@@ -83,12 +80,8 @@ import java.util.Locale
 private enum class LogFilterKey(val id: String) {
   ALL("all"),
   ERROR("error"),
-  PLAYBACK("playback"),
-  SDK("sdk"),
-  USER_API("user_api"),
-  RADIO("radio"),
-  DATA("data"),
-  SYNC("sync"),
+  PLAYBACK_SOURCE("playback_source"),
+  OTHER("other"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -104,7 +97,8 @@ fun RuntimeLogSheet(
   val entries by AppGraph.appLogRepository.entries.collectAsState()
   val fileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsState()
   val userApis by AppGraph.userApiRepository.apis.collectAsState()
-  val userApiStatus by AppGraph.userApiRepository.status.collectAsState()
+  val userApiStatuses by AppGraph.userApiRepository.statusesById.collectAsState()
+  val userApiHealth by AppGraph.userApiRepository.healthSnapshots.collectAsState()
 
   var selectedFilter by remember { mutableStateOf(LogFilterKey.ALL) }
   var searchQuery by remember { mutableStateOf("") }
@@ -114,17 +108,8 @@ fun RuntimeLogSheet(
     AppGraph.appLogRepository.refreshFromDisk()
   }
 
-  val activeApiSummary = remember(userApis, userApiStatus, settings.apiSource) {
-    val active = userApis.firstOrNull { it.id == settings.apiSource }
-    when (val st = userApiStatus) {
-      is com.startips.xmusic.data.script.UserApiStatus.Ready ->
-        "${active?.name ?: st.name} (Ready: ${st.sources.keys.joinToString(",")})"
-      is com.startips.xmusic.data.script.UserApiStatus.Failed ->
-        "${active?.name ?: st.name} (Failed: ${st.error})"
-      is com.startips.xmusic.data.script.UserApiStatus.Initializing ->
-        "${active?.name ?: st.name} (Initializing)"
-      else -> active?.let { "${it.name} (Idle)" } ?: "none"
-    }
+  val activeApiSummary = remember(userApis, userApiStatuses, userApiHealth, settings.apiSource, settings.apiSourcePriority) {
+    AppGraph.userApiRepository.buildMultiSourceDiagnosticSummary()
   }
 
   val filteredEntries = remember(entries, selectedFilter, searchQuery) {
@@ -133,12 +118,12 @@ fun RuntimeLogSheet(
       LogFilterKey.ERROR -> entries.filter {
         it.level == LogLevel.ERROR || it.level == LogLevel.WARN || it.category == LogCategory.CRASH
       }
-      LogFilterKey.PLAYBACK -> entries.filter { it.category == LogCategory.PLAYBACK }
-      LogFilterKey.SDK -> entries.filter { it.category == LogCategory.SDK }
-      LogFilterKey.USER_API -> entries.filter { it.category == LogCategory.USER_API }
-      LogFilterKey.RADIO -> entries.filter { it.category == LogCategory.RADIO }
-      LogFilterKey.DATA -> entries.filter { it.category == LogCategory.DATA }
-      LogFilterKey.SYNC -> entries.filter { it.category == LogCategory.SYNC }
+      LogFilterKey.PLAYBACK_SOURCE -> entries.filter {
+        it.category == LogCategory.PLAYBACK || it.category == LogCategory.USER_API || it.category == LogCategory.SDK
+      }
+      LogFilterKey.OTHER -> entries.filter {
+        it.category == LogCategory.SYNC || it.category == LogCategory.DATA || it.category == LogCategory.RADIO || it.category == LogCategory.APP
+      }
     }
     val q = searchQuery.trim()
     val byQuery = if (q.isEmpty()) {
@@ -184,72 +169,12 @@ fun RuntimeLogSheet(
         modifier = Modifier.padding(bottom = 10.dp),
       )
 
-      // Logging switches
-      SegmentedCardGroup(modifier = Modifier.fillMaxWidth()) {
-        SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_other_log_user_api_log),
-              color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = 10.dp),
-            )
-            ExpressiveSwitch(
-              checked = settings.enableUserApiLog,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(enableUserApiLog = enabled) }
-              },
-            )
-          }
-        }
-        SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = XmusicSpacing.md, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = stringResource(R.string.setting_other_log_sync_log),
-              color = scheme.onSurface,
-              fontSize = 14.5.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f).padding(end = 10.dp),
-            )
-            ExpressiveSwitch(
-              checked = settings.enableSyncLog,
-              onCheckedChange = { enabled ->
-                AppGraph.settingsRepository.update { it.copy(enableSyncLog = enabled) }
-              },
-            )
-          }
-        }
-      }
-
-      Spacer(Modifier.height(10.dp))
-
-      // Filter pills (borderless M3E tonal)
+      // Filter pills (streamlined 4-group M3E tonal pills)
       val filters = listOf(
         LogFilterKey.ALL to stringResource(R.string.runtime_log_filter_all),
         LogFilterKey.ERROR to stringResource(R.string.runtime_log_filter_error),
-        LogFilterKey.PLAYBACK to stringResource(R.string.runtime_log_filter_playback),
-        LogFilterKey.SDK to stringResource(R.string.runtime_log_filter_sdk),
-        LogFilterKey.USER_API to stringResource(R.string.runtime_log_filter_source),
-        LogFilterKey.RADIO to stringResource(R.string.runtime_log_filter_radio),
-        LogFilterKey.DATA to stringResource(R.string.runtime_log_filter_data),
-        LogFilterKey.SYNC to stringResource(R.string.runtime_log_filter_sync),
+        LogFilterKey.PLAYBACK_SOURCE to stringResource(R.string.runtime_log_filter_playback_source),
+        LogFilterKey.OTHER to stringResource(R.string.runtime_log_filter_other),
       )
       LazyRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),

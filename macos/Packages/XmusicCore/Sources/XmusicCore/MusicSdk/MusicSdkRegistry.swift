@@ -220,6 +220,10 @@ public final class MusicSdkRegistry: @unchecked Sendable {
         try? nativeSdk.extractMiguPlaylistId(raw: raw)
     }
 
+    public static var coreVersion: String {
+        XmusicSdk.sdkCoreVersion()
+    }
+
     public func currentSourcesInfo() -> SourcesBundleInfo {
         nativeSdk.currentSourcesInfo().toModel()
     }

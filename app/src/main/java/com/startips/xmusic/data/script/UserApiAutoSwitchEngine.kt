@@ -322,6 +322,7 @@ object UserApiAutoSwitchOrchestrator {
     sourceOrder: List<String>,
     healthTracker: UserApiHealthTracker,
     excludedPairs: Set<Pair<String, String>> = emptySet(),
+    reasonTag: String = "play",
     getCachedStatus: (apiId: String) -> UserApiStatus,
     ensureApiReady: suspend (apiId: String) -> UserApiStatus,
     resolveOnApi: suspend (apiId: String, target: MusicTrack, quality: String, forceRefresh: Boolean) -> ResolvedMusicUrl,
@@ -339,6 +340,15 @@ object UserApiAutoSwitchOrchestrator {
 
     var best: ResolvedTrackStream? = null
     var firstError: Throwable? = null
+    val trail = ArrayList<String>(4)
+
+    fun emitTrailSummary(level: String, outcome: String) {
+      if (trail.isEmpty()) return
+      onDiagnosticLog(
+        level,
+        "[$reasonTag] [${track.source}] ${track.name} (want $preferredQuality): ${trail.joinToString(" -> ")} => $outcome",
+      )
+    }
 
     fun considerCandidate(
       api: UserApiInfo,
@@ -419,6 +429,7 @@ object UserApiAutoSwitchOrchestrator {
           is UserApiStatus.Failed -> {
             val cooled = healthTracker.recordFailure(api.id, targetTrack.source, UserApiFailureKind.INIT_FAILED)
             if (cooled) onApiEnteredGlobalCooldown(api.id)
+            trail.add("${api.name}/${targetTrack.source}:init-failed")
             if (firstError == null) firstError = IllegalStateException(readyStatus.error)
             continue
           }
@@ -443,28 +454,19 @@ object UserApiAutoSwitchOrchestrator {
         try {
           val resolved = resolveOnApi(api.id, targetTrack, qualityToRequest, forceRefreshOverride)
           healthTracker.recordSuccess(api.id, targetTrack.source)
-          val prevBest = best
+          trail.add("${api.name}/${targetTrack.source}:${resolved.actualQuality}")
           val done = considerCandidate(api, targetTrack, resolved)
-          if (prevBest != null && best !== prevBest) {
-            onDiagnosticLog(
-              "info",
-              "Upgraded quality for [${targetTrack.source}] ${targetTrack.name}: ${prevBest.resolved.actualQuality} (${prevBest.apiName}) -> ${resolved.actualQuality} (${api.name})",
-            )
-          } else if (prevBest == null && api.id != primaryApiId) {
-            onDiagnosticLog(
-              "warn",
-              "Auto-switched custom source for [${targetTrack.source}] ${targetTrack.name}: ${primaryApi.name} -> ${api.name} (${resolved.actualQuality})",
-            )
-          }
           if (done) return true
         } catch (ce: CancellationException) {
           if (ce !is TimeoutCancellationException) throw ce
           val cooled = healthTracker.recordFailure(api.id, targetTrack.source, UserApiFailureKind.RESOLVE_OR_PLAY_ERROR)
           if (cooled) onApiEnteredGlobalCooldown(api.id)
+          trail.add("${api.name}/${targetTrack.source}:timeout")
           if (firstError == null) firstError = ce
         } catch (e: Exception) {
           val cooled = healthTracker.recordFailure(api.id, targetTrack.source, UserApiFailureKind.RESOLVE_OR_PLAY_ERROR)
           if (cooled) onApiEnteredGlobalCooldown(api.id)
+          trail.add("${api.name}/${targetTrack.source}:err")
           if (firstError == null) firstError = e
         }
       }
@@ -473,7 +475,14 @@ object UserApiAutoSwitchOrchestrator {
 
     // Phase 1: Original track across primary + standby custom source scripts
     if (tryTrackOnCandidates(track, preferredQuality, forceRefresh)) {
-      return best!!
+      val win = best!!
+      if (win.switchedApi || win.upgradedQuality || trail.size > 1) {
+        emitTrailSummary(
+          level = if (win.upgradedQuality) "info" else "warn",
+          outcome = "${win.apiName}/${win.effectiveTrack.source} (${win.resolved.actualQuality})",
+        )
+      }
+      return win
     }
 
     // Phase 2: Cross-platform fallback (when primary+standby failed, OR quality still below target)
@@ -522,7 +531,12 @@ object UserApiAutoSwitchOrchestrator {
           }
           probed += 1
           if (tryTrackOnCandidates(alt, preferredQuality, forceRefresh)) {
-            return best!!
+            val win = best!!
+            emitTrailSummary(
+              level = if (win.upgradedQuality) "info" else "warn",
+              outcome = "${win.apiName}/${win.effectiveTrack.source} (${win.resolved.actualQuality})",
+            )
+            return win
           }
         }
       }
@@ -531,11 +545,19 @@ object UserApiAutoSwitchOrchestrator {
     // Phase 3: Last-resort 128k downgrade retry on original track if nothing playable was found
     if (best == null && preferredQuality != "128k") {
       if (tryTrackOnCandidates(track, "128k", true)) {
-        return best!!
+        val win = best!!
+        emitTrailSummary("warn", "${win.apiName}/${win.effectiveTrack.source} (128k-fallback)")
+        return win
       }
     }
 
-    best?.let { return it }
+    best?.let { win ->
+      if (win.switchedApi || win.switchedPlatform || win.upgradedQuality || trail.size > 1) {
+        emitTrailSummary("info", "${win.apiName}/${win.effectiveTrack.source} (${win.resolved.actualQuality})")
+      }
+      return win
+    }
+    emitTrailSummary("warn", "failed")
     throw firstError ?: IllegalStateException("获取播放链接失败")
   }
 }

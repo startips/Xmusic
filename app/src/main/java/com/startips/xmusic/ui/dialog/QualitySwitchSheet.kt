@@ -406,6 +406,23 @@ fun QualitySwitchSheet(
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
+            val resolvedApiLabel = if (!isLocal) {
+              state.resolvedApiName?.takeIf { it.isNotBlank() }
+                ?: (userApiStatus as? UserApiStatus.Ready)?.name?.takeIf { it.isNotBlank() }
+            } else {
+              null
+            }
+            if (!resolvedApiLabel.isNullOrBlank()) {
+              Text(
+                text = stringResource(R.string.quality_source_subscription, resolvedApiLabel),
+                color = scheme.primary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("quality_sheet_source_api"),
+              )
+            }
             if (isLocal) {
               Text(
                 text = stringResource(R.string.quality_local_tip),

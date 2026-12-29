@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Notifications
@@ -118,6 +119,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.startips.xmusic.BuildConfig
 import com.startips.xmusic.R
 import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.AppLanguage
@@ -195,6 +197,7 @@ internal fun SettingsSheetContent(
   onOpenBackupSync: () -> Unit,
   onOpenUpdate: () -> Unit,
   onOpenRuntimeLog: () -> Unit = {},
+  onOpenAbout: () -> Unit = {},
   onClose: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -410,7 +413,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_source") {
-        SegmentedCardItem(index = 0, count = 8, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -478,6 +481,15 @@ internal fun SettingsSheetContent(
                 )
               }
             }
+
+            Text(
+              text = stringResource(R.string.settings_source_multi_switch_desc),
+              color = scheme.onSurfaceVariant,
+              fontSize = 11.5.sp,
+              fontWeight = XmusicSecondaryWeight,
+              lineHeight = 16.sp,
+              modifier = Modifier.padding(top = 6.dp),
+            )
 
             AnimatedVisibility(
               visible = sourceImportExpanded,
@@ -720,50 +732,8 @@ internal fun SettingsSheetContent(
         }
       }
 
-      item(key = "playback_auto_switch_api") {
-        SegmentedCardItem(index = 1, count = 8, modifier = Modifier.fillMaxWidth()) {
-          SettingsSwitchRow(
-            title = stringResource(R.string.settings_auto_switch_api_title),
-            subtitle = stringResource(R.string.settings_auto_switch_api_desc),
-            checked = settings.autoSwitchApiSource,
-            onCheckedChange = { enabled ->
-              AppGraph.settingsRepository.update { it.copy(autoSwitchApiSource = enabled) }
-            },
-            switchTestTag = "settings_auto_switch_api_switch",
-          )
-        }
-      }
-
-      item(key = "playback_auto_switch_quality") {
-        SegmentedCardItem(index = 2, count = 8, modifier = Modifier.fillMaxWidth()) {
-          SettingsSwitchRow(
-            title = stringResource(R.string.settings_auto_switch_quality_title),
-            subtitle = stringResource(R.string.settings_auto_switch_quality_desc),
-            checked = settings.autoSwitchQuality,
-            onCheckedChange = { enabled ->
-              AppGraph.settingsRepository.update { it.copy(autoSwitchQuality = enabled) }
-            },
-            switchTestTag = "settings_auto_switch_quality_switch",
-          )
-        }
-      }
-
-      item(key = "playback_auto_switch_platform") {
-        SegmentedCardItem(index = 3, count = 8, modifier = Modifier.fillMaxWidth()) {
-          SettingsSwitchRow(
-            title = stringResource(R.string.settings_auto_switch_platform_title),
-            subtitle = stringResource(R.string.settings_auto_switch_platform_desc),
-            checked = settings.autoSwitchPlatform,
-            onCheckedChange = { enabled ->
-              AppGraph.settingsRepository.update { it.copy(autoSwitchPlatform = enabled) }
-            },
-            switchTestTag = "settings_auto_switch_platform_switch",
-          )
-        }
-      }
-
       item(key = "playback_quality") {
-        SegmentedCardItem(index = 4, count = 8, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_play_play_quality),
@@ -788,7 +758,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_eq") {
-        SegmentedCardItem(index = 5, count = 8, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsNavRow(
             icon = Icons.Rounded.Tune,
             title = stringResource(R.string.eq_title),
@@ -804,7 +774,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_crossfade") {
-        SegmentedCardItem(index = 6, count = 8, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_play_crossfade),
             subtitle = if (settings.crossfadeDurationSec > 0) "2s" else stringResource(R.string.setting_storage_cache_off),
@@ -819,7 +789,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "playback_save_time") {
-        SegmentedCardItem(index = 7, count = 8, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_player_save_play_time),
             checked = settings.savePlayTime,
@@ -1568,7 +1538,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_lang") {
-        SegmentedCardItem(index = 0, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 7, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_lang),
@@ -1599,7 +1569,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_haptics") {
-        SegmentedCardItem(index = 1, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_common_enable_haptics),
             checked = settings.enableHaptics,
@@ -1613,7 +1583,7 @@ internal fun SettingsSheetContent(
       item(key = "general_widgets") {
         SegmentedCardItem(
           index = 2,
-          count = 6,
+          count = 7,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_widgets_section"),
@@ -1682,7 +1652,7 @@ internal fun SettingsSheetContent(
       item(key = "general_permissions") {
         SegmentedCardItem(
           index = 3,
-          count = 6,
+          count = 7,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_m4_permissions_update_section"),
@@ -1775,7 +1745,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_update") {
-        SegmentedCardItem(index = 4, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 7, modifier = Modifier.fillMaxWidth()) {
           val updateLabel = if (updateState.hasUpdate && updateState.latestVersion.isNotBlank()) {
             "v${updateState.latestVersion}"
           } else {
@@ -1802,12 +1772,27 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_log") {
-        SegmentedCardItem(index = 5, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 5, count = 7, modifier = Modifier.fillMaxWidth()) {
           RuntimeLogSettingsRow(
             onOpenRuntimeLog = {
               haptics.perform(HapticType.TICK)
               onOpenRuntimeLog()
             },
+          )
+        }
+      }
+
+      item(key = "general_about") {
+        SegmentedCardItem(index = 6, count = 7, modifier = Modifier.fillMaxWidth()) {
+          SettingsNavRow(
+            icon = Icons.Rounded.Info,
+            title = stringResource(R.string.settings_about_title),
+            trailingValue = "v${BuildConfig.VERSION_NAME}",
+            onClick = {
+              haptics.perform(HapticType.TICK)
+              onOpenAbout()
+            },
+            testTag = "settings_open_about_btn",
           )
         }
       }

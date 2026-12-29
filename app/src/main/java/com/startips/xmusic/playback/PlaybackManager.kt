@@ -129,20 +129,6 @@ sealed interface PlaybackNotice {
   data class AutoSkipStopped(
     val reason: String?,
   ) : PlaybackNotice
-
-  data class AutoSwitchedSource(
-    val apiName: String?,
-    val source: String?,
-    val actualQuality: String?,
-    val switchedApi: Boolean,
-    val switchedPlatform: Boolean,
-    val upgradedQuality: Boolean,
-  ) : PlaybackNotice
-
-  data class AutoPromotedPrimary(
-    val fromName: String?,
-    val toName: String,
-  ) : PlaybackNotice
 }
 
 @OptIn(UnstableApi::class)
@@ -188,6 +174,7 @@ class PlaybackManager(
     internal data class CachedTrackEntry(
       val trackId: String,
       val apiId: String,
+      val apiName: String? = null,
       val requestedQuality: String,
       val actualQuality: String,
       val effectiveTrackId: String,
@@ -211,6 +198,7 @@ class PlaybackManager(
           JSONObject().apply {
             put("trackId", e.trackId)
             put("apiId", e.apiId)
+            if (!e.apiName.isNullOrBlank()) put("apiName", e.apiName)
             put("requestedQuality", e.requestedQuality)
             put("actualQuality", e.actualQuality)
             put("effectiveTrackId", e.effectiveTrackId)
@@ -244,6 +232,7 @@ class PlaybackManager(
           CachedTrackEntry(
             trackId = trackId,
             apiId = apiId,
+            apiName = o.optString("apiName", "").trim().takeIf { it.isNotEmpty() },
             requestedQuality = requestedQuality.ifEmpty { actualQuality },
             actualQuality = actualQuality,
             effectiveTrackId = effectiveTrackId.ifEmpty { trackId },
@@ -637,6 +626,8 @@ class PlaybackManager(
       val durationSec: Double,
       val activeQuality: String?,
       val resolvedSource: String?,
+      val resolvedApiId: String? = null,
+      val resolvedApiName: String? = null,
       val playLaterQueue: List<MusicTrack> = emptyList(),
       val playingPlayLaterTrack: MusicTrack? = null,
       val shuffleOrder: List<Int> = emptyList(),
@@ -695,6 +686,8 @@ class PlaybackManager(
         put("durationSec", session.durationSec.coerceAtLeast(0.0))
         if (!session.activeQuality.isNullOrBlank()) put("activeQuality", session.activeQuality)
         if (!session.resolvedSource.isNullOrBlank()) put("resolvedSource", session.resolvedSource)
+        if (!session.resolvedApiId.isNullOrBlank()) put("resolvedApiId", session.resolvedApiId)
+        if (!session.resolvedApiName.isNullOrBlank()) put("resolvedApiName", session.resolvedApiName)
         put("queue", arr)
         if (laterArr.length() > 0) put("playLaterQueue", laterArr)
         session.playingPlayLaterTrack?.let { put("playingPlayLaterTrack", it.toStorageJson()) }
@@ -726,6 +719,8 @@ class PlaybackManager(
       val dur = obj.optDouble("durationSec", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
       val qual = obj.optString("activeQuality", "").takeIf { it.isNotBlank() }
       val src = obj.optString("resolvedSource", "").takeIf { it.isNotBlank() }
+      val apiId = obj.optString("resolvedApiId", "").takeIf { it.isNotBlank() }
+      val apiName = obj.optString("resolvedApiName", "").takeIf { it.isNotBlank() }
       val laterQueue = ArrayList<MusicTrack>()
       val laterArr = obj.optJSONArray("playLaterQueue")
       if (laterArr != null) {
@@ -760,6 +755,8 @@ class PlaybackManager(
         durationSec = dur,
         activeQuality = qual,
         resolvedSource = src,
+        resolvedApiId = apiId,
+        resolvedApiName = apiName,
         playLaterQueue = laterQueue,
         playingPlayLaterTrack = playingLater,
         shuffleOrder = shuffleOrder,
@@ -993,7 +990,12 @@ class PlaybackManager(
     hydrateMediaCacheIndex()
     restoreLastPlaybackSession()
     userApiRepository.onAutoPromotedPrimary = { fromName, toName ->
-      _notices.tryEmit(PlaybackNotice.AutoPromotedPrimary(fromName = fromName, toName = toName))
+      appLogRepository?.log(
+        LogLevel.WARN,
+        LogCategory.PLAYBACK,
+        "AutoSwitch",
+        "Primary source unavailable (${fromName ?: "?"}); promoted standby -> $toName",
+      )
     }
   }
 
@@ -1053,9 +1055,12 @@ class PlaybackManager(
     if (cacheKey.isNullOrBlank()) return
     if (settingsRepository.settings.value.cacheMaxSizeMb <= 0) return
     val apiId = resolved.apiId.takeIf { it.isNotBlank() } ?: currentEffectiveApiId()
+    val apiName = resolved.apiName.takeIf { it.isNotBlank() }
+      ?: userApiRepository.apis.value.firstOrNull { it.id == apiId }?.name
     val entry = CachedTrackEntry(
       trackId = track.id,
       apiId = apiId,
+      apiName = apiName,
       requestedQuality = requestedQuality,
       actualQuality = resolved.actualQuality,
       effectiveTrackId = effectiveTrack.id,
@@ -1136,8 +1141,15 @@ class PlaybackManager(
         )
       }
       val url = matched.lastUrl.ifBlank { "$CACHE_ONLY_PLACEHOLDER_PREFIX${matched.cacheKey}" }
+      val resolvedName = matched.apiName?.takeIf { it.isNotBlank() }
+        ?: userApiRepository.apis.value.firstOrNull { it.id == matched.apiId }?.name.orEmpty()
       return CachedPlaybackHit(
-        resolved = ResolvedMusicUrl(url = url, actualQuality = matched.actualQuality),
+        resolved = ResolvedMusicUrl(
+          url = url,
+          actualQuality = matched.actualQuality,
+          apiId = matched.apiId,
+          apiName = resolvedName,
+        ),
         effectiveTrack = effectiveTrack,
         cacheKey = matched.cacheKey,
       )
@@ -1146,10 +1158,13 @@ class PlaybackManager(
     // Fallback probe for tracks cached before the persistent index existed.
     val directKey = buildMediaCacheKey(track, preferredQuality)
     if (PlayerMediaCache.isCached(directKey)) {
+      val directName = userApiRepository.apis.value.firstOrNull { it.id == activeApiId }?.name.orEmpty()
       return CachedPlaybackHit(
         resolved = ResolvedMusicUrl(
           url = "$CACHE_ONLY_PLACEHOLDER_PREFIX$directKey",
           actualQuality = preferredQuality,
+          apiId = activeApiId,
+          apiName = directName,
         ),
         effectiveTrack = track,
         cacheKey = directKey,
@@ -1196,6 +1211,9 @@ class PlaybackManager(
                 isLoadingUrl = false,
                 activeQuality = session.activeQuality,
                 resolvedSource = session.resolvedSource ?: track.source,
+                resolvedApiId = session.resolvedApiId,
+                resolvedApiName = session.resolvedApiName
+                  ?: session.resolvedApiId?.let { id -> userApiRepository.apis.value.firstOrNull { it.id == id }?.name },
               )
             }
           }
@@ -1284,6 +1302,8 @@ class PlaybackManager(
       durationSec = durToSave,
       activeQuality = st.activeQuality,
       resolvedSource = st.resolvedSource,
+      resolvedApiId = st.resolvedApiId,
+      resolvedApiName = st.resolvedApiName,
       playLaterQueue = st.playLaterQueue,
       playingPlayLaterTrack = if (st.isPlayingPlayLater) track else null,
       shuffleOrder = shuffleSnap?.order.orEmpty(),
@@ -1770,6 +1790,7 @@ class PlaybackManager(
           track = track,
           preferredQuality = targetQuality,
           forceRefresh = true,
+          reasonTag = "quality",
         )
         val resolved = stream.resolved
         val effectiveTrack = stream.effectiveTrack
@@ -1809,24 +1830,18 @@ class PlaybackManager(
               errorMessage = null,
             )
           }
-          if (stream.switchedApi || stream.switchedPlatform || stream.upgradedQuality) {
-            _notices.tryEmit(
-              PlaybackNotice.AutoSwitchedSource(
-                apiName = stream.apiName.takeIf { it.isNotBlank() },
-                source = effectiveTrack.source.takeIf { stream.switchedPlatform },
-                actualQuality = resolved.actualQuality,
-                switchedApi = stream.switchedApi,
-                switchedPlatform = stream.switchedPlatform,
-                upgradedQuality = stream.upgradedQuality,
-              ),
-            )
-          }
           val elapsedMs = (System.nanoTime() - loadStartNs) / 1_000_000L
+          val apiSuffix = stream.apiName.takeIf { it.isNotBlank() }?.let { " via $it" }.orEmpty()
+          val switchFlags = buildList {
+            if (stream.switchedApi) add("api")
+            if (stream.switchedPlatform) add("${track.source}->${effectiveTrack.source}")
+            if (stream.upgradedQuality) add("upgraded")
+          }.takeIf { it.isNotEmpty() }?.joinToString(",", prefix = " [auto:", postfix = "]").orEmpty()
           appLogRepository?.log(
             LogLevel.INFO,
             LogCategory.PLAYBACK,
             "Quality",
-            "Switched quality for [${effectiveTrack.source}] ${track.name}: ${st.activeQuality ?: "?"} -> ${resolved.actualQuality} (${elapsedMs}ms)",
+            "Switched quality for [${effectiveTrack.source}] ${track.name}: ${st.activeQuality ?: "?"} -> ${resolved.actualQuality}$apiSuffix$switchFlags (${elapsedMs}ms)",
           )
         }
         scheduleNextTrackPrefetch()
@@ -2292,6 +2307,7 @@ class PlaybackManager(
                 preferredQuality = preferredQuality,
                 forceRefresh = forceRefreshUrl,
                 excludedPairs = excludedPairs,
+                reasonTag = "play",
               )
               autoSwitchStream = stream
               stream.resolved to stream.effectiveTrack
@@ -2371,20 +2387,6 @@ class PlaybackManager(
               errorMessage = null,
             )
           }
-          autoSwitchStream?.let { s ->
-            if (s.switchedApi || s.switchedPlatform || s.upgradedQuality) {
-              _notices.tryEmit(
-                PlaybackNotice.AutoSwitchedSource(
-                  apiName = s.apiName.takeIf { it.isNotBlank() },
-                  source = effectiveTrack.source.takeIf { s.switchedPlatform },
-                  actualQuality = resolved.actualQuality,
-                  switchedApi = s.switchedApi,
-                  switchedPlatform = s.switchedPlatform,
-                  upgradedQuality = s.upgradedQuality,
-                ),
-              )
-            }
-          }
           val elapsedMs = (System.nanoTime() - loadStartNs) / 1_000_000L
           val srcDesc = if (localPlayable != null) {
             if (track.isLocal) "local" else "${track.source}/offline"
@@ -2396,11 +2398,19 @@ class PlaybackManager(
             }
             if (fromMediaCache) "$baseSrc/cache" else baseSrc
           }
+          val apiSuffix = resolved.apiName.takeIf { it.isNotBlank() }?.let { " via $it" }.orEmpty()
+          val switchSuffix = autoSwitchStream?.let { s ->
+            buildList {
+              if (s.switchedApi) add("api")
+              if (s.switchedPlatform) add("platform")
+              if (s.upgradedQuality) add("quality-upgrade")
+            }.takeIf { it.isNotEmpty() }?.joinToString(",", prefix = " [auto:", postfix = "]").orEmpty()
+          }.orEmpty()
           appLogRepository?.log(
             LogLevel.INFO,
             LogCategory.PLAYBACK,
             "Play",
-            "Loaded [$srcDesc] ${track.name} (${resolved.actualQuality}, ${elapsedMs}ms)",
+            "Loaded [$srcDesc] ${track.name} (${resolved.actualQuality}$apiSuffix$switchSuffix, ${elapsedMs}ms)",
           )
           syncWidgetState(partialOnly = false)
         }
@@ -2465,6 +2475,7 @@ class PlaybackManager(
     preferredQuality: String,
     forceRefresh: Boolean,
     excludedPairs: Set<Pair<String, String>> = emptySet(),
+    reasonTag: String = "play",
   ): ResolvedTrackStream {
     return userApiRepository.resolveMusicUrlWithAutoSwitch(
       track = track,
@@ -2472,6 +2483,7 @@ class PlaybackManager(
       musicSdkRegistry = musicSdkRegistry,
       forceRefresh = forceRefresh,
       excludedPairs = excludedPairs,
+      reasonTag = reasonTag,
     )
   }
 
@@ -2916,6 +2928,7 @@ class PlaybackManager(
               track = nextTrack,
               preferredQuality = preferredQuality,
               forceRefresh = false,
+              reasonTag = "prefetch",
             )
             stream.resolved to stream.effectiveTrack
           }
@@ -3054,6 +3067,8 @@ class PlaybackManager(
         isAutoSkipping = false,
         activeQuality = prepared?.resolved?.actualQuality ?: it.activeQuality,
         resolvedSource = effectiveSource,
+        resolvedApiId = prepared?.takeIf { p -> !p.isLocal }?.resolved?.apiId?.takeIf { id -> id.isNotBlank() },
+        resolvedApiName = prepared?.takeIf { p -> !p.isLocal }?.resolved?.apiName?.takeIf { n -> n.isNotBlank() },
         audioFormat = binder?.controller?.getAudioFormat(),
         statusHint = if (prepared != null && !prepared.isLocal && prepared.effectiveTrack.source != track.source) {
           "${track.source} -> ${prepared.effectiveTrack.source}"

@@ -4,9 +4,17 @@ import UniformTypeIdentifiers
 import XmusicCore
 
 struct SettingsView: View {
+    private enum LogFilterGroup: String, CaseIterable, Identifiable {
+        case all
+        case error
+        case playbackSource
+        case other
+
+        var id: String { rawValue }
+    }
+
     @Environment(AppStateModel.self) private var app
-    @State private var logCategoryFilter: LogCategory? = nil
-    @State private var logLevelFilter: Int = 0
+    @State private var logFilter: LogFilterGroup = .all
     @State private var logSearchQuery: String = ""
 
     var body: some View {
@@ -376,47 +384,10 @@ struct SettingsView: View {
 
                 statusBanner
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle(isOn: Binding(
-                        get: { app.settings.autoSwitchApiSource },
-                        set: { app.settings.autoSwitchApiSource = $0; app.persistSettings() }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("settings.sources.auto_switch_api")
-                                .font(.system(size: 13, weight: .medium))
-                            Text("settings.sources.auto_switch_api_desc")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Toggle(isOn: Binding(
-                        get: { app.settings.autoSwitchQuality },
-                        set: { app.settings.autoSwitchQuality = $0; app.persistSettings() }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("settings.sources.auto_switch_quality")
-                                .font(.system(size: 13, weight: .medium))
-                            Text("settings.sources.auto_switch_quality_desc")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Toggle(isOn: Binding(
-                        get: { app.settings.autoSwitchPlatform },
-                        set: { app.settings.autoSwitchPlatform = $0; app.persistSettings() }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("settings.sources.auto_switch_platform")
-                                .font(.system(size: 13, weight: .medium))
-                            Text("settings.sources.auto_switch_platform_desc")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
+                Text("settings.sources.multi_switch_desc")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Divider()
 
@@ -900,14 +871,21 @@ struct SettingsView: View {
     private var filteredLogEntries: [LogEntry] {
         let query = logSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return app.logEntries.filter { entry in
-            if let cat = logCategoryFilter, entry.category != cat {
-                return false
-            }
-            if logLevelFilter == 1 && entry.level == .info {
-                return false
-            }
-            if logLevelFilter == 2 && entry.level != .error {
-                return false
+            switch logFilter {
+            case .all:
+                break
+            case .error:
+                if entry.level == .info && entry.category != .crash {
+                    return false
+                }
+            case .playbackSource:
+                if entry.category != .playback && entry.category != .userApi && entry.category != .sdk {
+                    return false
+                }
+            case .other:
+                if entry.category != .sync && entry.category != .data && entry.category != .radio && entry.category != .app {
+                    return false
+                }
             }
             if !query.isEmpty {
                 let haystack = "\(entry.tag) \(entry.category.rawValue) \(entry.message)".lowercased()
@@ -921,20 +899,15 @@ struct SettingsView: View {
 
     private var logsTab: some View {
         let displayed = Array(filteredLogEntries.reversed())
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(
-                        format: String(localized: "settings.logs.summary"),
-                        Int64(displayed.count),
-                        AppLogRepository.formatByteSize(app.logFileSizeBytes)
-                    ))
-                    .font(.system(size: 12, weight: .semibold))
-                    .monospacedDigit()
-                    Text(app.logFileURL.lastPathComponent)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
+                Text(String(
+                    format: String(localized: "settings.logs.summary"),
+                    Int64(displayed.count),
+                    AppLogRepository.formatByteSize(app.logFileSizeBytes)
+                ))
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
                 Spacer()
                 HStack(spacing: 6) {
                     LiquidGlassCircleButton(systemImage: "arrow.clockwise", fontSize: 11.5, size: 26) {
@@ -950,46 +923,26 @@ struct SettingsView: View {
                         exportLogsWithPanel()
                     }
 
-                    logToolbarGlassButton("settings.logs.reveal") {
-                        app.revealLogFileInFinder()
-                    }
-
                     logToolbarGlassButton("settings.logs.clear", destructive: true) {
                         app.clearLogs()
                     }
                 }
             }
 
-            HStack(spacing: 18) {
-                Toggle("settings.logs.user_api", isOn: settingBinding(\.enableUserApiLog))
-                Toggle("settings.logs.sync", isOn: settingBinding(\.enableSyncLog))
-            }
-            .toggleStyle(.checkbox)
-            .font(.system(size: 12))
-
             HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    logFilterPill(title: String(localized: "settings.logs.category.all"), group: .all)
+                    logFilterPill(title: String(localized: "settings.logs.filter.error"), group: .error)
+                    logFilterPill(title: String(localized: "settings.logs.filter.playback_source"), group: .playbackSource)
+                    logFilterPill(title: String(localized: "settings.logs.filter.other"), group: .other)
+                }
+                Spacer(minLength: 4)
                 LiquidGlassSearchField(
                     placeholder: "settings.logs.search_placeholder",
                     text: $logSearchQuery,
                     compact: true
                 )
-                Picker("", selection: $logLevelFilter) {
-                    Text("settings.logs.level.all").tag(0)
-                    Text("settings.logs.level.warn_error").tag(1)
-                    Text("settings.logs.level.error_only").tag(2)
-                }
-                .labelsHidden()
-                .frame(width: 148)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    logCategoryPill(title: String(localized: "settings.logs.category.all"), category: nil)
-                    ForEach(LogCategory.allCases) { category in
-                        logCategoryPill(title: category.rawValue, category: category)
-                    }
-                }
-                .padding(.vertical, 2)
+                .frame(maxWidth: 210)
             }
 
             Divider()
@@ -1040,10 +993,10 @@ struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    private func logCategoryPill(title: String, category: LogCategory?) -> some View {
-        let selected = logCategoryFilter == category
+    private func logFilterPill(title: String, group: LogFilterGroup) -> some View {
+        let selected = logFilter == group
         return Button {
-            logCategoryFilter = category
+            logFilter = group
         } label: {
             Text(title)
                 .font(.system(size: 11, weight: selected ? .semibold : .medium))
@@ -1110,18 +1063,151 @@ struct SettingsView: View {
     private var aboutTab: some View {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-        return VStack(spacing: 8) {
-            Image(systemName: "waveform.circle.fill")
-                .font(.system(size: 48))
-                .foregroundStyle(app.effectiveAccentColor)
-            Text("app.name")
-                .font(.system(size: 18, weight: .bold))
-            Text("\(ver) (\(build))")
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(spacing: 6) {
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.system(size: 46))
+                        .foregroundStyle(app.effectiveAccentColor)
+                    Text("app.name")
+                        .font(.system(size: 19, weight: .bold))
+                    Text("v\(ver) (\(build)) · SDK v\(app.sdkCoreVersion)")
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(app.effectiveAccentColor)
+                    Text("about.tagline")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("about.section.repos")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    aboutLinkRow(
+                        icon: "chevron.left.forwardslash.chevron.right",
+                        titleKey: "about.repo.main.title",
+                        subtitleKey: "about.repo.main.desc",
+                        urlString: "https://github.com/startips/Xmusic"
+                    )
+                    aboutLinkRow(
+                        icon: "cpu",
+                        titleKey: "about.repo.sdk.title",
+                        subtitleKey: "about.repo.sdk.desc",
+                        urlString: "https://github.com/startips/xmusic-sdk"
+                    )
+                    aboutLinkRow(
+                        icon: "ladybug",
+                        titleKey: "about.repo.issues.title",
+                        subtitleKey: "about.repo.issues.desc",
+                        urlString: "https://github.com/startips/Xmusic/issues"
+                    )
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("about.section.license")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    aboutLinkRow(
+                        icon: "doc.plaintext",
+                        titleKey: "about.license.title",
+                        subtitleKey: "about.license.desc",
+                        urlString: "https://github.com/startips/Xmusic/blob/dev/LICENSE"
+                    )
+
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "heart")
+                            .font(.system(size: 13))
+                            .foregroundStyle(app.effectiveAccentColor)
+                            .frame(width: 20, alignment: .center)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("about.credits.title")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("about.credits.desc")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("about.section.disclaimer")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("about.disclaimer.1")
+                        Text("about.disclaimer.2")
+                        Text("about.disclaimer.3")
+                        Text("about.disclaimer.4")
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.primary.opacity(0.04))
+                    )
+                }
+            }
+            .padding(20)
         }
-        .frame(maxWidth: .infinity, minHeight: 240)
-        .padding(24)
+    }
+
+    private func aboutLinkRow(
+        icon: String,
+        titleKey: LocalizedStringKey,
+        subtitleKey: LocalizedStringKey,
+        urlString: String
+    ) -> some View {
+        Button {
+            if let url = URL(string: urlString) {
+                NSWorkspace.shared.open(url)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 13))
+                    .foregroundStyle(app.effectiveAccentColor)
+                    .frame(width: 20, alignment: .center)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(titleKey)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Text(subtitleKey)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.035))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

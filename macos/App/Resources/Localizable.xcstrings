@@ -4769,108 +4769,6 @@
         }
       }
     },
-    "settings.sources.auto_switch_api": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-Switch Custom Source"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动切换备用音源"
-          }
-        }
-      }
-    },
-    "settings.sources.auto_switch_api_desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try standby custom source scripts on failure before switching platforms"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "失败时优先尝试备用音源脚本保原曲，再跨平台换源"
-          }
-        }
-      }
-    },
-    "settings.sources.auto_switch_quality": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upgrade When Quality Below Target"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音质不达标自动切源"
-          }
-        }
-      }
-    },
-    "settings.sources.auto_switch_quality_desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Probe standby scripts & platforms when resolved quality is lower than preferred"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "解析音质低于偏好时，自动尝试备用音源或平台获取更高音质"
-          }
-        }
-      }
-    },
-    "settings.sources.auto_switch_platform": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cross-Platform Auto-Fallback"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跨平台自动换源"
-          }
-        }
-      }
-    },
-    "settings.sources.auto_switch_platform_desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Match equivalent tracks on other music platforms if current source fails"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原平台解析失败或音质不足时，自动匹配其他平台同名曲目"
-          }
-        }
-      }
-    },
     "settings.sources.badge_cooldown": {
       "extractionState": "manual",
       "localizations": {
@@ -4939,36 +4837,376 @@
         }
       }
     },
-    "toast.auto_upgraded_quality": {
+    "settings.sources.multi_switch_desc": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upgraded to %2$@ via %1$@"
+            "value": "Supports multiple sources with automatic priority failover, quality upgrade, and cross-platform fallback"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已通过 %1$@ 升级至 %2$@ 音质"
+            "value": "支持导入多个音源并按优先级自动切换（失败或音质不达标时优先切备用源，再跨平台换源）"
           }
         }
       }
     },
-    "toast.auto_promoted_primary": {
+    "about.tagline": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Primary source unavailable; switched to %@"
+            "value": "A cross-platform music player built with native UI and a Rust audio source runtime"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "主音源不可用，已自动切换至 %@"
+            "value": "基于原生技术栈与 Rust 音源底座构建的跨平台音乐播放器"
+          }
+        }
+      }
+    },
+    "about.section.repos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-Source Repositories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源仓库与链接"
+          }
+        }
+      }
+    },
+    "about.repo.main.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xmusic Main Repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xmusic 主仓库"
+          }
+        }
+      }
+    },
+    "about.repo.main.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Android & macOS clients and Cloud Sync server source code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Android / macOS 客户端与 Cloud Sync 服务端源码"
+          }
+        }
+      }
+    },
+    "about.repo.sdk.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xmusic-sdk Core Runtime"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xmusic-sdk 音源底座"
+          }
+        }
+      }
+    },
+    "about.repo.sdk.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cross-platform Rust music source SDK (wasmi + QuickJS-NG)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rust 跨平台音源运行时（wasmi + QuickJS-NG）"
+          }
+        }
+      }
+    },
+    "about.repo.issues.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feedback & Issues"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "问题反馈（Issues）"
+          }
+        }
+      }
+    },
+    "about.repo.issues.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report bugs, suggest features, or browse release history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提交 Bug、功能建议或查看发布记录"
+          }
+        }
+      }
+    },
+    "about.section.license": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "License & Acknowledgments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源协议与致谢"
+          }
+        }
+      }
+    },
+    "about.license.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apache License 2.0"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apache License 2.0"
+          }
+        }
+      }
+    },
+    "about.license.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free and open-source software — view full license text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自由开源协议发行 — 点击查看完整协议文本"
+          }
+        }
+      }
+    },
+    "about.credits.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acknowledgments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特别致谢"
+          }
+        }
+      }
+    },
+    "about.credits.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Special thanks to lx-music-mobile (lyswhut) for early design inspiration and custom source / sync protocol ecosystem compatibility."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "感谢 lx-music-mobile（lyswhut）在项目早期提供的设计灵感，以及自定义音源与同步协议生态兼容。"
+          }
+        }
+      }
+    },
+    "about.section.disclaimer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disclaimer & Copyright"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "免责与版权声明"
+          }
+        }
+      }
+    },
+    "about.disclaimer.1": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Data Sources: This app does not store or provide copyrighted audio files. Online stream URLs are resolved solely by third-party custom source scripts imported by the user; this app is not responsible for the availability or accuracy of external scripts or links."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. 数据来源：本软件本身不存储、不提供任何受版权保护的音频文件；在线播放链接均由用户自行导入的第三方自定义音源脚本解析返回，本软件不对第三方脚本及外部链接的准确性或可用性负责。"
+          }
+        }
+      }
+    },
+    "about.disclaimer.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2. Copyright Notice: Copyright of cached or downloaded audio and artwork belongs to their original rightsholders. Please respect copyright, support official releases, and delete test data within 24 hours."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2. 版权提示：缓存或下载的音频与封面数据版权归原权利人所有，请尊重版权、支持正版，并在 24 小时内清除测试产生的版权数据。"
+          }
+        }
+      }
+    },
+    "about.disclaimer.3": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3. Non-Commercial Use: This project is completely free and open-source for learning audio engines and client architecture. No commercial cooperation or donations are accepted. Do not use in violation of local laws."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3. 非商业与合规：本项目完全免费且开源，仅用于音频引擎与客户端架构学习交流，不接受任何商业合作或捐赠，禁止在违反当地法律法规的情况下使用。"
+          }
+        }
+      }
+    },
+    "about.disclaimer.4": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4. Limitation of Liability: To the fullest extent permitted by applicable law, the developer is not liable for any direct or indirect damages arising from the use or inability to use this software."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4. 免责条款：在适用法律允许的最大范围内，因使用或无法使用本软件所产生的任何直接或间接损失，开发者不承担责任。"
+          }
+        }
+      }
+    },
+    "settings.logs.filter.error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Errors"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "异常"
+          }
+        }
+      }
+    },
+    "settings.logs.filter.playback_source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback & Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放与音源"
+          }
+        }
+      }
+    },
+    "settings.logs.filter.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他"
           }
         }
       }

@@ -1418,10 +1418,12 @@ fun PlayDetailOverlay(
     // Audio Quality Switch Sheet
     if (showQualitySheet) {
       val userApiStatus by AppGraph.userApiRepository.status.collectAsStateWithLifecycle()
+      val userApiStatusesById by AppGraph.userApiRepository.statusesById.collectAsStateWithLifecycle()
+      val effectiveApiStatus = state.resolvedApiId?.let { userApiStatusesById[it] } ?: userApiStatus
       QualitySwitchSheet(
         state = state,
         preferredQuality = preferredQuality,
-        userApiStatus = userApiStatus,
+        userApiStatus = effectiveApiStatus,
         formatSummary = detailedFormatSummary,
         onSelectQuality = onSelectQuality,
         onDismiss = { showQualitySheet = false },

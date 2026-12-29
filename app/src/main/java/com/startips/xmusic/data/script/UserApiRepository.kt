@@ -212,6 +212,28 @@ class UserApiRepository(
     priorityIds = settingsRepository.settings.value.apiSourcePriority,
   )
 
+  fun buildMultiSourceDiagnosticSummary(): String {
+    val ordered = orderedApis()
+    if (ordered.isEmpty()) return "none"
+    val settings = settingsRepository.settings.value
+    val disabled = settings.apiSourceDisabledFallbackIds.toSet()
+    val byId = _statusesById.value
+    val nowMs = System.currentTimeMillis()
+    val active = activeApiId.ifBlank { settings.apiSource }
+    return ordered.mapIndexed { idx, api ->
+      val role = if (api.id == active) "Primary" else if (api.id in disabled) "Disabled" else "Standby"
+      val statusStr = when (val st = byId[api.id]) {
+        is UserApiStatus.Ready -> "Ready(${st.sources.keys.sorted().joinToString(",")})"
+        is UserApiStatus.Failed -> "Failed"
+        is UserApiStatus.Initializing -> "Init"
+        else -> "Idle"
+      }
+      val coolUntil = healthTracker.cooldownUntilMs(api.id, null, nowMs)
+      val coolStr = if (coolUntil > nowMs) ",Cooldown(${(coolUntil - nowMs) / 1000}s)" else ""
+      "#${idx + 1} ${api.name}[$role,$statusStr$coolStr]"
+    }.joinToString(" | ")
+  }
+
   fun statusFor(apiId: String): UserApiStatus {
     val cached = _statusesById.value[apiId]
     if (cached != null) return cached
@@ -769,6 +791,7 @@ class UserApiRepository(
     musicSdkRegistry: MusicSdkRegistry,
     forceRefresh: Boolean = false,
     excludedPairs: Set<Pair<String, String>> = emptySet(),
+    reasonTag: String = "play",
   ): ResolvedTrackStream {
     hydratedDeferred.await()
     val settings = settingsRepository.settings.value
@@ -790,6 +813,7 @@ class UserApiRepository(
         sourceOrder = settings.sourceOrder,
         healthTracker = healthTracker,
         excludedPairs = excludedPairs,
+        reasonTag = reasonTag,
         getCachedStatus = { id -> _statusesById.value[id] ?: UserApiStatus.Idle },
         ensureApiReady = { id -> ensureApiReady(id, setActive = (id == activeApiId)) },
         resolveOnApi = { id, target, quality, refresh ->

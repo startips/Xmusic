@@ -266,23 +266,24 @@ public final class AppLogRepository: @unchecked Sendable {
     public func buildDiagnosticsHeader(
         appVersion: String,
         buildNumber: String,
-        activeApiSummary: String? = nil
+        activeApiSummary: String? = nil,
+        sdkVersion: String = ""
     ) -> String {
         let st = getSettings()
         let ts = Self.timestampFormatterLock.withLock {
             Self.headerFormatter.string(from: Date())
         }
         let osVer = ProcessInfo.processInfo.operatingSystemVersionString
+        let sdkPart = sdkVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " · SDK v\(sdkVersion)"
         var lines: [String] = [
             "=== Xmusic Runtime Diagnostics ===",
             "Exported: \(ts)",
-            "App: v\(appVersion.isEmpty ? "0.0.0" : appVersion) (\(buildNumber.isEmpty ? "0" : buildNumber)) · macOS",
+            "App: v\(appVersion.isEmpty ? "0.0.0" : appVersion) (\(buildNumber.isEmpty ? "0" : buildNumber))\(sdkPart) · macOS",
             "OS: \(osVer)",
             "Theme: \(st.themeMode.rawValue)/\(st.themeSeedId) · Quality: \(st.playQuality) · CacheLimit: \(st.cacheMaxSizeMb)MB",
-            "Logs: userApi=\(st.enableUserApiLog), sync=\(st.enableSyncLog)",
         ]
         if let activeApiSummary, !activeApiSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            lines.append("UserApi: \(activeApiSummary)")
+            lines.append("UserApis: \(activeApiSummary)")
         }
         lines.append("==================================")
         return lines.joined(separator: "\n")
@@ -293,7 +294,8 @@ public final class AppLogRepository: @unchecked Sendable {
         includeHeader: Bool = true,
         appVersion: String = "",
         buildNumber: String = "",
-        activeApiSummary: String? = nil
+        activeApiSummary: String? = nil,
+        sdkVersion: String = ""
     ) -> String {
         let list = customEntries ?? snapshot().entries
         let body = list.map { Self.formatEntryLine($0) }.joined(separator: "\n")
@@ -301,7 +303,8 @@ public final class AppLogRepository: @unchecked Sendable {
         let header = buildDiagnosticsHeader(
             appVersion: appVersion,
             buildNumber: buildNumber,
-            activeApiSummary: activeApiSummary
+            activeApiSummary: activeApiSummary,
+            sdkVersion: sdkVersion
         )
         return body.isEmpty ? header : "\(header)\n\(body)"
     }
@@ -309,13 +312,15 @@ public final class AppLogRepository: @unchecked Sendable {
     public func readFullDiskLogWithHeader(
         appVersion: String,
         buildNumber: String,
-        activeApiSummary: String? = nil
+        activeApiSummary: String? = nil,
+        sdkVersion: String = ""
     ) -> String {
         flushSync()
         let header = buildDiagnosticsHeader(
             appVersion: appVersion,
             buildNumber: buildNumber,
-            activeApiSummary: activeApiSummary
+            activeApiSummary: activeApiSummary,
+            sdkVersion: sdkVersion
         )
         let diskBody: String = ioQueue.sync {
             if let data = try? Data(contentsOf: self.logFileURL), !data.isEmpty {

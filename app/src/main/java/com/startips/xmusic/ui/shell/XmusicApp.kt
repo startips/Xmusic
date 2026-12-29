@@ -219,6 +219,7 @@ import com.startips.xmusic.ui.dialog.ListeningStatsSheet
 import com.startips.xmusic.ui.dialog.LocalTagEditorSheet
 import com.startips.xmusic.ui.dialog.LyricPosterSheet
 import com.startips.xmusic.ui.dialog.RuntimeLogSheet
+import com.startips.xmusic.ui.dialog.AboutSheet
 import com.startips.xmusic.ui.dialog.SettingsSheetContent
 import com.startips.xmusic.ui.dialog.SleepTimerSheet
 import com.startips.xmusic.ui.dialog.TrackActionSheet
@@ -297,6 +298,7 @@ fun XmusicApp() {
   var showBackupSyncSheet by rememberSaveable { mutableStateOf(false) }
   var showUpdateSheet by rememberSaveable { mutableStateOf(false) }
   var showRuntimeLogSheet by rememberSaveable { mutableStateOf(false) }
+  var showAboutSheet by rememberSaveable { mutableStateOf(false) }
 
   val latestUpdateChannel by rememberUpdatedState(settings.updateChannel)
   LaunchedEffect(settings.updateChannel) {
@@ -349,29 +351,6 @@ fun XmusicApp() {
           )
           is PlaybackNotice.AutoSkipStopped -> currentResources.getString(
             R.string.playback_auto_skip_stopped_snackbar,
-          )
-          is PlaybackNotice.AutoSwitchedSource -> {
-            val labelParts = buildList {
-              notice.source?.uppercase()?.let { add(it) }
-              notice.apiName?.takeIf { notice.switchedApi && it.isNotBlank() }?.let { add(it) }
-            }
-            val target = labelParts.joinToString(" · ").ifBlank { notice.apiName.orEmpty() }
-            if (notice.upgradedQuality && !notice.actualQuality.isNullOrBlank()) {
-              currentResources.getString(
-                R.string.playback_auto_upgraded_quality_snackbar,
-                target,
-                notice.actualQuality.uppercase(),
-              )
-            } else {
-              currentResources.getString(
-                R.string.playback_auto_switched_source_snackbar,
-                target,
-              )
-            }
-          }
-          is PlaybackNotice.AutoPromotedPrimary -> currentResources.getString(
-            R.string.playback_auto_promoted_primary_snackbar,
-            notice.toName,
           )
         }
         snackbarController.show(msg)
@@ -697,6 +676,9 @@ fun XmusicApp() {
             onOpenRuntimeLog = {
               showRuntimeLogSheet = true
             },
+            onOpenAbout = {
+              showAboutSheet = true
+            },
             onClose = { sheetScope.dismiss() },
           )
         }
@@ -937,6 +919,10 @@ fun XmusicApp() {
           settings = settings,
           onDismiss = { showRuntimeLogSheet = false },
         )
+      }
+
+      if (showAboutSheet) {
+        AboutSheet(onDismiss = { showAboutSheet = false })
       }
 
       val snackbarBottomPadding = when {
