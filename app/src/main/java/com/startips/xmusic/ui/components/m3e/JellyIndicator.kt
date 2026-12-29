@@ -1,17 +1,29 @@
 package com.startips.xmusic.ui.components.m3e
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import com.startips.xmusic.ui.theme.XmusicMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -91,10 +103,58 @@ internal fun computeScrubSpanBounds(
   return s to e
 }
 
-private class ScrubHandoffState {
-  var startPx: Float = 0f
-  var endPx: Float = 0f
-  var pendingHandoff: Boolean by mutableStateOf(false)
+/**
+ * Holder for the animated jelly pill. [geometry] reads animation state, so read it inside a
+ * draw/layout lambda (see [jellyPill]) to keep the slide out of the composition phase.
+ */
+@Stable
+class JellySpanState internal constructor(initialStart: Float, initialEnd: Float) {
+  internal val startAnim = Animatable(initialStart)
+  internal val endAnim = Animatable(initialEnd)
+  internal var pendingHandoff by mutableStateOf(false)
+  internal var scrubStartPx = 0f
+  internal var scrubEndPx = 0f
+  internal var totalSpanPx by mutableFloatStateOf(0f)
+  internal var slotSpanPx by mutableFloatStateOf(0f)
+  internal var reducedMotion by mutableStateOf(false)
+  internal var scrubCenterPx: () -> Float? = { null }
+
+  val geometry: JellySpanGeometry
+    get() {
+      val total = totalSpanPx
+      val slot = slotSpanPx
+      if (total <= 0f || slot <= 0f) {
+        return JellySpanGeometry(startPx = 0f, lengthPx = 0f, crossAxisScale = 1f)
+      }
+      val scrub = scrubCenterPx()
+      val rawStart: Float
+      val rawEnd: Float
+      if (scrub != null) {
+        val (s, e) = computeScrubSpanBounds(scrub, slot, total)
+        scrubStartPx = s
+        scrubEndPx = e
+        rawStart = s
+        rawEnd = e
+      } else if (pendingHandoff) {
+        rawStart = scrubStartPx
+        rawEnd = scrubEndPx
+      } else {
+        rawStart = startAnim.value
+        rawEnd = endAnim.value
+      }
+      val clampedStart = minOf(rawStart, rawEnd).coerceIn(0f, total)
+      val clampedEnd = maxOf(rawStart, rawEnd).coerceIn(clampedStart, total)
+      val length = (clampedEnd - clampedStart).coerceAtLeast(slot * 0.55f)
+      return JellySpanGeometry(
+        startPx = clampedStart.coerceAtMost((total - length).coerceAtLeast(0f)),
+        lengthPx = length.coerceAtMost(total),
+        crossAxisScale = if (reducedMotion || scrub != null) {
+          1f
+        } else {
+          computeJellyCrossAxisScale(currentSpanPx = length, restSpanPx = slot)
+        },
+      )
+    }
 }
 
 /**
@@ -104,8 +164,8 @@ private class ScrubHandoffState {
  * bounce while the trailing (start) edge follows slightly behind, stretching the capsule mid-flight
  * and snapping back into place upon landing. Moving backward swaps lead and trail.
  *
- * When [scrubCenterPx] is non-null (active finger hold/drag-to-scrub), the capsule tracks the
- * finger synchronously at 0-frame latency within `[0, totalSpanPx]` and hands off seamlessly to
+ * When [scrubCenterPx] yields a value (active finger hold/drag-to-scrub), the capsule tracks the
+ * finger synchronously within `[0, totalSpanPx]` and hands off seamlessly to
  * [XmusicMotion.jellySettle] on release without any 1-frame jump.
  */
 @Composable
@@ -114,8 +174,9 @@ fun rememberJellySpan(
   count: Int,
   totalSpanPx: Float,
   reducedMotion: Boolean,
-  scrubCenterPx: Float? = null,
-): JellySpanGeometry {
+  isScrubbing: Boolean = false,
+  scrubCenterPx: () -> Float? = { null },
+): JellySpanState {
   val safeCount = count.coerceAtLeast(1)
   val safeIndex = activeIndex.coerceIn(0, safeCount - 1)
   val slotSpan = if (totalSpanPx > 0f) totalSpanPx / safeCount.toFloat() else 0f
@@ -123,107 +184,97 @@ fun rememberJellySpan(
   val targetStart = slotSpan * safeIndex
   val targetEnd = targetStart + slotSpan
 
-  val startAnim = remember { Animatable(targetStart) }
-  val endAnim = remember { Animatable(targetEnd) }
-  val scrubHandoff = remember { ScrubHandoffState() }
+  val state = remember { JellySpanState(targetStart, targetEnd) }
   var initialized by remember { mutableStateOf(false) }
   var lastIndex by remember { mutableIntStateOf(safeIndex) }
   var lastTotalSpan by remember { mutableStateOf(totalSpanPx) }
+  SideEffect {
+    state.reducedMotion = reducedMotion
+    state.scrubCenterPx = scrubCenterPx
+  }
 
   // Snap immediately on first valid measurement or container resize (rotation/profile change)
   LaunchedEffect(totalSpanPx, safeCount) {
     if (totalSpanPx <= 0f) return@LaunchedEffect
-    if (!initialized || abs(totalSpanPx - lastTotalSpan) > 1f) {
-      startAnim.snapTo(targetStart)
-      endAnim.snapTo(targetEnd)
-      scrubHandoff.startPx = targetStart
-      scrubHandoff.endPx = targetEnd
-      scrubHandoff.pendingHandoff = false
+    if (!initialized || abs(totalSpanPx - lastTotalSpan) > 1f || state.slotSpanPx != slotSpan) {
+      state.startAnim.snapTo(targetStart)
+      state.endAnim.snapTo(targetEnd)
+      state.pendingHandoff = false
+      state.totalSpanPx = totalSpanPx
+      state.slotSpanPx = slotSpan
       lastIndex = safeIndex
       lastTotalSpan = totalSpanPx
       initialized = true
     }
   }
 
-  val isScrubbing = scrubCenterPx != null && totalSpanPx > 0f && slotSpan > 0f
-
   // Asynchronous leading/trailing spring on tap, or seamless settle from exact release position
   LaunchedEffect(safeIndex, isScrubbing, reducedMotion, initialized) {
     if (!initialized || totalSpanPx <= 0f) return@LaunchedEffect
-    if (isScrubbing) {
-      lastIndex = safeIndex
-      return@LaunchedEffect
-    }
-    if (scrubHandoff.pendingHandoff) {
-      startAnim.snapTo(scrubHandoff.startPx)
-      endAnim.snapTo(scrubHandoff.endPx)
-      scrubHandoff.pendingHandoff = false
-      lastIndex = safeIndex
-      if (reducedMotion) {
-        launch { startAnim.animateTo(targetStart, tween(120, easing = FastOutSlowInEasing)) }
-        launch { endAnim.animateTo(targetEnd, tween(120, easing = FastOutSlowInEasing)) }
-      } else {
-        launch { startAnim.animateTo(targetStart, XmusicMotion.jellySettle()) }
-        launch { endAnim.animateTo(targetEnd, XmusicMotion.jellySettle()) }
-      }
-      return@LaunchedEffect
-    }
     val prev = lastIndex
     lastIndex = safeIndex
-    if (reducedMotion) {
-      launch { startAnim.animateTo(targetStart, tween(120, easing = FastOutSlowInEasing)) }
-      launch { endAnim.animateTo(targetEnd, tween(120, easing = FastOutSlowInEasing)) }
+    if (isScrubbing) {
+      state.pendingHandoff = true
       return@LaunchedEffect
     }
+    val fromScrub = state.pendingHandoff
+    if (fromScrub) {
+      state.startAnim.snapTo(state.scrubStartPx)
+      state.endAnim.snapTo(state.scrubEndPx)
+      state.pendingHandoff = false
+    }
+    val startSpec: AnimationSpec<Float>
+    val endSpec: AnimationSpec<Float>
     when {
+      reducedMotion -> {
+        startSpec = tween(120, easing = FastOutSlowInEasing)
+        endSpec = startSpec
+      }
+      fromScrub || safeIndex == prev -> {
+        startSpec = XmusicMotion.jellySettle()
+        endSpec = startSpec
+      }
       safeIndex > prev -> {
         // Moving right / down: end edge leads, start edge trails
-        launch { endAnim.animateTo(targetEnd, XmusicMotion.jellyLead()) }
-        launch { startAnim.animateTo(targetStart, XmusicMotion.jellyTrail()) }
-      }
-      safeIndex < prev -> {
-        // Moving left / up: start edge leads, end edge trails
-        launch { startAnim.animateTo(targetStart, XmusicMotion.jellyLead()) }
-        launch { endAnim.animateTo(targetEnd, XmusicMotion.jellyTrail()) }
+        startSpec = XmusicMotion.jellyTrail()
+        endSpec = XmusicMotion.jellyLead()
       }
       else -> {
-        launch { startAnim.animateTo(targetStart, XmusicMotion.jellySettle()) }
-        launch { endAnim.animateTo(targetEnd, XmusicMotion.jellySettle()) }
+        // Moving left / up: start edge leads, end edge trails
+        startSpec = XmusicMotion.jellyLead()
+        endSpec = XmusicMotion.jellyTrail()
       }
     }
+    launch { state.startAnim.animateTo(targetStart, startSpec) }
+    launch { state.endAnim.animateTo(targetEnd, endSpec) }
   }
 
-  if (totalSpanPx <= 0f) {
-    return JellySpanGeometry(startPx = 0f, lengthPx = 0f, crossAxisScale = 1f)
-  }
+  return state
+}
 
-  if (scrubCenterPx != null && slotSpan > 0f) {
-    val (s, e) = computeScrubSpanBounds(scrubCenterPx, slotSpan, totalSpanPx)
-    scrubHandoff.startPx = s
-    scrubHandoff.endPx = e
-    scrubHandoff.pendingHandoff = true
-    val length = (e - s).coerceAtLeast(slotSpan * 0.55f)
-    return JellySpanGeometry(
-      startPx = s.coerceAtMost((totalSpanPx - length).coerceAtLeast(0f)),
-      lengthPx = length.coerceAtMost(totalSpanPx),
-      crossAxisScale = 1f,
-    )
-  }
-
-  val rawStart = if (scrubHandoff.pendingHandoff) scrubHandoff.startPx else startAnim.value
-  val rawEnd = if (scrubHandoff.pendingHandoff) scrubHandoff.endPx else endAnim.value
-  val clampedStart = minOf(rawStart, rawEnd).coerceIn(0f, totalSpanPx)
-  val clampedEnd = maxOf(rawStart, rawEnd).coerceIn(clampedStart, totalSpanPx)
-  val length = (clampedEnd - clampedStart).coerceAtLeast(slotSpan * 0.55f)
-  val crossScale = if (reducedMotion) {
-    1f
-  } else {
-    computeJellyCrossAxisScale(currentSpanPx = length, restSpanPx = slotSpan)
-  }
-  return JellySpanGeometry(
-    startPx = clampedStart.coerceAtMost((totalSpanPx - length).coerceAtLeast(0f)),
-    lengthPx = length.coerceAtMost(totalSpanPx),
-    crossAxisScale = crossScale,
+/** Paints the jelly pill behind the content purely in the draw phase (no recomposition/relayout). */
+fun Modifier.jellyPill(
+  state: JellySpanState,
+  color: Color,
+  cornerRadius: Dp,
+  vertical: Boolean = false,
+  mainAxisScale: () -> Float = { 1f },
+  crossAxisScale: () -> Float = { 1f },
+): Modifier = drawBehind {
+  val g = state.geometry
+  if (g.lengthPx <= 0f) return@drawBehind
+  val length = g.lengthPx * mainAxisScale()
+  val mainStart = g.startPx + (g.lengthPx - length) / 2f
+  val crossFull = if (vertical) size.width else size.height
+  val cross = crossFull * g.crossAxisScale * crossAxisScale()
+  val crossStart = (crossFull - cross) / 2f
+  val pillSize = if (vertical) Size(cross, length) else Size(length, cross)
+  val radius = minOf(cornerRadius.toPx(), pillSize.minDimension / 2f)
+  drawRoundRect(
+    color = color,
+    topLeft = if (vertical) Offset(crossStart, mainStart) else Offset(mainStart, crossStart),
+    size = pillSize,
+    cornerRadius = CornerRadius(radius, radius),
   )
 }
 
@@ -265,7 +316,7 @@ fun rememberNavDockScale(
   isHolding: Boolean,
   tapPulseToken: Int,
   reducedMotion: Boolean,
-): Float {
+): State<Float> {
   val scaleAnim = remember { Animatable(1f) }
   var lastTapToken by remember { mutableIntStateOf(tapPulseToken) }
 
@@ -303,5 +354,5 @@ fun rememberNavDockScale(
     }
   }
 
-  return scaleAnim.value
+  return remember(scaleAnim) { scaleAnim.asState() }
 }

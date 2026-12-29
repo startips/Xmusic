@@ -198,6 +198,11 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
 | `pressSpring()` | `0.45f` | `472f` | 按下瞬时缩放反馈 |
 | `jellyLead()` / `jellyTrail()` / `jellySettle()` | `0.54f` / `0.62f` / `0.50f` | `540f` / `320f` / `430f` | 导航指示胶囊果冻拉伸与落位（[JellyIndicator.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/JellyIndicator.kt)） |
 | `dialogPop()` | `0.64f` | `480f` | 对话框弹出入场 |
+| `lyricFocus()` | `0.80f` | `170f` | 歌词当前行聚焦缩放与居中滑动 |
+
+- **弹窗打开延迟**：打开弹窗类入口统一使用 `XmusicMotion.SHEET_OPEN_DELAY_MS`（`40ms`），回弹与弹窗升起同时播放；仅切页类入口保留 `140~175ms`。
+- **播放/暂停光晕**（[PlayPauseGlow.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/PlayPauseGlow.kt)）：播放 `1450ms` / 暂停 `950ms`（强度 `0.62`），深色峰值 `0.30`、浅色 `0.22`；由“中心填充 + 柔和外扩环”组成，扩散过半时环亮度须仍保持 `60%` 以上。Android 13+ 使用带抖动的 AGSL，低版本回退多段径向渐变。
+- **切歌换色**：仅播放键与进度条用 `XmusicMotion.TRACK_COLOR_MS`（`520ms`）在绘制阶段过渡，严禁逐帧动画整套 `colorScheme`（会触发全局重组）。
 
 - **顶栏切换动效**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) `HomeTopBar` & `HomeHeaderMetrics`）：Tab 切换时标题与内容区伴随方向性平滑位移（`TAB_ENTER_MS = 260ms` / `TAB_EXIT_MS = 180ms`）与淡入淡出。
 - **底部导航 / 侧边栏联动形变**（[XmusicApp.kt](app/src/main/java/com/startips/xmusic/ui/shell/XmusicApp.kt) + [JellyIndicator.kt](app/src/main/java/com/startips/xmusic/ui/components/m3e/JellyIndicator.kt)）：
@@ -227,7 +232,7 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
    - **规范**：[PlaybackManager.kt](app/src/main/java/com/startips/xmusic/playback/PlaybackManager.kt) 在手动切歌与无缝切歌时保留上一首封面主色直至新封面取色完成（仅在无封面/中性色/加载异常时回落默认色），同封面 URL（`shouldReuseCoverPalette`）直接跳过重复提取；同时 `LocalXmusicExtraColors` 必须使用 `compositionLocalOf`（而非 `staticCompositionLocalOf`），避免封面换色触发整棵 App 树全量重组。
 3. **点击 Q 弹反馈不能只依赖 `collectIsPressedAsState()`（真机轻点会“完全没动效”）**
    - **根因**：真机手指轻触仅停留 `30~50ms`，在 `indication = null` 下仅靠 `pressed -> 0.97~0.98f` 缩放且立即切页，根本来不及完成缩放肉眼完全不可见；重构拖拽逻辑时极易误删原有点击弹跳。
-   - **规范**：切页/弹窗类入口（`BuiltinPlaylistTile`、`LandscapeBuiltinRow`、我的歌单卡片、歌单广场与搜索歌单卡片）必须保留 `rememberBouncyClickState` / `clickScale`（+ 图标 `iconBoxScale`）及 `140~175ms` 延迟跳转以完整呈现弹跳；高频即刻响应的歌曲行（`TrackListItem`）使用 `rowBouncy.trigger(0L)` 实现 **0 延迟开播 + 完整播完 `0.962f` Q 弹回弹**。
+   - **规范**：切页类入口（`BuiltinPlaylistTile`、`LandscapeBuiltinRow`、我的歌单卡片、歌单广场与搜索歌单卡片）必须保留 `rememberBouncyClickState` / `clickScale`（+ 图标 `iconBoxScale`）及 `140~175ms` 延迟跳转以完整呈现弹跳；高频即刻响应的歌曲行（`TrackListItem`）使用 `rowBouncy.trigger(0L)` 实现 **0 延迟开播 + 完整播完 `0.962f` Q 弹回弹**。
 4. **拖拽浮起态严禁添加 `1dp` 描边细线，且必须保持原有圆角几何**
    - **规范**：拖拽卡片/列表行/芯片浮起时，仅通过实底容器色（`surfaceContainerHighest`，防半透明玻璃穿透投影）、软扩散阴影、轻微放大（`1.02~1.05×`）与邻居微缩降透明（`0.80~0.84f`）表达层级，**严禁叠加 `Modifier.border` / `BorderStroke` 描边细线**，且须保持原分段圆角不变形。
 5. **自动置顶型列表严禁常驻 `Modifier.animateItem()`**
@@ -235,6 +240,12 @@ Xmusic 采用 **单种子动态色阶引擎**（`XmusicColorEngine.buildPalette(
    - **规范**：[MyLibraryScreen.kt](app/src/main/java/com/startips/xmusic/ui/screen/home/MyLibraryScreen.kt) 通过 `shouldAnimateLibraryTrackItem()` 限定「试听列表」仅在拖拽排序或搜索筛选（含收起过渡）期间开启 `animateItem()` 补位回弹动画，常规点歌置顶仍关闭补位动画避免上一首下移抖动。
 6. **悬浮导航底座短按微弹、按住/拖动放大 Q 弹与底层触控拦截**
    - **规范**：`BottomNavBar` / `FloatingNavRail` 外框保持不晃动，短按切 Tab 时原位轻幅 Q 弹微放大（`1.016×` 快速鼓起后回弹）；按住（`>= 110ms`）或直接沿主轴拖动切 Tab 时，整个底座原位微微放大 Q 弹浮起（`1.03×`、`dampingRatio = 0.44f`、投影 `6dp → 10dp`），果冻胶囊实时跟手滑移并触发触感震动，松手 Q 弹回位；竖屏底部悬浮区（`FloatingPlayerBar`、`BottomNavBar`、两者 8dp 缝隙及底部安全区留白）须在 `PointerEventPass.Final` 拦截未消费的触控事件，彻底防止点击缝隙穿透误触底层列表按钮。
+
+7. **逐帧动画值只能在布局/绘制阶段读取**
+   - **根因**：在组合阶段读取 `Animatable.value`（或让带返回值的 Composable 读取动画状态）会让宿主页面逐帧重组；光晕曾因此在起止瞬间重组整个 `PlayDetailOverlay`，果冻胶囊曾让底栏逐帧重组并重新布局。
+   - **规范**：通过 `graphicsLayer {}` / `drawBehind {}` / `AndroidView.update` 读取，或以 `State` / lambda 形式向下传递；果冻胶囊统一使用 `Modifier.jellyPill()`。
+8. **同一次点击只震动一次**
+   - **规范**：`ExpressiveIconButton` / `SettingsNavRow` 等组件已内置触感，调用方 `onClick` 内不得再次 `haptics.perform()`；需要其他触感类型时传 `clickHaptic`。
 
 ---
 

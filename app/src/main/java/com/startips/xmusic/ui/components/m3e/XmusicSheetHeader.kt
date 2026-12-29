@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.startips.xmusic.R
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 
 /**
@@ -93,7 +94,7 @@ fun XmusicSheetHeader(
       icon = Icons.Rounded.Close,
       iconSize = 18.dp,
       iconMotion = ExpressiveIconMotion.TwistClose,
-      actionDelayMs = 130L,
+      actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
       contentDescription = stringResource(R.string.close),
       modifier = if (closeTestTag != null) Modifier.testTag(closeTestTag) else Modifier,
     )

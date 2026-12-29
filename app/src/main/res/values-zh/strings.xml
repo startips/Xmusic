@@ -202,7 +202,7 @@
   <string name="settings_source_badge_cooldown">冷却中</string>
   <string name="settings_source_badge_failed">失败</string>
   <string name="settings_source_badge_fallback_off">已排除备用</string>
-  <string name="settings_about_title">关于 Xmusic</string>
+  <string name="settings_about_title">关于与更新</string>
   <string name="quality_source_subscription">来源订阅：%1$s</string>
   <string name="about_version_line">v%1$s · SDK v%2$s</string>
   <string name="about_tagline">基于原生技术栈与 Rust 音源底座构建的跨平台音乐播放器</string>

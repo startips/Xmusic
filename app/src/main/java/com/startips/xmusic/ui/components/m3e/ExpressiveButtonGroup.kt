@@ -10,12 +10,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,19 +29,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.ui.theme.XmusicMotion
-import kotlin.math.roundToInt
 
 @Immutable
 data class ExpressiveGroupOption<T>(
@@ -69,7 +63,6 @@ fun <T> ExpressiveButtonGroup(
   val haptics = LocalXmusicHaptics.current
   val scheme = MaterialTheme.colorScheme
   val context = LocalContext.current
-  val density = LocalDensity.current
   val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
 
   val activeIndex = options.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
@@ -97,24 +90,9 @@ fun <T> ExpressiveButtonGroup(
       modifier = Modifier
         .fillMaxWidth()
         .height(IntrinsicSize.Min)
-        .onSizeChanged { trackWidthPx = it.width },
+        .onSizeChanged { trackWidthPx = it.width }
+        .jellyPill(state = jelly, color = activeBg, cornerRadius = pillCorner),
     ) {
-      if (trackWidthPx > 0 && jelly.lengthPx > 0f && options.isNotEmpty()) {
-        val pillWidthDp = with(density) { jelly.lengthPx.toDp() }
-        Box(
-          modifier = Modifier
-            .align(Alignment.CenterStart)
-            .offset { IntOffset(jelly.startPx.roundToInt(), 0) }
-            .fillMaxHeight()
-            .width(pillWidthDp)
-            .graphicsLayer {
-              scaleY = jelly.crossAxisScale
-            }
-            .clip(RoundedCornerShape(pillCorner))
-            .background(activeBg),
-        )
-      }
-
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,

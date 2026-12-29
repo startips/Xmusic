@@ -362,10 +362,8 @@ fun TrackListItem(
       val rowBtnSize = if (carMode) 42.dp else 34.dp
       val rowIconSize = if (carMode) 21.dp else 18.dp
       ExpressiveIconButton(
-        onClick = {
-          haptics.perform(HapticType.HEART)
-          onToggleFavorite()
-        },
+        onClick = onToggleFavorite,
+        clickHaptic = HapticType.HEART,
         active = isFavorite,
         size = rowBtnSize,
         backgroundColor = if (isFavorite) scheme.primaryContainer.copy(alpha = 0.45f) else androidx.compose.ui.graphics.Color.Transparent,

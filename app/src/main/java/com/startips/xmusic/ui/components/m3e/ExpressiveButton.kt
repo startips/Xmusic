@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -304,6 +306,8 @@ fun ExpressiveIconButton(
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
   actionDelayMs: Long = 0L,
   contentDescription: String? = null,
+  clickHaptic: HapticType = HapticType.LIGHT,
+  animatedBackground: State<Color>? = null,
   content: (@Composable BoxScope.() -> Unit)? = null,
 ) {
   val haptics = LocalXmusicHaptics.current
@@ -342,7 +346,7 @@ fun ExpressiveIconButton(
         onClick = {
           if (actionDelayMs > 0L && bouncy.isPending) return@combinedClickable
           motionTrigger++
-          haptics.perform(HapticType.LIGHT)
+          haptics.perform(clickHaptic)
           bouncy.trigger(actionDelayMs) { latestOnClick() }
         },
         onLongClick = onLongClick?.let { longAction ->
@@ -363,7 +367,13 @@ fun ExpressiveIconButton(
           scaleY = s
         }
         .clip(shape)
-        .background(backgroundColor),
+        .then(
+          if (animatedBackground != null) {
+            Modifier.drawBehind { drawRect(animatedBackground.value) }
+          } else {
+            Modifier.background(backgroundColor)
+          },
+        ),
       contentAlignment = Alignment.Center,
     ) {
       CompositionLocalProvider(LocalContentColor provides contentColor) {

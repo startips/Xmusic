@@ -55,6 +55,12 @@ object XmusicRadius {
  * RN Animated spring damping/stiffness/mass behavior natively on the UI thread.
  */
 object XmusicMotion {
+  /** Tap-to-open delay for sheets: the bounce keeps playing while the sheet rises over it. */
+  const val SHEET_OPEN_DELAY_MS: Long = 40L
+
+  /** Accent cross-fade on track change, applied only to a few draw-phase colors. */
+  const val TRACK_COLOR_MS: Int = 520
+
   fun <T> spatialFast(): SpringSpec<T> = spring(
     dampingRatio = 0.58f,
     stiffness = 329f,
@@ -98,6 +104,12 @@ object XmusicMotion {
   fun <T> spatialSmooth(): SpringSpec<T> = spring(
     dampingRatio = 0.78f,
     stiffness = 360f,
+  )
+
+  /** Gentle lyric line focus / re-centering glide. */
+  fun <T> lyricFocus(): SpringSpec<T> = spring(
+    dampingRatio = 0.80f,
+    stiffness = 170f,
   )
 
   fun <T> dialogPop(): SpringSpec<T> = spring(

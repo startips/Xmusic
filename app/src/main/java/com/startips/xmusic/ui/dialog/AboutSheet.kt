@@ -3,6 +3,12 @@ package com.startips.xmusic.ui.dialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,18 +28,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -49,14 +66,26 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.startips.xmusic.BuildConfig
 import com.startips.xmusic.R
+import com.startips.xmusic.core.AppGraph
 import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.data.log.AppLogRepository
+import com.startips.xmusic.data.update.AppUpdateRepository
+import com.startips.xmusic.data.update.UpdateCheckResult
 import com.startips.xmusic.sdk.sdkCoreVersion
+import com.startips.xmusic.ui.components.m3e.ExpressiveButton
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonGroup
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonSize
+import com.startips.xmusic.ui.components.m3e.ExpressiveButtonVariant
+import com.startips.xmusic.ui.components.m3e.ExpressiveGroupOption
 import com.startips.xmusic.ui.components.m3e.SegmentedCardItem
 import com.startips.xmusic.ui.components.m3e.XmusicBottomSheet
 import com.startips.xmusic.ui.components.m3e.XmusicSheetHeader
+import com.startips.xmusic.ui.components.m3e.XmusicWavyLinearProgress
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.theme.XmusicRadius
 import com.startips.xmusic.ui.theme.XmusicSecondaryWeight
 import com.startips.xmusic.ui.theme.XmusicSpacing
@@ -69,6 +98,7 @@ private const val URL_LICENSE = "https://github.com/startips/Xmusic/blob/dev/LIC
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun AboutSheet(
+  onOpenRuntimeLog: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -76,6 +106,21 @@ fun AboutSheet(
   val haptics = LocalXmusicHaptics.current
   val sdkVersion = remember {
     runCatching { sdkCoreVersion() }.getOrDefault("0.3.0")
+  }
+
+  val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
+  val updateState by AppGraph.appUpdateRepository.state.collectAsStateWithLifecycle()
+  val logFileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsStateWithLifecycle()
+  val logEntries by AppGraph.appLogRepository.entries.collectAsStateWithLifecycle()
+  var disclaimerExpanded by rememberSaveable { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    AppGraph.appUpdateRepository.startCheckForUpdatesIfStale(
+      channel = settings.updateChannel,
+      minIntervalMs = AppUpdateRepository.SHEET_OPEN_STALE_INTERVAL_MS,
+      failureCooldownMs = 0L,
+      silent = false,
+    )
   }
 
   XmusicBottomSheet(
@@ -104,7 +149,7 @@ fun AboutSheet(
       }
 
       item(key = "brand_card") {
-        SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
           Column(
             modifier = Modifier
               .fillMaxWidth()
@@ -157,12 +202,33 @@ fun AboutSheet(
         }
       }
 
+      item(key = "update_card") {
+        SegmentedCardItem(
+          index = 1,
+          count = 2,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("update_sheet"),
+        ) {
+          AboutUpdateCard(
+            updateState = updateState,
+            channel = settings.updateChannel,
+            onSelectChannel = { ch ->
+              AppGraph.settingsRepository.update { it.copy(updateChannel = ch) }
+              AppGraph.appUpdateRepository.startCheckForUpdates(ch)
+            },
+            onCheck = { AppGraph.appUpdateRepository.startCheckForUpdates(settings.updateChannel) },
+            onInstall = { AppGraph.appUpdateRepository.startDownloadAndInstall() },
+          )
+        }
+      }
+
       item(key = "hdr_repos") {
         AboutSectionLabel(title = stringResource(R.string.about_section_repos))
       }
 
       item(key = "repo_main") {
-        SegmentedCardItem(index = 0, count = 3, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
           AboutLinkRow(
             icon = Icons.Rounded.Code,
             title = stringResource(R.string.about_repo_main_title),
@@ -177,7 +243,7 @@ fun AboutSheet(
       }
 
       item(key = "repo_sdk") {
-        SegmentedCardItem(index = 1, count = 3, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
           AboutLinkRow(
             icon = Icons.Rounded.Memory,
             title = stringResource(R.string.about_repo_sdk_title),
@@ -192,7 +258,7 @@ fun AboutSheet(
       }
 
       item(key = "repo_issues") {
-        SegmentedCardItem(index = 2, count = 3, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
           AboutLinkRow(
             icon = Icons.Rounded.BugReport,
             title = stringResource(R.string.about_repo_issues_title),
@@ -206,12 +272,28 @@ fun AboutSheet(
         }
       }
 
+      item(key = "runtime_log") {
+        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+          AboutLinkRow(
+            icon = Icons.Rounded.Description,
+            title = stringResource(R.string.runtime_log_title),
+            subtitle = "${AppLogRepository.formatByteSize(logFileSizeBytes)} / 5 MB · ${logEntries.size}",
+            trailingIcon = Icons.Rounded.ChevronRight,
+            onClick = {
+              haptics.perform(HapticType.TICK)
+              onOpenRuntimeLog()
+            },
+            testTag = "settings_runtime_log_row",
+          )
+        }
+      }
+
       item(key = "hdr_license") {
         AboutSectionLabel(title = stringResource(R.string.about_section_license))
       }
 
       item(key = "license_row") {
-        SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 3, modifier = Modifier.fillMaxWidth()) {
           AboutLinkRow(
             icon = Icons.Rounded.Gavel,
             title = stringResource(R.string.about_license_title),
@@ -226,7 +308,7 @@ fun AboutSheet(
       }
 
       item(key = "credits_row") {
-        SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 3, modifier = Modifier.fillMaxWidth()) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -264,35 +346,155 @@ fun AboutSheet(
         }
       }
 
-      item(key = "hdr_disclaimer") {
-        AboutSectionLabel(title = stringResource(R.string.about_section_disclaimer))
-      }
-
       item(key = "disclaimer_card") {
-        SegmentedCardItem(index = 0, count = 1, modifier = Modifier.fillMaxWidth()) {
-          Column(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(XmusicSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            val items = listOf(
-              stringResource(R.string.about_disclaimer_1),
-              stringResource(R.string.about_disclaimer_2),
-              stringResource(R.string.about_disclaimer_3),
-              stringResource(R.string.about_disclaimer_4),
+        SegmentedCardItem(index = 2, count = 3, modifier = Modifier.fillMaxWidth()) {
+          Column(modifier = Modifier.fillMaxWidth()) {
+            AboutLinkRow(
+              icon = Icons.Rounded.Info,
+              title = stringResource(R.string.about_section_disclaimer),
+              subtitle = null,
+              trailingIcon = if (disclaimerExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+              onClick = {
+                haptics.perform(HapticType.TICK)
+                disclaimerExpanded = !disclaimerExpanded
+              },
+              testTag = "about_disclaimer_row",
             )
-            items.forEach { text ->
-              Text(
-                text = text,
-                color = scheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                fontWeight = XmusicSecondaryWeight,
-                lineHeight = 18.sp,
-              )
+            AnimatedVisibility(
+              visible = disclaimerExpanded,
+              enter = expandVertically(XmusicMotion.spatialSmooth()) + fadeIn(tween(140)),
+              exit = shrinkVertically(XmusicMotion.spatialSmooth()) + fadeOut(tween(100)),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = XmusicSpacing.md, end = XmusicSpacing.md, bottom = XmusicSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                listOf(
+                  R.string.about_disclaimer_1,
+                  R.string.about_disclaimer_2,
+                  R.string.about_disclaimer_3,
+                  R.string.about_disclaimer_4,
+                ).forEach { res ->
+                  Text(
+                    text = stringResource(res),
+                    color = scheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    fontWeight = XmusicSecondaryWeight,
+                    lineHeight = 18.sp,
+                  )
+                }
+              }
             }
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AboutUpdateCard(
+  updateState: UpdateCheckResult,
+  channel: String,
+  onSelectChannel: (String) -> Unit,
+  onCheck: () -> Unit,
+  onInstall: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val statusText = stringResource(
+    when {
+      updateState.isChecking -> R.string.version_title_checking
+      updateState.errorMessage != null -> R.string.version_title_unknown
+      updateState.hasUpdate -> R.string.version_title_new
+      else -> R.string.version_title_latest
+    },
+  )
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(XmusicSpacing.md),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text(
+      text = statusText,
+      color = if (updateState.hasUpdate) scheme.primary else scheme.onSurface,
+      fontSize = 14.5.sp,
+      fontWeight = FontWeight.SemiBold,
+      textAlign = TextAlign.Center,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("update_status_text"),
+    )
+    ExpressiveButtonGroup(
+      options = listOf(
+        ExpressiveGroupOption("stable", stringResource(R.string.setting_version_channel_stable), testTag = "update_channel_stable"),
+        ExpressiveGroupOption("dev", stringResource(R.string.setting_version_channel_dev), testTag = "update_channel_dev"),
+      ),
+      selectedId = channel,
+      onSelect = onSelectChannel,
+      modifier = Modifier.fillMaxWidth(),
+    )
+    updateState.errorMessage?.let { message ->
+      Text(text = message, color = scheme.error, fontSize = 12.sp, lineHeight = 17.sp)
+    }
+    AnimatedVisibility(
+      visible = updateState.hasUpdate,
+      enter = expandVertically(XmusicMotion.spatialSmooth()) + fadeIn(tween(160)),
+      exit = shrinkVertically(XmusicMotion.spatialSmooth()) + fadeOut(tween(100)),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          text = "${stringResource(R.string.version_label_latest_ver)} ${updateState.latestVersion}",
+          color = scheme.primary,
+          fontSize = 13.5.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        if (updateState.releaseNotes.isNotBlank()) {
+          Text(
+            text = updateState.releaseNotes,
+            color = scheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
+          )
+        }
+      }
+    }
+    if (updateState.isDownloading) {
+      XmusicWavyLinearProgress(
+        progress = { updateState.downloadProgress.coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      ExpressiveButton(
+        text = stringResource(R.string.version_check_btn),
+        variant = ExpressiveButtonVariant.Tonal,
+        size = ExpressiveButtonSize.Md,
+        enabled = !updateState.isChecking && !updateState.isDownloading,
+        onClick = onCheck,
+        modifier = Modifier
+          .weight(1f)
+          .testTag("update_recheck_btn"),
+      )
+      if (updateState.hasUpdate && updateState.downloadUrl != null) {
+        ExpressiveButton(
+          text = stringResource(R.string.version_download_apk, updateState.latestVersion),
+          icon = Icons.Rounded.SystemUpdate,
+          variant = ExpressiveButtonVariant.Filled,
+          size = ExpressiveButtonSize.Md,
+          enabled = !updateState.isDownloading,
+          onClick = onInstall,
+          modifier = Modifier
+            .weight(1f)
+            .testTag("update_install_btn"),
+        )
       }
     }
   }
@@ -315,9 +517,10 @@ private fun AboutSectionLabel(title: String) {
 private fun AboutLinkRow(
   icon: ImageVector,
   title: String,
-  subtitle: String,
+  subtitle: String?,
   onClick: () -> Unit,
   testTag: String,
+  trailingIcon: ImageVector = Icons.AutoMirrored.Rounded.OpenInNew,
 ) {
   val scheme = MaterialTheme.colorScheme
   Row(
@@ -344,17 +547,19 @@ private fun AboutLinkRow(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      Text(
-        text = subtitle,
-        color = scheme.onSurfaceVariant,
-        fontSize = 12.sp,
-        fontWeight = XmusicSecondaryWeight,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
+      if (!subtitle.isNullOrBlank()) {
+        Text(
+          text = subtitle,
+          color = scheme.onSurfaceVariant,
+          fontSize = 12.sp,
+          fontWeight = XmusicSecondaryWeight,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
     Icon(
-      imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+      imageVector = trailingIcon,
       contentDescription = null,
       tint = scheme.onSurfaceVariant,
       modifier = Modifier.size(16.dp),

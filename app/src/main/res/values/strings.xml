@@ -202,7 +202,7 @@
   <string name="settings_source_badge_cooldown">Cooldown</string>
   <string name="settings_source_badge_failed">Failed</string>
   <string name="settings_source_badge_fallback_off">Standby Off</string>
-  <string name="settings_about_title">About Xmusic</string>
+  <string name="settings_about_title">About &amp; Updates</string>
   <string name="quality_source_subscription">Source: %1$s</string>
   <string name="about_version_line">v%1$s · SDK v%2$s</string>
   <string name="about_tagline">A cross-platform music player built with native UI and a Rust audio source runtime</string>

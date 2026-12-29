@@ -296,7 +296,7 @@ fun SongListScreen(
         icon = Icons.Rounded.Link,
         iconSize = 18.dp,
         iconMotion = ExpressiveIconMotion.Pop,
-        actionDelayMs = 150L,
+        actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
         contentDescription = stringResource(R.string.songlist_open),
         modifier = Modifier.testTag("songlist_open_url_btn"),
       )

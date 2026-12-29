@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -73,7 +72,6 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SyncDisabled
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -129,7 +127,6 @@ import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.backup.BackupRepository
-import com.startips.xmusic.data.log.AppLogRepository
 import com.startips.xmusic.data.script.UserApiRepository
 import com.startips.xmusic.data.script.UserApiAutoSwitchOrchestrator
 import com.startips.xmusic.data.script.UserApiStatus
@@ -195,8 +192,6 @@ internal fun SettingsSheetContent(
   settings: AppSettings,
   onOpenEqualizer: () -> Unit,
   onOpenBackupSync: () -> Unit,
-  onOpenUpdate: () -> Unit,
-  onOpenRuntimeLog: () -> Unit = {},
   onOpenAbout: () -> Unit = {},
   onClose: () -> Unit,
 ) {
@@ -764,10 +759,7 @@ internal fun SettingsSheetContent(
             title = stringResource(R.string.eq_title),
             trailingValue = stringResource(if (settings.eqEnabled) R.string.eq_on else R.string.eq_off),
             trailingHighlight = settings.eqEnabled,
-            onClick = {
-              haptics.perform(HapticType.TICK)
-              onOpenEqualizer()
-            },
+            onClick = onOpenEqualizer,
             testTag = "settings_open_eq_btn",
           )
         }
@@ -808,32 +800,8 @@ internal fun SettingsSheetContent(
         SettingsSectionLabel(title = stringResource(R.string.settings_section_lyrics))
       }
 
-      item(key = "lyric_trans") {
-        SegmentedCardItem(index = 0, count = 4, modifier = Modifier.fillMaxWidth()) {
-          SettingsSwitchRow(
-            title = stringResource(R.string.setting_play_show_translation),
-            checked = settings.showLyricTranslation,
-            onCheckedChange = { enabled ->
-              AppGraph.settingsRepository.update { it.copy(showLyricTranslation = enabled) }
-            },
-          )
-        }
-      }
-
-      item(key = "lyric_roma") {
-        SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
-          SettingsSwitchRow(
-            title = stringResource(R.string.setting_play_show_roma),
-            checked = settings.showLyricRoma,
-            onCheckedChange = { enabled ->
-              AppGraph.settingsRepository.update { it.copy(showLyricRoma = enabled) }
-            },
-          )
-        }
-      }
-
       item(key = "lyric_bluetooth") {
-        SegmentedCardItem(index = 2, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 2, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_play_show_bluetooth_lyric),
             checked = settings.showBluetoothLyric,
@@ -846,7 +814,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "lyric_desktop") {
-        SegmentedCardItem(index = 3, count = 4, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 2, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(horizontal = XmusicSpacing.md, vertical = 11.dp)) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -938,7 +906,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "theme_mode") {
-        SegmentedCardItem(index = 0, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_mode),
@@ -976,7 +944,7 @@ internal fun SettingsSheetContent(
             null
           }
         }
-        SegmentedCardItem(index = 1, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_theme_seed),
@@ -1042,7 +1010,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "theme_dynamic_cover") {
-        SegmentedCardItem(index = 2, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 2, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_basic_theme_dynamic_cover_color),
             checked = settings.dynamicCoverColor,
@@ -1055,7 +1023,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "theme_dynamic_bg") {
-        SegmentedCardItem(index = 3, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 3, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_basic_theme_dynamic_bg),
             checked = settings.dynamicBg,
@@ -1066,37 +1034,8 @@ internal fun SettingsSheetContent(
         }
       }
 
-      item(key = "theme_visualizer") {
-        SegmentedCardItem(index = 4, count = 6, modifier = Modifier.fillMaxWidth()) {
-          Column(modifier = Modifier.padding(XmusicSpacing.md)) {
-            Text(
-              text = stringResource(R.string.play_detail_setting_visualizer),
-              color = scheme.onSurface,
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Medium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(XmusicSpacing.xs))
-            ExpressiveButtonGroup(
-              options = listOf(
-                ExpressiveGroupOption("off", stringResource(R.string.play_detail_setting_visualizer_off), testTag = "vis_off"),
-                ExpressiveGroupOption("ambient", stringResource(R.string.play_detail_setting_visualizer_ambient), testTag = "vis_ambient"),
-                ExpressiveGroupOption("bars", stringResource(R.string.play_detail_setting_visualizer_bars), testTag = "vis_bars"),
-                ExpressiveGroupOption("ribbon", stringResource(R.string.play_detail_setting_visualizer_ribbon), testTag = "vis_ribbon"),
-              ),
-              selectedId = settings.visualizerMode,
-              onSelect = { mode ->
-                AppGraph.settingsRepository.update { it.copy(visualizerMode = mode) }
-              },
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
-        }
-      }
-
       item(key = "theme_show_album") {
-        SegmentedCardItem(index = 5, count = 6, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_list_show_album_name),
             checked = settings.showAlbumName,
@@ -1176,7 +1115,6 @@ internal fun SettingsSheetContent(
                     ) {
                       ExpressiveIconButton(
                         onClick = {
-                          haptics.perform(HapticType.TICK)
                           AppGraph.settingsRepository.update { cur ->
                             cur.copy(
                               carUiScalePercent = (cur.carUiScalePercent - SettingsRepository.CAR_UI_SCALE_STEP_PERCENT)
@@ -1205,7 +1143,6 @@ internal fun SettingsSheetContent(
                       )
                       ExpressiveIconButton(
                         onClick = {
-                          haptics.perform(HapticType.TICK)
                           AppGraph.settingsRepository.update { cur ->
                             cur.copy(
                               carUiScalePercent = (cur.carUiScalePercent + SettingsRepository.CAR_UI_SCALE_STEP_PERCENT)
@@ -1500,7 +1437,6 @@ internal fun SettingsSheetContent(
             trailingValue = "$storedCacheGb GB · ${stringResource(R.string.settings_cache_custom)}",
             trailingHighlight = true,
             onClick = {
-              haptics.perform(HapticType.TICK)
               cacheGbInput = storedCacheGb.toString()
               showCacheLimitDialog = true
             },
@@ -1521,10 +1457,7 @@ internal fun SettingsSheetContent(
             icon = Icons.Rounded.Backup,
             title = stringResource(R.string.setting_backup),
             subtitle = "${stringResource(R.string.setting_webdav_title)} · ${stringResource(R.string.setting_sync)}",
-            onClick = {
-              haptics.perform(HapticType.TICK)
-              onOpenBackupSync()
-            },
+            onClick = onOpenBackupSync,
             testTag = "settings_open_backup_sync_btn",
           )
         }
@@ -1538,7 +1471,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_lang") {
-        SegmentedCardItem(index = 0, count = 7, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 0, count = 5, modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(XmusicSpacing.md)) {
             Text(
               text = stringResource(R.string.setting_basic_lang),
@@ -1569,7 +1502,7 @@ internal fun SettingsSheetContent(
       }
 
       item(key = "general_haptics") {
-        SegmentedCardItem(index = 1, count = 7, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 1, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsSwitchRow(
             title = stringResource(R.string.setting_common_enable_haptics),
             checked = settings.enableHaptics,
@@ -1583,7 +1516,7 @@ internal fun SettingsSheetContent(
       item(key = "general_widgets") {
         SegmentedCardItem(
           index = 2,
-          count = 7,
+          count = 5,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_widgets_section"),
@@ -1652,7 +1585,7 @@ internal fun SettingsSheetContent(
       item(key = "general_permissions") {
         SegmentedCardItem(
           index = 3,
-          count = 7,
+          count = 5,
           modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_m4_permissions_update_section"),
@@ -1669,7 +1602,6 @@ internal fun SettingsSheetContent(
               trailingHighlight = grantedPermCount == 3,
               expandableExpanded = permissionsExpanded,
               onClick = {
-                haptics.perform(HapticType.TICK)
                 permissionsExpanded = !permissionsExpanded
               },
               testTag = "settings_perm_group_row",
@@ -1744,55 +1676,21 @@ internal fun SettingsSheetContent(
         }
       }
 
-      item(key = "general_update") {
-        SegmentedCardItem(index = 4, count = 7, modifier = Modifier.fillMaxWidth()) {
-          val updateLabel = if (updateState.hasUpdate && updateState.latestVersion.isNotBlank()) {
-            "v${updateState.latestVersion}"
-          } else {
-            stringResource(R.string.version_check_btn)
-          }
-          SettingsNavRow(
-            icon = Icons.Rounded.SystemUpdate,
-            title = stringResource(R.string.setting_version),
-            subtitle = stringResource(
-              if (settings.updateChannel == "dev") R.string.setting_version_channel_dev
-              else R.string.setting_version_channel_stable,
-            ),
-            trailingValue = updateLabel,
-            trailingHighlight = updateState.hasUpdate,
-            showBadgeDot = updateState.hasUpdate,
-            badgeTestTag = "settings_update_row_dot",
-            onClick = {
-              haptics.perform(HapticType.TICK)
-              onOpenUpdate()
-            },
-            testTag = "settings_open_update_btn",
-          )
-        }
-      }
-
-      item(key = "general_log") {
-        SegmentedCardItem(index = 5, count = 7, modifier = Modifier.fillMaxWidth()) {
-          RuntimeLogSettingsRow(
-            onOpenRuntimeLog = {
-              haptics.perform(HapticType.TICK)
-              onOpenRuntimeLog()
-            },
-          )
-        }
-      }
-
       item(key = "general_about") {
-        SegmentedCardItem(index = 6, count = 7, modifier = Modifier.fillMaxWidth()) {
+        SegmentedCardItem(index = 4, count = 5, modifier = Modifier.fillMaxWidth()) {
           SettingsNavRow(
             icon = Icons.Rounded.Info,
             title = stringResource(R.string.settings_about_title),
-            trailingValue = "v${BuildConfig.VERSION_NAME}",
-            onClick = {
-              haptics.perform(HapticType.TICK)
-              onOpenAbout()
+            trailingValue = if (updateState.hasUpdate && updateState.latestVersion.isNotBlank()) {
+              "v${updateState.latestVersion}"
+            } else {
+              "v${BuildConfig.VERSION_NAME}"
             },
-            testTag = "settings_open_about_btn",
+            trailingHighlight = updateState.hasUpdate,
+            showBadgeDot = updateState.hasUpdate,
+            badgeTestTag = "settings_update_row_dot",
+            onClick = onOpenAbout,
+            testTag = "settings_open_update_btn",
           )
         }
       }
@@ -1941,7 +1839,7 @@ private fun SettingsNavRow(
     stiffness = 450f,
   )
   val latestOnClick by rememberUpdatedState(onClick)
-  val actionDelayMs = if (isExpandable) 0L else 120L
+  val actionDelayMs = if (isExpandable) 0L else XmusicMotion.SHEET_OPEN_DELAY_MS
   val pressScale by animateFloatAsState(
     targetValue = if (pressed && !reducedMotion) 0.985f else 1f,
     animationSpec = if (pressed) XmusicMotion.pressSpring() else XmusicMotion.expressiveBounce(),
@@ -2220,19 +2118,4 @@ private fun TriToneSwatchItem(
       overflow = TextOverflow.Ellipsis,
     )
   }
-}
-
-@Composable
-private fun RuntimeLogSettingsRow(
-  onOpenRuntimeLog: () -> Unit,
-) {
-  val logFileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsStateWithLifecycle()
-  val logEntries by AppGraph.appLogRepository.entries.collectAsStateWithLifecycle()
-  SettingsNavRow(
-    icon = Icons.Rounded.Description,
-    title = stringResource(R.string.runtime_log_title),
-    subtitle = "${AppLogRepository.formatByteSize(logFileSizeBytes)} / 5 MB · ${logEntries.size}",
-    onClick = onOpenRuntimeLog,
-    testTag = "settings_runtime_log_row",
-  )
 }

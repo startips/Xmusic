@@ -5,14 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,9 +29,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -65,6 +70,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
@@ -116,11 +122,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -133,6 +141,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -210,7 +219,23 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** Dismiss after a long enough pull, or a short pull released with a quick downward flick. */
+internal fun shouldDismissPlayDetail(
+  dragPx: Float,
+  velocityPx: Float,
+  thresholdPx: Float,
+  flingMinDragPx: Float,
+  flingVelocityPx: Float,
+): Boolean = when {
+  velocityPx <= -flingVelocityPx -> false
+  dragPx >= thresholdPx -> true
+  else -> dragPx >= flingMinDragPx && velocityPx >= flingVelocityPx
+}
 
 private data class MiniLyricState(
   val trackId: String?,
@@ -280,7 +305,10 @@ fun PlayDetailOverlay(
 
   val dismissOffsetPx = remember { Animatable(0f) }
   val dismissThresholdPx = with(density) { 110.dp.toPx() }
-  val maxDismissDragPx = with(density) { 260.dp.toPx() }
+  val dismissFlingMinDragPx = with(density) { 20.dp.toPx() }
+  val dismissFlingVelocityPx = with(density) { 900.dp.toPx() }
+  val dismissShapeRangePx = with(density) { 220.dp.toPx() }
+  val predictiveBackMaxPx = with(density) { 132.dp.toPx() }
   val latestOnDismiss by rememberUpdatedState(onDismiss)
   LaunchedEffect(isVisible) {
     if (isVisible && dismissOffsetPx.value != 0f) {
@@ -299,7 +327,7 @@ fun PlayDetailOverlay(
       .graphicsLayer {
         val dy = dismissOffsetPx.value
         if (dy > 0.5f) {
-          val dragFraction = (dy / dismissThresholdPx).coerceIn(0f, 1f)
+          val dragFraction = (dy / dismissShapeRangePx).coerceIn(0f, 1f)
           translationY = dy
           val s = (1f - 0.055f * dragFraction).coerceIn(0.92f, 1f)
           scaleX = s
@@ -317,17 +345,31 @@ fun PlayDetailOverlay(
     val carMode = LocalCarMode.current
     val screenWidth = maxWidth
     val screenHeight = maxHeight
+    val rootHeightPx = constraints.maxHeight.toFloat()
     val isLandscape = resolveHorizontalLayout(screenWidth.value, screenHeight.value, carMode)
     val isCarLandscape = carMode && isLandscape
     val isLyricsPage = !isLandscape && pagerState.currentPage == 1
 
-    BackHandler(enabled = true) {
+    val hasInnerBackTarget = showQualitySheet || showPlaySettingsSheet || showQueueSheet || isLyricsPage
+    BackHandler(enabled = hasInnerBackTarget) {
       when {
         showQualitySheet -> showQualitySheet = false
         showPlaySettingsSheet -> showPlaySettingsSheet = false
         showQueueSheet -> showQueueSheet = false
-        isLyricsPage -> scope.launch { pagerState.animateScrollToPage(0) }
-        else -> onDismiss()
+        else -> scope.launch { pagerState.animateScrollToPage(0) }
+      }
+    }
+    PredictiveBackHandler(enabled = isVisible && !hasInnerBackTarget) { progress ->
+      try {
+        progress.collect { event ->
+          if (!detailReducedMotion) {
+            dismissOffsetPx.snapTo(predictiveBackMaxPx * FastOutSlowInEasing.transform(event.progress))
+          }
+        }
+        latestOnDismiss()
+      } catch (cancelled: CancellationException) {
+        scope.launch { dismissOffsetPx.animateTo(0f, XmusicMotion.spatialSmooth()) }
+        throw cancelled
       }
     }
 
@@ -461,7 +503,7 @@ fun PlayDetailOverlay(
             ) {
               if (badgeBouncy.isPending) return@clickable
               haptics.perform(HapticType.TICK)
-              badgeBouncy.trigger(140L) { showQualitySheet = true }
+              badgeBouncy.trigger(XmusicMotion.SHEET_OPEN_DELAY_MS) { showQualitySheet = true }
             }
             .padding(horizontal = 9.dp, vertical = 4.dp),
         ) {
@@ -503,10 +545,8 @@ fun PlayDetailOverlay(
           else -> 21.dp
         }
         ExpressiveIconButton(
-          onClick = {
-            haptics.perform(HapticType.HEART)
-            onToggleFavorite()
-          },
+          onClick = onToggleFavorite,
+          clickHaptic = HapticType.HEART,
           onLongClick = if (track != null) {
             { onAddToPlaylist() }
           } else {
@@ -529,10 +569,7 @@ fun PlayDetailOverlay(
 
         if (state.isPrivateRadioActive) {
           ExpressiveIconButton(
-            onClick = {
-              haptics.perform(HapticType.LIGHT)
-              onDislikeRadioTrack()
-            },
+            onClick = onDislikeRadioTrack,
             enabled = track != null,
             size = actionBtnSize,
             backgroundColor = if (isCarLandscape) scheme.surfaceContainerHighest.copy(alpha = 0.56f) else Color.Transparent,
@@ -545,10 +582,8 @@ fun PlayDetailOverlay(
           )
         } else {
           ExpressiveIconButton(
-            onClick = {
-              haptics.perform(HapticType.TICK)
-              onCyclePlayMode()
-            },
+            onClick = onCyclePlayMode,
+            clickHaptic = HapticType.TICK,
             size = actionBtnSize,
             backgroundColor = if (isCarLandscape) scheme.surfaceContainerHighest.copy(alpha = 0.56f) else Color.Transparent,
             contentColor = scheme.onSurfaceVariant,
@@ -580,7 +615,7 @@ fun PlayDetailOverlay(
           icon = Icons.AutoMirrored.Rounded.Chat,
           iconSize = commentIconSize,
           iconMotion = ExpressiveIconMotion.Wiggle,
-          actionDelayMs = 150L,
+          actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
           modifier = Modifier.testTag("play_detail_comments_btn"),
         )
 
@@ -592,7 +627,7 @@ fun PlayDetailOverlay(
           icon = Icons.AutoMirrored.Rounded.QueueMusic,
           iconSize = actionIconSize,
           iconMotion = ExpressiveIconMotion.Pop,
-          actionDelayMs = 150L,
+          actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
           modifier = Modifier.testTag("play_detail_queue_btn"),
         )
       }
@@ -647,6 +682,7 @@ fun PlayDetailOverlay(
                   rootCoords = rootCoordsRef[0],
                   buttonCoords = playCoordsRef[0],
                   color = playHaloColor,
+                  startsPlayback = !state.isPlaying,
                 )
               }
               onTogglePlayPause()
@@ -696,7 +732,7 @@ fun PlayDetailOverlay(
           icon = Icons.Rounded.KeyboardArrowDown,
           iconSize = 26.dp,
           iconMotion = ExpressiveIconMotion.NudgeDown,
-          actionDelayMs = 140L,
+          actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
           modifier = Modifier.testTag("play_detail_close"),
         )
 
@@ -776,7 +812,7 @@ fun PlayDetailOverlay(
           icon = Icons.Rounded.Tune,
           iconSize = 22.dp,
           iconMotion = ExpressiveIconMotion.Wiggle,
-          actionDelayMs = 150L,
+          actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
           modifier = Modifier.testTag("play_detail_settings_btn"),
         )
       }
@@ -819,7 +855,7 @@ fun PlayDetailOverlay(
               icon = Icons.Rounded.KeyboardArrowDown,
               iconSize = 28.dp,
               iconMotion = ExpressiveIconMotion.NudgeDown,
-              actionDelayMs = 140L,
+              actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
               modifier = Modifier.testTag("play_detail_close"),
             )
             if (state.isPrivateRadioActive) {
@@ -969,19 +1005,7 @@ fun PlayDetailOverlay(
             modifier = Modifier
               .fillMaxSize()
               .padding(top = 8.dp, bottom = 8.dp, end = 48.dp)
-              .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-              .drawWithContent {
-                drawContent()
-                drawRect(
-                  brush = Brush.verticalGradient(
-                    0.00f to Color.Transparent,
-                    0.12f to Color.Black,
-                    0.88f to Color.Black,
-                    1.00f to Color.Transparent,
-                  ),
-                  blendMode = BlendMode.DstIn,
-                )
-              },
+              .verticalEdgeFade(0.12f),
           ) {
             SyncedLyricList(
               lyrics = state.lyrics,
@@ -1007,7 +1031,7 @@ fun PlayDetailOverlay(
             icon = Icons.Rounded.Tune,
             iconSize = 23.dp,
             iconMotion = ExpressiveIconMotion.Wiggle,
-            actionDelayMs = 150L,
+            actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
             modifier = Modifier
               .align(Alignment.TopEnd)
               .testTag("play_detail_settings_btn"),
@@ -1132,19 +1156,7 @@ fun PlayDetailOverlay(
               .weight(1f)
               .fillMaxWidth()
               .padding(end = 36.dp)
-              .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-              .drawWithContent {
-                drawContent()
-                drawRect(
-                  brush = Brush.verticalGradient(
-                    0.00f to Color.Transparent,
-                    0.14f to Color.Black,
-                    0.86f to Color.Black,
-                    1.00f to Color.Transparent,
-                  ),
-                  blendMode = BlendMode.DstIn,
-                )
-              },
+              .verticalEdgeFade(0.14f),
           ) {
             SyncedLyricList(
               lyrics = state.lyrics,
@@ -1175,7 +1187,7 @@ fun PlayDetailOverlay(
         icon = Icons.Rounded.KeyboardArrowDown,
         iconSize = 24.dp,
         iconMotion = ExpressiveIconMotion.NudgeDown,
-        actionDelayMs = 140L,
+        actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
         modifier = Modifier
           .align(Alignment.TopStart)
           .padding(start = landscapeStartPad, top = statusBarTop + 4.dp)
@@ -1190,7 +1202,7 @@ fun PlayDetailOverlay(
         icon = Icons.Rounded.Tune,
         iconSize = 21.dp,
         iconMotion = ExpressiveIconMotion.Wiggle,
-        actionDelayMs = 150L,
+        actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
         modifier = Modifier
           .align(Alignment.TopEnd)
           .padding(end = landscapeEndPad, top = statusBarTop + 4.dp)
@@ -1235,33 +1247,41 @@ fun PlayDetailOverlay(
                           }
                         }
                         if (slopChange != null && totalDy > 0f) {
-                          val visual0 = com.startips.xmusic.ui.components.m3e.computeElasticDragOffset(
-                            rawDeltaPx = totalDy,
-                            maxOffsetPx = maxDismissDragPx,
-                          )
-                          scope.launch { dismissOffsetPx.snapTo(visual0) }
+                          val velocityTracker = VelocityTracker()
+                          velocityTracker.addPosition(slopChange.uptimeMillis, Offset(0f, totalDy))
+                          var fingerY = totalDy
+                          scope.launch { dismissOffsetPx.snapTo(totalDy) }
                           val completed = verticalDrag(slopChange.id) { change ->
-                            val dy = change.positionChange().y
-                            val next = (totalDy + dy).coerceAtLeast(0f)
-                            if (next > 0f || totalDy > 0f) {
-                              change.consume()
-                              totalDy = next
-                              val visual = com.startips.xmusic.ui.components.m3e.computeElasticDragOffset(
-                                rawDeltaPx = totalDy,
-                                maxOffsetPx = maxDismissDragPx,
-                              )
-                              scope.launch { dismissOffsetPx.snapTo(visual) }
-                            }
+                            fingerY += change.positionChange().y
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, fingerY))
+                            totalDy = fingerY.coerceAtLeast(0f)
+                            change.consume()
+                            val target = totalDy
+                            scope.launch { dismissOffsetPx.snapTo(target) }
                           }
-                          if (completed && totalDy >= dismissThresholdPx) {
+                          val velocityY = velocityTracker.calculateVelocity().y
+                          if (completed && shouldDismissPlayDetail(totalDy, velocityY, dismissThresholdPx, dismissFlingMinDragPx, dismissFlingVelocityPx)) {
                             haptics.perform(HapticType.LIGHT)
-                            latestOnDismiss()
+                            scope.launch {
+                              if (!detailReducedMotion) {
+                                dismissOffsetPx.animateTo(
+                                  targetValue = rootHeightPx,
+                                  animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = 420f,
+                                    visibilityThreshold = 24f,
+                                  ),
+                                  initialVelocity = velocityY.coerceAtLeast(0f),
+                                )
+                              }
+                              latestOnDismiss()
+                            }
                           } else {
                             scope.launch {
                               if (detailReducedMotion) {
                                 dismissOffsetPx.snapTo(0f)
                               } else {
-                                dismissOffsetPx.animateTo(0f, XmusicMotion.expressiveBounce())
+                                dismissOffsetPx.animateTo(0f, XmusicMotion.spatialSmooth(), velocityY)
                               }
                             }
                           }
@@ -1313,6 +1333,7 @@ fun PlayDetailOverlay(
                   onLongPressLine = { onOpenLyricPoster() },
                   modifier = Modifier
                     .fillMaxSize()
+                    .verticalEdgeFade(0.09f)
                     .testTag("play_detail_lyrics_list")
                     .clickable(
                       interactionSource = remember { MutableInteractionSource() },
@@ -1329,7 +1350,7 @@ fun PlayDetailOverlay(
                   icon = Icons.Rounded.Share,
                   iconSize = 18.dp,
                   iconMotion = ExpressiveIconMotion.Pop,
-                  actionDelayMs = 150L,
+                  actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
                   modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 4.dp, bottom = 8.dp)
@@ -2085,7 +2106,7 @@ private fun PlaySettingActionRow(
       ) {
         if (bouncy.isPending) return@clickable
         haptics.perform(HapticType.TICK)
-        bouncy.trigger(120L) { latestOnClick() }
+        bouncy.trigger(XmusicMotion.SHEET_OPEN_DELAY_MS) { latestOnClick() }
       }
       .padding(horizontal = XmusicSpacing.md, vertical = 14.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -2409,29 +2430,52 @@ private fun SyncedLyricList(
 ) {
   val activeIndex by activeIndexFlow.collectAsStateWithLifecycle()
   val scheme = MaterialTheme.colorScheme
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
   val listState = rememberLazyListState()
   var isUserDragging by remember { mutableStateOf(false) }
-  var lastUserScrollEndMs by remember { mutableStateOf(0L) }
+  var isBrowsing by remember { mutableStateOf(false) }
+  var hasSynced by remember(lyrics) { mutableStateOf(false) }
 
   LaunchedEffect(listState) {
     listState.interactionSource.interactions.collect { interaction ->
       when (interaction) {
-        is DragInteraction.Start -> isUserDragging = true
-        is DragInteraction.Stop, is DragInteraction.Cancel -> {
-          isUserDragging = false
-          lastUserScrollEndMs = System.currentTimeMillis()
+        is DragInteraction.Start -> {
+          isUserDragging = true
+          isBrowsing = true
         }
+        is DragInteraction.Stop, is DragInteraction.Cancel -> isUserDragging = false
       }
     }
   }
+  LaunchedEffect(isUserDragging) {
+    if (!isUserDragging && isBrowsing) {
+      delay(LYRIC_BROWSE_HOLD_MS)
+      isBrowsing = false
+    }
+  }
 
-  LaunchedEffect(activeIndex, lyrics.size) {
-    if (activeIndex in lyrics.indices) {
-      val recentlyScrolled = isUserDragging || (System.currentTimeMillis() - lastUserScrollEndMs < 3_500L)
-      if (!recentlyScrolled) {
-        listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+  LaunchedEffect(activeIndex, lyrics, isBrowsing) {
+    if (activeIndex !in lyrics.indices || isBrowsing) return@LaunchedEffect
+    if (listState.layoutInfo.totalItemsCount == 0) withFrameNanos {}
+    val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == activeIndex }
+    if (!isVisible) {
+      val roughOffset = -(listState.layoutInfo.viewportSize.height * LYRIC_ANCHOR_FRACTION * 0.7f).roundToInt()
+      if (!hasSynced || reducedMotion) {
+        listState.scrollToItem(activeIndex, roughOffset)
+      } else {
+        listState.animateScrollToItem(activeIndex, roughOffset)
       }
     }
+    val layout = listState.layoutInfo
+    val item = layout.visibleItemsInfo.firstOrNull { it.index == activeIndex } ?: return@LaunchedEffect
+    val anchor = layout.viewportStartOffset + layout.viewportSize.height * LYRIC_ANCHOR_FRACTION
+    val delta = item.offset + item.size / 2f - anchor
+    if (!hasSynced || reducedMotion) {
+      listState.scrollBy(delta)
+    } else {
+      listState.animateScrollBy(delta, XmusicMotion.lyricFocus())
+    }
+    hasSynced = true
   }
 
   if (lyrics.isEmpty()) {
@@ -2450,76 +2494,143 @@ private fun SyncedLyricList(
     state = listState,
     modifier = modifier,
     contentPadding = PaddingValues(vertical = verticalContentPadding, horizontal = XmusicSpacing.xs),
-    verticalArrangement = Arrangement.spacedBy(if (carMode) 16.dp else 12.dp),
+    verticalArrangement = Arrangement.spacedBy(if (carMode) 10.dp else 6.dp),
   ) {
     itemsIndexed(
       items = lyrics,
       key = { idx, line -> "${line.time}_$idx" },
     ) { index, line ->
-      val active = index == activeIndex
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(XmusicRadius.sm))
-          .combinedClickable(
-            onClick = { onSeekLine(line) },
-            onLongClick = { onLongPressLine(line) },
-          )
-          .padding(vertical = if (carMode) 6.dp else 4.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Text(
-          text = line.text,
-          color = if (active) scheme.primary else scheme.onSurfaceVariant.copy(alpha = if (carMode) 0.72f else 0.8f),
-          fontSize = when {
-            carMode && active -> 26.sp
-            carMode -> 18.sp
-            active -> 21.sp
-            else -> 16.sp
-          },
-          lineHeight = when {
-            carMode && active -> 35.sp
-            carMode -> 26.sp
-            active -> 29.sp
-            else -> 23.sp
-          },
-          fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-          letterSpacing = 0.sp,
-          textAlign = TextAlign.Center,
-        )
-        val ext = if (showTranslation) line.extendedLyrics.firstOrNull() else null
-        if (!ext.isNullOrBlank()) {
-          Spacer(Modifier.height(3.dp))
-          Text(
-            text = ext,
-            color = if (active) scheme.onSurface.copy(alpha = 0.9f) else scheme.onSurfaceVariant.copy(alpha = 0.65f),
-            fontSize = when {
-              carMode && active -> 16.5.sp
-              carMode -> 14.5.sp
-              active -> 14.5.sp
-              else -> 13.sp
-            },
-            fontWeight = XmusicSecondaryWeight,
-            textAlign = TextAlign.Center,
-          )
-        }
-        val roma = if (showRoma) romaLyrics[line.time] else null
-        if (!roma.isNullOrBlank()) {
-          Spacer(Modifier.height(2.dp))
-          Text(
-            text = roma,
-            color = if (active) scheme.onSurface.copy(alpha = 0.8f) else scheme.onSurfaceVariant.copy(alpha = 0.55f),
-            fontSize = when {
-              carMode && active -> 14.5.sp
-              carMode -> 13.sp
-              active -> 13.sp
-              else -> 12.sp
-            },
-            fontWeight = XmusicSecondaryWeight,
-            textAlign = TextAlign.Center,
-          )
-        }
+      SyncedLyricRow(
+        line = line,
+        roma = if (showRoma) romaLyrics[line.time] else null,
+        showTranslation = showTranslation,
+        distance = if (isBrowsing) LYRIC_DISTANCE_BROWSING else abs(index - activeIndex),
+        active = index == activeIndex,
+        carMode = carMode,
+        reducedMotion = reducedMotion,
+        onClick = { onSeekLine(line) },
+        onLongClick = { onLongPressLine(line) },
+      )
+    }
+  }
+}
+
+/** Feathers scrolling content into transparency over [fraction] of the height at both ends. */
+private fun Modifier.verticalEdgeFade(fraction: Float): Modifier = this
+  .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+  .drawWithContent {
+    drawContent()
+    drawRect(
+      brush = Brush.verticalGradient(
+        0f to Color.Transparent,
+        fraction to Color.Black,
+        1f - fraction to Color.Black,
+        1f to Color.Transparent,
+      ),
+      blendMode = BlendMode.DstIn,
+    )
+  }
+
+private const val LYRIC_BROWSE_HOLD_MS = 3_500L
+private const val LYRIC_ANCHOR_FRACTION = 0.42f
+private const val LYRIC_DISTANCE_BROWSING = -1
+
+/** Focus falloff around the active line; while the user browses, every line stays readable. */
+internal fun computeLyricLineAlpha(distance: Int): Float = when {
+  distance == LYRIC_DISTANCE_BROWSING -> 0.82f
+  distance <= 0 -> 1f
+  distance == 1 -> 0.74f
+  distance == 2 -> 0.60f
+  distance == 3 -> 0.48f
+  else -> 0.40f
+}
+
+/**
+ * Text is laid out once at its focused size; focus changes only touch layer scale/alpha and a
+ * draw-phase color, so lines never re-measure or re-wrap while the list is gliding.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SyncedLyricRow(
+  line: LyricLine,
+  roma: String?,
+  showTranslation: Boolean,
+  distance: Int,
+  active: Boolean,
+  carMode: Boolean,
+  reducedMotion: Boolean,
+  onClick: () -> Unit,
+  onLongClick: () -> Unit,
+) {
+  val scheme = MaterialTheme.colorScheme
+  val floatSpec = if (reducedMotion) snap<Float>() else XmusicMotion.lyricFocus<Float>()
+  val scale by animateFloatAsState(if (active) 1f else 0.82f, floatSpec, label = "lyricScale")
+  val lineAlpha by animateFloatAsState(
+    targetValue = if (active) 1f else computeLyricLineAlpha(distance),
+    animationSpec = if (reducedMotion) snap() else tween(durationMillis = 320),
+    label = "lyricAlpha",
+  )
+  val focus by animateFloatAsState(
+    targetValue = if (active) 1f else 0f,
+    animationSpec = if (reducedMotion) snap() else tween(durationMillis = 260),
+    label = "lyricFocus",
+  )
+  val mainIdle = scheme.onSurfaceVariant
+  val mainActive = scheme.primary
+  val subActive = scheme.onSurface
+  val centered = LocalTextStyle.current.merge(textAlign = TextAlign.Center, letterSpacing = 0.sp)
+
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+        alpha = lineAlpha.coerceIn(0f, 1f)
+        compositingStrategy = CompositingStrategy.ModulateAlpha
       }
+      .combinedClickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = onClick,
+        onLongClick = onLongClick,
+      )
+      .padding(vertical = if (carMode) 6.dp else 4.dp, horizontal = 8.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    BasicText(
+      text = line.text,
+      style = centered.merge(
+        fontSize = if (carMode) 25.sp else 21.sp,
+        lineHeight = if (carMode) 34.sp else 29.sp,
+        fontWeight = FontWeight.Bold,
+      ),
+      color = { lerp(mainIdle, mainActive, focus) },
+    )
+    val translation = if (showTranslation) line.extendedLyrics.firstOrNull() else null
+    if (!translation.isNullOrBlank()) {
+      Spacer(Modifier.height(3.dp))
+      BasicText(
+        text = translation,
+        style = centered.merge(
+          fontSize = if (carMode) 17.sp else 15.5.sp,
+          lineHeight = if (carMode) 23.sp else 21.sp,
+          fontWeight = XmusicSecondaryWeight,
+        ),
+        color = { lerp(mainIdle, subActive, focus).copy(alpha = 0.9f) },
+      )
+    }
+    if (!roma.isNullOrBlank()) {
+      Spacer(Modifier.height(2.dp))
+      BasicText(
+        text = roma,
+        style = centered.merge(
+          fontSize = if (carMode) 15.5.sp else 14.sp,
+          lineHeight = if (carMode) 21.sp else 19.sp,
+          fontWeight = XmusicSecondaryWeight,
+        ),
+        color = { lerp(mainIdle, subActive, focus).copy(alpha = 0.8f) },
+      )
     }
   }
 }
@@ -2640,6 +2751,13 @@ private fun TogglePlayMorphButton(
     label = "playMorphScale",
   )
 
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+  val playColor = animateColorAsState(
+    targetValue = scheme.primary,
+    animationSpec = tween(durationMillis = if (reducedMotion) 0 else XmusicMotion.TRACK_COLOR_MS),
+    label = "detailPlayColor",
+  )
+
   Box(
     modifier = modifier
       .size(
@@ -2660,7 +2778,7 @@ private fun TogglePlayMorphButton(
         scaleY = s
       }
       .clip(RoundedCornerShape(animRadius.coerceAtLeast(0.dp)))
-      .background(scheme.primary)
+      .drawBehind { drawRect(playColor.value) }
       .clickable(
         interactionSource = interactionSource,
         indication = null,

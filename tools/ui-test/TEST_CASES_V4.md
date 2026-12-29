@@ -49,7 +49,7 @@
 | `V4-13` | 设置与深色主题切换 (`SettingsSheet`) | 暂停播放，打开设置切换音质为 `FLAC` (`quality_flac`)、切换暗色模式（`theme_dark`）、验证自定义种子色（`#6366F1` 应用与重置）后再恢复跟随系统（`theme_system`） | 设置弹窗与首页深色模式 M3E 配色与系统栏图标反色渲染正常，无纯黑底/对比度异常 |
 | `V4-13C` | 设置 - 缓存管理与桌面微件固定 (`SettingsSheetContent`) | 在 `compact_360dp` / `flagship_411dp` 滚动设置底部检查 `settings_storage_cache_section` 与 `settings_widgets_section` | 缓存统计、缓存上限选择与 4×1 / 4×2 桌面微件添加按钮渲染完整 |
 | `V4-13D` | 设置 - 本地与 WebDAV 备份及 LX 同步 (`BackupSyncSheet`) | 切换 `crossfade_4` 后打开 `settings_open_backup_sync_btn`，点击 `backup_local_export_btn` 并核验 WebDAV/Sync 输入框 | 导出完整 JSON 备份至本地并返回成功提示（`backup_sync_feedback`），WebDAV 与 LX Sync 配置区完整渲染 |
-| `V4-13E` | 设置 - 权限引导与版本更新检测 (`UpdateSheet`) | 重开设置滚动至 `settings_open_update_btn` 打开 `update_sheet` | 展示稳定版/测试版通道切换（`update_channel_stable` / `update_channel_dev`）及版本检查区 |
+| `V4-13E` | 设置 - 权限引导与“关于与更新”合并页 (`AboutSheet`) | 重开设置滚动至 `settings_open_update_btn` 打开 `update_sheet` | 展示稳定版/测试版通道切换（`update_channel_stable` / `update_channel_dev`）及版本检查区 |
 | `V4-14` | 冷重启持久化 (`flagship_411dp`) | `am force-stop` 后重新 `am start -W` | 无崩溃、保持 `zh_cn` 语言、`api_status_pill` 10s 内恢复就绪、`nav_love` 保留收藏、设置保留 `quality_flac` |
 
 ## 4. 车机模式专项测试用例 (`V4-CAR-01` ~ `V4-CAR-08`)

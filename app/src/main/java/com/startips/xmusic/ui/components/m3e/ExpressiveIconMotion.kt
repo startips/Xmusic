@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -230,32 +231,29 @@ fun AnimatedFavoriteIcon(
     }
   }
 
-  val burst = burstProgress.value
   Box(
-    modifier = modifier.size(iconSize * 1.45f),
-    contentAlignment = Alignment.Center,
-  ) {
-    if (burst > 0f && burst < 1f) {
-      Canvas(modifier = Modifier.matchParentSize()) {
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
+    modifier = modifier
+      .size(iconSize * 1.45f)
+      .drawBehind {
+        val burst = burstProgress.value
+        if (burst <= 0f || burst >= 1f) return@drawBehind
         val maxR = size.minDimension * 0.48f
         val radius = maxR * (0.45f + 0.55f * burst)
         val dotRadius = (size.minDimension * 0.085f) * (1f - burst * 0.72f)
-        val alpha = ((1f - burst) * 0.92f).coerceIn(0f, 1f)
-        val drawColor = burstColor.copy(alpha = alpha)
+        val drawColor = burstColor.copy(alpha = ((1f - burst) * 0.92f).coerceIn(0f, 1f))
         for (i in 0 until 6) {
           drawCircle(
             color = drawColor,
             radius = dotRadius,
             center = Offset(
-              x = cx + FAVORITE_BURST_COS[i] * radius,
-              y = cy + FAVORITE_BURST_SIN[i] * radius,
+              x = center.x + FAVORITE_BURST_COS[i] * radius,
+              y = center.y + FAVORITE_BURST_SIN[i] * radius,
             ),
           )
         }
-      }
-    }
+      },
+    contentAlignment = Alignment.Center,
+  ) {
     Icon(
       imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
       contentDescription = contentDescription,

@@ -2297,7 +2297,7 @@ private fun LibraryDetailPane(
         icon = Icons.Rounded.SwapVert,
         iconSize = 18.dp,
         iconMotion = ExpressiveIconMotion.FlipVertical,
-        actionDelayMs = 140L,
+        actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
         contentDescription = stringResource(R.string.list_sort),
         modifier = Modifier.testTag("library_sort_btn"),
       )
@@ -2322,7 +2322,7 @@ private fun LibraryDetailPane(
           minTouchSize = 34.dp,
           backgroundColor = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
           contentColor = scheme.onSurfaceVariant,
-          actionDelayMs = 140L,
+          actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
           contentDescription = stringResource(R.string.library_playlist_manage),
           modifier = Modifier.testTag("library_manage_playlist_btn"),
         ) {
@@ -2359,7 +2359,7 @@ private fun LibraryDetailPane(
           icon = Icons.Rounded.CreateNewFolder,
           iconSize = 18.dp,
           iconMotion = ExpressiveIconMotion.TwistAdd,
-          actionDelayMs = 140L,
+          actionDelayMs = XmusicMotion.SHEET_OPEN_DELAY_MS,
           contentDescription = stringResource(R.string.library_scan_folder),
           modifier = Modifier.testTag("library_scan_folder_btn"),
         )
@@ -2717,7 +2717,7 @@ private fun LibraryActionPill(
   contentColor: Color,
   testTag: String,
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
-  actionDelayMs: Long = 150L,
+  actionDelayMs: Long = XmusicMotion.SHEET_OPEN_DELAY_MS,
   onClick: () -> Unit,
 ) {
   val haptics = LocalXmusicHaptics.current
@@ -2784,7 +2784,7 @@ private fun LibraryCompactIconPill(
   contentColor: Color,
   testTag: String,
   iconMotion: ExpressiveIconMotion = ExpressiveIconMotion.None,
-  actionDelayMs: Long = 150L,
+  actionDelayMs: Long = XmusicMotion.SHEET_OPEN_DELAY_MS,
   onClick: () -> Unit,
 ) {
   ExpressiveIconButton(

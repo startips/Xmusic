@@ -254,7 +254,7 @@ class FluidBgView(context: Context) : View(context) {
   private fun scheduleNextFrameIfNeeded() {
     if (!shouldAnimate() || frameScheduled) return
     frameScheduled = true
-    if (transitionActive || isAgslActive()) {
+    if (transitionActive) {
       postInvalidateOnAnimation()
     } else {
       val interval = if (audioReactive || reactiveBlend > 0.004f) REACTIVE_FRAME_INTERVAL_MS else STEADY_FRAME_INTERVAL_MS

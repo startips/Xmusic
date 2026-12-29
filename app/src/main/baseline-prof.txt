@@ -45,3 +45,16 @@ HSPLcom/startips/xmusic/ui/dialog/UpdateSheetKt;->**(**)**
 Landroidx/compose/runtime/**;
 Landroidx/compose/foundation/lazy/**;
 Landroidx/compose/material3/**;
+HSPLcom/startips/xmusic/ui/components/m3e/PlayPauseGlowKt;->**(**)**
+HSPLcom/startips/xmusic/ui/components/m3e/PlayPauseGlowController;->**(**)**
+HSPLcom/startips/xmusic/ui/components/m3e/GlowAgslPainter;->**(**)**
+HSPLcom/startips/xmusic/ui/components/m3e/JellyIndicatorKt;->**(**)**
+HSPLcom/startips/xmusic/ui/components/m3e/JellySpanState;->**(**)**
+HSPLcom/startips/xmusic/ui/components/m3e/ExpressiveIconMotionKt;->**(**)**
+HSPLcom/startips/xmusic/ui/components/m3e/XmusicGlassKt;->**(**)**
+HSPLcom/startips/xmusic/ui/components/m3e/XmusicBottomSheetKt;->**(**)**
+HSPLcom/startips/xmusic/ui/view/FluidBgView;->**(**)**
+HSPLcom/startips/xmusic/ui/view/WavyProgressView;->**(**)**
+HSPLcom/startips/xmusic/ui/view/SpectrumView;->**(**)**
+HSPLcom/startips/xmusic/ui/dialog/SettingsSheetKt;->**(**)**
+HSPLcom/startips/xmusic/ui/dialog/AboutSheetKt;->**(**)**

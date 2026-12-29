@@ -1,6 +1,8 @@
 package com.startips.xmusic.ui.components.player
 
 import android.os.SystemClock
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,7 +31,19 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.startips.xmusic.ui.theme.LocalCarMode
 import com.startips.xmusic.ui.theme.LocalXmusicHaptics
 import com.startips.xmusic.core.util.HapticType
+import com.startips.xmusic.core.util.PowerSaveMonitor
+import com.startips.xmusic.ui.theme.XmusicMotion
 import com.startips.xmusic.ui.view.WavyProgressView
+
+@Composable
+private fun rememberTrackColor(target: Color): State<Color> {
+  val reducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
+  return animateColorAsState(
+    targetValue = target,
+    animationSpec = tween(durationMillis = if (reducedMotion) 0 else XmusicMotion.TRACK_COLOR_MS),
+    label = "progressTrackColor",
+  )
+}
 
 @Composable
 fun WavyProgressBar(
@@ -44,15 +59,14 @@ fun WavyProgressBar(
 ) {
   val scheme = MaterialTheme.colorScheme
   val carMode = LocalCarMode.current
-  val activeArgb = scheme.primary.toArgb()
-  val bufferedArgb = scheme.primary.copy(alpha = 0.28f).toArgb()
+  val activeColor = rememberTrackColor(scheme.primary)
   val trackArgb = scheme.onSurface.copy(alpha = 0.16f).toArgb()
   val resolvedSecondary = coverPaletteColors?.getOrNull(1)?.let { lerp(scheme.primary, Color(it), 0.78f) }
     ?: scheme.secondary
   val resolvedTertiary = coverPaletteColors?.getOrNull(2)?.let { lerp(scheme.primary, Color(it), 0.78f) }
     ?: scheme.tertiary
-  val secondaryArgb = resolvedSecondary.toArgb()
-  val tertiaryArgb = resolvedTertiary.toArgb()
+  val secondaryColor = rememberTrackColor(resolvedSecondary)
+  val tertiaryColor = rememberTrackColor(resolvedTertiary)
   val isFusedSpectrum = visualizerMode == "bars" || visualizerMode == "ribbon"
 
   var widthPx by remember { mutableIntStateOf(1) }
@@ -159,11 +173,11 @@ fun WavyProgressBar(
         view.setBuffered(safeBuffered)
         view.setPlaying(playing)
         view.setDragging(isDragging)
-        view.setActiveColor(activeArgb)
-        view.setBufferedColor(bufferedArgb)
+        view.setActiveColor(activeColor.value.toArgb())
+        view.setBufferedColor(activeColor.value.copy(alpha = 0.28f).toArgb())
         view.setTrackColor(trackArgb)
-        view.setSecondaryColor(secondaryArgb)
-        view.setTertiaryColor(tertiaryArgb)
+        view.setSecondaryColor(secondaryColor.value.toArgb())
+        view.setTertiaryColor(tertiaryColor.value.toArgb())
         view.setVisualizerMode(visualizerMode)
       },
       modifier = Modifier.fillMaxSize(),
@@ -186,15 +200,14 @@ fun MiniWavyProgressBar(
 ) {
   val scheme = MaterialTheme.colorScheme
   val carMode = LocalCarMode.current
-  val activeArgb = scheme.primary.toArgb()
-  val bufferedArgb = scheme.primary.copy(alpha = 0.28f).toArgb()
+  val activeColor = rememberTrackColor(scheme.primary)
   val trackArgb = scheme.onSurface.copy(alpha = 0.14f).toArgb()
   val resolvedSecondary = coverPaletteColors?.getOrNull(1)?.let { lerp(scheme.primary, Color(it), 0.78f) }
     ?: scheme.secondary
   val resolvedTertiary = coverPaletteColors?.getOrNull(2)?.let { lerp(scheme.primary, Color(it), 0.78f) }
     ?: scheme.tertiary
-  val secondaryArgb = resolvedSecondary.toArgb()
-  val tertiaryArgb = resolvedTertiary.toArgb()
+  val secondaryColor = rememberTrackColor(resolvedSecondary)
+  val tertiaryColor = rememberTrackColor(resolvedTertiary)
   val effectiveMode = if (visualizerMode == "bars" || visualizerMode == "ribbon") visualizerMode else "off"
   val safeProgress = progress.coerceIn(0f, 1f)
   val safeBuffered = buffered.coerceIn(0f, 1f)
@@ -220,11 +233,11 @@ fun MiniWavyProgressBar(
         view.setBuffered(safeBuffered)
         view.setPlaying(playing)
         view.setDragging(false)
-        view.setActiveColor(activeArgb)
-        view.setBufferedColor(bufferedArgb)
+        view.setActiveColor(activeColor.value.toArgb())
+        view.setBufferedColor(activeColor.value.copy(alpha = 0.28f).toArgb())
         view.setTrackColor(trackArgb)
-        view.setSecondaryColor(secondaryArgb)
-        view.setTertiaryColor(tertiaryArgb)
+        view.setSecondaryColor(secondaryColor.value.toArgb())
+        view.setTertiaryColor(tertiaryColor.value.toArgb())
         view.setVisualizerMode(effectiveMode)
       },
       modifier = Modifier.fillMaxSize(),
