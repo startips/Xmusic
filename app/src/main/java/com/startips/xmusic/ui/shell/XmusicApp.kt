@@ -434,14 +434,6 @@ fun XmusicApp() {
         modifier = Modifier.fillMaxSize(),
       )
 
-      if (isHorizontal) {
-        PlayPauseGlowOverlay(
-          controller = homePlayGlowController,
-          isDarkTheme = homeIsDarkTheme,
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
-
       val hazeState = rememberHazeState()
       val realtimeBlur = XmusicGlass.isRealtimeBlurEnabled()
       val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -561,11 +553,6 @@ fun XmusicApp() {
                   },
                 ),
             )
-            PlayPauseGlowOverlay(
-              controller = homePlayGlowController,
-              isDarkTheme = homeIsDarkTheme,
-              modifier = Modifier.fillMaxSize(),
-            )
             Column(
               modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -615,6 +602,13 @@ fun XmusicApp() {
           }
         }
       }
+
+      // Render above FloatingPlayerBar / BottomNavBar (touch-transparent) so the button never masks the glow origin
+      PlayPauseGlowOverlay(
+        controller = homePlayGlowController,
+        isDarkTheme = homeIsDarkTheme,
+        modifier = Modifier.fillMaxSize(),
+      )
 
       val overlayReducedMotion = PowerSaveMonitor.rememberPowerSaveMode()
       AnimatedVisibility(
