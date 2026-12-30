@@ -11,17 +11,22 @@ options:
 packages:
   XmusicCore:
     path: Packages/XmusicCore
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.7.0"
 
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MARKETING_VERSION: "0.1.2"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "4"
     ARCHS: arm64
     ONLY_ACTIVE_ARCH: YES
     ENABLE_HARDENED_RUNTIME: YES
     CODE_SIGN_STYLE: Automatic
     DEAD_CODE_STRIPPING: YES
+    XMUSIC_RELEASE_CHANNEL: stable
+    SPARKLE_ED_PUBLIC_KEY: ""
 
 targets:
   XmusicMac:
@@ -33,6 +38,7 @@ targets:
       - path: App/Resources/Assets.xcassets
     dependencies:
       - package: XmusicCore
+      - package: Sparkle
     info:
       path: App/Resources/Info.plist
       properties:
@@ -47,6 +53,11 @@ targets:
           NSAllowsArbitraryLoads: true
         NSHumanReadableCopyright: "Copyright © Xmusic Contributors. All rights reserved."
         NSPrincipalClass: NSApplication
+        SUFeedURL: https://github.com/startips/Xmusic/releases/download/macos-appcast/appcast.xml
+        SUPublicEDKey: $(SPARKLE_ED_PUBLIC_KEY)
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
+        XmusicReleaseChannel: $(XMUSIC_RELEASE_CHANNEL)
     entitlements:
       path: App/Resources/XmusicMac.entitlements
       properties:

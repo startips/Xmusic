@@ -35,6 +35,20 @@ public enum InterfaceMotion: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// macOS Sparkle update channel override (macOS-local, never synced).
+/// `nil` follows the build's embedded `XmusicReleaseChannel` (`dev` on dev previews, `stable` on releases).
+public enum MacUpdateChannel: String, Codable, CaseIterable, Sendable {
+    case stable
+    case dev
+
+    public static func fromSetting(_ value: String?) -> MacUpdateChannel? {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else {
+            return nil
+        }
+        return MacUpdateChannel(rawValue: raw)
+    }
+}
+
 public struct AppSettings: Equatable, Sendable {
     public var themeMode: ThemeMode
     /// Synced cross-platform theme seed ID (`xmusic`, `ocean`, `iris`, `coral`, `amber`, `slate`).
@@ -85,6 +99,7 @@ public struct AppSettings: Equatable, Sendable {
     public var macPlayMode: PlayMode
     public var macProgressEffect: ProgressEffect
     public var macInterfaceMotion: InterfaceMotion
+    public var macUpdateChannel: MacUpdateChannel?
 
     public init(
         themeMode: ThemeMode = .system,
@@ -131,7 +146,8 @@ public struct AppSettings: Equatable, Sendable {
         macOutputDeviceUID: String? = nil,
         macPlayMode: PlayMode = .listLoop,
         macProgressEffect: ProgressEffect = .wave,
-        macInterfaceMotion: InterfaceMotion = .lively
+        macInterfaceMotion: InterfaceMotion = .lively,
+        macUpdateChannel: MacUpdateChannel? = nil
     ) {
         self.themeMode = themeMode
         self.themeSeedId = themeSeedId
@@ -178,6 +194,7 @@ public struct AppSettings: Equatable, Sendable {
         self.macPlayMode = macPlayMode
         self.macProgressEffect = macProgressEffect
         self.macInterfaceMotion = macInterfaceMotion
+        self.macUpdateChannel = macUpdateChannel
     }
 }
 
@@ -311,7 +328,8 @@ public enum SettingsCodec {
             macOutputDeviceUID: nonEmptyString(obj["macos.outputDeviceUID"]),
             macPlayMode: PlayMode.fromSetting(nonEmptyString(obj["macos.playMode"])),
             macProgressEffect: ProgressEffect.fromSetting(nonEmptyString(obj["macos.progressEffect"])),
-            macInterfaceMotion: InterfaceMotion.fromSetting(nonEmptyString(obj["macos.interfaceMotion"]))
+            macInterfaceMotion: InterfaceMotion.fromSetting(nonEmptyString(obj["macos.interfaceMotion"])),
+            macUpdateChannel: MacUpdateChannel.fromSetting(nonEmptyString(obj["macos.updateChannel"]))
         )
     }
 
@@ -385,6 +403,11 @@ public enum SettingsCodec {
         obj["macos.playMode"] = settings.macPlayMode.rawValue
         obj["macos.progressEffect"] = settings.macProgressEffect.rawValue
         obj["macos.interfaceMotion"] = settings.macInterfaceMotion.rawValue
+        if let channel = settings.macUpdateChannel {
+            obj["macos.updateChannel"] = channel.rawValue
+        } else {
+            obj.removeValue(forKey: "macos.updateChannel")
+        }
 
         let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)

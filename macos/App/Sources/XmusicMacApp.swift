@@ -211,6 +211,12 @@ struct XmusicMacApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1240, height: 800)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("update.check_for_updates") {
+                    appModel.checkForUpdates()
+                }
+                .disabled(!appModel.updater.canCheckForUpdates)
+            }
             CommandGroup(after: .newItem) {
                 Button("command.palette.open") {
                     appModel.isCommandPalettePresented.toggle()

@@ -28,6 +28,14 @@ jobs:
   MacDevRelease:
     name: Build & Publish macOS Dev DMG
     runs-on: macos-26
+    outputs:
+      sparkle_ready: ${{ steps.sparkle_sign.outputs.ready }}
+      ed_signature: ${{ steps.sparkle_sign.outputs.ed_signature }}
+      dmg_length: ${{ steps.sparkle_sign.outputs.dmg_length }}
+      dmg_name: ${{ steps.sparkle_sign.outputs.dmg_name }}
+      tag_name: ${{ steps.sparkle_sign.outputs.tag_name }}
+      build_number: ${{ steps.sparkle_sign.outputs.build_number }}
+      short_version: ${{ steps.sparkle_sign.outputs.short_version }}
 
     steps:
       - name: Check out git repository
@@ -83,11 +91,27 @@ jobs:
           fi
 
           FULL_VER="${TARGET_VER}-dev.${DEV_NUM}"
+          BUILD_NUM="$(git rev-list --count HEAD)"
           echo "TARGET_VERSION=${TARGET_VER}" >> "$GITHUB_ENV"
           echo "DEV_NUM=${DEV_NUM}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${BUILD_NUM}" >> "$GITHUB_ENV"
           echo "FULL_VERSION=${FULL_VER}" >> "$GITHUB_ENV"
           echo "TAG_NAME=macos-v${FULL_VER}" >> "$GITHUB_ENV"
-          echo "Resolved macOS dev version: macos-v${FULL_VER}"
+          echo "Resolved macOS dev version: macos-v${FULL_VER} (build ${BUILD_NUM})"
+
+      - name: Resolve Sparkle EdDSA public key
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -n "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+            PUB_KEY="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | swift macos/Scripts/derive_sparkle_pubkey.swift)"
+            echo "SPARKLE_ED_PUBLIC_KEY=${PUB_KEY}" >> "$GITHUB_ENV"
+            echo "Derived Sparkle SUPublicEDKey for embedding."
+          else
+            echo "SPARKLE_ED_PUBLIC_KEY=" >> "$GITHUB_ENV"
+            echo "::warning::SPARKLE_ED_PRIVATE_KEY secret is not configured; built app will not check for Sparkle updates."
+          fi
 
       - name: Generate Xcode project
         working-directory: macos
@@ -103,8 +127,10 @@ jobs:
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
             -derivedDataPath macos/build/DerivedData \
-            MARKETING_VERSION="${TARGET_VERSION}" \
-            CURRENT_PROJECT_VERSION="${DEV_NUM}" \
+            MARKETING_VERSION="${FULL_VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+            XMUSIC_RELEASE_CHANNEL="dev" \
+            SPARKLE_ED_PUBLIC_KEY="${SPARKLE_ED_PUBLIC_KEY}" \
             CODE_SIGNING_ALLOWED=NO \
             build
 
@@ -117,7 +143,40 @@ jobs:
             --out "macos/build/dist/${DMG_NAME}" \
             --identity "-" \
             --entitlements "macos/App/Resources/XmusicMac.entitlements"
+          echo "DMG_NAME=${DMG_NAME}" >> "$GITHUB_ENV"
           echo "DMG_PATH=macos/build/dist/${DMG_NAME}" >> "$GITHUB_ENV"
+
+      - name: Sign DMG for Sparkle Appcast
+        id: sparkle_sign
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "$SPARKLE_ED_PRIVATE_KEY" ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::SPARKLE_ED_PRIVATE_KEY secret not set; skipping Sparkle signature and appcast update."
+            exit 0
+          fi
+
+          SIGN_UPDATE="$(find macos/build/DerivedData/SourcePackages/artifacts -name sign_update -type f 2>/dev/null | head -n 1 || true)"
+          if [[ -z "$SIGN_UPDATE" ]]; then
+            SPARKLE_VER="2.11.2"
+            mkdir -p "$RUNNER_TEMP/sparkle-tools"
+            curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VER}/Sparkle-${SPARKLE_VER}.tar.xz" \
+              | tar -xJf - -C "$RUNNER_TEMP/sparkle-tools" ./bin/sign_update
+            SIGN_UPDATE="$RUNNER_TEMP/sparkle-tools/bin/sign_update"
+          fi
+          chmod +x "$SIGN_UPDATE"
+
+          ED_SIG="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$SIGN_UPDATE" -p --ed-key-file - "$DMG_PATH" | tr -d '\r\n')"
+          DMG_LEN="$(stat -f%z "$DMG_PATH")"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "ed_signature=${ED_SIG}" >> "$GITHUB_OUTPUT"
+          echo "dmg_length=${DMG_LEN}" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=${DMG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "short_version=${FULL_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Generate Release Notes
         shell: bash
@@ -136,7 +195,7 @@ jobs:
             cat "${DMG_PATH}.md5"
             echo '```'
             echo ""
-            echo "> **首次打开说明（Ad-hoc 签名预览版）**：若 macOS 提示无法验证开发者，请在终端执行 \`xattr -dr com.apple.quarantine /Applications/Xmusic.app\` 后打开。"
+            echo "> **首次打开说明（Ad-hoc 签名预览版）**：请将 \`Xmusic.app\` 拖入「应用程序」文件夹，若 macOS 提示无法验证开发者，请在终端执行 \`xattr -dr com.apple.quarantine /Applications/Xmusic.app\` 后打开；后续可通过应用内 Sparkle 自动更新。"
           } > "$NOTES_FILE"
 
       # Without an existing tag, the release step would tag the default branch instead of the built commit.
@@ -162,3 +221,59 @@ jobs:
             ${{ env.DMG_PATH }}.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  UpdateAppcast:
+    name: Update Sparkle Appcast (dev)
+    needs: MacDevRelease
+    if: needs.MacDevRelease.outputs.sparkle_ready == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: macos-appcast
+      cancel-in-progress: false
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+
+      - name: Merge and upload Sparkle appcast.xml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ needs.MacDevRelease.outputs.tag_name }}
+          DMG_NAME: ${{ needs.MacDevRelease.outputs.dmg_name }}
+          DMG_LENGTH: ${{ needs.MacDevRelease.outputs.dmg_length }}
+          ED_SIGNATURE: ${{ needs.MacDevRelease.outputs.ed_signature }}
+          BUILD_NUMBER: ${{ needs.MacDevRelease.outputs.build_number }}
+          SHORT_VERSION: ${{ needs.MacDevRelease.outputs.short_version }}
+        shell: bash
+        run: |
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          if ! gh release view macos-appcast --repo "$REPO" >/dev/null 2>&1; then
+            gh release create macos-appcast \
+              --repo "$REPO" \
+              --prerelease \
+              --latest=false \
+              --title "Xmusic macOS Sparkle Appcast" \
+              --notes "Automated Sparkle 2 update feed for Xmusic for macOS (stable & dev channels)."
+          fi
+
+          gh release download macos-appcast \
+            --repo "$REPO" \
+            --pattern "appcast.xml" \
+            --dir "$WORK_DIR" || true
+
+          gh release view "$TAG_NAME" --repo "$REPO" --json body --jq .body > "$WORK_DIR/notes.md" || true
+
+          DMG_URL="https://github.com/${REPO}/releases/download/${TAG_NAME}/${DMG_NAME}"
+          python3 macos/Scripts/update_appcast.py \
+            --appcast "$WORK_DIR/appcast.xml" \
+            --version "$BUILD_NUMBER" \
+            --short-version "$SHORT_VERSION" \
+            --channel dev \
+            --url "$DMG_URL" \
+            --length "$DMG_LENGTH" \
+            --ed-signature "$ED_SIGNATURE" \
+            --notes-file "$WORK_DIR/notes.md"
+
+          gh release upload macos-appcast "$WORK_DIR/appcast.xml" --repo "$REPO" --clobber

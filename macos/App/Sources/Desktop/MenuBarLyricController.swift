@@ -28,10 +28,11 @@ final class MenuBarLyricController: NSObject {
         statusItem = item
 
         popover.behavior = .transient
-        popover.contentSize = NSSize(width: 288, height: 228)
-        popover.contentViewController = NSHostingController(
+        let hostingController = NSHostingController(
             rootView: MenuBarPopoverView(onShowMainWindow: onShowMainWindow).environment(appModel)
         )
+        hostingController.sizingOptions = .preferredContentSize
+        popover.contentViewController = hostingController
         updateTitle(text: nil, showLyrics: appModel.settings.macMenuBarLyricEnabled)
     }
 
@@ -258,6 +259,26 @@ private struct MenuBarPopoverView: View {
                         .font(.system(size: 12))
                 }
                 .buttonStyle(.plain)
+
+                if app.updater.hasAvailableUpdate {
+                    Button {
+                        app.checkForUpdates()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 7, height: 7)
+                            Text(
+                                app.updater.availableUpdateVersion.map {
+                                    String(format: String(localized: "update.available_short_fmt"), $0)
+                                } ?? String(localized: "update.status.available")
+                            )
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(app.effectiveAccentColor)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             Divider()

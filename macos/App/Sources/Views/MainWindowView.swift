@@ -509,6 +509,7 @@ private struct MainSidebarView: View {
 
     @Environment(AppStateModel.self) private var app
     @Environment(HoverOcclusionModel.self) private var hoverOcclusion
+    @Environment(\.openSettings) private var openSettings
     let onOpenNewPlaylist: () -> Void
     let onOpenImportUrl: () -> Void
     @Binding var renamingPlaylist: UserPlaylistInfo?
@@ -527,6 +528,7 @@ private struct MainSidebarView: View {
         let activeHover: SidebarSelection? = (hoverOcclusion.isOverModal || playlistDrag != nil) ? nil : hoveredSelection
         let displayedPlaylists = playlistDrag?.playlists ?? app.userPlaylists
 
+        VStack(spacing: 0) {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 // Discover
@@ -742,6 +744,86 @@ private struct MainSidebarView: View {
                     hoveredSelection = nil
                 }
             }
+        }
+
+        sidebarFooter(accent: accent)
+        }
+    }
+
+    private func sidebarFooter(accent: Color) -> some View {
+        let hasUpdate = app.updater.hasAvailableUpdate
+        return VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.primary.opacity(0.065))
+                .frame(height: 0.5)
+                .padding(.horizontal, 12)
+
+            HStack(spacing: 6) {
+                Button {
+                    if hasUpdate {
+                        app.selectedSettingsTab = .about
+                    }
+                    openSettings()
+                } label: {
+                    HStack(spacing: 8) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(hasUpdate ? accent : .secondary)
+                                .frame(width: 18, height: 18, alignment: .center)
+
+                            if hasUpdate {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 7, height: 7)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.2)
+                                    )
+                                    .offset(x: 2, y: -1.5)
+                            }
+                        }
+
+                        Text("nav.settings")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.84))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
+
+                if hasUpdate {
+                    Button {
+                        app.checkForUpdates()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 5.5, height: 5.5)
+                            Text(app.updater.availableUpdateVersion.map { "v\($0)" } ?? String(localized: "update.badge.new"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Color.red)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.red.opacity(0.12))
+                        )
+                    }
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.94))
+                    .help(String(localized: "update.install_tooltip"))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
     }
 
@@ -992,6 +1074,11 @@ private struct CommandPaletteOverlayView: View {
                         }
                         commandRow(id: "cmd:sync", "command.palette.sync_now", systemImage: "arrow.triangle.2.circlepath", shortcut: "⌘R") {
                             app.syncNow()
+                        }
+                        if app.updater.canCheckForUpdates {
+                            commandRow(id: "cmd:update", "update.check_for_updates", systemImage: "arrow.down.circle", shortcut: "") {
+                                app.checkForUpdates()
+                            }
                         }
                     }
                     .padding(.horizontal, 8)

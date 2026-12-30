@@ -1025,6 +1025,20 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertEqual(SettingsCodec.parseSettingsJSON(motionRaw).macInterfaceMotion, .calm)
         XCTAssertNil(SettingsCodec.exportSyncableSettings(rawJSON: motionRaw, includeApiSource: true)["macos.interfaceMotion"])
 
+        // macos.updateChannel defaults to nil (follows build channel), round-trips, and stays local
+        XCTAssertNil(AppSettings().macUpdateChannel)
+        XCTAssertNil(MacUpdateChannel.fromSetting(nil))
+        XCTAssertNil(MacUpdateChannel.fromSetting("canary"))
+        for channel in MacUpdateChannel.allCases {
+            settings.macUpdateChannel = channel
+            let channelRaw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: merged, settings: settings)
+            XCTAssertEqual(SettingsCodec.parseSettingsJSON(channelRaw).macUpdateChannel, channel)
+            XCTAssertNil(SettingsCodec.exportSyncableSettings(rawJSON: channelRaw, includeApiSource: true)["macos.updateChannel"])
+        }
+        settings.macUpdateChannel = nil
+        let clearedChannelRaw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: merged, settings: settings)
+        XCTAssertNil(SettingsCodec.parseSettingsJSON(clearedChannelRaw).macUpdateChannel)
+
         // 3. PlaybackQueuePlanner behavior across all 4 modes
         let tracks = (1...5).map { i in
             MusicTrack(id: "wy_\(i)", source: "wy", songId: "\(i)", name: "Song \(i)", singer: "Artist", albumName: "Album")

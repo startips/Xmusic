@@ -18,23 +18,32 @@ struct SettingsView: View {
     @State private var logSearchQuery: String = ""
 
     var body: some View {
-        TabView {
+        @Bindable var app = app
+        TabView(selection: $app.selectedSettingsTab) {
             generalTab
                 .tabItem { Label("settings.tab.general", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
             audioAndLyricsTab
                 .tabItem { Label("settings.tab.audio", systemImage: "speaker.wave.2") }
+                .tag(SettingsTab.audio)
             dspTab
                 .tabItem { Label("settings.tab.dsp", systemImage: "slider.vertical.3") }
+                .tag(SettingsTab.dsp)
             sourcesTab
                 .tabItem { Label("settings.tab.sources", systemImage: "shippingbox") }
+                .tag(SettingsTab.sources)
             syncTab
                 .tabItem { Label("settings.tab.sync", systemImage: "icloud") }
+                .tag(SettingsTab.sync)
             storageTab
                 .tabItem { Label("settings.tab.storage", systemImage: "internaldrive") }
+                .tag(SettingsTab.storage)
             logsTab
                 .tabItem { Label("settings.tab.logs", systemImage: "doc.text.magnifyingglass") }
+                .tag(SettingsTab.logs)
             aboutTab
                 .tabItem { Label("settings.tab.about", systemImage: "info.circle") }
+                .tag(SettingsTab.about)
         }
         .frame(width: 720)
         .frame(minHeight: 420, maxHeight: 640)
@@ -1097,6 +1106,8 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
 
+                aboutUpdateCard
+
                 Divider()
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -1182,6 +1193,122 @@ struct SettingsView: View {
             }
             .padding(20)
         }
+    }
+
+    private var aboutUpdateCard: some View {
+        let updater = app.updater
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                if updater.isChecking {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("update.status.checking")
+                        .font(.system(size: 13, weight: .semibold))
+                } else if !updater.isConfigured {
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(.secondary)
+                    Text("update.status.unconfigured")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                } else if updater.hasAvailableUpdate {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 8, height: 8)
+                    Text(
+                        updater.availableUpdateVersion.map {
+                            String(format: String(localized: "update.status.available_fmt"), $0)
+                        } ?? String(localized: "update.status.available")
+                    )
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(app.effectiveAccentColor)
+                } else if let err = updater.lastErrorMessage, !err.isEmpty {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("update.status.failed")
+                        .font(.system(size: 13, weight: .semibold))
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(app.effectiveAccentColor)
+                    Text("update.status.up_to_date")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+
+                Spacer()
+
+                if updater.hasAvailableUpdate {
+                    Button("update.install_action") {
+                        app.checkForUpdates()
+                    }
+                    .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
+                    .disabled(!updater.canCheckForUpdates)
+                } else {
+                    Button("update.check_for_updates") {
+                        app.checkForUpdates()
+                    }
+                    .buttonStyle(SoftGlassPillButtonStyle(compact: true))
+                    .disabled(!updater.canCheckForUpdates || updater.isChecking)
+                }
+            }
+
+            if let err = updater.lastErrorMessage, !err.isEmpty {
+                Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Text("update.channel.label")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { app.effectiveUpdateChannel },
+                    set: { app.setUpdateChannel($0) }
+                )) {
+                    Text("update.channel.stable").tag(MacUpdateChannel.stable)
+                    Text("update.channel.dev").tag(MacUpdateChannel.dev)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 210)
+            }
+
+            if updater.isConfigured {
+                Divider()
+                    .opacity(0.6)
+
+                Toggle("update.auto_check", isOn: Binding(
+                    get: { updater.automaticallyChecksForUpdates },
+                    set: { updater.setAutomaticallyChecksForUpdates($0) }
+                ))
+                .font(.system(size: 12.5))
+
+                Toggle("update.auto_download", isOn: Binding(
+                    get: { updater.automaticallyDownloadsUpdates },
+                    set: { updater.setAutomaticallyDownloadsUpdates($0) }
+                ))
+                .font(.system(size: 12.5))
+                .disabled(!updater.automaticallyChecksForUpdates)
+
+                if let checked = updater.lastCheckedDate {
+                    Text(
+                        String(
+                            format: String(localized: "update.last_checked_fmt"),
+                            checked.formatted(date: .abbreviated, time: .shortened)
+                        )
+                    )
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
     }
 
     private func aboutLinkRow(

@@ -161,10 +161,14 @@ macos/
 
 - **双向路径隔离**：Android 端 `build-test.yml`、`dev-release.yml`、`release.yml` 均配置 `paths-ignore: ['macos/**', '.github/workflows/macos-*.yml']`；macOS 端流水线仅监听 `paths: ['macos/**']` 或 `macos-v*` Tag，互不干扰。
 - **独立版本源**：[macos/version.json](./version.json) 维护独立 `version` / `build`，所有 macOS Release 均设置 `make_latest: false`，不影响 Android 的 `releases/latest` 与端内更新检测。
-- **已配置的三套 Workflow**（运行于 `macos-15-intel`，均已配置 `concurrency` 锁与安全 `env:` 参数传递）：
-  1. **[macos-build-test.yml](../.github/workflows/macos-build-test.yml)**（推送/PR `dev` 命中 `macos/**`）：执行 `check_l10n.py` → `swift test` → `xcodegen generate` → `xcodebuild build`。
-  2. **[macos-dev-release.yml](../.github/workflows/macos-dev-release.yml)**（推送 `dev` 命中 `macos/**` 或手动触发）：自动递增补丁位生成 `macos-v<major>.<minor>.<patch+1>-dev.<N>`，打包发布 `Xmusic-macos-v*-macos-arm64.dmg`（Pre-release）。
-  3. **[macos-release.yml](../.github/workflows/macos-release.yml)**（推送非 dev Tag `macos-v*` 或手动触发）：支持 Ad-hoc 由内而外签名及接入 Apple Developer ID Secrets 后的公证装订流程，打包发布正式版 `.dmg` 与校验和。
+- **已配置的三套 Workflow**（运行于 `macos-26`，均已配置 `concurrency` 锁与安全 `env:` 参数传递）：
+  1. **[macos-build-test.yml](../.github/workflows/macos-build-test.yml)**（推送/PR `dev` 命中 `macos/**`）：执行 `check_l10n.py` → `update_appcast.py` 单元测试 → `swift test` → `xcodegen generate` → `xcodebuild build`。
+  2. **[macos-dev-release.yml](../.github/workflows/macos-dev-release.yml)**（推送 `dev` 命中 `macos/**` 或手动触发）：自动递增补丁位生成 `macos-v<major>.<minor>.<patch+1>-dev.<N>`，以单调提交数 `git rev-list --count HEAD` 作为 `CFBundleVersion`，注入 `XMUSIC_RELEASE_CHANNEL=dev` 与派生后的 `SUPublicEDKey`，打包发布 `Xmusic-macos-v*-macos-arm64.dmg`（Pre-release），并用 EdDSA 私钥签名后更新 `macos-appcast` Release 中的 `appcast.xml`（`dev` 通道）。
+  3. **[macos-release.yml](../.github/workflows/macos-release.yml)**（推送非 dev Tag `macos-v*` 或手动触发）：支持 Ad-hoc 由内而外签名及接入 Apple Developer ID Secrets 后的公证装订流程，以单调提交数作为 `CFBundleVersion`、注入 `XMUSIC_RELEASE_CHANNEL=stable`，打包发布正式版 `.dmg` 与校验和，并更新 `macos-appcast` 中的 `appcast.xml`（默认 `stable` 通道）。
+- **Sparkle 2 自动更新机制**：
+  - 通过 SwiftPM 引入 `Sparkle 2.x`，以 `AppUpdaterController`（`SPUStandardUpdaterController` + 温和提醒代理）实现无打扰自动检查与红点提醒（侧边栏设置按钮、菜单栏弹窗与「关于」页更新卡片，与 Android 端保持一致），支持在设置中自由切换「稳定版 / 开发版」通道（`macos.updateChannel`，不参与云同步），并在启用后台自动下载时推迟至退出应用时安装以避免打断播放。
+  - **一次性密钥配置**：使用 Sparkle 工具 `generate_keys`（或标准 32 字节 Ed25519 Seed Base64）生成密钥对，将私钥写入 GitHub Actions Secret `SPARKLE_ED_PRIVATE_KEY` 并离线备份；CI 会通过 `macos/Scripts/derive_sparkle_pubkey.swift` 自动派生并嵌入 `SUPublicEDKey`，使用 `sign_update --ed-key-file -` 从标准输入签名 DMG，经共享并发组 `macos-appcast` 串行合并上传 `appcast.xml`。
+  - **打包签名**：`macos/Scripts/package_dmg.sh` 剥离非沙盒场景不需要的 `Sparkle.framework/.../XPCServices`，按由内而外顺序显式签名 `Autoupdate`、`Updater.app` 与 `Sparkle.framework`。
 
 ---
 

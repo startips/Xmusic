@@ -38,5 +38,15 @@
 	<string>Copyright © Xmusic Contributors. All rights reserved.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/startips/Xmusic/releases/download/macos-appcast/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>$(SPARKLE_ED_PUBLIC_KEY)</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>XmusicReleaseChannel</key>
+	<string>$(XMUSIC_RELEASE_CHANNEL)</string>
 </dict>
 </plist>

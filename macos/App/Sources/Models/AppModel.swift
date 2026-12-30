@@ -193,6 +193,17 @@ final class PlaybackProgressModel {
     var bufferedSeconds: Double = 0.0
 }
 
+enum SettingsTab: Hashable {
+    case general
+    case audio
+    case dsp
+    case sources
+    case sync
+    case storage
+    case logs
+    case about
+}
+
 @Observable
 @MainActor
 final class AppStateModel {
@@ -201,6 +212,7 @@ final class AppStateModel {
     var isCommentsPresented: Bool = false
     var isCommandPalettePresented: Bool = false
     var isNowPlayingPresented: Bool = false
+    var selectedSettingsTab: SettingsTab = .general
     var isMiniPlayerPresented: Bool = false {
         didSet {
             miniPlayerController.sync(visible: isMiniPlayerPresented)
@@ -322,6 +334,7 @@ final class AppStateModel {
 
     let playback = PlaybackStateModel()
     let progress = PlaybackProgressModel()
+    let updater: AppUpdaterController
 
     private struct PreparedNextTrack {
         let trackId: String
@@ -450,6 +463,9 @@ final class AppStateModel {
         self.radioEngine = rEngine
         self.settingsBox = box
         self.syncClient = nil
+        self.updater = AppUpdaterController(
+            initialChannel: loadedSettings.macUpdateChannel ?? AppUpdaterController.buildDefaultChannel
+        )
 
         // All stored properties are now initialized; safe to set @Observable properties and capture `self`.
         self.settings = loadedSettings
@@ -1107,6 +1123,21 @@ final class AppStateModel {
         menuBarController.attach(appModel: self, onShowMainWindow: onShowMainWindow)
         miniPlayerController.attach(appModel: self, onShowMainWindow: onShowMainWindow)
         refreshMenuBarTitle()
+        updater.startIfNeeded()
+    }
+
+    var effectiveUpdateChannel: MacUpdateChannel {
+        settings.macUpdateChannel ?? AppUpdaterController.buildDefaultChannel
+    }
+
+    func setUpdateChannel(_ channel: MacUpdateChannel) {
+        settings.macUpdateChannel = channel
+        persistSettings(markSync: false)
+        updater.setChannel(channel, triggerBackgroundCheck: true)
+    }
+
+    func checkForUpdates() {
+        updater.checkForUpdates()
     }
 
     func toggleDesktopLyrics() {

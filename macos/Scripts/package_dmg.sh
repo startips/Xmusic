@@ -40,11 +40,29 @@ sign_item() {
 }
 
 echo "==> Inside-out signing (identity: $SIGN_IDENTITY) — never using --deep"
-# 1. Sign nested binaries, dylibs, XPC services, frameworks, and helpers from deepest path outward
+# 0. Sparkle.framework requires explicit inside-out signing of its bare Autoupdate binary and Updater.app.
+#    Xmusic is non-sandboxed (direct DMG distribution), so unused Sparkle XPC services can be stripped cleanly.
+SPARKLE_FW="$APP_PATH/Contents/Frameworks/Sparkle.framework"
+if [[ -d "$SPARKLE_FW" ]]; then
+  SPARKLE_VER_DIR="$SPARKLE_FW/Versions/Current"
+  if [[ -L "$SPARKLE_VER_DIR" || -d "$SPARKLE_VER_DIR" ]]; then
+    SPARKLE_VER_DIR="$(cd "$SPARKLE_VER_DIR" && pwd -P)"
+  else
+    SPARKLE_VER_DIR="$SPARKLE_FW/Versions/B"
+  fi
+  rm -rf "$SPARKLE_VER_DIR/XPCServices"
+  [[ -f "$SPARKLE_VER_DIR/Autoupdate" ]] && sign_item "$SPARKLE_VER_DIR/Autoupdate"
+  [[ -d "$SPARKLE_VER_DIR/Updater.app" ]] && sign_item "$SPARKLE_VER_DIR/Updater.app"
+  sign_item "$SPARKLE_FW"
+fi
+
+# 1. Sign remaining nested binaries, dylibs, XPC services, frameworks, and helpers from deepest path outward
 for subdir in "Contents/Frameworks" "Contents/PlugIns" "Contents/XPCServices" "Contents/Library/LoginItems"; do
   if [[ -d "$APP_PATH/$subdir" ]]; then
     while IFS= read -r item; do
-      [[ -n "$item" ]] && sign_item "$item"
+      [[ -z "$item" ]] && continue
+      [[ "$item" == "$SPARKLE_FW" || "$item" == "$SPARKLE_FW/"* ]] && continue
+      sign_item "$item"
     done < <(find "$APP_PATH/$subdir" -depth \( -name "*.dylib" -o -name "*.framework" -o -name "*.xpc" -o -name "*.appex" -o -name "*.app" \))
   fi
 done
