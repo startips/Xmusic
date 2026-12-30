@@ -53,6 +53,42 @@ public enum XmusicSyncError: Error, LocalizedError, Sendable {
     }
 }
 
+/// Reports a finished WebSocket handshake. Pinging before that point can crash inside CFNetwork
+/// when the connection fails at the same moment, e.g. while the network is still down after sleep.
+private final class WebSocketOpenObserver: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    private let onOpen: @Sendable (URLSessionWebSocketTask) -> Void
+
+    init(onOpen: @escaping @Sendable (URLSessionWebSocketTask) -> Void) {
+        self.onOpen = onOpen
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol protocol: String?
+    ) {
+        onOpen(webSocketTask)
+    }
+}
+
+/// Resumes its continuation once; the pong handler may fire again when the connection drops mid-ping.
+private final class PongContinuation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(returning ok: Bool) {
+        let pending = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume(returning: ok)
+    }
+}
+
 /// Full 6-module self-hosted cloud sync client communicating with Go `sync-server`.
 /// Mirrors Android `XmusicSyncClient.kt`:
 /// - `POST /api/v1/auth/pair` with `platform = "macos"`
@@ -81,6 +117,7 @@ public actor XmusicSyncClient {
     private var state = XmusicSyncState()
     private var applyingRemoteModule: String?
     private var inForeground = true
+    private var isSystemAsleep = false
 
     private var isSyncLocked = false
     private var syncLockWaiters: [CheckedContinuation<Void, Never>] = []
@@ -173,6 +210,7 @@ public actor XmusicSyncClient {
 
     public func startIfPaired() async {
         inForeground = true
+        isSystemAsleep = false
         guard config.isPaired else { return }
         openWebSocketIfNeeded()
         await syncAllInternal(forceInitialPush: false)
@@ -188,6 +226,19 @@ public actor XmusicSyncClient {
             debounceTasks.removeAll()
             await syncAllInternal(forceInitialPush: false)
         }
+    }
+
+    /// Drops the live connection so background wakes with the lid closed don't keep reconnecting.
+    public func onSystemWillSleep() {
+        isSystemAsleep = true
+        closeWebSocket(reason: "Sleep")
+    }
+
+    public func onSystemDidWake() {
+        isSystemAsleep = false
+        guard wsTask == nil else { return }
+        reconnectAttempt = 0
+        scheduleReconnect()
     }
 
     public func pair(serverUrl rawUrl: String, secret: String, deviceName: String) async throws {
@@ -738,7 +789,7 @@ public actor XmusicSyncClient {
     // MARK: - WebSocket Live Push & 30s Heartbeat
 
     private func openWebSocketIfNeeded() {
-        guard inForeground, config.isPaired, wsTask == nil else { return }
+        guard inForeground, !isSystemAsleep, config.isPaired, wsTask == nil else { return }
         let wsUrlStr = XmusicSyncContract.toWebSocketURL(config.serverUrl)
         guard let url = URL(string: wsUrlStr) else { return }
 
@@ -750,36 +801,14 @@ public actor XmusicSyncClient {
 
         let task = session.webSocketTask(with: req)
         wsTask = task
-        task.resume()
-
-        // Launch heartbeat & receive loops
-        wsHeartbeatTask?.cancel()
-        wsHeartbeatTask = Task { [weak self, weak task] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
-                guard !Task.isCancelled, let task else { break }
-                let ok: Bool = await withCheckedContinuation { cont in
-                    task.sendPing { err in
-                        cont.resume(returning: err == nil)
-                    }
-                }
-                if !ok {
-                    await self?.handleWebSocketFailure(task: task, statusCode: nil)
-                    break
-                }
-            }
+        task.delegate = WebSocketOpenObserver { [weak self] openedTask in
+            Task { await self?.handleWebSocketOpened(task: openedTask) }
         }
+        task.resume()
 
         wsReceiveTask?.cancel()
         wsReceiveTask = Task { [weak self, weak task] in
             guard let task else { return }
-            // Confirm connection via initial ping
-            let connected: Bool = await withCheckedContinuation { cont in
-                task.sendPing { err in cont.resume(returning: err == nil) }
-            }
-            if connected {
-                await self?.markWebSocketConnected(task: task)
-            }
             while !Task.isCancelled {
                 do {
                     let message = try await task.receive()
@@ -800,6 +829,26 @@ public actor XmusicSyncClient {
                     } else {
                         await self?.handleWebSocketFailure(task: task, statusCode: httpStatus)
                     }
+                    break
+                }
+            }
+        }
+    }
+
+    private func handleWebSocketOpened(task: URLSessionWebSocketTask) {
+        guard wsTask === task else { return }
+        markWebSocketConnected(task: task)
+        wsHeartbeatTask?.cancel()
+        wsHeartbeatTask = Task { [weak self, weak task] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard !Task.isCancelled, let task, task.state == .running else { break }
+                let ok: Bool = await withCheckedContinuation { cont in
+                    let pong = PongContinuation(cont)
+                    task.sendPing { err in pong.resume(returning: err == nil) }
+                }
+                if !ok {
+                    await self?.handleWebSocketFailure(task: task, statusCode: nil)
                     break
                 }
             }
@@ -846,7 +895,7 @@ public actor XmusicSyncClient {
     }
 
     private func scheduleReconnect() {
-        guard inForeground, config.isPaired else { return }
+        guard inForeground, !isSystemAsleep, config.isPaired else { return }
         reconnectTask?.cancel()
         let idx = min(reconnectAttempt, Self.reconnectDelaysSec.count - 1)
         let delaySec = Self.reconnectDelaysSec[idx]
@@ -859,7 +908,7 @@ public actor XmusicSyncClient {
     }
 
     private func attemptReconnect() async {
-        guard inForeground, config.isPaired else { return }
+        guard inForeground, !isSystemAsleep, config.isPaired else { return }
         openWebSocketIfNeeded()
         await syncAllInternal(forceInitialPush: false)
     }

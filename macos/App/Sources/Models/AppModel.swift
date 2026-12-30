@@ -1171,6 +1171,16 @@ final class AppStateModel {
         Task { await syncClient.startIfPaired() }
     }
 
+    func onSystemWillSleep() {
+        guard let syncClient else { return }
+        Task { await syncClient.onSystemWillSleep() }
+    }
+
+    func onSystemDidWake() {
+        guard let syncClient else { return }
+        Task { await syncClient.onSystemDidWake() }
+    }
+
     func onAppWillTerminate() {
         cancelNextTrackPrefetch()
         playTask?.cancel()

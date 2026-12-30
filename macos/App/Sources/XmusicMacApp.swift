@@ -13,7 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var onSeekRelative: ((Double) -> Void)?
     var onDidBecomeActive: (() -> Void)?
     var onWillTerminateApp: (@MainActor () -> Void)?
+    var onWillSleep: (@MainActor () -> Void)?
+    var onDidWake: (@MainActor () -> Void)?
     private var keyMonitor: Any?
+    private var sleepObservers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -39,6 +42,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return event
         }
+        let center = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.onWillSleep?() }
+            },
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.onDidWake?() }
+            },
+        ]
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -53,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+        for observer in sleepObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        sleepObservers.removeAll()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -177,6 +193,12 @@ struct XmusicMacApp: App {
                         }
                         appDelegate.onWillTerminateApp = { [weak model] in
                             model?.onAppWillTerminate()
+                        }
+                        appDelegate.onWillSleep = { [weak model] in
+                            model?.onSystemWillSleep()
+                        }
+                        appDelegate.onDidWake = { [weak model] in
+                            model?.onSystemDidWake()
                         }
                         model.attachDesktopSurfaces {
                             Task { @MainActor in

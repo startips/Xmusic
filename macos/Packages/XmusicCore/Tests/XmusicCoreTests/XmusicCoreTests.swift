@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 import XmusicSdk
 @testable import XmusicCore
@@ -51,7 +52,10 @@ private final class SlowSyncURLProtocol: URLProtocol, @unchecked Sendable {
     static func completed(_ module: String) -> Int { lock.withLock { completedModules[module] ?? 0 } }
     static var cancelledCount: Int { lock.withLock { cancelled } }
 
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.scheme == "https" }
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let url = request.url, url.scheme == "https" || url.scheme == "http" else { return false }
+        return !url.path.hasSuffix("/ws")
+    }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
@@ -83,6 +87,49 @@ private final class SlowSyncURLProtocol: URLProtocol, @unchecked Sendable {
             guard !isDone else { return }
             isDone = true
             Self.cancelled += 1
+        }
+    }
+}
+
+/// Loopback WebSocket server that never sends a message and counts finished handshakes.
+private final class SilentWebSocketServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "xmusic.tests.websocket")
+    private let listener: NWListener
+    private var connections: [NWConnection] = []
+    private var handshakes = 0
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        let options = NWProtocolWebSocket.Options()
+        options.autoReplyPing = true
+        parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
+        listener = try NWListener(using: parameters)
+    }
+
+    var handshakeCount: Int { queue.sync { handshakes } }
+
+    func start() async throws -> UInt16 {
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return }
+            connections.append(connection)
+            connection.stateUpdateHandler = { [weak self] state in
+                if case .ready = state { self?.handshakes += 1 }
+            }
+            connection.start(queue: queue)
+        }
+        listener.start(queue: queue)
+        for _ in 0..<100 {
+            if let port = queue.sync(execute: { listener.port?.rawValue }), port != 0 { return port }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw URLError(.cannotConnectToHost)
+    }
+
+    func stop() {
+        queue.sync {
+            listener.cancel()
+            connections.forEach { $0.cancel() }
         }
     }
 }
@@ -655,6 +702,59 @@ final class XmusicCoreTests: XCTestCase {
         await client.unpair()
         let afterUnpair = await client.currentState()
         XCTAssertFalse(afterUnpair.isPaired)
+    }
+
+    func testSyncWebSocketStaysClosedDuringSystemSleep() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-sync-sleep-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let server = try SilentWebSocketServer()
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let config = StoredSyncConfig(serverUrl: "http://127.0.0.1:\(port)", deviceId: "dev_sleep", token: "tok")
+        try storage.setItem(XmusicSyncContract.keyConfig, value: XmusicSyncContract.serializeConfigJSON(config))
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [SlowSyncURLProtocol.self]
+        let client = XmusicSyncClient(
+            storage: storage,
+            playlists: PlaylistRepository(storage: storage),
+            stats: ListeningStatsRepository(storage: storage),
+            userApis: UserApiRepository(storage: storage),
+            session: URLSession(configuration: cfg),
+            tokenStore: InMemorySyncTokenStore(),
+            getCurrentSettings: { AppSettings() },
+            applyRestoredSettings: { _, _ in }
+        )
+
+        func waitForConnection(_ expected: Bool) async throws -> Bool {
+            for _ in 0..<100 {
+                if await client.currentState().isConnected == expected { return true }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+
+        // The server stays silent, so only the finished handshake can mark the client connected.
+        await client.startIfPaired()
+        let connected = try await waitForConnection(true)
+        XCTAssertTrue(connected)
+        XCTAssertEqual(server.handshakeCount, 1)
+
+        await client.onSystemWillSleep()
+        await client.syncNow()
+        try await Task.sleep(for: .milliseconds(2_500))
+        let asleep = await client.currentState()
+        XCTAssertFalse(asleep.isConnected)
+        XCTAssertFalse(asleep.isConnecting)
+        XCTAssertEqual(server.handshakeCount, 1, "Nothing may reconnect while the system sleeps")
+
+        await client.onSystemDidWake()
+        let reconnected = try await waitForConnection(true)
+        XCTAssertTrue(reconnected)
+        XCTAssertEqual(server.handshakeCount, 2)
+        await client.unpair()
     }
 
     func testSyncUploadsSurviveEditsArrivingMidRequest() async throws {
