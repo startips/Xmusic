@@ -197,7 +197,7 @@ final class PlaybackProgressModel {
 @MainActor
 final class AppStateModel {
     var selectedSidebar: SidebarSelection? = .search
-    var isInspectorPresented: Bool = false
+    var isQueuePresented: Bool = false
     var isCommentsPresented: Bool = false
     var isCommandPalettePresented: Bool = false
     var isNowPlayingPresented: Bool = false
@@ -1355,7 +1355,7 @@ final class AppStateModel {
             if isCommentsPresented {
                 isCommentsPresented = false
             } else {
-                isInspectorPresented = false
+                isQueuePresented = false
                 isCommentsPresented = true
             }
         }
@@ -1364,15 +1364,13 @@ final class AppStateModel {
         }
     }
 
-    func toggleQueueInspector() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
-            if isInspectorPresented {
-                isInspectorPresented = false
-            } else {
-                isCommentsPresented = false
-                isInspectorPresented = true
-            }
+    func toggleQueue() {
+        if !isQueuePresented {
+            // Both would cover the card.
+            isCommentsPresented = false
+            isNowPlayingPresented = false
         }
+        isQueuePresented.toggle()
     }
 
     func selectCommentsTab(_ tab: CommentTabOption) {

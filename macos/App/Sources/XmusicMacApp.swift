@@ -303,7 +303,7 @@ struct XmusicMacApp: App {
                 .keyboardShortcut("m", modifiers: [.shift, .command])
 
                 Button("command.palette.toggle_inspector") {
-                    appModel.toggleQueueInspector()
+                    appModel.toggleQueue()
                 }
                 // Matches Apple Music macOS Up Next shortcut; avoids system ⌘⇧Q / ⌥⌘Q / ⌃⌘Q.
                 .keyboardShortcut("u", modifiers: [.option, .command])

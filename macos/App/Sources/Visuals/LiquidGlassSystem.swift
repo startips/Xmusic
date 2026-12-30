@@ -25,9 +25,10 @@ final class HoverOcclusionModel {
     var isOverDock: Bool = false
     var isOverModal: Bool = false
     var isOverOverlay: Bool = false
+    var isUnderQueue: Bool = false
 
     var isBackgroundOccluded: Bool {
-        isOverDock || isOverModal || isOverOverlay
+        isOverDock || isOverModal || isOverOverlay || isUnderQueue
     }
 }
 

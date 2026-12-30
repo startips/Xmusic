@@ -20,16 +20,16 @@ struct MainWindowView: View {
     @State private var renameDraft = ""
     @State private var playlistFilterQuery = ""
 
+    private static let sidebarWidth: CGFloat = 228
     private var primaryText: Color { .primary }
     private var secondaryText: Color { .secondary }
     private var borderColor: Color { Color.primary.opacity(0.08) }
 
     var body: some View {
-        @Bindable var app = app
         ZStack(alignment: .topLeading) {
             HStack(spacing: 0) {
                 sidebar
-                    .frame(width: 228)
+                    .frame(width: Self.sidebarWidth)
                     .background(
                         Color.primary.opacity(colorScheme == .dark ? 0.032 : 0.026)
                             .ignoresSafeArea(edges: .vertical)
@@ -48,6 +48,13 @@ struct MainWindowView: View {
                     contentArea
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
+                    // Below the dock, so playback controls keep working while the queue is open.
+                    QueueCardHost(
+                        accentColor: app.effectiveAccentColor,
+                        secondaryText: secondaryText,
+                        sidebarWidth: Self.sidebarWidth
+                    )
+
                     FloatingPlayerDockView(
                         accentColor: app.effectiveAccentColor,
                         primaryText: primaryText,
@@ -59,13 +66,6 @@ struct MainWindowView: View {
                     ToastHost()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .inspector(isPresented: $app.isInspectorPresented) {
-                    QueueInspectorContainerView(
-                        accentColor: app.effectiveAccentColor,
-                        secondaryText: secondaryText
-                    )
-                    .inspectorColumnWidth(min: 256, ideal: 292, max: 360)
-                }
             }
 
             if isDropTargeted {
@@ -123,11 +123,17 @@ struct MainWindowView: View {
         }
         .onChange(of: app.isNowPlayingPresented) { _, presented in
             hoverOcclusion.isOverModal = presented || app.isCommandPalettePresented || app.isCommentsPresented
-            if presented { hoverOcclusion.isOverDock = false }
+            if presented {
+                hoverOcclusion.isOverDock = false
+                app.isQueuePresented = false
+            }
         }
         .onChange(of: app.isCommandPalettePresented) { _, presented in
             hoverOcclusion.isOverModal = presented || app.isNowPlayingPresented || app.isCommentsPresented
-            if presented { hoverOcclusion.isOverDock = false }
+            if presented {
+                hoverOcclusion.isOverDock = false
+                app.isQueuePresented = false
+            }
         }
         .onChange(of: app.isCommentsPresented) { _, presented in
             hoverOcclusion.isOverModal = presented || app.isNowPlayingPresented || app.isCommandPalettePresented
@@ -406,23 +412,79 @@ private struct ToastHost: View {
     }
 }
 
-private struct QueueInspectorContainerView: View {
+/// Up Next card floating above the dock's queue button. The page underneath never changes size, so opening
+/// the card costs no layout. It stays mounted while closed; building the list on click would stall the opening.
+private struct QueueCardHost: View {
+    private static let cardWidth: CGFloat = 340
+    private static let edgeMargin: CGFloat = 24
+    private static let bottomClearance: CGFloat = 88
+    /// From the dock's trailing edge to the center of its queue button.
+    private static let queueButtonInset: CGFloat = 27
+
     @Environment(AppStateModel.self) private var app
+    @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     let accentColor: Color
     let secondaryText: Color
+    let sidebarWidth: CGFloat
+
+    @State private var hostSize: CGSize = .zero
+    @State private var isMounted = false
 
     var body: some View {
-        QueueInspectorView(
-            tracks: app.playback.queue,
-            currentTrackId: app.playback.currentTrack?.id,
-            isPlaying: app.playback.isPlaying,
-            prefetchedTrackId: app.playback.prefetchedTrackId,
-            playMode: app.playback.playMode,
-            accentColor: accentColor,
-            secondaryText: secondaryText,
-            onPlay: { app.playTrack($0) },
-            onCyclePlayMode: { app.cyclePlayMode() }
-        )
+        let isOpen = app.isQueuePresented
+        let dockMargin = max(Self.edgeMargin, (hostSize.width - LiquidGlassMetrics.dockMaxWidth) / 2)
+        let buttonTrailing = dockMargin + Self.queueButtonInset
+        // Centered over the button when there is room, otherwise pushed in from the window edge.
+        let trailing = max(Self.edgeMargin, buttonTrailing - Self.cardWidth / 2)
+        let anchor = UnitPoint(x: 1 - (buttonTrailing - trailing) / Self.cardWidth, y: 1)
+
+        ZStack(alignment: .bottomTrailing) {
+            Color.clear
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { hostSize = $0 }
+
+            if isOpen {
+                Button { app.isQueuePresented = false } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                // `onExitCommand` only fires while something in the window has focus.
+                .keyboardShortcut(.cancelAction)
+                .padding(.leading, -sidebarWidth)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+            }
+
+            if isMounted || isOpen {
+                QueueCardView(
+                    tracks: app.playback.queue,
+                    currentTrackId: app.playback.currentTrack?.id,
+                    isPlaying: app.playback.isPlaying && isOpen,
+                    prefetchedTrackId: app.playback.prefetchedTrackId,
+                    playMode: app.playback.playMode,
+                    isOpen: isOpen,
+                    maxHeight: hostSize.height * 0.7,
+                    accentColor: accentColor,
+                    secondaryText: secondaryText,
+                    onPlay: { app.playTrack($0) },
+                    onCyclePlayMode: { app.cyclePlayMode() }
+                )
+                .frame(width: Self.cardWidth)
+                .scaleEffect(isOpen ? 1 : Motion.scale(0.90), anchor: anchor)
+                .animation(isOpen ? Motion.pop : .easeOut(duration: 0.16), value: isOpen)
+                .opacity(isOpen ? 1 : 0)
+                .animation(.easeOut(duration: isOpen ? 0.12 : 0.16), value: isOpen)
+                .allowsHitTesting(isOpen)
+                .accessibilityHidden(!isOpen)
+                .padding(.trailing, trailing)
+                .padding(.bottom, Self.bottomClearance)
+            }
+        }
+        .onChange(of: isOpen) { _, open in hoverOcclusion.isUnderQueue = open }
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            isMounted = true
+        }
     }
 }
 
@@ -923,7 +985,7 @@ private struct CommandPaletteOverlayView: View {
                             app.toggleMiniPlayer()
                         }
                         commandRow(id: "cmd:queue", "command.palette.toggle_inspector", systemImage: "sidebar.right", shortcut: "⌥⌘U") {
-                            app.toggleQueueInspector()
+                            app.toggleQueue()
                         }
                         commandRow(id: "cmd:theme", "command.palette.toggle_theme", systemImage: "circle.lefthalf.filled", shortcut: "") {
                             app.cycleThemeMode()
@@ -1209,11 +1271,11 @@ private struct FloatingPlayerDockView: View {
                         systemImage: "music.note.list",
                         fontSize: 13,
                         size: 28,
-                        foreground: app.isInspectorPresented ? accentColor : secondaryText,
-                        hoverForeground: app.isInspectorPresented ? accentColor : primaryText,
+                        foreground: app.isQueuePresented ? accentColor : secondaryText,
+                        hoverForeground: app.isQueuePresented ? accentColor : primaryText,
                         bounceTrigger: app.playback.queueInsertCount
                     ) {
-                        app.toggleQueueInspector()
+                        app.toggleQueue()
                     }
                     .help(String(localized: "dock.queue"))
                 }
@@ -1558,22 +1620,31 @@ private struct DockTimeLabel: View {
     }
 }
 
-private struct QueueInspectorView: View {
+private struct QueueCardView: View {
+    private static let rowHeight: CGFloat = 46
+    private static let rowSpacing: CGFloat = 2
+    private static let listBottomPadding: CGFloat = 10
+    private static let cornerRadius: CGFloat = 20
+
     let tracks: [MusicTrack]
     let currentTrackId: String?
     let isPlaying: Bool
     let prefetchedTrackId: String?
     let playMode: PlayMode
+    let isOpen: Bool
+    let maxHeight: CGFloat
     let accentColor: Color
     let secondaryText: Color
     let onPlay: (MusicTrack) -> Void
     let onCyclePlayMode: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredTrackId: String? = nil
     @Namespace private var queueHoverNS
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("inspector.title")
                     .font(.system(size: 16, weight: .bold))
@@ -1588,7 +1659,7 @@ private struct QueueInspectorView: View {
                 )
             }
             .padding(.horizontal, 16)
-            .padding(.top, 16)
+            .padding(.top, 14)
 
             if tracks.isEmpty {
                 VStack(spacing: 10) {
@@ -1599,52 +1670,79 @@ private struct QueueInspectorView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(secondaryText)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .frame(height: 150)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(tracks) { track in
-                            let isCur = track.id == currentTrackId
-                            QueueInspectorRowView(
-                                track: track,
-                                isCurrent: isCur,
-                                isPlaying: isCur && isPlaying,
-                                isPrefetched: track.id == prefetchedTrackId,
-                                isHovered: hoveredTrackId == track.id,
-                                hoverNamespace: queueHoverNS,
-                                accentColor: accentColor,
-                                secondaryText: secondaryText,
-                                onPlay: { onPlay(track) },
-                                onHoverChanged: { inside in
-                                    withAnimation(Motion.row) {
-                                        if inside {
-                                            hoveredTrackId = track.id
-                                        } else if hoveredTrackId == track.id {
-                                            hoveredTrackId = nil
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: Self.rowSpacing) {
+                            ForEach(tracks) { track in
+                                let isCur = track.id == currentTrackId
+                                QueueCardRowView(
+                                    track: track,
+                                    isCurrent: isCur,
+                                    isPlaying: isCur && isPlaying,
+                                    isPrefetched: track.id == prefetchedTrackId,
+                                    isHovered: hoveredTrackId == track.id,
+                                    hoverNamespace: queueHoverNS,
+                                    accentColor: accentColor,
+                                    secondaryText: secondaryText,
+                                    onPlay: { onPlay(track) },
+                                    onHoverChanged: { inside in
+                                        withAnimation(Motion.row) {
+                                            if inside {
+                                                hoveredTrackId = track.id
+                                            } else if hoveredTrackId == track.id {
+                                                hoveredTrackId = nil
+                                            }
                                         }
                                     }
-                                }
-                            )
+                                )
+                                .frame(height: Self.rowHeight)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, Self.listBottomPadding)
+                    }
+                    .scrollEdgeEffectStyle(.soft, for: .all)
+                    .onHover { inside in
+                        if !inside {
+                            withAnimation(Motion.row) {
+                                hoveredTrackId = nil
+                            }
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 16)
-                }
-                .scrollEdgeEffectStyle(.soft, for: .all)
-                .onHover { inside in
-                    if !inside {
-                        withAnimation(Motion.row) {
-                            hoveredTrackId = nil
-                        }
-                    }
+                    .frame(height: listHeight)
+                    .onAppear { revealCurrent(proxy) }
+                    // Follows playback only while closed, so the list never moves under the pointer.
+                    .onChange(of: currentTrackId) { if !isOpen { revealCurrent(proxy) } }
+                    .onChange(of: isOpen) { if isOpen { revealCurrent(proxy) } }
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            shape
+                .fill(.ultraThinMaterial)
+                .overlay(shape.fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.80 : 0.86)))
+                .overlay(shape.fill(Color.white.opacity(colorScheme == .dark ? 0.055 : 0)))
+        }
+        .clipShape(shape)
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.40 : 0.18), radius: 24, y: 8)
+    }
+
+    private var listHeight: CGFloat {
+        let headerHeight: CGFloat = 52
+        let rows = CGFloat(tracks.count) * (Self.rowHeight + Self.rowSpacing) - Self.rowSpacing + Self.listBottomPadding
+        return min(rows, max(Self.rowHeight, maxHeight - headerHeight))
+    }
+
+    private func revealCurrent(_ proxy: ScrollViewProxy) {
+        guard let currentTrackId else { return }
+        proxy.scrollTo(currentTrackId, anchor: .center)
     }
 }
 
-private struct QueueInspectorRowView: View {
+private struct QueueCardRowView: View {
     let track: MusicTrack
     let isCurrent: Bool
     let isPlaying: Bool

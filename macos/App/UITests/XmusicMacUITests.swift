@@ -29,9 +29,9 @@ final class XmusicMacUITests: XCTestCase {
         attachScreenshot(named: "05-command-palette")
         window.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
 
-        // Toggle Up Next Queue inspector via Option+Command+U
+        // Toggle Up Next Queue card via Option+Command+U
         window.typeKey("u", modifierFlags: [.option, .command])
-        attachScreenshot(named: "06-queue-inspector")
+        attachScreenshot(named: "06-queue-card")
     }
 
     func testSimplifiedChineseLocalizationLaunch() throws {
