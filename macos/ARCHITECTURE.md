@@ -162,7 +162,7 @@ macos/
 - **双向路径隔离**：Android 端 `build-test.yml`、`dev-release.yml`、`release.yml` 均配置 `paths-ignore: ['macos/**', '.github/workflows/macos-*.yml']`；macOS 端流水线仅监听 `paths: ['macos/**']` 或 `macos-v*` Tag，互不干扰。
 - **独立版本源**：[macos/version.json](./version.json) 维护独立 `version` / `build`，所有 macOS Release 均设置 `make_latest: false`，不影响 Android 的 `releases/latest` 与端内更新检测。
 - **已配置的三套 Workflow**（运行于 `macos-26`，均已配置 `concurrency` 锁与安全 `env:` 参数传递）：
-  1. **[macos-build-test.yml](../.github/workflows/macos-build-test.yml)**（推送/PR `dev` 命中 `macos/**`）：执行 `check_l10n.py` → `update_appcast.py` 单元测试 → `swift test` → `xcodegen generate` → `xcodebuild build`。
+  1. **[macos-build-test.yml](../.github/workflows/macos-build-test.yml)**（PR 到 `dev` 命中 `macos/**` 或手动触发，避免日常推送 `dev` 重复占用 `macos-26` 构建机）：执行 `check_l10n.py` → `update_appcast.py` 单元测试 → `swift test` → `xcodegen generate` → `xcodebuild build`。
   2. **[macos-dev-release.yml](../.github/workflows/macos-dev-release.yml)**（推送 `dev` 命中 `macos/**` 或手动触发）：自动递增补丁位生成 `macos-v<major>.<minor>.<patch+1>-dev.<N>`，以单调提交数 `git rev-list --count HEAD` 作为 `CFBundleVersion`，注入 `XMUSIC_RELEASE_CHANNEL=dev` 与派生后的 `SUPublicEDKey`，打包发布 `Xmusic-macos-v*-macos-arm64.dmg`（Pre-release），并用 EdDSA 私钥签名后更新 `macos-appcast` Release 中的 `appcast.xml`（`dev` 通道）。
   3. **[macos-release.yml](../.github/workflows/macos-release.yml)**（推送非 dev Tag `macos-v*` 或手动触发）：支持 Ad-hoc 由内而外签名及接入 Apple Developer ID Secrets 后的公证装订流程，以单调提交数作为 `CFBundleVersion`、注入 `XMUSIC_RELEASE_CHANNEL=stable`，打包发布正式版 `.dmg` 与校验和，并更新 `macos-appcast` 中的 `appcast.xml`（默认 `stable` 通道）。
 - **Sparkle 2 自动更新机制**：

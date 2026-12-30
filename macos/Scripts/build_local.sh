@@ -6,6 +6,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 echo "==> Checking bilingual Localizable.xcstrings parity"
 python3 "${ROOT_DIR}/Scripts/check_l10n.py"
 
+echo "==> Running Sparkle appcast script tests"
+python3 -m unittest discover -s "${ROOT_DIR}/Scripts" -p "test_*.py" -v
+
 echo "==> Running XmusicCore unit tests"
 (cd "${ROOT_DIR}/Packages/XmusicCore" && swift test)
 
