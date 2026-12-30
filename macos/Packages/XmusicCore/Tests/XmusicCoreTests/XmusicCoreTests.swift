@@ -34,9 +34,10 @@ private final class MockNativeHttp: NativeHttpClient, @unchecked Sendable {
     }
 }
 
-/// Sync server stub that answers after 150 ms and records which uploads completed or were cancelled.
+/// Sync server stub that answers after 150 ms and records which uploads started, completed or were cancelled.
 private final class SlowSyncURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
+    nonisolated(unsafe) private static var startedModules: [String: Int] = [:]
     nonisolated(unsafe) private static var completedModules: [String: Int] = [:]
     nonisolated(unsafe) private static var cancelled = 0
     nonisolated(unsafe) private static var revision = 0
@@ -44,11 +45,13 @@ private final class SlowSyncURLProtocol: URLProtocol, @unchecked Sendable {
 
     static func reset() {
         lock.withLock {
+            startedModules = [:]
             completedModules = [:]
             cancelled = 0
         }
     }
 
+    static func started(_ module: String) -> Int { lock.withLock { startedModules[module] ?? 0 } }
     static func completed(_ module: String) -> Int { lock.withLock { completedModules[module] ?? 0 } }
     static var cancelledCount: Int { lock.withLock { cancelled } }
 
@@ -59,6 +62,9 @@ private final class SlowSyncURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        if request.httpMethod == "POST", let module = request.url?.lastPathComponent {
+            Self.lock.withLock { Self.startedModules[module, default: 0] += 1 }
+        }
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { [self] in
             guard let url = request.url else { return }
             let body: [String: Any]? = Self.lock.withLock {
@@ -789,9 +795,14 @@ final class XmusicCoreTests: XCTestCase {
 
         // An edit landing while the previous upload is in flight must not abort it.
         await client.markDirty(.dislikeRules)
-        try await Task.sleep(for: .milliseconds(280))
+        for _ in 0..<1_000 where SlowSyncURLProtocol.started("dislike_rules") == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         await client.markDirty(.dislikeRules)
-        try await Task.sleep(for: .milliseconds(1_500))
+        for _ in 0..<100 where SlowSyncURLProtocol.completed("dislike_rules") < 2 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(SlowSyncURLProtocol.completed("dislike_rules"), 2)
         XCTAssertEqual(SlowSyncURLProtocol.cancelledCount, 0)
         let dirty = await client.currentConfig().dirtyModules
