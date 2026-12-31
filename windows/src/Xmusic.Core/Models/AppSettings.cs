@@ -182,7 +182,7 @@ public static class SettingsCodec
         var srcBands = settings.EqBands.Length == 5 ? settings.EqBands : [0, 0, 0, 0, 0];
         for (int i = 0; i < 5; i++)
         {
-            bands.Add(Math.Clamp(srcBands[i], -1500, 1500));
+            bands.Add((JsonNode)JsonValue.Create(Math.Clamp(srcBands[i], -1500, 1500)));
         }
         obj["player.eqBands"] = bands;
 

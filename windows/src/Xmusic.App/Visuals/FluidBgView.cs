@@ -207,7 +207,7 @@ public sealed class FluidBgView : SwapChainPanel
 
         _width = w;
         _height = h;
-        _context.OMSetRenderTargets((ID3D11RenderTargetView?)null);
+        _context.OMSetRenderTargets(Array.Empty<ID3D11RenderTargetView>());
         _rtv?.Dispose();
         _rtv = null;
         _swapChain.ResizeBuffers(2, _width, _height, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();

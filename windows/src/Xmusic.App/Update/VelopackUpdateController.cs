@@ -15,13 +15,15 @@ namespace Xmusic.App.Update;
 /// </summary>
 public sealed class VelopackUpdateController
 {
-    public const string FeedBaseUrl = "https://github.com/startips/Xmusic/releases/download/windows-feed/";
+    public const string PrimaryFeedBaseUrl = "https://update.444888444.xyz/releases/download/windows-feed/";
+    public const string FallbackFeedBaseUrl = "https://github.com/startips/Xmusic/releases/download/windows-feed/";
     public const string StableChannelId = "win-x64-stable";
     public const string DevChannelId = "win-x64-dev";
 
     private readonly string _prefsPath;
     private UpdateManager? _activeManager;
     private UpdateInfo? _pendingUpdate;
+    private bool _usingFallbackFeed;
     private bool _hasQueuedInstallOnQuit;
     private bool _startupScheduled;
 
@@ -164,7 +166,9 @@ public sealed class VelopackUpdateController
 
         try
         {
-            var info = await _activeManager.CheckForUpdatesAsync().ConfigureAwait(false);
+            var (mgr, info, usedFallback) = await CheckWithFallbackAsync(userInitiated).ConfigureAwait(false);
+            _activeManager = mgr;
+            _usingFallbackFeed = usedFallback;
             LastCheckedAt = DateTimeOffset.UtcNow;
             SavePrefs();
 
@@ -200,6 +204,44 @@ public sealed class VelopackUpdateController
         }
     }
 
+    private async Task<(UpdateManager Manager, UpdateInfo? Info, bool UsedFallback)> CheckWithFallbackAsync(bool userInitiated)
+    {
+        var primaryMgr = CreateManager(useFallback: false);
+        try
+        {
+            var info = await primaryMgr.CheckForUpdatesAsync().ConfigureAwait(false);
+            if (info is not null)
+            {
+                return (primaryMgr, info, false);
+            }
+            // On explicit user-initiated checks, verify GitHub directly once in case CDN cached a stale manifest.
+            if (userInitiated)
+            {
+                var fallbackMgr = CreateManager(useFallback: true);
+                try
+                {
+                    var fallbackInfo = await fallbackMgr.CheckForUpdatesAsync().ConfigureAwait(false);
+                    if (fallbackInfo is not null)
+                    {
+                        return (fallbackMgr, fallbackInfo, true);
+                    }
+                }
+                catch
+                {
+                    // Primary CDN succeeded with up-to-date; ignore fallback probe failure.
+                }
+            }
+            return (primaryMgr, null, false);
+        }
+        catch
+        {
+            // Primary CDN unreachable/error -> fall back to direct GitHub Releases.
+            var fallbackMgr = CreateManager(useFallback: true);
+            var fallbackInfo = await fallbackMgr.CheckForUpdatesAsync().ConfigureAwait(false);
+            return (fallbackMgr, fallbackInfo, true);
+        }
+    }
+
     public async Task DownloadPendingUpdateAsync(bool applyOnQuit)
     {
         if (IsDownloading || !IsInstalled || _activeManager is null || _pendingUpdate is null) return;
@@ -209,20 +251,34 @@ public sealed class VelopackUpdateController
         LastErrorMessage = null;
         NotifyChanged();
 
+        void ReportProgress(int progress)
+        {
+            int clamped = Math.Clamp(progress, 0, 100);
+            if (clamped != DownloadProgressPercent)
+            {
+                DownloadProgressPercent = clamped;
+                NotifyChanged();
+            }
+        }
+
         try
         {
-            await _activeManager.DownloadUpdatesAsync(
-                _pendingUpdate,
-                progress =>
-                {
-                    int clamped = Math.Clamp(progress, 0, 100);
-                    if (clamped != DownloadProgressPercent)
-                    {
-                        DownloadProgressPercent = clamped;
-                        NotifyChanged();
-                    }
-                }
-            ).ConfigureAwait(false);
+            try
+            {
+                await _activeManager.DownloadUpdatesAsync(_pendingUpdate, ReportProgress).ConfigureAwait(false);
+            }
+            catch when (!_usingFallbackFeed)
+            {
+                // CDN download failed or returned invalid payload -> fall back to GitHub Releases cleanly.
+                DownloadProgressPercent = 0;
+                NotifyChanged();
+                var fallbackMgr = CreateManager(useFallback: true);
+                var fallbackInfo = await fallbackMgr.CheckForUpdatesAsync().ConfigureAwait(false) ?? _pendingUpdate;
+                await fallbackMgr.DownloadUpdatesAsync(fallbackInfo, ReportProgress).ConfigureAwait(false);
+                _activeManager = fallbackMgr;
+                _pendingUpdate = fallbackInfo;
+                _usingFallbackFeed = true;
+            }
 
             DownloadProgressPercent = 100;
             IsDownloadedReady = true;
@@ -268,18 +324,24 @@ public sealed class VelopackUpdateController
         _hasQueuedInstallOnQuit = true;
     }
 
+    private UpdateManager CreateManager(bool useFallback)
+    {
+        var source = new SimpleWebSource(useFallback ? FallbackFeedBaseUrl : PrimaryFeedBaseUrl);
+        var options = new UpdateOptions
+        {
+            ExplicitChannel = ChannelFeedId(CurrentChannel),
+            AllowVersionDowngrade = false,
+        };
+        return new UpdateManager(source, options);
+    }
+
     private void RefreshManager()
     {
         try
         {
-            var source = new SimpleWebSource(FeedBaseUrl);
-            var options = new UpdateOptions
-            {
-                ExplicitChannel = ChannelFeedId(CurrentChannel),
-                AllowVersionDowngrade = false,
-            };
-            var mgr = new UpdateManager(source, options);
+            var mgr = CreateManager(useFallback: false);
             _activeManager = mgr;
+            _usingFallbackFeed = false;
             IsInstalled = mgr.IsInstalled;
             if (mgr.CurrentVersion is { } ver)
             {
