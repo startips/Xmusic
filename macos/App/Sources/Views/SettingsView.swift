@@ -13,41 +13,162 @@ struct SettingsView: View {
         var id: String { rawValue }
     }
 
+    private struct SettingsTabDescriptor: Identifiable {
+        let tab: SettingsTab
+        let titleKey: LocalizedStringKey
+        let systemImage: String
+
+        var id: SettingsTab { tab }
+    }
+
+    private static let tabDescriptors: [SettingsTabDescriptor] = [
+        .init(tab: .general, titleKey: "settings.tab.general", systemImage: "gearshape"),
+        .init(tab: .audio, titleKey: "settings.tab.audio", systemImage: "speaker.wave.2"),
+        .init(tab: .dsp, titleKey: "settings.tab.dsp", systemImage: "slider.vertical.3"),
+        .init(tab: .sources, titleKey: "settings.tab.sources", systemImage: "shippingbox"),
+        .init(tab: .sync, titleKey: "settings.tab.sync", systemImage: "icloud"),
+        .init(tab: .storage, titleKey: "settings.tab.storage", systemImage: "internaldrive"),
+        .init(tab: .logs, titleKey: "settings.tab.logs", systemImage: "doc.text.magnifyingglass"),
+        .init(tab: .about, titleKey: "settings.tab.about", systemImage: "info.circle"),
+    ]
+
     @Environment(AppStateModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
     @State private var logFilter: LogFilterGroup = .all
     @State private var logSearchQuery: String = ""
+    @State private var hoveredTab: SettingsTab? = nil
+    @Namespace private var selectedTabNS
+    @Namespace private var hoverTabNS
 
     var body: some View {
-        @Bindable var app = app
-        TabView(selection: $app.selectedSettingsTab) {
-            generalTab
-                .tabItem { Label("settings.tab.general", systemImage: "gearshape") }
-                .tag(SettingsTab.general)
-            audioAndLyricsTab
-                .tabItem { Label("settings.tab.audio", systemImage: "speaker.wave.2") }
-                .tag(SettingsTab.audio)
-            dspTab
-                .tabItem { Label("settings.tab.dsp", systemImage: "slider.vertical.3") }
-                .tag(SettingsTab.dsp)
-            sourcesTab
-                .tabItem { Label("settings.tab.sources", systemImage: "shippingbox") }
-                .tag(SettingsTab.sources)
-            syncTab
-                .tabItem { Label("settings.tab.sync", systemImage: "icloud") }
-                .tag(SettingsTab.sync)
-            storageTab
-                .tabItem { Label("settings.tab.storage", systemImage: "internaldrive") }
-                .tag(SettingsTab.storage)
-            logsTab
-                .tabItem { Label("settings.tab.logs", systemImage: "doc.text.magnifyingglass") }
-                .tag(SettingsTab.logs)
-            aboutTab
-                .tabItem { Label("settings.tab.about", systemImage: "info.circle") }
-                .tag(SettingsTab.about)
+        VStack(spacing: 0) {
+            settingsTabBar
+
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07))
+                .frame(height: 0.5)
+
+            ZStack {
+                Group {
+                    switch app.selectedSettingsTab {
+                    case .general:
+                        generalTab
+                    case .audio:
+                        audioAndLyricsTab
+                    case .dsp:
+                        dspTab
+                    case .sources:
+                        sourcesTab
+                    case .sync:
+                        syncTab
+                    case .storage:
+                        storageTab
+                    case .logs:
+                        logsTab
+                    case .about:
+                        aboutTab
+                    }
+                }
+                .id(app.selectedSettingsTab)
+                .transition(Motion.crispPageFade)
+            }
+            .animation(Motion.pageFade, value: app.selectedSettingsTab)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 720)
-        .frame(minHeight: 420, maxHeight: 640)
+        .frame(width: 760)
+        .frame(minHeight: 480, maxHeight: 660)
         .tint(app.effectiveAccentColor)
+    }
+
+    /// Top magnetic rounded-pill tab strip matching the main window's hover highlight language,
+    /// deliberately calm without icon bounce or jelly squash.
+    private var settingsTabBar: some View {
+        let accent = app.effectiveAccentColor
+        let selectedTab = app.selectedSettingsTab
+        let hasUpdate = app.updater.hasAvailableUpdate
+        let selectedFill = accent.opacity(colorScheme == .dark ? 0.24 : 0.15)
+        let hoverFill = colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.055)
+
+        return HStack(spacing: 4) {
+            ForEach(Self.tabDescriptors) { item in
+                let isSelected = selectedTab == item.tab
+                let isHovered = hoveredTab == item.tab && !isSelected
+
+                Button {
+                    withAnimation(Motion.glide) {
+                        app.selectedSettingsTab = item.tab
+                    }
+                } label: {
+                    VStack(spacing: 4) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: item.systemImage)
+                                .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
+                                .foregroundStyle(
+                                    isSelected ? accent : (isHovered ? Color.primary : Color.secondary)
+                                )
+                                .frame(width: 22, height: 20, alignment: .center)
+
+                            if item.tab == .about && hasUpdate {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 7, height: 7)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.2)
+                                    )
+                                    .offset(x: 3, y: -2)
+                            }
+                        }
+
+                        Text(item.titleKey)
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(
+                                isSelected ? Color.primary : (isHovered ? Color.primary : Color.primary.opacity(0.75))
+                            )
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(minWidth: 66)
+                    .background {
+                        ZStack {
+                            if isHovered {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(hoverFill)
+                                    .matchedGeometryEffect(id: "settingsHoverTabPill", in: hoverTabNS)
+                            }
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(selectedFill)
+                                    .matchedGeometryEffect(id: "settingsSelectedTabPill", in: selectedTabNS)
+                            }
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    withAnimation(Motion.hover) {
+                        if inside {
+                            hoveredTab = item.tab
+                        } else if hoveredTab == item.tab {
+                            hoveredTab = nil
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.032 : 0.024))
+        .onHover { inside in
+            if !inside {
+                withAnimation(Motion.hover) {
+                    hoveredTab = nil
+                }
+            }
+        }
     }
 
     private func settingBinding<T: Equatable>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {

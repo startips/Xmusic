@@ -94,6 +94,7 @@ final class ArtworkImageCache: @unchecked Sendable {
 struct CachedAsyncImage<Placeholder: View>: View {
     let urlString: String?
     let maxPixelSize: Int
+    var keepPreviousWhileLoading: Bool = false
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var loadedImage: NSImage?
@@ -101,8 +102,13 @@ struct CachedAsyncImage<Placeholder: View>: View {
 
     var body: some View {
         let currentKey = urlString.map { "\(maxPixelSize)|\($0)" } ?? ""
-        let displayImage = (loadedKey == currentKey ? loadedImage : nil)
-            ?? (currentKey.isEmpty ? nil : ArtworkImageCache.shared.cachedImage(for: currentKey))
+        let cacheHit = currentKey.isEmpty ? nil : ArtworkImageCache.shared.cachedImage(for: currentKey)
+        let displayImage: NSImage? = {
+            if currentKey.isEmpty { return nil }
+            if loadedKey == currentKey, let loadedImage { return loadedImage }
+            if let cacheHit { return cacheHit }
+            return keepPreviousWhileLoading ? loadedImage : nil
+        }()
 
         Group {
             if let img = displayImage {

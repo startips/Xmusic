@@ -207,7 +207,33 @@ enum SettingsTab: Hashable {
 @Observable
 @MainActor
 final class AppStateModel {
-    var selectedSidebar: SidebarSelection? = .search
+    /// Visual direction (+1 downward, -1 upward) of the latest sidebar navigation change.
+    @ObservationIgnored var sidebarSwitchDirection: Int = 1
+    var selectedSidebar: SidebarSelection? = .search {
+        willSet {
+            guard let old = selectedSidebar, let next = newValue, old != next else { return }
+            if let oldIdx = sidebarVisualIndex(for: old),
+               let nextIdx = sidebarVisualIndex(for: next),
+               oldIdx != nextIdx {
+                sidebarSwitchDirection = nextIdx > oldIdx ? 1 : -1
+            }
+        }
+    }
+
+    private func sidebarVisualIndex(for selection: SidebarSelection) -> Int? {
+        switch selection {
+        case .search: return 0
+        case .songLists: return 1
+        case .leaderboards: return 2
+        case .privateRadio: return 3
+        case .favorites: return 4
+        case .local: return 5
+        case .downloads: return 6
+        case .stats: return 7
+        case .userPlaylist(let id):
+            return userPlaylists.firstIndex(where: { $0.id == id }).map { 8 + $0 }
+        }
+    }
     var isQueuePresented: Bool = false
     var isCommentsPresented: Bool = false
     var isCommandPalettePresented: Bool = false

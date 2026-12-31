@@ -285,9 +285,12 @@ struct LiquidGlassHeroBackdrop: View {
 
     var body: some View {
         ZStack {
+            // Steady ambient base prevents any grey flash while a new playlist's artwork decodes.
+            accentGradient
+
             if useCoverArtwork, let artworkURL, !artworkURL.isEmpty {
-                CachedAsyncImage(urlString: artworkURL, maxPixelSize: 64) {
-                    accentGradient
+                CachedAsyncImage(urlString: artworkURL, maxPixelSize: 64, keepPreviousWhileLoading: true) {
+                    Color.clear
                 }
                 .scaledToFill()
                 .frame(maxWidth: .infinity)
@@ -296,8 +299,7 @@ struct LiquidGlassHeroBackdrop: View {
                 .saturation(colorScheme == .dark ? 1.24 : 1.05)
                 .opacity(colorScheme == .dark ? 0.34 : 0.20)
                 .drawingGroup(opaque: false)
-            } else {
-                accentGradient
+                .transition(.opacity)
             }
 
             LinearGradient(
@@ -311,6 +313,9 @@ struct LiquidGlassHeroBackdrop: View {
                 endPoint: .bottom
             )
         }
+        .animation(.easeInOut(duration: 0.32), value: artworkURL)
+        .animation(.easeInOut(duration: 0.32), value: height)
+        .animation(.easeInOut(duration: 0.32), value: accentColor)
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .clipped()

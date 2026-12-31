@@ -26,7 +26,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     DEAD_CODE_STRIPPING: YES
     XMUSIC_RELEASE_CHANNEL: stable
-    SPARKLE_ED_PUBLIC_KEY: ""
+    SPARKLE_ED_PUBLIC_KEY: "Yu0HyUHdFFFRJi95AZyhQ92ZKKMclHRkvdG6gfL5ok8="
 
 targets:
   XmusicMac:

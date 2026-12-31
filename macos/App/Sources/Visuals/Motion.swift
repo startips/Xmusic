@@ -49,6 +49,12 @@ enum Motion {
     static var coverClose: Animation { spring(lively: (0.40, 0.88), calm: (0.36, 0.96)) }
     /// Now Playing text and controls settling in behind the artwork.
     static var contentIn: Animation { spring(lively: (0.42, 0.82), calm: (0.38, 0.94)) }
+    /// Directional content swaps when switching platforms, tabs, or filters.
+    static var swap: Animation { spring(lively: (0.30, 0.84), calm: (0.24, 0.92)) }
+    /// Slower, high-damping swap for dense bars, leaderboard tabs, and playlist headers.
+    static var gentleSwap: Animation { spring(lively: (0.46, 0.94), calm: (0.36, 0.96)) }
+    /// Subtle page cross-fade for main sidebar navigation and settings panes.
+    static var pageFade: Animation { .easeOut(duration: 0.16) }
     static var fade: Animation { .easeOut(duration: 0.22) }
 
     private static func spring(lively: (Double, Double), calm: (Double, Double)) -> Animation {
@@ -61,6 +67,12 @@ enum Motion {
     static func scale(_ value: CGFloat) -> CGFloat {
         if isReduced { return 1 }
         return style == .lively ? value : 1 + (value - 1) * 0.35
+    }
+
+    /// Scales an angular offset in degrees: full in `lively`, softened in `calm`, none under Reduce Motion.
+    static func degrees(_ value: Double) -> Double {
+        if isReduced { return 0 }
+        return style == .lively ? value : value * 0.35
     }
 
     // MARK: Transitions
@@ -92,6 +104,68 @@ enum Motion {
         return .asymmetric(
             insertion: .offset(y: 12).combined(with: .opacity),
             removal: .offset(y: -10).combined(with: .opacity).animation(.easeOut(duration: 0.10))
+        )
+    }
+
+    /// Fast-out, delayed gentle-in opacity transition so outgoing text clears before incoming text appears.
+    static var crispPageFade: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: isReduced ? 0.16 : 0.24).delay(0.05)),
+            removal: .opacity.animation(.easeOut(duration: 0.06))
+        )
+    }
+
+    /// Directional horizontal glide + cross-fade for platform/tab text bars and summary strips.
+    /// Outgoing text vanishes briskly while incoming text glides in gently to avoid overlapping glyphs.
+    static func slideSwap(direction: Int, distance: CGFloat = 16) -> AnyTransition {
+        if isReduced { return crispPageFade }
+        let sign: CGFloat = direction < 0 ? -1 : 1
+        let dx = sign * (style == .lively ? distance : distance * 0.45)
+        return .asymmetric(
+            insertion: .offset(x: dx).combined(with: .opacity).animation(swap.delay(0.055)),
+            removal: .opacity.animation(.easeOut(duration: 0.065))
+        )
+    }
+
+    /// Gentler horizontal cross-glide for leaderboards: crisp exit, unhurried entrance.
+    static func gentleSlideSwap(direction: Int, distance: CGFloat = 12) -> AnyTransition {
+        if isReduced { return crispPageFade }
+        let sign: CGFloat = direction < 0 ? -1 : 1
+        let dx = sign * (style == .lively ? distance : distance * 0.45)
+        return .asymmetric(
+            insertion: .offset(x: dx).combined(with: .opacity).animation(gentleSwap.delay(0.065)),
+            removal: .opacity.animation(.easeOut(duration: 0.065))
+        )
+    }
+
+    /// Soft vertical cross-glide matching sidebar list order when switching playlists.
+    /// Outgoing title clears immediately before the incoming title settles in gently.
+    static func gentleVerticalSwap(direction: Int, distance: CGFloat = 12) -> AnyTransition {
+        if isReduced { return crispPageFade }
+        let sign: CGFloat = direction < 0 ? -1 : 1
+        let dy = sign * (style == .lively ? distance : distance * 0.45)
+        return .asymmetric(
+            insertion: .offset(y: dy).combined(with: .opacity).animation(gentleSwap.delay(0.065)),
+            removal: .opacity.animation(.easeOut(duration: 0.065))
+        )
+    }
+
+    /// Gentle scale + fade dissolve for hero playlist artwork swaps.
+    static var gentleCoverSwap: AnyTransition {
+        if isReduced { return crispPageFade }
+        return .asymmetric(
+            insertion: .scale(scale: scale(0.95)).combined(with: .opacity).animation(gentleSwap.delay(0.05)),
+            removal: .opacity.animation(.easeOut(duration: 0.075))
+        )
+    }
+
+    /// Subtle upward settle + fade for newly switched track lists or filtered sections.
+    static func softRise(distance: CGFloat = 8) -> AnyTransition {
+        if isReduced { return crispPageFade }
+        let dy: CGFloat = style == .lively ? distance : distance * 0.4
+        return .asymmetric(
+            insertion: .offset(y: dy).combined(with: .opacity).animation(gentleSwap.delay(0.06)),
+            removal: .opacity.animation(.easeOut(duration: 0.065))
         )
     }
 }

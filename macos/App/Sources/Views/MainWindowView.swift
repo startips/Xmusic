@@ -510,12 +510,16 @@ private struct MainSidebarView: View {
     @Environment(AppStateModel.self) private var app
     @Environment(HoverOcclusionModel.self) private var hoverOcclusion
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.colorScheme) private var colorScheme
     let onOpenNewPlaylist: () -> Void
     let onOpenImportUrl: () -> Void
     @Binding var renamingPlaylist: UserPlaylistInfo?
     @Binding var renameDraft: String
 
     @State private var hoveredSelection: SidebarSelection? = nil
+    @State private var isAddPlaylistHovered = false
+    @State private var isSettingsHovered = false
+    @State private var isUpdateBadgeHovered = false
     @State private var playlistDrag: PlaylistDrag? = nil
     @Namespace private var hoverNS
     @Namespace private var selectedNS
@@ -526,6 +530,7 @@ private struct MainSidebarView: View {
         let accent = app.effectiveAccentColor
         let currentSelection = app.selectedSidebar ?? .search
         let activeHover: SidebarSelection? = (hoverOcclusion.isOverModal || playlistDrag != nil) ? nil : hoveredSelection
+        let addPlaylistHovered = isAddPlaylistHovered && !hoverOcclusion.isOverModal && playlistDrag == nil
         let displayedPlaylists = playlistDrag?.playlists ?? app.userPlaylists
 
         VStack(spacing: 0) {
@@ -537,12 +542,15 @@ private struct MainSidebarView: View {
                     ForEach(NavigationSection.discover) { item in
                         let sel = item.selection
                         let selected = currentSelection == sel
-                        sidebarRowButton(selection: sel, isSelected: selected, isHovered: activeHover == sel, accent: accent) {
+                        let hovered = activeHover == sel
+                        sidebarRowButton(selection: sel, isSelected: selected, isHovered: hovered, accent: accent) {
                             HStack(spacing: 9) {
-                                Image(systemName: item.systemImage)
-                                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
-                                    .foregroundStyle(accent)
-                                    .frame(width: 18, alignment: .center)
+                                SidebarNavIconView(
+                                    section: item,
+                                    isSelected: selected,
+                                    isHovered: hovered,
+                                    accent: accent
+                                )
                                 Text(item.titleKey)
                                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
@@ -562,13 +570,16 @@ private struct MainSidebarView: View {
                     ForEach(NavigationSection.library) { item in
                         let sel = item.selection
                         let selected = currentSelection == sel
+                        let hovered = activeHover == sel
                         let count = sidebarCount(for: item)
-                        sidebarRowButton(selection: sel, isSelected: selected, isHovered: activeHover == sel, accent: accent) {
+                        sidebarRowButton(selection: sel, isSelected: selected, isHovered: hovered, accent: accent) {
                             HStack(spacing: 9) {
-                                Image(systemName: item.systemImage)
-                                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
-                                    .foregroundStyle(accent)
-                                    .frame(width: 18, alignment: .center)
+                                SidebarNavIconView(
+                                    section: item,
+                                    isSelected: selected,
+                                    isHovered: hovered,
+                                    accent: accent
+                                )
                                 Text(item.titleKey)
                                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.88))
@@ -607,13 +618,25 @@ private struct MainSidebarView: View {
                         } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(addPlaylistHovered ? accent : .secondary)
+                                .rotationEffect(.degrees(addPlaylistHovered ? Motion.degrees(90) : 0))
+                                .scaleEffect(addPlaylistHovered ? Motion.scale(1.10) : 1.0)
                                 .frame(width: 22, height: 22)
+                                .background(
+                                    Circle()
+                                        .fill(
+                                            Color.primary.opacity(
+                                                addPlaylistHovered ? (colorScheme == .dark ? 0.11 : 0.07) : 0.0
+                                            )
+                                        )
+                                )
                                 .contentShape(Circle())
+                                .animation(Motion.hover, value: addPlaylistHovered)
                         }
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
+                        .onHover { isAddPlaylistHovered = $0 }
                         .help(String(localized: "playlist.create.title"))
                         .padding(.trailing, 4)
                     }
@@ -622,6 +645,7 @@ private struct MainSidebarView: View {
                         ForEach(Array(displayedPlaylists.enumerated()), id: \.element.id) { index, list in
                             let sel = SidebarSelection.userPlaylist(list.id)
                             let selected = currentSelection == sel
+                            let hovered = activeHover == sel
                             let isDragged = playlistDrag?.id == list.id
                             let isLifted = isDragged && playlistDrag?.isSettling == false
                             let cover = app.tracksForPlaylist(list.id).first?.img
@@ -629,27 +653,22 @@ private struct MainSidebarView: View {
                             sidebarRowButton(
                                 selection: sel,
                                 isSelected: selected,
-                                isHovered: activeHover == sel,
+                                isHovered: hovered,
                                 accent: accent
                             ) {
                                 HStack(spacing: 8) {
-                                    CachedAsyncImage(urlString: cover, maxPixelSize: 48) {
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(accent.opacity(0.14))
-                                            .overlay(
-                                                Image(systemName: "music.note.list")
-                                                    .font(.system(size: 10, weight: .medium))
-                                                    .foregroundStyle(accent)
-                                            )
-                                    }
-                                    .frame(width: 20, height: 20)
-                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    SidebarPlaylistCoverView(
+                                        coverURL: cover,
+                                        accent: accent,
+                                        isHovered: hovered,
+                                        isDragged: isDragged
+                                    )
 
                                     HoverMarqueeText(
                                         text: list.name,
                                         font: .system(size: 13, weight: selected ? .semibold : .medium),
                                         color: selected ? Color.primary : Color.primary.opacity(0.88),
-                                        isHovered: activeHover == sel && !isDragged
+                                        isHovered: hovered && !isDragged
                                     )
 
                                     if app.refreshingPlaylistId == list.id || app.autoRefreshingPlaylistId == list.id {
@@ -752,6 +771,10 @@ private struct MainSidebarView: View {
 
     private func sidebarFooter(accent: Color) -> some View {
         let hasUpdate = app.updater.hasAvailableUpdate
+        let settingsHovered = isSettingsHovered && !hoverOcclusion.isOverModal
+        let updateHovered = isUpdateBadgeHovered && !hoverOcclusion.isOverModal
+        let hoverFill = colorScheme == .dark ? Color.white.opacity(0.095) : Color.black.opacity(0.055)
+
         return VStack(spacing: 0) {
             Rectangle()
                 .fill(Color.primary.opacity(0.065))
@@ -769,7 +792,9 @@ private struct MainSidebarView: View {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: "gearshape")
                                 .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(hasUpdate ? accent : .secondary)
+                                .foregroundStyle(hasUpdate ? accent : (settingsHovered ? Color.primary : .secondary))
+                                .rotationEffect(.degrees(settingsHovered ? Motion.degrees(60) : 0))
+                                .scaleEffect(settingsHovered ? Motion.scale(1.08) : 1.0)
                                 .frame(width: 18, height: 18, alignment: .center)
 
                             if hasUpdate {
@@ -780,22 +805,30 @@ private struct MainSidebarView: View {
                                         Circle()
                                             .stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.2)
                                     )
+                                    .scaleEffect(settingsHovered ? Motion.scale(1.22) : 1.0)
+                                    .shadow(color: Color.red.opacity(settingsHovered ? 0.45 : 0.0), radius: 3)
                                     .offset(x: 2, y: -1.5)
                             }
                         }
 
                         Text("nav.settings")
                             .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(Color.primary.opacity(0.84))
+                            .foregroundStyle(settingsHovered ? Color.primary : Color.primary.opacity(0.84))
                             .lineLimit(1)
 
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(settingsHovered ? hoverFill : .clear)
+                    )
                     .contentShape(Capsule(style: .continuous))
+                    .animation(Motion.hover, value: settingsHovered)
                 }
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
+                .onHover { isSettingsHovered = $0 }
 
                 if hasUpdate {
                     Button {
@@ -815,10 +848,13 @@ private struct MainSidebarView: View {
                         .padding(.vertical, 4)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(Color.red.opacity(0.12))
+                                .fill(Color.red.opacity(updateHovered ? 0.20 : 0.12))
                         )
+                        .scaleEffect(updateHovered ? Motion.scale(1.05) : 1.0)
+                        .animation(Motion.hover, value: updateHovered)
                     }
                     .buttonStyle(BouncyButtonStyle(pressedScale: 0.94))
+                    .onHover { isUpdateBadgeHovered = $0 }
                     .help(String(localized: "update.install_tooltip"))
                 }
             }
@@ -948,6 +984,173 @@ private struct MainSidebarView: View {
         case .local: return app.localTracks.count
         case .downloads: return app.downloadTracks.count
         default: return 0
+        }
+    }
+}
+
+/// Semantic hover & selection micro-motion for sidebar navigation icons.
+/// Triggers a single native SF Symbol animation on pointer entry (in `lively` mode)
+/// paired with a subtle spring hover pose, softening gracefully in `calm` / Reduce Motion.
+private struct SidebarNavIconView: View {
+    let section: NavigationSection
+    let isSelected: Bool
+    let isHovered: Bool
+    let accent: Color
+
+    @State private var livelyTrigger = 0
+    @State private var selectTrigger = 0
+
+    var body: some View {
+        baseSymbol
+            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+            .foregroundStyle(accent)
+            .frame(width: 18, height: 18, alignment: .center)
+            .scaleEffect(isHovered ? Motion.scale(hoverScale) : 1.0)
+            .rotationEffect(.degrees(isHovered ? hoverAngle : 0))
+            .offset(x: isHovered ? hoverOffset.width : 0, y: isHovered ? hoverOffset.height : 0)
+            .animation(Motion.hover, value: isHovered)
+            .onChange(of: isHovered) { _, hovered in
+                if hovered && Motion.isLively {
+                    livelyTrigger += 1
+                }
+            }
+            .onChange(of: isSelected) { _, selected in
+                if selected && Motion.isLively {
+                    selectTrigger += 1
+                    livelyTrigger += 1
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var baseSymbol: some View {
+        let icon = Image(systemName: section.systemImage)
+        switch section {
+        case .search:
+            icon.symbolEffect(.bounce.up, options: .speed(1.25), value: selectTrigger)
+        case .songLists:
+            icon.symbolEffect(.bounce.up.byLayer, options: .speed(1.2), value: livelyTrigger)
+        case .leaderboards:
+            icon.symbolEffect(.variableColor.iterative, options: .speed(1.35), value: livelyTrigger)
+        case .privateRadio:
+            icon.symbolEffect(.variableColor.cumulative, options: .speed(1.3), value: livelyTrigger)
+        case .favorites:
+            icon.symbolEffect(.bounce.up, options: .speed(1.2), value: livelyTrigger)
+        case .local:
+            icon.symbolEffect(.wiggle.byLayer, options: .speed(1.2), value: livelyTrigger)
+        case .downloads:
+            icon.symbolEffect(.bounce.down.byLayer, options: .speed(1.2), value: livelyTrigger)
+        case .stats:
+            icon.symbolEffect(.rotate.counterClockwise, options: .speed(1.25), value: livelyTrigger)
+        }
+    }
+
+    private var hoverScale: CGFloat {
+        switch section {
+        case .search, .favorites:
+            return 1.10
+        default:
+            return 1.08
+        }
+    }
+
+    private var hoverAngle: Double {
+        switch section {
+        case .search:
+            return Motion.degrees(-10)
+        case .stats:
+            return Motion.isLively ? 0 : Motion.degrees(-28)
+        default:
+            return 0
+        }
+    }
+
+    private var hoverOffset: CGSize {
+        guard !Motion.isReduced else { return .zero }
+        switch section {
+        case .search:
+            let step: CGFloat = Motion.isLively ? 0.8 : 0.35
+            return CGSize(width: step, height: -step)
+        default:
+            return .zero
+        }
+    }
+}
+
+/// Subtle lifted-vinyl hover effect for 20×20 playlist mini-covers in the sidebar.
+/// Gently elevates, tilts, and sweeps a brief glass sheen across artwork on hover;
+/// yields cleanly while a row is being drag-reordered.
+private struct SidebarPlaylistCoverView: View {
+    let coverURL: String?
+    let accent: Color
+    let isHovered: Bool
+    let isDragged: Bool
+
+    @State private var sheenProgress: CGFloat = -1.2
+    @State private var noteBounce = 0
+
+    var body: some View {
+        let active = isHovered && !isDragged
+        let hasCover = coverURL.map { !$0.isEmpty } ?? false
+
+        CachedAsyncImage(urlString: coverURL, maxPixelSize: 48) {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(accent.opacity(active ? 0.22 : 0.14))
+                .overlay(
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(accent)
+                        .symbolEffect(.bounce.up, options: .speed(1.2), value: noteBounce)
+                )
+        }
+        .frame(width: 20, height: 20)
+        .overlay {
+            if hasCover && Motion.isLively {
+                LinearGradient(
+                    colors: [.clear, .white.opacity(0.48), .clear],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .frame(width: 14, height: 34)
+                .rotationEffect(.degrees(22))
+                .offset(x: sheenProgress * 24)
+                .opacity(active ? 1 : 0)
+                .allowsHitTesting(false)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Color.white.opacity(active && !Motion.isReduced ? 0.28 : 0.0), lineWidth: 0.5)
+        }
+        .shadow(
+            color: .black.opacity(active && !Motion.isReduced ? 0.24 : 0.0),
+            radius: active ? 4 : 0,
+            x: 0,
+            y: active ? 2 : 0
+        )
+        .scaleEffect(active ? Motion.scale(1.14) : 1.0)
+        .rotationEffect(.degrees(active ? Motion.degrees(-5) : 0))
+        .rotation3DEffect(
+            .degrees(active ? Motion.degrees(8) : 0),
+            axis: (x: -0.4, y: 1.0, z: 0.0),
+            perspective: 0.6
+        )
+        .animation(Motion.hover, value: active)
+        .onChange(of: active) { _, nowActive in
+            if nowActive {
+                guard Motion.isLively else { return }
+                if hasCover {
+                    sheenProgress = -1.2
+                    withAnimation(.easeOut(duration: 0.36)) {
+                        sheenProgress = 1.4
+                    }
+                } else {
+                    noteBounce += 1
+                }
+            } else {
+                sheenProgress = -1.2
+            }
         }
     }
 }
