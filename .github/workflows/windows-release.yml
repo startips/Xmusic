@@ -94,16 +94,20 @@ jobs:
         run: |
           dotnet tool install -g vpk --version 1.2.161
           New-Item -ItemType Directory -Force -Path windows/build/feed | Out-Null
-          try {
-            gh release download windows-feed --repo "${env:GITHUB_REPOSITORY}" --pattern "releases.win-x64-stable.json" --dir windows/build/feed
+          $prevErrorAction = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          gh release download windows-feed --repo "${env:GITHUB_REPOSITORY}" --pattern "releases.win-x64-stable.json" --dir windows/build/feed 2>$null
+          if ($LASTEXITCODE -eq 0 -and (Test-Path windows/build/feed/releases.win-x64-stable.json)) {
             $manifest = Get-Content windows/build/feed/releases.win-x64-stable.json -Raw | ConvertFrom-Json
             $latestFull = $manifest.Assets | Where-Object { $_.Type -eq "Full" } | Select-Object -First 1
             if ($latestFull -and $latestFull.FileName) {
-              gh release download windows-feed --repo "${env:GITHUB_REPOSITORY}" --pattern $latestFull.FileName --dir windows/build/feed
+              gh release download windows-feed --repo "${env:GITHUB_REPOSITORY}" --pattern $latestFull.FileName --dir windows/build/feed 2>$null
             }
-          } catch {
+          } else {
             Write-Host "No previous win-x64-stable feed found; building initial full package."
           }
+          $ErrorActionPreference = $prevErrorAction
+          $global:LASTEXITCODE = 0
 
       - name: Package Velopack Setup.exe, Delta nupkg & Portable Zip
         shell: pwsh

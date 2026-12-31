@@ -17,7 +17,7 @@ namespace Xmusic.App.Visuals;
 /// Direct3D 11 SwapChainPanel rendering the 1:1 HLSL port of macOS FluidBg.metal.
 /// Automatically halts its render loop when hidden or under Reduce Motion (zero idle GPU).
 /// </summary>
-public sealed class FluidBgView : SwapChainPanel
+public sealed partial class FluidBgView : SwapChainPanel
 {
     private static readonly Guid IidSwapChainPanelNative = new("63aad0b8-7c24-40ff-85a8-640d944cc325");
 
