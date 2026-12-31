@@ -1089,9 +1089,11 @@ struct SettingsView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(spacing: 6) {
-                    Image(systemName: "waveform.circle.fill")
-                        .font(.system(size: 46))
-                        .foregroundStyle(app.effectiveAccentColor)
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 72, height: 72)
                     Text("app.name")
                         .font(.system(size: 19, weight: .bold))
                     Text("v\(ver) (\(build)) · SDK v\(app.sdkCoreVersion)")

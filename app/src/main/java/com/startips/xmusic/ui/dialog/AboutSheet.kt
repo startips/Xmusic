@@ -9,7 +9,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,7 +40,6 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NewReleases
@@ -58,9 +60,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -160,18 +165,27 @@ fun AboutSheet(
               .padding(horizontal = XmusicSpacing.md, vertical = XmusicSpacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
+            val logoShape = RoundedCornerShape(16.dp)
             Box(
               modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(XmusicRadius.lg))
-                .background(scheme.primaryContainer),
+                .size(64.dp)
+                .clip(logoShape)
+                .border(0.75.dp, scheme.outlineVariant.copy(alpha = 0.45f), logoShape),
               contentAlignment = Alignment.Center,
             ) {
-              Icon(
-                imageVector = Icons.Rounded.GraphicEq,
+              Image(
+                painter = painterResource(R.drawable.ic_launcher_background),
                 contentDescription = null,
-                tint = scheme.onPrimaryContainer,
-                modifier = Modifier.size(32.dp),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+              Image(
+                painter = painterResource(R.drawable.ic_launcher_foreground),
+                contentDescription = stringResource(R.string.app_name),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                  .fillMaxSize()
+                  .scale(1.5f),
               )
             }
             Spacer(Modifier.height(10.dp))
