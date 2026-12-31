@@ -358,8 +358,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         fallbackBackend.setOutputDevice(uid: normalized)
         guard normalized != selectedOutputDeviceUID else { return }
         selectedOutputDeviceUID = normalized
-        applySelectedOutputDevice()
-        refreshTrackedOutputRoute()
+        applySelectedOutputDevice(userInitiated: true)
     }
 
     func load(_ request: AudioStreamRequest, autoPlay: Bool) async throws {
@@ -519,13 +518,17 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     }
 
     func pause() {
+        pause(allowSoftFade: softPlayPause)
+    }
+
+    private func pause(allowSoftFade: Bool) {
         if usingFallback {
-            fallbackBackend.pause()
+            fallbackBackend.pause(allowSoftFade: allowSoftFade)
             return
         }
         guard activeFileURL != nil else { return }
         cancelFade()
-        if softPlayPause && engine.isRunning && playbackState.withLock({ $0.isEnginePlaying }) {
+        if allowSoftFade && engine.isRunning && playbackState.withLock({ $0.isEnginePlaying }) {
             isPausedByFade = true
             state = .paused
             updateNowPlayingInfo()
@@ -591,20 +594,32 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
               let ring = ringBuffer else {
             return
         }
-        let shouldPlay = playbackState.withLock { $0.isEnginePlaying } || state == .playing
+        let wasEnginePlaying = playbackState.withLock { $0.isEnginePlaying }
+        let wasPlayingState = state == .playing
+        let wasPausedByFade = isPausedByFade
         let deviceRemoved = refreshTrackedOutputRoute()
+        let shouldResume = AudioOutputRouteTracker.shouldResumeAfterConfigurationChange(
+            isPlayingState: wasPlayingState,
+            isEnginePlaying: wasEnginePlaying,
+            isPausedByFade: wasPausedByFade,
+            deviceRemoved: deviceRemoved
+        )
         do {
             try rebuildAudioGraph(format: fmt, ring: ring)
             if deviceRemoved {
-                if shouldPlay {
+                if wasPlayingState || wasPausedByFade || wasEnginePlaying {
                     onDiagnosticLog?(.info, "AudioRoute", "Output device removed during configuration change; pausing playback")
-                    pause()
+                    pause(allowSoftFade: false)
                 }
-            } else if shouldPlay {
+            } else if shouldResume {
                 try startEngineIfNeeded()
                 syncProgressTimer()
+            } else if wasPausedByFade || wasEnginePlaying {
+                // Finish any in-flight soft pause immediately so the rebuilt graph never resumes audio.
+                pause(allowSoftFade: false)
             }
         } catch {
+            isPausedByFade = false
             playbackState.withLock { $0.isEnginePlaying = false }
             state = .paused
         }
@@ -732,20 +747,26 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         engine.prepare()
     }
 
-    private func applySelectedOutputDevice() {
+    private func applySelectedOutputDevice(userInitiated: Bool = false) {
         let prevRebuilding = isRebuildingGraph
         isRebuildingGraph = true
         defer { isRebuildingGraph = prevRebuilding }
-        guard let outputUnit = engine.outputNode.audioUnit else { return }
+        guard let outputUnit = engine.outputNode.audioUnit else {
+            refreshTrackedOutputRoute(userInitiated: userInitiated)
+            return
+        }
         let targetID: AudioDeviceID?
         if let uid = selectedOutputDeviceUID, !uid.isEmpty {
             targetID = CoreAudioDeviceManager.resolveDeviceID(forUID: uid) ?? CoreAudioDeviceManager.defaultOutputDeviceID()
         } else {
             targetID = CoreAudioDeviceManager.defaultOutputDeviceID()
         }
-        guard var devID = targetID else { return }
+        guard var devID = targetID else {
+            refreshTrackedOutputRoute(userInitiated: userInitiated)
+            return
+        }
         let wasRunning = engine.isRunning
-        let shouldRestart = wasRunning && state == .playing
+        let shouldRestart = wasRunning && state == .playing && !isPausedByFade
         if wasRunning { engine.pause() }
         AudioUnitSetProperty(
             outputUnit,
@@ -758,7 +779,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         if shouldRestart {
             try? engine.start()
         }
-        refreshTrackedOutputRoute()
+        refreshTrackedOutputRoute(userInitiated: userInitiated)
     }
 
     /// Resolves the output device currently in use: the user-selected device when present,
@@ -778,12 +799,16 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     /// Re-evaluates the active output device and returns `true` if the previously active
     /// device disappeared from CoreAudio's device list.
     @discardableResult
-    private func refreshTrackedOutputRoute(devices: [AudioOutputDeviceInfo]? = nil) -> Bool {
+    private func refreshTrackedOutputRoute(
+        devices: [AudioOutputDeviceInfo]? = nil,
+        userInitiated: Bool = false
+    ) -> Bool {
         let current = devices ?? CoreAudioDeviceManager.listOutputDevices()
         let currentActive = activeOutputUID(in: current)
         return outputRouteTracker.update(
             activeUID: currentActive,
-            availableUIDs: Set(current.map(\.uid))
+            availableUIDs: Set(current.map(\.uid)),
+            userInitiated: userInitiated
         )
     }
 
@@ -792,15 +817,15 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     private func handleOutputRouteChangeIfNeeded() {
         let previous = outputRouteTracker.activeUID
         guard refreshTrackedOutputRoute() else { return }
-        let isPlaying = state == .playing || (usingFallback && fallbackBackend.state == .playing)
+        let isActive = state == .playing || isPausedByFade || (usingFallback && fallbackBackend.state == .playing)
         onDiagnosticLog?(
             .info,
             "AudioRoute",
             "Output device removed (prev=\(previous ?? "?"), active=\(outputRouteTracker.activeUID ?? "?")); "
-                + (isPlaying ? "pausing playback" : "playback not active")
+                + (isActive ? "pausing playback immediately" : "playback not active")
         )
-        if isPlaying {
-            pause()
+        if isActive {
+            pause(allowSoftFade: false)
         }
     }
 

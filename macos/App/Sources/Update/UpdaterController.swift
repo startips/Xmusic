@@ -221,11 +221,24 @@ final class AppUpdaterController {
         }
         let nsErr = error as NSError
         if nsErr.domain == SUSparkleErrorDomain && nsErr.code == Int(SUError.noUpdateError.rawValue) {
+            clearAvailableUpdate()
+            lastErrorMessage = nil
+            // On explicit user-initiated checks, verify the fallback GitHub appcast silently
+            // once in case the primary CDN cached a stale appcast. Background checks stay on CDN
+            // to avoid unnecessary GitHub traffic on routine no-update cycles.
+            if updateCheck == .updates && !usingFallbackFeed && !retriedWithFallbackInCycle {
+                usingFallbackFeed = true
+                retriedWithFallbackInCycle = true
+                isChecking = true
+                Task { @MainActor [weak self] in
+                    guard let self, let updater = self.sparkleController?.updater else { return }
+                    updater.checkForUpdatesInBackground()
+                }
+                return
+            }
             isChecking = false
             usingFallbackFeed = false
             retriedWithFallbackInCycle = false
-            clearAvailableUpdate()
-            lastErrorMessage = nil
             return
         }
         if nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError {
@@ -255,6 +268,7 @@ final class AppUpdaterController {
         }
         isChecking = false
         usingFallbackFeed = false
+        retriedWithFallbackInCycle = false
         if updateCheck == .updates {
             lastErrorMessage = nsErr.localizedDescription
         }

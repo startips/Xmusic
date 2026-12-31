@@ -99,12 +99,13 @@ struct CachedAsyncImage<Placeholder: View>: View {
 
     @State private var loadedImage: NSImage?
     @State private var loadedKey: String = ""
+    @State private var failedKey: String = ""
 
     var body: some View {
         let currentKey = urlString.map { "\(maxPixelSize)|\($0)" } ?? ""
         let cacheHit = currentKey.isEmpty ? nil : ArtworkImageCache.shared.cachedImage(for: currentKey)
         let displayImage: NSImage? = {
-            if currentKey.isEmpty { return nil }
+            if currentKey.isEmpty || failedKey == currentKey { return nil }
             if loadedKey == currentKey, let loadedImage { return loadedImage }
             if let cacheHit { return cacheHit }
             return keepPreviousWhileLoading ? loadedImage : nil
@@ -123,18 +124,28 @@ struct CachedAsyncImage<Placeholder: View>: View {
             guard let urlString, !urlString.isEmpty else {
                 loadedImage = nil
                 loadedKey = ""
+                failedKey = ""
                 return
             }
             if let hit = ArtworkImageCache.shared.cachedImage(for: currentKey) {
                 loadedImage = hit
                 loadedKey = currentKey
+                failedKey = ""
                 return
             }
-            if let fetched = await ArtworkImageCache.shared.loadImage(urlString: urlString, maxPixelSize: maxPixelSize) {
-                guard !Task.isCancelled else { return }
+            let fetched = await ArtworkImageCache.shared.loadImage(urlString: urlString, maxPixelSize: maxPixelSize)
+            guard !Task.isCancelled else { return }
+            if let fetched {
                 withAnimation(Motion.fade) {
                     loadedImage = fetched
                     loadedKey = currentKey
+                    failedKey = ""
+                }
+            } else {
+                withAnimation(Motion.fade) {
+                    loadedImage = nil
+                    loadedKey = ""
+                    failedKey = currentKey
                 }
             }
         }

@@ -274,14 +274,18 @@ final class AVPlayerBackend: AudioPlayerBackend {
     }
 
     func pause() {
+        pause(allowSoftFade: softPlayPause)
+    }
+
+    func pause(allowSoftFade: Bool) {
         guard player.currentItem != nil else { return }
         shouldAutoPlayWhenReady = false
         cancelFade()
-        if state == .buffering {
+        if state == .buffering || !allowSoftFade {
             player.pause()
             player.volume = volume
             isPausedByFade = false
-        } else if softPlayPause && player.rate > 0 {
+        } else if player.rate > 0 {
             isPausedByFade = true
             rampVolume(to: 0.0, durationSec: 0.26, pauseAtEnd: true)
         } else {

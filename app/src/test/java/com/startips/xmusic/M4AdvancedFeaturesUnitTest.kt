@@ -288,6 +288,72 @@ class M4AdvancedFeaturesUnitTest {
   }
 
   @Test
+  fun appUpdaterValidatesApkPayloadAndDetectsStaleCdnManifest() {
+    val tempDir = java.nio.file.Files.createTempDirectory("xmusic_apk_test").toFile()
+    try {
+      // Valid ZIP/APK header passes validation
+      val validApk = java.io.File(tempDir, "valid.apk").apply {
+        writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00))
+      }
+      AppUpdateRepository.validateDownloadedApk(
+        file = validApk,
+        contentType = "application/vnd.android.package-archive",
+        expectedContentLength = validApk.length(),
+      )
+
+      // Empty file fails so downloader falls back to GitHub
+      val emptyFile = java.io.File(tempDir, "empty.apk").apply { writeBytes(ByteArray(0)) }
+      assertTrue(
+        runCatching { AppUpdateRepository.validateDownloadedApk(emptyFile) }.exceptionOrNull() is java.io.IOException,
+      )
+
+      // HTTP 200 HTML error page fails on Content-Type and magic header
+      val htmlPage = java.io.File(tempDir, "error.apk").apply {
+        writeText("<!DOCTYPE html><html><body>502 Bad Gateway</body></html>")
+      }
+      assertTrue(
+        runCatching {
+          AppUpdateRepository.validateDownloadedApk(htmlPage, contentType = "text/html; charset=utf-8")
+        }.exceptionOrNull() is java.io.IOException,
+      )
+      assertTrue(
+        runCatching {
+          AppUpdateRepository.validateDownloadedApk(htmlPage, contentType = "application/octet-stream")
+        }.exceptionOrNull() is java.io.IOException,
+      )
+
+      // Truncated APK fails when Content-Length does not match written bytes
+      assertTrue(
+        runCatching {
+          AppUpdateRepository.validateDownloadedApk(
+            file = validApk,
+            contentType = "application/octet-stream",
+            expectedContentLength = 1024L,
+          )
+        }.exceptionOrNull() is java.io.IOException,
+      )
+    } finally {
+      tempDir.deleteRecursively()
+    }
+
+    // CDN manifest staleness & fallback verification policy
+    val nowMs = 1_800_000_000_000L
+    val freshJson = JSONObject().put("updatedAt", nowMs - 60_000L)
+    val staleEpochSecJson = JSONObject().put("timestamp", (nowMs - 8L * 3600L * 1000L) / 1000L)
+    val staleIsoJson = JSONObject().put("generatedAt", "2020-01-01T00:00:00Z")
+    val noTimestampJson = JSONObject().put("version", "4.2.7")
+
+    assertFalse(AppUpdateRepository.isCdnManifestStale(freshJson, nowMs = nowMs))
+    assertTrue(AppUpdateRepository.isCdnManifestStale(staleEpochSecJson, nowMs = nowMs))
+    assertTrue(AppUpdateRepository.isCdnManifestStale(staleIsoJson, nowMs = nowMs))
+    assertFalse(AppUpdateRepository.isCdnManifestStale(noTimestampJson, nowMs = nowMs))
+
+    assertTrue(AppUpdateRepository.shouldVerifyFallbackOnNoUpdate(silent = false, manifestStale = false))
+    assertFalse(AppUpdateRepository.shouldVerifyFallbackOnNoUpdate(silent = true, manifestStale = false))
+    assertTrue(AppUpdateRepository.shouldVerifyFallbackOnNoUpdate(silent = true, manifestStale = true))
+  }
+
+  @Test
   fun appUpdaterAutoCheckStaleAndCooldown() {
     val sixHours = AppUpdateRepository.AUTO_CHECK_STALE_INTERVAL_MS
     val fiveMin = AppUpdateRepository.SHEET_OPEN_STALE_INTERVAL_MS

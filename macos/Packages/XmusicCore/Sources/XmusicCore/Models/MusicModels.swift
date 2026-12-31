@@ -10,6 +10,13 @@ public struct QualityInfo: Codable, Hashable, Sendable {
         self.size = size
         self.hash = hash
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.type = try c.decodeIfPresent(String.self, forKey: .type) ?? ""
+        self.size = try c.decodeIfPresent(String.self, forKey: .size)
+        self.hash = try c.decodeIfPresent(String.self, forKey: .hash)
+    }
 }
 
 public struct QualityBadge: Equatable, Sendable {
@@ -128,6 +135,44 @@ public struct MusicTrack: Identifiable, Hashable, Codable, Sendable {
         self.localFilePath = localFilePath
         self.localExt = localExt
         self.localLyric = localLyric
+    }
+
+    /// Resilient decoder with safe field defaults so adding new properties in future releases
+    /// never invalidates previously persisted playback recovery snapshots.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedId = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        let decodedSource = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        let decodedSongId = try c.decodeIfPresent(String.self, forKey: .songId) ?? ""
+        guard !decodedId.isEmpty || !decodedSongId.isEmpty else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .id,
+                in: c,
+                debugDescription: "MusicTrack requires a non-empty id or songId"
+            )
+        }
+        self.id = decodedId.isEmpty ? "\(decodedSource)_\(decodedSongId)" : decodedId
+        self.source = decodedSource
+        self.songId = decodedSongId
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.singer = try c.decodeIfPresent(String.self, forKey: .singer) ?? ""
+        self.albumName = try c.decodeIfPresent(String.self, forKey: .albumName) ?? ""
+        self.albumId = try c.decodeIfPresent(String.self, forKey: .albumId)
+        self.interval = try c.decodeIfPresent(String.self, forKey: .interval) ?? ""
+        self.durationSec = try c.decodeIfPresent(Double.self, forKey: .durationSec) ?? 0.0
+        self.img = try c.decodeIfPresent(String.self, forKey: .img)
+        self.qualities = try c.decodeIfPresent([QualityInfo].self, forKey: .qualities) ?? []
+        self.hash = try c.decodeIfPresent(String.self, forKey: .hash)
+        self.strMediaMid = try c.decodeIfPresent(String.self, forKey: .strMediaMid)
+        self.albumMid = try c.decodeIfPresent(String.self, forKey: .albumMid)
+        self.txSongId = try c.decodeIfPresent(String.self, forKey: .txSongId)
+        self.copyrightId = try c.decodeIfPresent(String.self, forKey: .copyrightId)
+        self.lrcUrl = try c.decodeIfPresent(String.self, forKey: .lrcUrl)
+        self.mrcUrl = try c.decodeIfPresent(String.self, forKey: .mrcUrl)
+        self.trcUrl = try c.decodeIfPresent(String.self, forKey: .trcUrl)
+        self.localFilePath = try c.decodeIfPresent(String.self, forKey: .localFilePath)
+        self.localExt = try c.decodeIfPresent(String.self, forKey: .localExt)
+        self.localLyric = try c.decodeIfPresent(String.self, forKey: .localLyric)
     }
 
     public var isLocal: Bool {

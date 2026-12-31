@@ -1929,6 +1929,103 @@ extension XmusicCoreTests {
         XCTAssertFalse(tracker.update(activeUID: "speakers-uid", availableUIDs: ["speakers-uid"]))
     }
 
+    func testAudioOutputRouteTrackerTwoStepRemovalAndConfigResume() {
+        var tracker = AudioOutputRouteTracker(removalGraceWindow: 3.0)
+        // Seed active headphones.
+        XCTAssertFalse(tracker.update(activeUID: "hp-uid", availableUIDs: ["hp-uid", "spk-uid"], now: 100.0))
+
+        // Step 1: CoreAudio switches default output to speakers while headphones are still briefly listed.
+        XCTAssertFalse(tracker.update(activeUID: "spk-uid", availableUIDs: ["hp-uid", "spk-uid"], now: 100.2))
+        XCTAssertEqual(tracker.activeUID, "spk-uid")
+
+        // Step 2: Headphones disappear from device list shortly after -> must still detect removal!
+        XCTAssertTrue(tracker.update(activeUID: "spk-uid", availableUIDs: ["spk-uid"], now: 100.6))
+        // Repeated callback with unchanged list must not re-trigger.
+        XCTAssertFalse(tracker.update(activeUID: "spk-uid", availableUIDs: ["spk-uid"], now: 100.7))
+
+        // System route switch whose old device disappears AFTER grace window must NOT false-trigger.
+        XCTAssertFalse(tracker.update(activeUID: "hp-uid", availableUIDs: ["hp-uid", "spk-uid"], now: 200.0))
+        XCTAssertFalse(tracker.update(activeUID: "spk-uid", availableUIDs: ["hp-uid", "spk-uid"], now: 200.5))
+        XCTAssertFalse(tracker.update(activeUID: "spk-uid", availableUIDs: ["spk-uid"], now: 205.0))
+
+        // User-initiated switch clears grace buffer immediately so unplugging old device does not pause.
+        XCTAssertFalse(tracker.update(activeUID: "hp-uid", availableUIDs: ["hp-uid", "spk-uid"], now: 300.0))
+        XCTAssertFalse(tracker.update(activeUID: "spk-uid", availableUIDs: ["hp-uid", "spk-uid"], now: 300.2, userInitiated: true))
+        XCTAssertFalse(tracker.update(activeUID: "spk-uid", availableUIDs: ["spk-uid"], now: 300.5))
+
+        // Configuration-change resume guard: never resume during soft-fade pause or device removal.
+        XCTAssertTrue(AudioOutputRouteTracker.shouldResumeAfterConfigurationChange(
+            isPlayingState: true,
+            isEnginePlaying: true,
+            isPausedByFade: false,
+            deviceRemoved: false
+        ))
+        XCTAssertFalse(AudioOutputRouteTracker.shouldResumeAfterConfigurationChange(
+            isPlayingState: false,
+            isEnginePlaying: true,
+            isPausedByFade: true,
+            deviceRemoved: false
+        ))
+        XCTAssertFalse(AudioOutputRouteTracker.shouldResumeAfterConfigurationChange(
+            isPlayingState: true,
+            isEnginePlaying: true,
+            isPausedByFade: false,
+            deviceRemoved: true
+        ))
+        XCTAssertFalse(AudioOutputRouteTracker.shouldResumeAfterConfigurationChange(
+            isPlayingState: false,
+            isEnginePlaying: false,
+            isPausedByFade: false,
+            deviceRemoved: false
+        ))
+    }
+
+    func testPlaybackRecoveryCodecStripsLyricsBoundsQueueAndToleratesLegacySchema() throws {
+        let tracks: [MusicTrack] = (0..<320).map { i in
+            MusicTrack(
+                id: "local_\(i)",
+                source: "local",
+                songId: "\(i)",
+                name: "Track \(i)",
+                singer: "Artist",
+                albumName: "Album",
+                durationSec: 200,
+                localFilePath: "/music/\(i).flac",
+                localLyric: "[00:00.00] Very long embedded lyrics payload #\(i)"
+            )
+        }
+        let anchor = tracks[210]
+        let state = try XCTUnwrap(
+            PlaybackRecoveryCodec.makeState(
+                currentTrack: anchor,
+                queue: tracks,
+                positionSec: 45.0,
+                durationSec: 200.0,
+                now: 1_700_000_000
+            )
+        )
+        XCTAssertEqual(state.schemaVersion, PlaybackRecoveryCodec.currentSchemaVersion)
+        XCTAssertEqual(state.queue.count, PlaybackRecoveryCodec.maxPersistedQueueCount)
+        XCTAssertTrue(state.queue.contains(where: { $0.id == anchor.id }))
+        XCTAssertNil(state.currentTrack?.localLyric)
+        XCTAssertTrue(state.queue.allSatisfy { $0.localLyric == nil })
+
+        // Legacy/partial snapshot missing schemaVersion and several non-optional MusicTrack fields still decodes.
+        let minimalLegacyJSON = """
+        {
+          "currentTrack": { "id": "wy_99", "source": "wy", "songId": "99", "name": "Legacy Track" },
+          "positionSec": 33.5
+        }
+        """
+        let decoded = try XCTUnwrap(PlaybackRecoveryCodec.decode(minimalLegacyJSON))
+        XCTAssertEqual(decoded.schemaVersion, 1)
+        XCTAssertEqual(decoded.currentTrack?.id, "wy_99")
+        XCTAssertEqual(decoded.currentTrack?.name, "Legacy Track")
+        XCTAssertEqual(decoded.currentTrack?.qualities, [])
+        XCTAssertEqual(decoded.queue.map(\.id), ["wy_99"])
+        XCTAssertEqual(decoded.positionSec, 33.5, accuracy: 0.001)
+    }
+
     func testPlaybackRecoveryCodecRoundTripSanitizeAndCorruption() throws {
         let track = MusicTrack(
             id: "wy_1",

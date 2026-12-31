@@ -24,6 +24,11 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 @Immutable
@@ -74,6 +79,112 @@ class AppUpdateRepository(
     internal const val AUTO_CHECK_STALE_INTERVAL_MS = 6L * 60L * 60L * 1000L
     internal const val SHEET_OPEN_STALE_INTERVAL_MS = 5L * 60L * 1000L
     internal const val FAILURE_RETRY_COOLDOWN_MS = 60L * 1000L
+    internal const val CDN_MANIFEST_MAX_AGE_MS = 6L * 60L * 60L * 1000L
+    private val APK_ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+
+    /**
+     * Validates a freshly downloaded APK before triggering system installation.
+     * Throws [IOException] on empty files, truncated bodies, HTML/JSON error pages returned
+     * with HTTP 200 by a CDN proxy, or files missing the ZIP/APK `PK\x03\x04` magic header
+     * so the caller falls back to the next download mirror.
+     */
+    internal fun validateDownloadedApk(
+      file: File,
+      contentType: String? = null,
+      expectedContentLength: Long = -1L,
+    ) {
+      if (!file.exists()) {
+        throw IOException("Downloaded APK file does not exist")
+      }
+      val length = file.length()
+      if (length <= 0L) {
+        throw IOException("Downloaded APK file is empty")
+      }
+      if (expectedContentLength > 0L && length != expectedContentLength) {
+        throw IOException("Downloaded APK truncated: expected $expectedContentLength bytes, got $length")
+      }
+      val mime = contentType
+        ?.substringBefore(';')
+        ?.trim()
+        ?.lowercase(Locale.US)
+        .orEmpty()
+      if (
+        mime.startsWith("text/") ||
+        mime == "application/json" ||
+        mime == "application/xml" ||
+        mime == "application/xhtml+xml"
+      ) {
+        throw IOException("Unexpected APK response Content-Type: $mime")
+      }
+      val header = ByteArray(APK_ZIP_MAGIC.size)
+      val read = FileInputStream(file).use { input ->
+        var total = 0
+        while (total < header.size) {
+          val n = input.read(header, total, header.size - total)
+          if (n <= 0) break
+          total += n
+        }
+        total
+      }
+      if (read < APK_ZIP_MAGIC.size || !header.contentEquals(APK_ZIP_MAGIC)) {
+        throw IOException("Downloaded file is not a valid APK archive (invalid magic header)")
+      }
+    }
+
+    /**
+     * Parses an optional timestamp field on a CDN manifest (`updatedAt`, `generatedAt`,
+     * `publishedAt`, `timestamp`) and returns `true` if the manifest is older than [maxAgeMs].
+     */
+    internal fun isCdnManifestStale(
+      json: JSONObject,
+      nowMs: Long = System.currentTimeMillis(),
+      maxAgeMs: Long = CDN_MANIFEST_MAX_AGE_MS,
+    ): Boolean {
+      val keys = listOf("updatedAt", "generatedAt", "publishedAt", "timestamp")
+      for (key in keys) {
+        if (!json.has(key) || json.isNull(key)) continue
+        val raw = json.opt(key) ?: continue
+        val parsedMs = parseManifestTimestampMs(raw) ?: continue
+        return (nowMs - parsedMs) > maxAgeMs
+      }
+      return false
+    }
+
+    private fun parseManifestTimestampMs(raw: Any): Long? {
+      when (raw) {
+        is Number -> {
+          val v = raw.toLong()
+          if (v <= 0L) return null
+          return if (v < 10_000_000_000L) v * 1000L else v
+        }
+        is String -> {
+          val trimmed = raw.trim()
+          if (trimmed.isEmpty()) return null
+          trimmed.toLongOrNull()?.let { n ->
+            if (n <= 0L) return null
+            return if (n < 10_000_000_000L) n * 1000L else n
+          }
+          val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+          )
+          for (pattern in patterns) {
+            runCatching {
+              val fmt = SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+              }
+              fmt.parse(trimmed)?.time
+            }.getOrNull()?.let { return it }
+          }
+        }
+      }
+      return null
+    }
+
+    internal fun shouldVerifyFallbackOnNoUpdate(silent: Boolean, manifestStale: Boolean): Boolean {
+      return !silent || manifestStale
+    }
 
     internal fun shouldSkipCheck(
       requestedChannel: String,
@@ -355,7 +466,12 @@ class AppUpdateRepository(
     }
     try {
       val result = withContext(Dispatchers.IO) {
-        if (normalizedChannel == "dev") fetchDevRelease() else fetchStableRelease()
+        val verifyFallbackOnNoUpdate = !silent
+        if (normalizedChannel == "dev") {
+          fetchDevRelease(allowFallbackOnNoUpdate = verifyFallbackOnNoUpdate)
+        } else {
+          fetchStableRelease(allowFallbackOnNoUpdate = verifyFallbackOnNoUpdate)
+        }
       }
       val isCurrent = synchronized(checkLock) {
         if (activeCheckSeq != seq) {
@@ -447,18 +563,31 @@ class AppUpdateRepository(
         if (idx > 0) {
           _state.update { it.copy(downloadProgress = 0f) }
         }
+        var responseContentType: String? = null
+        var expectedContentLength = -1L
         downloadHelper.downloadFile(
           request = DownloadRequest(
             jobId = 9001,
             fromUrl = candidateUrl,
             toFile = outFile.absolutePath,
           ),
+          onBegin = { begin ->
+            expectedContentLength = begin.contentLength
+            responseContentType = begin.headers.entries
+              .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+              ?.value
+          },
           onProgress = { progress ->
             if (progress.contentLength > 0L) {
               val pct = (progress.bytesWritten.toFloat() / progress.contentLength.toFloat()).coerceIn(0f, 1f)
               _state.update { it.copy(downloadProgress = pct) }
             }
           },
+        )
+        validateDownloadedApk(
+          file = outFile,
+          contentType = responseContentType,
+          expectedContentLength = expectedContentLength,
         )
         _state.update {
           it.copy(
@@ -476,9 +605,11 @@ class AppUpdateRepository(
         permissionHelper.installApk(outFile.absolutePath)
         return
       } catch (ce: CancellationException) {
+        if (outFile.exists()) outFile.delete()
         _state.update { it.copy(isDownloading = false) }
         throw ce
       } catch (e: Exception) {
+        if (outFile.exists()) outFile.delete()
         lastError = e
         if (idx + 1 < candidates.size) {
           appLogRepository?.log(
@@ -506,12 +637,31 @@ class AppUpdateRepository(
     }
   }
 
-  private fun fetchStableRelease(): UpdateCheckResult {
+  private fun fetchStableRelease(allowFallbackOnNoUpdate: Boolean = false): UpdateCheckResult {
     val abis = permissionHelper.getSupportedAbis()
     val cdn = runCatching { fetchJson(CDN_STABLE_JSON, bustCache = false) }.getOrNull()
-    if (cdn != null) {
-      parseCdnReleaseJson(cdn, abis, defaultIsDev = false)?.let { return it }
+    val cdnResult = cdn?.let { parseCdnReleaseJson(it, abis, defaultIsDev = false) }
+    if (cdnResult != null) {
+      val stale = isCdnManifestStale(cdn)
+      if (cdnResult.hasUpdate || !shouldVerifyFallbackOnNoUpdate(silent = !allowFallbackOnNoUpdate, manifestStale = stale)) {
+        return cdnResult
+      }
+      val verified = runCatching { fetchStableReleaseFromOrigin(abis) }.getOrNull()
+      if (verified != null && compareVersions(verified.latestVersion, cdnResult.latestVersion) > 0) {
+        appLogRepository?.log(
+          LogLevel.WARN,
+          LogCategory.DATA,
+          "Update",
+          "CDN stable manifest lagged behind GitHub (cdn=${cdnResult.latestVersion}, github=${verified.latestVersion}); using GitHub result",
+        )
+        return verified
+      }
+      return cdnResult
     }
+    return fetchStableReleaseFromOrigin(abis)
+  }
+
+  private fun fetchStableReleaseFromOrigin(abis: List<String>): UpdateCheckResult {
     val gh = runCatching { fetchJson(GITHUB_LATEST_RELEASE, bustCache = false) }.getOrNull()
     if (gh != null && gh.optString("tag_name").isNotBlank()) {
       val ver = gh.optString("tag_name").trim().removePrefix("v").removePrefix("V")
@@ -543,12 +693,31 @@ class AppUpdateRepository(
     )
   }
 
-  private fun fetchDevRelease(): UpdateCheckResult {
+  private fun fetchDevRelease(allowFallbackOnNoUpdate: Boolean = false): UpdateCheckResult {
     val abis = permissionHelper.getSupportedAbis()
     val cdn = runCatching { fetchJson(CDN_DEV_JSON, bustCache = false) }.getOrNull()
-    if (cdn != null) {
-      parseCdnReleaseJson(cdn, abis, defaultIsDev = true)?.let { return it }
+    val cdnResult = cdn?.let { parseCdnReleaseJson(it, abis, defaultIsDev = true) }
+    if (cdnResult != null) {
+      val stale = isCdnManifestStale(cdn)
+      if (cdnResult.hasUpdate || !shouldVerifyFallbackOnNoUpdate(silent = !allowFallbackOnNoUpdate, manifestStale = stale)) {
+        return cdnResult
+      }
+      val verified = runCatching { fetchDevReleaseFromOrigin(abis) }.getOrNull()
+      if (verified != null && compareVersions(verified.latestVersion, cdnResult.latestVersion) > 0) {
+        appLogRepository?.log(
+          LogLevel.WARN,
+          LogCategory.DATA,
+          "Update",
+          "CDN dev manifest lagged behind GitHub (cdn=${cdnResult.latestVersion}, github=${verified.latestVersion}); using GitHub result",
+        )
+        return verified
+      }
+      return cdnResult
     }
+    return fetchDevReleaseFromOrigin(abis)
+  }
+
+  private fun fetchDevReleaseFromOrigin(abis: List<String>): UpdateCheckResult {
     val req = Request.Builder()
       .url(GITHUB_RELEASES_LIST)
       .header("User-Agent", USER_AGENT)
@@ -575,7 +744,7 @@ class AppUpdateRepository(
         hasUpdate = compareVersions(ver, BuildConfig.VERSION_NAME) > 0,
       )
     }
-    return fetchStableRelease()
+    return fetchStableReleaseFromOrigin(abis)
   }
 
   private fun fetchJson(url: String, bustCache: Boolean = true): JSONObject {

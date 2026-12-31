@@ -544,7 +544,7 @@ struct MainDetailContentView: View {
                         }
 
                         FlowChipLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                            ForEach(Array(app.hotSearchWords.prefix(18).enumerated()), id: \.element) { idx, word in
+                            ForEach(Array(app.hotSearchWords.prefix(18).enumerated()), id: \.offset) { idx, word in
                                 SearchWordChipView(
                                     text: word,
                                     rank: idx < 3 ? idx + 1 : nil,
@@ -1254,23 +1254,21 @@ struct MainDetailContentView: View {
                 .padding(.top, 20)
                 .padding(.bottom, 12)
 
-                ZStack(alignment: .top) {
+                Group {
                     if filtered.isEmpty {
                         emptyStateView(
                             systemImage: showImportLocalButton ? "tray.and.arrow.down" : "music.note.list",
                             message: String(localized: showImportLocalButton ? "local.drop_hint" : "inspector.empty")
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .id("\(listId):empty")
-                        .transition(Motion.crispPageFade)
+                        .transition(.opacity)
                     } else {
-                        makeTrackTable(tracks: filtered, removableListId: listId)
+                        makeTrackTable(tracks: filtered, removableListId: listId, scrollResetKey: listId)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            .id(listId)
-                            .transition(Motion.softRise(distance: 6))
+                            .transition(.opacity)
                     }
                 }
-                .animation(Motion.gentleSwap, value: listId)
+                .animation(Motion.pageFade, value: filtered.isEmpty)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
@@ -1376,9 +1374,14 @@ struct MainDetailContentView: View {
         }
     }
 
-    private func makeTrackTable(tracks: [MusicTrack], removableListId: String?) -> some View {
+    private func makeTrackTable(
+        tracks: [MusicTrack],
+        removableListId: String?,
+        scrollResetKey: String? = nil
+    ) -> some View {
         TrackListTableView(
             tracks: tracks,
+            scrollResetKey: scrollResetKey,
             currentTrackId: app.playback.currentTrack?.id,
             isPlaying: app.playback.isPlaying,
             likedIds: app.playback.likedIds,
@@ -1519,6 +1522,7 @@ private enum TrackTableLayoutBucket: Equatable {
 
 private struct TrackListTableView: View {
     let tracks: [MusicTrack]
+    var scrollResetKey: String? = nil
     let currentTrackId: String?
     let isPlaying: Bool
     let likedIds: Set<String>
@@ -1571,9 +1575,13 @@ private struct TrackListTableView: View {
             }
             .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
 
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id("__track_table_top__")
+                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                         let isCur = track.id == currentTrackId
                         TrackRowView(
                             index: index + 1,
@@ -1632,15 +1640,20 @@ private struct TrackListTableView: View {
                         }
                     }
                 }
-                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                .padding(.top, 4)
-                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
-            }
-            .scrollEdgeEffectStyle(.soft, for: .all)
-            .onHover { inside in
-                if !inside {
-                    withAnimation(Motion.row) {
-                        hoveredTrackId = nil
+                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                    .padding(.top, 4)
+                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+                }
+                .scrollEdgeEffectStyle(.soft, for: .all)
+                .onChange(of: scrollResetKey) { _, _ in
+                    hoveredTrackId = nil
+                    scrollProxy.scrollTo("__track_table_top__", anchor: .top)
+                }
+                .onHover { inside in
+                    if !inside {
+                        withAnimation(Motion.row) {
+                            hoveredTrackId = nil
+                        }
                     }
                 }
             }

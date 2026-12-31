@@ -1165,20 +1165,16 @@ final class AppStateModel {
         let queue = playback.queue
         let position = progress.currentSeconds
         let duration = max(progress.durationSeconds, track?.durationSec ?? 0)
-        let raw: String?
-        if let state = PlaybackRecoveryCodec.makeState(
-            currentTrack: track,
-            queue: queue,
-            positionSec: position,
-            durationSec: duration
-        ), let encoded = PlaybackRecoveryCodec.encode(state) {
-            raw = encoded
-        } else {
-            raw = nil
-        }
-        let write = {
+        let now = Date().timeIntervalSince1970
+        let write: @Sendable () -> Void = {
             guard let db else { return }
-            if let raw {
+            if let state = PlaybackRecoveryCodec.makeState(
+                currentTrack: track,
+                queue: queue,
+                positionSec: position,
+                durationSec: duration,
+                now: now
+            ), let raw = PlaybackRecoveryCodec.encode(state) {
                 try? db.setItem(PlaybackRecoveryCodec.storageKey, value: raw)
             } else {
                 try? db.removeItem(PlaybackRecoveryCodec.storageKey)
@@ -3356,7 +3352,19 @@ final class AppStateModel {
             guard let self else { return }
             var parsed = ParsedLyrics.empty
             if track.isLocal {
-                if let localLrc = track.localLyric, !localLrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                var localLrc = track.localLyric?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (localLrc?.isEmpty ?? true), let filePath = track.localFilePath, !filePath.isEmpty {
+                    let sidecarURL = URL(fileURLWithPath: filePath)
+                        .deletingPathExtension()
+                        .appendingPathExtension("lrc")
+                    if let text = try? String(contentsOf: sidecarURL, encoding: .utf8) {
+                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            localLrc = trimmed
+                        }
+                    }
+                }
+                if let localLrc, !localLrc.isEmpty {
                     parsed = LyricEngine.parse(lrcText: localLrc)
                 } else {
                     let matches = await self.sdkRegistry.findOtherSources(for: track, limit: 8)
