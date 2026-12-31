@@ -328,14 +328,14 @@ fun PlayDetailOverlay(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .fillMaxHeight(0.32f)
+          .fillMaxHeight(0.28f)
           .align(Alignment.BottomCenter)
           .background(
             Brush.verticalGradient(
               0.00f to Color.Transparent,
-              0.35f to scheme.background.copy(alpha = 0.16f),
-              0.70f to scheme.background.copy(alpha = 0.46f),
-              1.00f to scheme.background.copy(alpha = 0.72f),
+              0.35f to scheme.background.copy(alpha = 0.14f),
+              0.70f to scheme.background.copy(alpha = 0.44f),
+              1.00f to scheme.background.copy(alpha = 0.70f),
             ),
           ),
       )
@@ -1345,13 +1345,13 @@ fun PlayDetailOverlay(
       Box(
         modifier = chrome
           .fillMaxWidth()
-          .fillMaxHeight(0.28f)
+          .height(statusBarTop + 92.dp)
           .align(Alignment.TopCenter)
           .background(
             Brush.verticalGradient(
-              0.00f to scheme.background.copy(alpha = 0.72f),
-              0.38f to scheme.background.copy(alpha = 0.40f),
-              0.72f to scheme.background.copy(alpha = 0.12f),
+              0.00f to scheme.background.copy(alpha = 0.68f),
+              0.46f to scheme.background.copy(alpha = 0.40f),
+              0.76f to scheme.background.copy(alpha = 0.12f),
               1.00f to Color.Transparent,
             ),
           ),

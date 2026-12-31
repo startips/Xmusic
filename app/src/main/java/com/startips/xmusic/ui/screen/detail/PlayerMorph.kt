@@ -202,8 +202,8 @@ internal fun Modifier.playerPageChrome(morph: PlayerMorphState): Modifier = grap
 }
 
 private val FEATHER_STOPS = floatArrayOf(
-  0.00f, 0.02f, 0.06f, 0.10f, 0.14f, 0.19f, 0.24f, 0.29f, 0.34f,
-  0.66f, 0.71f, 0.76f, 0.81f, 0.86f, 0.90f, 0.94f, 0.98f, 1.00f,
+  0.00f, 0.02f, 0.045f, 0.07f, 0.095f, 0.12f, 0.145f, 0.175f, 0.20f,
+  0.84f, 0.86f, 0.885f, 0.905f, 0.925f, 0.945f, 0.965f, 0.985f, 1.00f,
 )
 private val FEATHER_ALPHAS = floatArrayOf(
   0f, 0f, 0.024f, 0.094f, 0.243f, 0.463f, 0.706f, 0.902f, 1f,

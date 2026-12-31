@@ -821,24 +821,15 @@ internal fun SettingsSheetContent(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-              Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-                Text(
-                  text = stringResource(R.string.settings_desktop_lyric),
-                  color = scheme.onSurface,
-                  fontSize = 15.sp,
-                  fontWeight = FontWeight.Medium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = stringResource(R.string.settings_desktop_lyric_desc),
-                  color = scheme.onSurfaceVariant,
-                  fontSize = 12.sp,
-                  fontWeight = XmusicSecondaryWeight,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
+              Text(
+                text = stringResource(R.string.settings_desktop_lyric),
+                color = scheme.onSurface,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+              )
               ExpressiveSwitch(
                 checked = settings.desktopLyricEnabled,
                 onCheckedChange = { enabled ->
@@ -1180,24 +1171,15 @@ internal fun SettingsSheetContent(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                  Column(modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm)) {
-                    Text(
-                      text = stringResource(R.string.settings_car_keep_screen_on),
-                      color = scheme.onSurface,
-                      fontSize = 14.5.sp,
-                      fontWeight = FontWeight.Medium,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                      text = stringResource(R.string.settings_car_keep_screen_on_desc),
-                      color = scheme.onSurfaceVariant,
-                      fontSize = 12.sp,
-                      fontWeight = XmusicSecondaryWeight,
-                      maxLines = 2,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
+                  Text(
+                    text = stringResource(R.string.settings_car_keep_screen_on),
+                    color = scheme.onSurface,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = XmusicSpacing.sm),
+                  )
                   ExpressiveSwitch(
                     checked = settings.carKeepScreenOn,
                     onCheckedChange = { keep ->
@@ -1434,7 +1416,7 @@ internal fun SettingsSheetContent(
           SettingsNavRow(
             icon = Icons.Rounded.DataUsage,
             title = stringResource(R.string.setting_storage_cache_limit),
-            trailingValue = "$storedCacheGb GB · ${stringResource(R.string.settings_cache_custom)}",
+            trailingValue = "$storedCacheGb GB",
             trailingHighlight = true,
             onClick = {
               cacheGbInput = storedCacheGb.toString()
@@ -1456,7 +1438,7 @@ internal fun SettingsSheetContent(
           SettingsNavRow(
             icon = Icons.Rounded.Backup,
             title = stringResource(R.string.setting_backup),
-            subtitle = "${stringResource(R.string.setting_webdav_title)} · ${stringResource(R.string.setting_sync)}",
+            subtitle = "WebDAV · ${stringResource(R.string.setting_sync)}",
             onClick = onOpenBackupSync,
             testTag = "settings_open_backup_sync_btn",
           )
