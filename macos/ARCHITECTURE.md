@@ -99,13 +99,14 @@ macos/
 
 - **主后端：`CoreAudioEngineBackend`（`AVAudioEngine` + 原生解码 + 实时 DSP）**
   - **边听边存缓存（`AudioStreamCache`）**：基于共享 `URLSession` 下载与磁盘动态 LRU 缓存，支持正在播放/活跃文件淘汰保护（避免 0 MB 上限误删当前音频）、任务取消透传与 HTTP 快速失败（400/401/403/404/410/416 立即触发降级/换源）；
-  - **代际防竞态与热插拔恢复**：维护单调 `loadToken` / `decodeGeneration` 杜绝切歌叠播与 Seek 误跳曲；监听 `.AVAudioEngineConfigurationChange` 与 CoreAudio 输出设备列表变更，插拔耳机/USB DAC 时自动重建音频图恢复播放；暂停态通过条件等待避免忙等，仅 `.playing` 态激活进度定时器；
+  - **代际防竞态与热插拔处理**：维护单调 `loadToken` / `decodeGeneration` 杜绝切歌叠播与 Seek 误跳曲；监听 `.AVAudioEngineConfigurationChange` 与 CoreAudio 输出设备列表变更，插拔耳机/USB DAC 时自动重建音频图恢复播放，当前输出设备被拔出/断开时自动暂停（主动切换输出设备不触发）；暂停态通过条件等待避免忙等，仅 `.playing` 态激活进度定时器；
   - **浮点 DSP 与实时频谱（`XmusicDspEngine`）**：在 `AVAudioSourceNode` 渲染管线中以 64-bit 内部精度零分配执行，参数与 Android [XmusicDspAudioProcessor.kt](../app/src/main/java/com/startips/xmusic/playback/dsp/XmusicDspAudioProcessor.kt) 100% 对齐，确保云同步的 `eq_profiles` 在两端听感一致：
     - 5 段参量 EQ 中心频点：**`60 / 230 / 910 / 3600 / 14000 Hz`**，`Q = 0.85`
     - 低频 Shelf 增强：`85 Hz`，`Q = 0.7071`
     - ReplayGain + 慢速 RMS 自适应响度均衡 + 立体声联动防削波限幅器（Ceiling `0.96`）+ 非有限采样 NaN 归零保护 + 原子 `resetEpoch` 状态重置
     - 1024-pt Radix-2 FFT 频谱分析（单回调批量提交单声道缓冲、无订阅者时零开销旁路、暂停态自动超时衰减）
   - **输出设备控制**：通过 `CoreAudioDeviceManager` 枚举并切换内置扬声器 / 耳机 / 外置 USB DAC。
+  - **本地播放恢复**：播放中每 5 秒 checkpoint 并持久化当前歌曲、队列与进度到本地存储（`@macos_playback_recovery_v1`，不参与云同步），退出/睡眠时同步落盘；重启后以暂停态恢复歌曲与进度，点击播放从保存位置续播（临近结尾自动归零）。
 - **回退后端：`AVPlayerBackend`**
   - 作为 CoreAudio 解码失败时的回退路径，共享同一音轨元数据但禁用重复注册 `MPRemoteCommandCenter`（由 `CoreAudioEngineBackend` 独占远程媒体键，避免双击/跳双曲），支持 `audioOutputDeviceUniqueID` 同步输出设备。
 

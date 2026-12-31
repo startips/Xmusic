@@ -1904,4 +1904,92 @@ extension XmusicCoreTests {
         let raw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: nil, settings: s)
         XCTAssertEqual(SettingsCodec.parseSettingsJSON(raw).searchMode, "songlist")
     }
+
+    func testAudioOutputRouteTrackerDetectsRemovalOnly() {
+        var tracker = AudioOutputRouteTracker()
+        // First observation only seeds the tracker.
+        XCTAssertFalse(tracker.update(activeUID: "headphones-uid", availableUIDs: ["headphones-uid", "speakers-uid"]))
+        XCTAssertEqual(tracker.activeUID, "headphones-uid")
+
+        // Still-present device switch (user or system reroute) is not a removal.
+        XCTAssertFalse(tracker.update(activeUID: "speakers-uid", availableUIDs: ["headphones-uid", "speakers-uid"]))
+        XCTAssertEqual(tracker.activeUID, "speakers-uid")
+
+        // Previously active device disappearing is a removal even when another device is available.
+        XCTAssertFalse(tracker.update(activeUID: "headphones-uid", availableUIDs: ["headphones-uid", "speakers-uid"]))
+        XCTAssertTrue(tracker.update(activeUID: "speakers-uid", availableUIDs: ["speakers-uid"]))
+        XCTAssertEqual(tracker.activeUID, "speakers-uid")
+
+        // Subsequent callbacks with no further change do not re-trigger.
+        XCTAssertFalse(tracker.update(activeUID: "speakers-uid", availableUIDs: ["speakers-uid"]))
+
+        // Nil active device (no output available) still counts as removal of the previous device.
+        XCTAssertTrue(tracker.update(activeUID: nil, availableUIDs: []))
+        XCTAssertNil(tracker.activeUID)
+        XCTAssertFalse(tracker.update(activeUID: "speakers-uid", availableUIDs: ["speakers-uid"]))
+    }
+
+    func testPlaybackRecoveryCodecRoundTripSanitizeAndCorruption() throws {
+        let track = MusicTrack(
+            id: "wy_1",
+            source: "wy",
+            songId: "1",
+            name: "夜曲",
+            singer: "周杰伦",
+            albumName: "十一月的萧邦",
+            durationSec: 226
+        )
+        let other = MusicTrack(
+            id: "kw_2",
+            source: "kw",
+            songId: "2",
+            name: "晴天",
+            singer: "周杰伦",
+            albumName: "叶惠美",
+            durationSec: 269
+        )
+
+        // Mid-track position survives round-trip with queue and track metadata intact.
+        let mid = PlaybackRecoveryCodec.makeState(
+            currentTrack: track,
+            queue: [track, other],
+            positionSec: 92.5,
+            durationSec: 226,
+            now: 1_700_000_000
+        )
+        let midState = try XCTUnwrap(mid)
+        let encoded = try XCTUnwrap(PlaybackRecoveryCodec.encode(midState))
+        let decoded = try XCTUnwrap(PlaybackRecoveryCodec.decode(encoded))
+        XCTAssertEqual(decoded.currentTrack?.id, "wy_1")
+        XCTAssertEqual(decoded.currentTrack?.name, "夜曲")
+        XCTAssertEqual(decoded.queue.map(\.id), ["wy_1", "kw_2"])
+        XCTAssertEqual(decoded.positionSec, 92.5, accuracy: 0.001)
+        XCTAssertEqual(decoded.durationSec, 226, accuracy: 0.001)
+        XCTAssertEqual(decoded.updatedAt, 1_700_000_000, accuracy: 0.001)
+
+        // Near-end, beyond-duration and negative positions reset to 0.
+        XCTAssertEqual(PlaybackRecoveryCodec.sanitizedPosition(positionSec: 225.0, durationSec: 226), 0)
+        XCTAssertEqual(PlaybackRecoveryCodec.sanitizedPosition(positionSec: 500.0, durationSec: 226), 0)
+        XCTAssertEqual(PlaybackRecoveryCodec.sanitizedPosition(positionSec: -3, durationSec: 226), 0)
+        XCTAssertEqual(PlaybackRecoveryCodec.sanitizedPosition(positionSec: 100, durationSec: 226), 100, accuracy: 0.001)
+
+        // Decode re-sanitizes stale near-end positions and fills a missing queue.
+        let stale = PlaybackRecoveryState(
+            currentTrack: track,
+            queue: [],
+            positionSec: 225.5,
+            durationSec: 226,
+            updatedAt: 0
+        )
+        let staleRaw = try XCTUnwrap(PlaybackRecoveryCodec.encode(stale))
+        let staleDecoded = try XCTUnwrap(PlaybackRecoveryCodec.decode(staleRaw))
+        XCTAssertEqual(staleDecoded.positionSec, 0)
+        XCTAssertEqual(staleDecoded.queue.map(\.id), ["wy_1"])
+
+        // No current track clears state; malformed JSON returns nil.
+        XCTAssertNil(PlaybackRecoveryCodec.makeState(currentTrack: nil, queue: [track], positionSec: 10, durationSec: 226))
+        XCTAssertNil(PlaybackRecoveryCodec.decode("not-json"))
+        XCTAssertNil(PlaybackRecoveryCodec.decode(nil))
+        XCTAssertNil(PlaybackRecoveryCodec.decode("{\"currentTrack\":null}"))
+    }
 }

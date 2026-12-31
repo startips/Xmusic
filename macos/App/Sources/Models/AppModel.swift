@@ -371,6 +371,11 @@ final class AppStateModel {
     }
 
     private var lastProgressTickWall: Date?
+    private var lastRecoverySaveWall: Date?
+    private var pendingRestorePositionSec: Double?
+    private var activeRestoreLoads = 0
+    private var isTerminating = false
+    private var isRestoringPlayback: Bool { activeRestoreLoads > 0 }
     private var pendingStatsTrack: MusicTrack?
     private var pendingStatsSeconds: Int64 = 0
     private var searchTask: Task<Void, Never>?
@@ -621,21 +626,38 @@ final class AppStateModel {
             self?.refreshOutputDevices()
         }
         audioBackend.onProgressChanged = { [weak self] cur, dur, buf in
-            guard let self else { return }
+            guard let self, !self.isTerminating else { return }
+            if self.isRestoringPlayback {
+                if dur > 0 { self.progress.durationSeconds = dur }
+                self.progress.bufferedSeconds = buf
+                return
+            }
             self.progress.currentSeconds = cur
             if dur > 0 { self.progress.durationSeconds = dur }
             self.progress.bufferedSeconds = buf
             self.updateActiveLyricIfNeeded(positionSec: cur)
             self.handleListeningStatsTick()
+            self.checkpointPlaybackRecoveryIfNeeded()
         }
         audioBackend.onStateChanged = { [weak self] st in
-            guard let self else { return }
+            guard let self, !self.isTerminating else { return }
             switch st {
             case .playing:
                 self.playback.isPlaying = true
                 self.playback.isLoading = false
                 self.lastProgressTickWall = Date()
-            case .paused, .idle:
+                self.persistPlaybackRecovery()
+            case .paused:
+                self.playback.isPlaying = false
+                if !self.isRestoringPlayback {
+                    self.playback.isLoading = false
+                }
+                self.lastProgressTickWall = nil
+                self.flushPendingListeningStats()
+                if !self.isRestoringPlayback {
+                    self.persistPlaybackRecovery()
+                }
+            case .idle:
                 self.playback.isPlaying = false
                 self.playback.isLoading = false
                 self.lastProgressTickWall = nil
@@ -651,6 +673,7 @@ final class AppStateModel {
                     let store = self.tasteStore
                     self.ioQueue.async { store?.recordPositiveSignal(cur, strong: false) }
                 }
+                self.persistPlaybackRecovery()
                 self.handleTrackEnded()
             case .failed(let msg):
                 self.playback.isPlaying = false
@@ -661,6 +684,7 @@ final class AppStateModel {
                 self.logRepo.log(level: .error, category: .playback, tag: "AudioBackend", message: "Backend failed: \(msg)")
             }
         }
+        audioBackend.onRemotePlay = { [weak self] in self?.resumePlaybackFromRemote() }
         audioBackend.onRemoteTogglePlayPause = { [weak self] in self?.togglePlayPause() }
         audioBackend.onRemoteNext = { [weak self] in self?.playNextTrack() }
         audioBackend.onRemotePrevious = { [weak self] in self?.playPreviousTrack() }
@@ -700,6 +724,7 @@ final class AppStateModel {
 
         // Schedule zero-config auto-refresh after startup settles & initial sync completes
         scheduleStartupAutoRefresh()
+        restorePlaybackRecoveryIfNeeded()
     }
 
     var sdkCoreVersion: String {
@@ -1080,8 +1105,9 @@ final class AppStateModel {
         paletteTask?.cancel()
         paletteTask = nil
         cancelNextTrackPrefetch()
-        audioBackend.stop()
+        pendingRestorePositionSec = nil
         playback.currentTrack = nil
+        audioBackend.stop()
         playback.isPlaying = false
         playback.isLoading = false
         playback.actualQuality = ""
@@ -1096,6 +1122,110 @@ final class AppStateModel {
         let seed = XmusicThemeSeeds.find(id: settings.themeSeedId).color
         playback.fluidColors = .defaultForSeed(seed)
         refreshMenuBarTitle()
+        persistPlaybackRecovery()
+    }
+
+    private func checkpointPlaybackRecoveryIfNeeded() {
+        guard !isTerminating, !isRestoringPlayback, playback.isPlaying, playback.currentTrack != nil else { return }
+        let now = Date()
+        if let last = lastRecoverySaveWall, now.timeIntervalSince(last) < 5.0 { return }
+        lastRecoverySaveWall = now
+        persistPlaybackRecovery()
+    }
+
+    private func persistPlaybackRecovery(sync: Bool = false) {
+        let db = self.storage
+        let track = playback.currentTrack
+        let queue = playback.queue
+        let position = progress.currentSeconds
+        let duration = max(progress.durationSeconds, track?.durationSec ?? 0)
+        let raw: String?
+        if let state = PlaybackRecoveryCodec.makeState(
+            currentTrack: track,
+            queue: queue,
+            positionSec: position,
+            durationSec: duration
+        ), let encoded = PlaybackRecoveryCodec.encode(state) {
+            raw = encoded
+        } else {
+            raw = nil
+        }
+        let write = {
+            guard let db else { return }
+            if let raw {
+                try? db.setItem(PlaybackRecoveryCodec.storageKey, value: raw)
+            } else {
+                try? db.removeItem(PlaybackRecoveryCodec.storageKey)
+            }
+        }
+        if sync {
+            ioQueue.sync(execute: write)
+        } else {
+            ioQueue.async(execute: write)
+        }
+    }
+
+    private func restorePlaybackRecoveryIfNeeded() {
+        guard let raw = try? storage?.getItem(PlaybackRecoveryCodec.storageKey),
+              let state = PlaybackRecoveryCodec.decode(raw),
+              let track = state.currentTrack else {
+            return
+        }
+        if track.isLocal {
+            guard let path = track.localFilePath, !path.isEmpty,
+                  FileManager.default.fileExists(atPath: path) else {
+                persistPlaybackRecovery(sync: true)
+                return
+            }
+        }
+        playback.currentTrack = track
+        playback.queue = state.queue
+        queuePlanner.syncQueue(state.queue, anchorTrackId: track.id)
+        playback.isPlaying = false
+        playback.isLoading = false
+        playback.errorMessage = nil
+        playback.actualQuality = ""
+        playback.resolvedSource = track.source
+        playback.resolvedApiId = nil
+        playback.resolvedApiName = nil
+        playback.lyrics = .empty
+        playback.activeLyricIndex = -1
+        playback.isLoadingLyrics = true
+        progress.currentSeconds = state.positionSec
+        progress.durationSeconds = max(state.durationSec, track.durationSec)
+        progress.bufferedSeconds = 0
+        pendingRestorePositionSec = state.positionSec > 0.01 ? state.positionSec : nil
+        lastProgressTickWall = nil
+        lastRecoverySaveWall = nil
+        audioBackend.updateMetadata(
+            title: track.name,
+            artist: track.singer,
+            album: track.albumName,
+            duration: track.durationSec
+        )
+        audioBackend.updateArtwork(nil)
+        loadLyrics(for: track)
+        loadCoverPalette(for: track)
+        refreshMenuBarTitle()
+        logRepo.log(
+            level: .info,
+            category: .playback,
+            tag: "Recovery",
+            message: "Restored [\(track.source)] \(track.name) at \(String(format: "%.1f", state.positionSec))s (paused)"
+        )
+    }
+
+    private func resumePlaybackFromRemote() {
+        guard let cur = playback.currentTrack else {
+            togglePlayPause()
+            return
+        }
+        if playback.isPlaying { return }
+        if playback.errorMessage != nil || !audioBackend.hasLoadedMedia {
+            playTrack(cur)
+        } else {
+            audioBackend.play()
+        }
     }
 
     private func applyRemoteSettings(_ parsed: AppSettings) {
@@ -1203,6 +1333,7 @@ final class AppStateModel {
     }
 
     func onSystemWillSleep() {
+        persistPlaybackRecovery(sync: true)
         guard let syncClient else { return }
         Task { await syncClient.onSystemWillSleep() }
     }
@@ -1213,6 +1344,10 @@ final class AppStateModel {
     }
 
     func onAppWillTerminate() {
+        persistPlaybackRecovery(sync: true)
+        isTerminating = true
+        audioBackend.onProgressChanged = nil
+        audioBackend.onStateChanged = nil
         cancelNextTrackPrefetch()
         playTask?.cancel()
         radioTask?.cancel()
@@ -2779,6 +2914,16 @@ final class AppStateModel {
     func playTrack(_ track: MusicTrack, fromList list: [MusicTrack]? = nil, swapDirection: Int = 1) {
         playRequestEpoch &+= 1
         let currentEpoch = playRequestEpoch
+        let previousTrackId = playback.currentTrack?.id
+        let startPosition: Double
+        if previousTrackId == track.id, let pending = pendingRestorePositionSec {
+            startPosition = pending
+        } else {
+            startPosition = 0
+            if previousTrackId != track.id {
+                pendingRestorePositionSec = nil
+            }
+        }
         radioTask?.cancel()
         switchSourceTask?.cancel()
         flushPendingListeningStats()
@@ -2814,8 +2959,8 @@ final class AppStateModel {
         playback.lyrics = .empty
         playback.activeLyricIndex = -1
         playback.isLoadingLyrics = true
-        progress.currentSeconds = 0.0
-        progress.durationSeconds = track.durationSec
+        progress.currentSeconds = startPosition
+        progress.durationSeconds = startPosition > 0.01 ? max(progress.durationSeconds, track.durationSec) : track.durationSec
         progress.bufferedSeconds = 0.0
         statsTracker.onTrackSessionStarted(trackId: track.id, preserveIfSameTrack: false)
         lastProgressTickWall = nil
@@ -2841,6 +2986,7 @@ final class AppStateModel {
             tag: "Player",
             message: "Play request: [\(track.source)] \(track.name) - \(track.singer) (quality=\(settings.playQuality))"
         )
+        persistPlaybackRecovery()
 
         playTask?.cancel()
         playTask = Task { [weak self] in
@@ -2853,12 +2999,17 @@ final class AppStateModel {
                     }
                     guard !Task.isCancelled, self.playRequestEpoch == currentEpoch else { return }
                     self.playback.actualQuality = (track.localExt ?? "LOCAL").uppercased()
-                    try await self.audioBackend.load(AudioStreamRequest(url: fileURL, isLocalFile: true), autoPlay: true)
+                    try await self.loadBackendWithOptionalResume(
+                        AudioStreamRequest(url: fileURL, isLocalFile: true),
+                        startPositionSec: startPosition
+                    )
                     guard !Task.isCancelled, self.playRequestEpoch == currentEpoch else { return }
+                    self.pendingRestorePositionSec = nil
                     self.scheduleNextTrackPrefetch()
                 } else {
-                    try await self.resolveAndPlayWithFallback(track: track, prepared: matchingPrepared)
+                    try await self.resolveAndPlayWithFallback(track: track, prepared: matchingPrepared, startPositionSec: startPosition)
                     guard !Task.isCancelled, self.playRequestEpoch == currentEpoch else { return }
+                    self.pendingRestorePositionSec = nil
                     self.refreshAudioCacheStats()
                     self.scheduleNextTrackPrefetch()
                 }
@@ -2987,7 +3138,41 @@ final class AppStateModel {
         )
     }
 
-    private func resolveAndPlayWithFallback(track: MusicTrack, prepared: PreparedNextTrack? = nil) async throws {
+    private func loadBackendWithOptionalResume(_ request: AudioStreamRequest, startPositionSec: Double) async throws {
+        let shouldResume = startPositionSec > 0.01
+        var holdingRestoreGuard = false
+        if shouldResume {
+            activeRestoreLoads += 1
+            holdingRestoreGuard = true
+        }
+        defer {
+            if holdingRestoreGuard {
+                activeRestoreLoads = max(0, activeRestoreLoads - 1)
+            }
+        }
+        try await audioBackend.load(request, autoPlay: !shouldResume)
+        if shouldResume {
+            try Task.checkCancellation()
+            await audioBackend.seek(to: startPositionSec)
+            try Task.checkCancellation()
+            if holdingRestoreGuard {
+                activeRestoreLoads = max(0, activeRestoreLoads - 1)
+                holdingRestoreGuard = false
+            }
+            let dur = audioBackend.durationSec
+            if dur > 0 {
+                progress.durationSeconds = dur
+                progress.currentSeconds = min(startPositionSec, dur)
+            } else {
+                progress.currentSeconds = startPositionSec
+            }
+            progress.bufferedSeconds = audioBackend.bufferedSec
+            updateActiveLyricIfNeeded(positionSec: progress.currentSeconds)
+            audioBackend.play()
+        }
+    }
+
+    private func resolveAndPlayWithFallback(track: MusicTrack, prepared: PreparedNextTrack? = nil, startPositionSec: Double = 0) async throws {
         let preferred = self.settings.playQuality
         var lastError: Error?
 
@@ -2999,9 +3184,9 @@ final class AppStateModel {
                 playback.resolvedApiId = prepared.resolved.apiId.isEmpty ? prepared.apiId : prepared.resolved.apiId
                 playback.resolvedApiName = prepared.resolved.apiName.isEmpty ? nil : prepared.resolved.apiName
                 let headers = Self.streamHeaders(for: prepared.effectiveTrack.source)
-                try await audioBackend.load(
+                try await loadBackendWithOptionalResume(
                     AudioStreamRequest(url: url, headers: headers, cacheKey: prepared.cacheKey),
-                    autoPlay: true
+                    startPositionSec: startPositionSec
                 )
                 let srcDesc = prepared.effectiveTrack.source != track.source
                     ? "\(track.source)->\(prepared.effectiveTrack.source)"
@@ -3058,9 +3243,9 @@ final class AppStateModel {
                 playback.resolvedApiName = stream.apiName
                 let cacheKey = "\(stream.apiId)_\(stream.effectiveTrack.id)_\(stream.resolved.actualQuality)"
                 let headers = Self.streamHeaders(for: stream.effectiveTrack.source)
-                try await audioBackend.load(
+                try await loadBackendWithOptionalResume(
                     AudioStreamRequest(url: url, headers: headers, cacheKey: cacheKey),
-                    autoPlay: true
+                    startPositionSec: startPositionSec
                 )
                 logResolvedPlaybackStream(track: track, stream: stream)
                 return
@@ -3377,14 +3562,26 @@ final class AppStateModel {
         }
         queuePlanner.insertUpNext(track.id, after: playback.currentTrack?.id, in: playback.queue)
         playback.queueInsertCount += 1
+        persistPlaybackRecovery()
         if playback.currentTrack != nil {
             scheduleNextTrackPrefetch()
         }
     }
 
     func seek(to seconds: Double) {
+        let dur = max(progress.durationSeconds, playback.currentTrack?.durationSec ?? 0.0)
+        let clamped = dur > 0 ? min(max(0.0, seconds), dur) : max(0.0, seconds)
+        if !audioBackend.hasLoadedMedia, !playback.isLoading, playback.currentTrack != nil {
+            progress.currentSeconds = clamped
+            pendingRestorePositionSec = clamped > 0.01 ? clamped : nil
+            updateActiveLyricIfNeeded(positionSec: clamped)
+            persistPlaybackRecovery()
+            return
+        }
         Task { [weak self] in
-            await self?.audioBackend.seek(to: seconds)
+            guard let self else { return }
+            await self.audioBackend.seek(to: clamped)
+            self.persistPlaybackRecovery()
         }
     }
 

@@ -211,6 +211,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     var onOutputDevicesChanged: (() -> Void)?
     var onRemoteNext: (() -> Void)?
     var onRemotePrevious: (() -> Void)?
+    var onRemotePlay: (() -> Void)?
     var onRemoteTogglePlayPause: (() -> Void)?
     var onDiagnosticLog: ((LogLevel, String, String) -> Void)?
 
@@ -262,6 +263,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
     private var usingFallback = false
     private var isRebuildingGraph = false
     private var selectedOutputDeviceUID: String?
+    private var outputRouteTracker = AudioOutputRouteTracker()
     private var loadToken: UInt64 = 0
     private var isPausedByFade = false
     private var fadeGeneration: UInt64 = 0
@@ -312,12 +314,14 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.onOutputDevicesChanged?()
+                self.handleOutputRouteChangeIfNeeded()
                 self.fallbackBackend.setOutputDevice(uid: self.selectedOutputDeviceUID)
                 if !self.usingFallback && self.activeFileURL != nil && !self.isRebuildingGraph {
                     self.applySelectedOutputDevice()
                 }
             }
         }
+        refreshTrackedOutputRoute()
 
         configureRemoteCommands()
     }
@@ -355,6 +359,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         guard normalized != selectedOutputDeviceUID else { return }
         selectedOutputDeviceUID = normalized
         applySelectedOutputDevice()
+        refreshTrackedOutputRoute()
     }
 
     func load(_ request: AudioStreamRequest, autoPlay: Bool) async throws {
@@ -587,9 +592,15 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             return
         }
         let shouldPlay = playbackState.withLock { $0.isEnginePlaying } || state == .playing
+        let deviceRemoved = refreshTrackedOutputRoute()
         do {
             try rebuildAudioGraph(format: fmt, ring: ring)
-            if shouldPlay {
+            if deviceRemoved {
+                if shouldPlay {
+                    onDiagnosticLog?(.info, "AudioRoute", "Output device removed during configuration change; pausing playback")
+                    pause()
+                }
+            } else if shouldPlay {
                 try startEngineIfNeeded()
                 syncProgressTimer()
             }
@@ -717,6 +728,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         if selectedOutputDeviceUID != nil {
             applySelectedOutputDevice()
         }
+        refreshTrackedOutputRoute()
         engine.prepare()
     }
 
@@ -733,6 +745,7 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         }
         guard var devID = targetID else { return }
         let wasRunning = engine.isRunning
+        let shouldRestart = wasRunning && state == .playing
         if wasRunning { engine.pause() }
         AudioUnitSetProperty(
             outputUnit,
@@ -742,8 +755,52 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
             &devID,
             UInt32(MemoryLayout<AudioDeviceID>.size)
         )
-        if wasRunning {
+        if shouldRestart {
             try? engine.start()
+        }
+        refreshTrackedOutputRoute()
+    }
+
+    /// Resolves the output device currently in use: the user-selected device when present,
+    /// otherwise the system default output device.
+    private func activeOutputUID(in devices: [AudioOutputDeviceInfo]) -> String? {
+        if let selected = selectedOutputDeviceUID, !selected.isEmpty,
+           let match = devices.first(where: { $0.uid == selected }) {
+            return match.uid
+        }
+        if let defaultID = CoreAudioDeviceManager.defaultOutputDeviceID(),
+           let match = devices.first(where: { $0.deviceID == defaultID }) {
+            return match.uid
+        }
+        return nil
+    }
+
+    /// Re-evaluates the active output device and returns `true` if the previously active
+    /// device disappeared from CoreAudio's device list.
+    @discardableResult
+    private func refreshTrackedOutputRoute(devices: [AudioOutputDeviceInfo]? = nil) -> Bool {
+        let current = devices ?? CoreAudioDeviceManager.listOutputDevices()
+        let currentActive = activeOutputUID(in: current)
+        return outputRouteTracker.update(
+            activeUID: currentActive,
+            availableUIDs: Set(current.map(\.uid))
+        )
+    }
+
+    /// Called from CoreAudio device-change notifications. Pauses active playback when the
+    /// device that was in use has been unplugged or disconnected.
+    private func handleOutputRouteChangeIfNeeded() {
+        let previous = outputRouteTracker.activeUID
+        guard refreshTrackedOutputRoute() else { return }
+        let isPlaying = state == .playing || (usingFallback && fallbackBackend.state == .playing)
+        onDiagnosticLog?(
+            .info,
+            "AudioRoute",
+            "Output device removed (prev=\(previous ?? "?"), active=\(outputRouteTracker.activeUID ?? "?")); "
+                + (isPlaying ? "pausing playback" : "playback not active")
+        )
+        if isPlaying {
+            pause()
         }
     }
 
@@ -939,7 +996,13 @@ final class CoreAudioEngineBackend: AudioPlayerBackend {
         let center = MPRemoteCommandCenter.shared()
 
         let playTarget = center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.play() }
+            Task { @MainActor in
+                if let self, let onRemotePlay = self.onRemotePlay {
+                    onRemotePlay()
+                } else {
+                    self?.play()
+                }
+            }
             return .success
         }
         let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in

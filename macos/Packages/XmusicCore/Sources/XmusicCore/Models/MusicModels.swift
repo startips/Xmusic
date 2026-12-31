@@ -58,7 +58,7 @@ public struct QualityBadge: Equatable, Sendable {
     }
 }
 
-public struct MusicTrack: Identifiable, Hashable, Sendable {
+public struct MusicTrack: Identifiable, Hashable, Codable, Sendable {
     public var id: String
     public var source: String
     public var songId: String
