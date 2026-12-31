@@ -32,6 +32,7 @@ data class UpdateCheckResult(
   val latestVersion: String = "",
   val releaseNotes: String = "",
   val downloadUrl: String? = null,
+  val fallbackDownloadUrl: String? = null,
   val isDevRelease: Boolean = false,
   val hasUpdate: Boolean = false,
   val isChecking: Boolean = false,
@@ -53,6 +54,13 @@ class AppUpdateRepository(
 ) {
   private val appContext = context.applicationContext
   companion object {
+    internal const val UPDATE_CDN_ORIGIN = "https://update.444888444.xyz"
+    private const val CDN_STABLE_JSON = "$UPDATE_CDN_ORIGIN/android/stable.json"
+    private const val CDN_DEV_JSON = "$UPDATE_CDN_ORIGIN/android/dev.json"
+    private const val GITHUB_DOWNLOAD_PREFIX =
+      "https://github.com/startips/Xmusic/releases/download/"
+    private const val CDN_DOWNLOAD_PREFIX =
+      "$UPDATE_CDN_ORIGIN/releases/download/"
     private const val RAW_GITHUB_VERSION_JSON =
       "https://raw.githubusercontent.com/startips/Xmusic/master/publish/version.json"
     private const val JSDELIVR_VERSION_JSON =
@@ -120,7 +128,69 @@ class AppUpdateRepository(
 
     internal fun fallbackApkUrl(version: String): String {
       val cleanVer = version.trim().removePrefix("v").removePrefix("V")
-      return "https://github.com/startips/Xmusic/releases/download/v$cleanVer/xmusic-v$cleanVer-arm64-v8a.apk"
+      return "${GITHUB_DOWNLOAD_PREFIX}v$cleanVer/xmusic-v$cleanVer-arm64-v8a.apk"
+    }
+
+    internal fun toCdnDownloadUrl(url: String): String {
+      val trimmed = url.trim()
+      return if (trimmed.startsWith(GITHUB_DOWNLOAD_PREFIX)) {
+        CDN_DOWNLOAD_PREFIX + trimmed.removePrefix(GITHUB_DOWNLOAD_PREFIX)
+      } else {
+        trimmed
+      }
+    }
+
+    internal fun toGitHubDownloadUrl(url: String): String {
+      val trimmed = url.trim()
+      return if (trimmed.startsWith(CDN_DOWNLOAD_PREFIX)) {
+        GITHUB_DOWNLOAD_PREFIX + trimmed.removePrefix(CDN_DOWNLOAD_PREFIX)
+      } else {
+        trimmed
+      }
+    }
+
+    internal fun buildDownloadCandidates(primaryUrl: String, fallbackUrl: String? = null): List<String> {
+      val ordered = LinkedHashSet<String>()
+      primaryUrl.trim().takeIf { it.isNotEmpty() }?.let { ordered.add(it) }
+      fallbackUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { ordered.add(it) }
+      toGitHubDownloadUrl(primaryUrl).takeIf { it.isNotEmpty() }?.let { ordered.add(it) }
+      return ordered.toList()
+    }
+
+    internal fun parseCdnReleaseJson(
+      json: JSONObject,
+      supportedAbis: List<String>,
+      currentVersion: String = BuildConfig.VERSION_NAME,
+      defaultIsDev: Boolean = false,
+    ): UpdateCheckResult? {
+      val ver = json.optString("version", "")
+        .ifBlank { json.optString("tag", "") }
+        .trim()
+        .removePrefix("v")
+        .removePrefix("V")
+      if (ver.isBlank() || !SEMVER_TAG_REGEX.containsMatchIn(ver)) return null
+      val desc = json.optString("desc", "")
+      val assets = json.optJSONArray("assets")
+      val selectedPrimary = selectApkDownloadUrl(assets, supportedAbis)
+        ?: json.optString("url", "").trim().takeIf { it.isNotBlank() }
+        ?: toCdnDownloadUrl(fallbackApkUrl(ver))
+      val selectedFallback = selectApkFallbackUrl(assets, supportedAbis)
+        ?: json.optString("fallbackUrl", "").trim().takeIf { it.isNotBlank() }
+        ?: toGitHubDownloadUrl(selectedPrimary)
+      val isDev = if (json.has("isDev")) {
+        json.optBoolean("isDev", defaultIsDev)
+      } else {
+        defaultIsDev || ver.contains("-")
+      }
+      return UpdateCheckResult(
+        currentVersion = currentVersion,
+        latestVersion = ver,
+        releaseNotes = desc,
+        downloadUrl = selectedPrimary,
+        fallbackDownloadUrl = selectedFallback,
+        isDevRelease = isDev,
+        hasUpdate = compareVersions(ver, currentVersion) > 0,
+      )
     }
 
     internal fun pickHighestRelease(releases: JSONArray): JSONObject? {
@@ -140,12 +210,27 @@ class AppUpdateRepository(
     }
 
     internal fun selectApkDownloadUrl(assets: JSONArray?, supportedAbis: List<String>): String? {
+      return selectApkUrlByField(assets, supportedAbis, primaryField = "browser_download_url", secondaryField = "url")
+    }
+
+    private fun selectApkFallbackUrl(assets: JSONArray?, supportedAbis: List<String>): String? {
+      return selectApkUrlByField(assets, supportedAbis, primaryField = "fallbackUrl", secondaryField = null)
+    }
+
+    private fun selectApkUrlByField(
+      assets: JSONArray?,
+      supportedAbis: List<String>,
+      primaryField: String,
+      secondaryField: String?,
+    ): String? {
       if (assets == null) return null
       val apkAssets = buildList {
         for (i in 0 until assets.length()) {
           val asset = assets.optJSONObject(i) ?: continue
           val name = asset.optString("name", "")
-          val url = asset.optString("browser_download_url", "")
+          val url = asset.optString(primaryField, "").ifBlank {
+            secondaryField?.let { asset.optString(it, "") }.orEmpty()
+          }
           if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
             add(name to url)
           }
@@ -353,80 +438,106 @@ class AppUpdateRepository(
     val outFile = File(appContext.cacheDir, "updates/Xmusic-update.apk").apply {
       parentFile?.mkdirs()
     }
+    val candidates = buildDownloadCandidates(url, cur.fallbackDownloadUrl)
     _state.update { it.copy(isDownloading = true, downloadProgress = 0f, errorMessage = null) }
-    try {
-      downloadHelper.downloadFile(
-        request = DownloadRequest(
-          jobId = 9001,
-          fromUrl = url,
-          toFile = outFile.absolutePath,
-        ),
-        onProgress = { progress ->
-          if (progress.contentLength > 0L) {
-            val pct = (progress.bytesWritten.toFloat() / progress.contentLength.toFloat()).coerceIn(0f, 1f)
-            _state.update { it.copy(downloadProgress = pct) }
-          }
-        },
-      )
-      _state.update {
-        it.copy(
-          isDownloading = false,
-          downloadProgress = 1f,
-          downloadedApkPath = outFile.absolutePath,
+    var lastError: Exception? = null
+    for ((idx, candidateUrl) in candidates.withIndex()) {
+      try {
+        if (outFile.exists()) outFile.delete()
+        if (idx > 0) {
+          _state.update { it.copy(downloadProgress = 0f) }
+        }
+        downloadHelper.downloadFile(
+          request = DownloadRequest(
+            jobId = 9001,
+            fromUrl = candidateUrl,
+            toFile = outFile.absolutePath,
+          ),
+          onProgress = { progress ->
+            if (progress.contentLength > 0L) {
+              val pct = (progress.bytesWritten.toFloat() / progress.contentLength.toFloat()).coerceIn(0f, 1f)
+              _state.update { it.copy(downloadProgress = pct) }
+            }
+          },
         )
-      }
-      appLogRepository?.log(
-        LogLevel.INFO,
-        LogCategory.DATA,
-        "Update",
-        "Downloaded update APK v${cur.latestVersion} (${AppLogRepository.formatByteSize(outFile.length())})",
-      )
-      permissionHelper.installApk(outFile.absolutePath)
-    } catch (ce: CancellationException) {
-      _state.update { it.copy(isDownloading = false) }
-      throw ce
-    } catch (e: Exception) {
-      appLogRepository?.log(
-        LogLevel.ERROR,
-        LogCategory.DATA,
-        "Update",
-        "Update APK download failed (v${cur.latestVersion}): ${e.message ?: e.javaClass.simpleName}",
-        e,
-      )
-      _state.update {
-        it.copy(
-          isDownloading = false,
-          errorMessage = e.message ?: "Download failed",
+        _state.update {
+          it.copy(
+            isDownloading = false,
+            downloadProgress = 1f,
+            downloadedApkPath = outFile.absolutePath,
+          )
+        }
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.DATA,
+          "Update",
+          "Downloaded update APK v${cur.latestVersion} (${AppLogRepository.formatByteSize(outFile.length())}) via ${if (idx == 0) "primary" else "fallback"}",
         )
+        permissionHelper.installApk(outFile.absolutePath)
+        return
+      } catch (ce: CancellationException) {
+        _state.update { it.copy(isDownloading = false) }
+        throw ce
+      } catch (e: Exception) {
+        lastError = e
+        if (idx + 1 < candidates.size) {
+          appLogRepository?.log(
+            LogLevel.WARN,
+            LogCategory.DATA,
+            "Update",
+            "Primary update download failed (v${cur.latestVersion}), falling back to mirror: ${e.message ?: e.javaClass.simpleName}",
+          )
+        }
       }
+    }
+    val err = lastError
+    appLogRepository?.log(
+      LogLevel.ERROR,
+      LogCategory.DATA,
+      "Update",
+      "Update APK download failed (v${cur.latestVersion}): ${err?.message ?: err?.javaClass?.simpleName ?: "Unknown"}",
+      err,
+    )
+    _state.update {
+      it.copy(
+        isDownloading = false,
+        errorMessage = err?.message ?: "Download failed",
+      )
     }
   }
 
   private fun fetchStableRelease(): UpdateCheckResult {
     val abis = permissionHelper.getSupportedAbis()
+    val cdn = runCatching { fetchJson(CDN_STABLE_JSON, bustCache = false) }.getOrNull()
+    if (cdn != null) {
+      parseCdnReleaseJson(cdn, abis, defaultIsDev = false)?.let { return it }
+    }
     val gh = runCatching { fetchJson(GITHUB_LATEST_RELEASE, bustCache = false) }.getOrNull()
     if (gh != null && gh.optString("tag_name").isNotBlank()) {
       val ver = gh.optString("tag_name").trim().removePrefix("v").removePrefix("V")
       val desc = gh.optString("body", "")
-      val apkUrl = selectApkDownloadUrl(gh.optJSONArray("assets"), abis) ?: fallbackApkUrl(ver)
+      val ghApkUrl = selectApkDownloadUrl(gh.optJSONArray("assets"), abis) ?: fallbackApkUrl(ver)
       return UpdateCheckResult(
         currentVersion = BuildConfig.VERSION_NAME,
         latestVersion = ver,
         releaseNotes = desc,
-        downloadUrl = apkUrl,
+        downloadUrl = toCdnDownloadUrl(ghApkUrl),
+        fallbackDownloadUrl = ghApkUrl,
         isDevRelease = false,
         hasUpdate = compareVersions(ver, BuildConfig.VERSION_NAME) > 0,
       )
     }
-    val jsonManifest = runCatching { fetchJson(RAW_GITHUB_VERSION_JSON, bustCache = true) }.getOrNull()
-      ?: fetchJson(JSDELIVR_VERSION_JSON, bustCache = true)
+    val jsonManifest = runCatching { fetchJson(JSDELIVR_VERSION_JSON, bustCache = true) }.getOrNull()
+      ?: fetchJson(RAW_GITHUB_VERSION_JSON, bustCache = true)
     val ver = jsonManifest.optString("version", "").trim().removePrefix("v").removePrefix("V")
     val desc = jsonManifest.optString("desc", "")
+    val ghApkUrl = if (ver.isNotBlank()) fallbackApkUrl(ver) else null
     return UpdateCheckResult(
       currentVersion = BuildConfig.VERSION_NAME,
       latestVersion = ver,
       releaseNotes = desc,
-      downloadUrl = if (ver.isNotBlank()) fallbackApkUrl(ver) else null,
+      downloadUrl = ghApkUrl?.let { toCdnDownloadUrl(it) },
+      fallbackDownloadUrl = ghApkUrl,
       isDevRelease = false,
       hasUpdate = ver.isNotBlank() && compareVersions(ver, BuildConfig.VERSION_NAME) > 0,
     )
@@ -434,6 +545,10 @@ class AppUpdateRepository(
 
   private fun fetchDevRelease(): UpdateCheckResult {
     val abis = permissionHelper.getSupportedAbis()
+    val cdn = runCatching { fetchJson(CDN_DEV_JSON, bustCache = false) }.getOrNull()
+    if (cdn != null) {
+      parseCdnReleaseJson(cdn, abis, defaultIsDev = true)?.let { return it }
+    }
     val req = Request.Builder()
       .url(GITHUB_RELEASES_LIST)
       .header("User-Agent", USER_AGENT)
@@ -449,11 +564,13 @@ class AppUpdateRepository(
     val rel = pickHighestRelease(arr)
     if (rel != null) {
       val ver = rel.optString("tag_name", "").trim().removePrefix("v").removePrefix("V")
+      val ghApkUrl = selectApkDownloadUrl(rel.optJSONArray("assets"), abis) ?: fallbackApkUrl(ver)
       return UpdateCheckResult(
         currentVersion = BuildConfig.VERSION_NAME,
         latestVersion = ver,
         releaseNotes = rel.optString("body", ""),
-        downloadUrl = selectApkDownloadUrl(rel.optJSONArray("assets"), abis) ?: fallbackApkUrl(ver),
+        downloadUrl = toCdnDownloadUrl(ghApkUrl),
+        fallbackDownloadUrl = ghApkUrl,
         isDevRelease = rel.optBoolean("prerelease", false) || ver.contains("-"),
         hasUpdate = compareVersions(ver, BuildConfig.VERSION_NAME) > 0,
       )

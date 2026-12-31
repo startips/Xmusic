@@ -41,7 +41,7 @@
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/startips/Xmusic/releases/download/macos-appcast/appcast.xml</string>
+	<string>https://update.444888444.xyz/macos/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_ED_PUBLIC_KEY)</string>
 	<key>SUScheduledCheckInterval</key>

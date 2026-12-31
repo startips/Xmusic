@@ -253,6 +253,38 @@ class M4AdvancedFeaturesUnitTest {
     assertEquals("v4.0.0", AppUpdateRepository.pickHighestRelease(stableAfterDev)?.getString("tag_name"))
     assertTrue(AppUpdateRepository.compareVersions("4.1.0", "4.0.2") > 0)
     assertTrue(AppUpdateRepository.compareVersions("4.1.0", "4.1.0-dev.5") > 0)
+
+    val ghApk = "https://github.com/startips/Xmusic/releases/download/v4.2.7-dev.7/xmusic-v4.2.7-dev.7-arm64-v8a.apk"
+    val cdnApk = "https://update.444888444.xyz/releases/download/v4.2.7-dev.7/xmusic-v4.2.7-dev.7-arm64-v8a.apk"
+    assertEquals(cdnApk, AppUpdateRepository.toCdnDownloadUrl(ghApk))
+    assertEquals(ghApk, AppUpdateRepository.toGitHubDownloadUrl(cdnApk))
+    assertEquals(listOf(cdnApk, ghApk), AppUpdateRepository.buildDownloadCandidates(cdnApk, ghApk))
+    assertEquals(listOf(cdnApk, ghApk), AppUpdateRepository.buildDownloadCandidates(cdnApk, null))
+
+    val cdnJson = JSONObject()
+      .put("version", "4.2.7-dev.7")
+      .put("desc", "dev notes")
+      .put("isDev", true)
+      .put(
+        "assets",
+        JSONArray().put(
+          JSONObject()
+            .put("name", "xmusic-v4.2.7-dev.7-arm64-v8a.apk")
+            .put("url", cdnApk)
+            .put("fallbackUrl", ghApk),
+        ),
+      )
+    val parsedCdn = AppUpdateRepository.parseCdnReleaseJson(
+      json = cdnJson,
+      supportedAbis = listOf("arm64-v8a"),
+      currentVersion = "4.2.6",
+      defaultIsDev = true,
+    )
+    assertEquals("4.2.7-dev.7", parsedCdn?.latestVersion)
+    assertEquals(cdnApk, parsedCdn?.downloadUrl)
+    assertEquals(ghApk, parsedCdn?.fallbackDownloadUrl)
+    assertTrue(parsedCdn?.isDevRelease == true)
+    assertTrue(parsedCdn?.hasUpdate == true)
   }
 
   @Test

@@ -53,7 +53,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSHumanReadableCopyright: "Copyright © Xmusic Contributors. All rights reserved."
         NSPrincipalClass: NSApplication
-        SUFeedURL: https://github.com/startips/Xmusic/releases/download/macos-appcast/appcast.xml
+        SUFeedURL: https://update.444888444.xyz/macos/appcast.xml
         SUPublicEDKey: $(SPARKLE_ED_PUBLIC_KEY)
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 86400

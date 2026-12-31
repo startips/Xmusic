@@ -29,6 +29,9 @@ final class AppUpdaterController {
     var automaticallyChecksForUpdates: Bool = true
     var automaticallyDownloadsUpdates: Bool = false
 
+    static let primaryFeedURL = "https://update.444888444.xyz/macos/appcast.xml"
+    static let fallbackFeedURL = "https://github.com/startips/Xmusic/releases/download/macos-appcast/appcast.xml"
+
     /// Embedded release channel injected at build time (`dev` on dev previews, `stable` on releases).
     static var buildDefaultChannel: MacUpdateChannel {
         let raw = Bundle.main.infoDictionary?["XmusicReleaseChannel"] as? String
@@ -48,6 +51,12 @@ final class AppUpdaterController {
     @ObservationIgnored private var delegateBridge: SparkleDelegateBridge?
     @ObservationIgnored private var canCheckObservation: NSKeyValueObservation?
     #endif
+    @ObservationIgnored private var usingFallbackFeed: Bool = false
+    @ObservationIgnored private var retriedWithFallbackInCycle: Bool = false
+
+    fileprivate var activeFeedURL: String {
+        usingFallbackFeed ? Self.fallbackFeedURL : Self.primaryFeedURL
+    }
 
     init(initialChannel: MacUpdateChannel) {
         self.currentChannel = initialChannel
@@ -96,6 +105,8 @@ final class AppUpdaterController {
     func checkForUpdates() {
         #if canImport(Sparkle)
         guard let controller = sparkleController else { return }
+        usingFallbackFeed = false
+        retriedWithFallbackInCycle = false
         lastErrorMessage = nil
         isChecking = true
         NSApp.activate(ignoringOtherApps: true)
@@ -107,6 +118,8 @@ final class AppUpdaterController {
     func checkForUpdatesInBackground() {
         #if canImport(Sparkle)
         guard let updater = sparkleController?.updater, updater.canCheckForUpdates else { return }
+        usingFallbackFeed = false
+        retriedWithFallbackInCycle = false
         lastErrorMessage = nil
         isChecking = true
         updater.checkForUpdatesInBackground()
@@ -197,20 +210,51 @@ final class AppUpdaterController {
         error: (any Error)?,
         lastChecked: Date?
     ) {
-        isChecking = false
         if let lastChecked {
             lastCheckedDate = lastChecked
         }
-        guard let error else { return }
+        guard let error else {
+            isChecking = false
+            usingFallbackFeed = false
+            retriedWithFallbackInCycle = false
+            return
+        }
         let nsErr = error as NSError
         if nsErr.domain == SUSparkleErrorDomain && nsErr.code == Int(SUError.noUpdateError.rawValue) {
+            isChecking = false
+            usingFallbackFeed = false
+            retriedWithFallbackInCycle = false
             clearAvailableUpdate()
             lastErrorMessage = nil
             return
         }
         if nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError {
+            isChecking = false
+            usingFallbackFeed = false
+            retriedWithFallbackInCycle = false
             return
         }
+        if !usingFallbackFeed && !retriedWithFallbackInCycle {
+            usingFallbackFeed = true
+            retriedWithFallbackInCycle = true
+            lastErrorMessage = nil
+            isChecking = true
+            Task { @MainActor [weak self] in
+                guard let self, let controller = self.sparkleController else { return }
+                switch updateCheck {
+                case .updates:
+                    controller.checkForUpdates(nil)
+                case .updatesInBackground:
+                    controller.updater.checkForUpdatesInBackground()
+                default:
+                    self.isChecking = false
+                    self.usingFallbackFeed = false
+                }
+            }
+            return
+        }
+        isChecking = false
+        usingFallbackFeed = false
         if updateCheck == .updates {
             lastErrorMessage = nsErr.localizedDescription
         }
@@ -229,6 +273,10 @@ private final class SparkleDelegateBridge: NSObject, SPUUpdaterDelegate, SPUStan
     }
 
     // MARK: - SPUUpdaterDelegate (@MainActor via NS_SWIFT_UI_ACTOR)
+
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        owner?.activeFeedURL ?? AppUpdaterController.primaryFeedURL
+    }
 
     func allowedChannels(for updater: SPUUpdater) -> Set<String> {
         guard let owner else { return [] }
