@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Xmusic.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:visuals="using:Xmusic.App.Visuals"
+    Title="Xmusic">
+
+    <Grid x:Name="RootGrid">
+        <!-- Main 2-pane shell (Sidebar + Content + Floating Dock) -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="228" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Sidebar -->
+            <Grid Grid.Column="0" Background="#0AFFFFFF" BorderBrush="#12FFFFFF" BorderThickness="0,0,1,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="44" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock
+                    Grid.Row="0"
+                    Text="Xmusic"
+                    FontSize="15"
+                    FontWeight="SemiBold"
+                    VerticalAlignment="Center"
+                    Margin="18,0,0,0" />
+
+                <StackPanel Grid.Row="1" Spacing="4" Padding="10,8">
+                    <TextBlock Text="DISCOVER" FontSize="11" FontWeight="SemiBold" Opacity="0.55" Margin="10,4,0,4" />
+                    <Button x:Name="NavSearchBtn" Content="Search" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" />
+                    <Button x:Name="NavPlaylistsBtn" Content="Playlists" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" />
+                    <Button x:Name="NavRadioBtn" Content="Private Radio" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" />
+                </StackPanel>
+
+                <!-- Settings footer with real Velopack red-dot update indicator -->
+                <Border Grid.Row="2" BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="10,8">
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button
+                            x:Name="SettingsBtn"
+                            Grid.Column="0"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            CornerRadius="16"
+                            Click="OnFocusUpdateCardClick">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Grid Width="18" Height="18">
+                                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                                    <Ellipse
+                                        x:Name="SettingsUpdateDot"
+                                        Width="7"
+                                        Height="7"
+                                        Fill="#FFE5484D"
+                                        Visibility="Collapsed"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Margin="0,-1,-1,0" />
+                                </Grid>
+                                <TextBlock Text="Settings" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            x:Name="SidebarUpdatePill"
+                            Grid.Column="1"
+                            Visibility="Collapsed"
+                            Padding="8,4"
+                            CornerRadius="12"
+                            Background="#24E5484D"
+                            BorderBrush="#40E5484D"
+                            Click="OnUpdatePrimaryActionClick">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <Ellipse Width="6" Height="6" Fill="#FFE5484D" />
+                                <TextBlock x:Name="SidebarUpdatePillText" FontSize="11" FontWeight="SemiBold" Foreground="#FFE5484D" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Main Content Area + Floating Dock -->
+            <Grid Grid.Column="1">
+                <StackPanel Padding="32,56,32,120" Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+                    <TextBlock Text="Xmusic for Windows · M0 Prototype" FontSize="24" FontWeight="Bold" />
+                    <TextBlock
+                        Text="WinUI 3 + .NET 9 NativeAOT + Windows.UI.Composition Springs + D3D11 HLSL 4-Orb Fluid Background + xmusic-sdk"
+                        TextWrapping="Wrap"
+                        Opacity="0.72" />
+
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="ToggleMotionBtn" Content="Motion: Lively" CornerRadius="16" Click="OnToggleMotionClick" />
+                        <Button x:Name="OpenNowPlayingBtn" Content="Open Now Playing" CornerRadius="16" Style="{StaticResource AccentButtonStyle}" Click="OnToggleNowPlayingClick" />
+                    </StackPanel>
+
+                    <Border CornerRadius="12" Padding="14" Background="#10FFFFFF" BorderBrush="#14FFFFFF" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="M0 Verification Telemetry" FontSize="13" FontWeight="SemiBold" />
+                            <TextBlock x:Name="SdkStatusText" FontSize="12" Opacity="0.8" />
+                            <TextBlock x:Name="MotionStatusText" FontSize="12" Opacity="0.8" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Real Velopack Auto-Update Card (matches Android & macOS About/Updates UX) -->
+                    <Border x:Name="UpdateCard" CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="#14FFFFFF" BorderThickness="1">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Ellipse
+                                    x:Name="UpdateCardDot"
+                                    Grid.Column="0"
+                                    Width="8"
+                                    Height="8"
+                                    Fill="#FFE5484D"
+                                    Visibility="Collapsed"
+                                    VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock x:Name="UpdateStatusTitle" Text="App Updates" FontSize="13.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="UpdateVersionSubtitle" FontSize="11.5" Opacity="0.72" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="UpdatePrimaryBtn"
+                                    Grid.Column="2"
+                                    Content="Check for Updates"
+                                    CornerRadius="16"
+                                    Click="OnUpdatePrimaryActionClick" />
+                            </Grid>
+
+                            <ProgressBar
+                                x:Name="UpdateProgressBar"
+                                Minimum="0"
+                                Maximum="100"
+                                Visibility="Collapsed" />
+
+                            <TextBlock
+                                x:Name="UpdateErrorText"
+                                FontSize="11.5"
+                                Foreground="#FFFF6961"
+                                TextWrapping="Wrap"
+                                Visibility="Collapsed" />
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Update Channel" VerticalAlignment="Center" FontSize="12.5" Opacity="0.8" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                    <Button x:Name="ChannelStableBtn" Content="Stable" CornerRadius="14" Click="OnSelectStableChannelClick" />
+                                    <Button x:Name="ChannelDevBtn" Content="Dev Preview" CornerRadius="14" Click="OnSelectDevChannelClick" />
+                                </StackPanel>
+                            </Grid>
+
+                            <ToggleSwitch
+                                x:Name="AutoCheckToggle"
+                                Header="Automatically check for updates"
+                                Toggled="OnAutoCheckToggled" />
+                            <ToggleSwitch
+                                x:Name="AutoDownloadToggle"
+                                Header="Download in background and install on quit"
+                                Toggled="OnAutoDownloadToggled" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Floating Acrylic Player Dock -->
+                <Border
+                    x:Name="FloatingDock"
+                    Height="64"
+                    MaxWidth="760"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Bottom"
+                    Margin="24,0,24,16"
+                    CornerRadius="18"
+                    Padding="12,8"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="#22FFFFFF"
+                    BorderThickness="1">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Dock cover slot (launch origin for CoverOpen spring flight) -->
+                        <Button
+                            x:Name="DockCoverButton"
+                            Grid.Column="0"
+                            Width="46"
+                            Height="46"
+                            Padding="0"
+                            CornerRadius="10"
+                            Click="OnToggleNowPlayingClick">
+                            <Border CornerRadius="10" Background="#FF4DAF7C">
+                                <FontIcon Glyph="&#xE8D6;" FontSize="20" Foreground="White" />
+                            </Border>
+                        </Button>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="Xmusic Fluid Demo Track" FontSize="13" FontWeight="SemiBold" />
+                            <TextBlock Text="Click cover to test Composition flight &amp; D3D11 HLSL backdrop" FontSize="11.5" Opacity="0.68" />
+                        </StackPanel>
+
+                        <Button
+                            x:Name="PlayPauseBtn"
+                            Grid.Column="2"
+                            Width="36"
+                            Height="36"
+                            CornerRadius="18"
+                            Padding="0"
+                            Style="{StaticResource AccentButtonStyle}"
+                            Click="OnTogglePlayClick">
+                            <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE769;" FontSize="14" />
+                        </Button>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- Persistent full-bleed Now Playing overlay (never resized per frame; fades opacity only) -->
+        <Grid x:Name="NowPlayingOverlay" Opacity="0" IsHitTestVisible="False">
+            <visuals:FluidBgView x:Name="FluidBg" />
+
+            <Grid Padding="48">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="42*" />
+                    <ColumnDefinition Width="58*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left column: flying artwork + controls -->
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="20">
+                    <Border
+                        x:Name="NowPlayingCover"
+                        Width="320"
+                        Height="320"
+                        CornerRadius="18"
+                        Background="#FF4DAF7C">
+                        <FontIcon Glyph="&#xE8D6;" FontSize="96" Foreground="White" />
+                    </Border>
+
+                    <StackPanel x:Name="NowPlayingMeta" Spacing="4" HorizontalAlignment="Center" Opacity="0">
+                        <TextBlock Text="Xmusic Fluid Demo Track" FontSize="20" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
+                        <TextBlock Text="4-Orb HLSL Shader · Non-sRGB BGRA8 + IGN Dither" FontSize="13" Foreground="#CCFFFFFF" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Right column: lyric placeholder + close button -->
+                <Grid Grid.Column="1" x:Name="NowPlayingLyrics" Opacity="0">
+                    <Button
+                        x:Name="CloseNowPlayingBtn"
+                        Content="Close (Esc)"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        CornerRadius="16"
+                        Click="OnToggleNowPlayingClick" />
+                    <StackPanel VerticalAlignment="Center" Spacing="16" Padding="32,0">
+                        <TextBlock Text="Native Composition 120Hz+ Motion" FontSize="28" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" />
+                        <TextBlock Text="Cover flies from dock via SpringVector3NaturalMotionAnimation while the D3D11 backdrop stays steady." FontSize="18" FontWeight="SemiBold" Foreground="#88FFFFFF" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

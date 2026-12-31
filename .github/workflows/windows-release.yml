@@ -1,0 +1,216 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'windows-v*'
+      - '!windows-v*-dev.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.1.0). Empty = read from windows/version.json'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  WinRelease:
+    name: Build & Publish Windows Release Installer (NativeAOT x64)
+    runs-on: windows-latest
+    outputs:
+      tag_name: ${{ steps.ver.outputs.tag_name }}
+      release_version: ${{ steps.ver.outputs.release_version }}
+
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Verify zh-CN / en-US localization parity & script tests
+        run: |
+          python windows/scripts/check_l10n.py
+          python -m unittest discover -s windows/scripts -p "test_*.py" -v
+
+      - name: Run Xmusic.Core unit tests
+        run: dotnet test windows/src/Xmusic.Core.Tests/Xmusic.Core.Tests.csproj -c Release
+
+      - name: Resolve Release Version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          VER="$INPUT_VERSION"
+          if [ -z "$VER" ]; then
+            if [[ "${GITHUB_REF_NAME}" == windows-v* ]]; then
+              VER="${GITHUB_REF_NAME#windows-v}"
+            else
+              VER="$(python -c "import json; print(json.load(open('windows/version.json'))['version'])")"
+            fi
+          fi
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release version (expected X.Y.Z): $VER" >&2
+            exit 1
+          fi
+          TAG_NAME="windows-v${VER}"
+          echo "RELEASE_VERSION=${VER}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          echo "release_version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch xmusic-sdk Windows x64 DLL
+        shell: pwsh
+        run: windows/scripts/fetch_sdk.ps1
+
+      - name: Publish WinUI 3 Release (NativeAOT x64)
+        shell: pwsh
+        run: |
+          dotnet publish windows/src/Xmusic.App/Xmusic.App.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            -p:PublishAot=true `
+            -p:WindowsAppSDKSelfContained=false `
+            -p:XmusicReleaseChannel=stable `
+            -p:Version="${env:RELEASE_VERSION}" `
+            -o windows/build/publish-x64
+
+      - name: Install Velopack CLI (vpk) & seed previous stable feed for delta packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          dotnet tool install -g vpk --version 1.2.161
+          New-Item -ItemType Directory -Force -Path windows/build/feed | Out-Null
+          try {
+            gh release download windows-feed --repo "${env:GITHUB_REPOSITORY}" --pattern "releases.win-x64-stable.json" --dir windows/build/feed
+            $manifest = Get-Content windows/build/feed/releases.win-x64-stable.json -Raw | ConvertFrom-Json
+            $latestFull = $manifest.Assets | Where-Object { $_.Type -eq "Full" } | Select-Object -First 1
+            if ($latestFull -and $latestFull.FileName) {
+              gh release download windows-feed --repo "${env:GITHUB_REPOSITORY}" --pattern $latestFull.FileName --dir windows/build/feed
+            }
+          } catch {
+            Write-Host "No previous win-x64-stable feed found; building initial full package."
+          }
+
+      - name: Package Velopack Setup.exe, Delta nupkg & Portable Zip
+        shell: pwsh
+        run: |
+          windows/scripts/package_velopack.ps1 `
+            -Version "${env:RELEASE_VERSION}" `
+            -Channel "win-x64-stable" `
+            -PublishDir "windows/build/publish-x64" `
+            -FeedOutDir "windows/build/feed" `
+            -DistOutDir "windows/build/dist" `
+            -TagName "${env:TAG_NAME}"
+
+      - name: Generate Release Notes
+        shell: bash
+        run: |
+          NOTES_FILE="./windows-release-notes.md"
+          {
+            echo "## Xmusic for Windows ${TAG_NAME}"
+            echo ""
+            echo "Pure native Windows (WinUI 3 + .NET 9 NativeAOT x64) release."
+            echo ""
+            echo "### Checksums"
+            echo '```'
+            cat windows/build/dist/*.sha256
+            echo ""
+            echo '```'
+            echo ""
+            echo "> **First-Launch Note**: Install via \`Setup.exe\` to enable Velopack incremental in-app auto-updates. If Windows SmartScreen warns about an unknown publisher, click *More info → Run anyway*."
+          } > "$NOTES_FILE"
+
+      - name: Publish Windows Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: Xmusic Windows v${{ env.RELEASE_VERSION }}
+          body_path: ./windows-release-notes.md
+          prerelease: false
+          make_latest: false
+          draft: false
+          files: |
+            windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-Setup.exe
+            windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-Setup.exe.sha256
+            windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-portable.zip
+            windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-portable.zip.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Velopack feed payload for serialized feed publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-feed-stable
+          path: |
+            windows/build/feed/releases.win-x64-stable.json
+            windows/build/feed/*.nupkg
+          retention-days: 1
+
+  UpdateWindowsFeed:
+    name: Update Velopack Feed (win-x64-stable)
+    needs: WinRelease
+    runs-on: ubuntu-latest
+    concurrency:
+      group: windows-feed
+      cancel-in-progress: false
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+
+      - name: Download feed payload
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-feed-stable
+          path: ./feed-upload
+
+      - name: Publish & prune windows-feed release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          if ! gh release view windows-feed --repo "$REPO" >/dev/null 2>&1; then
+            gh release create windows-feed \
+              --repo "$REPO" \
+              --prerelease \
+              --latest=false \
+              --title "Xmusic Windows Velopack Update Feed" \
+              --notes "Automated Velopack delta/full update feed for Xmusic for Windows (win-x64-stable & win-x64-dev channels)."
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          gh release download windows-feed --repo "$REPO" --pattern "releases.win-x64-dev.json" --dir "$WORK_DIR" || true
+          cp ./feed-upload/releases.win-x64-stable.json "$WORK_DIR/"
+
+          KEEP_LIST="$(python3 windows/scripts/prune_feed.py \
+            --manifest "$WORK_DIR/releases.win-x64-stable.json" \
+            --manifest "$WORK_DIR/releases.win-x64-dev.json" \
+            --max-versions 3)"
+
+          gh release upload windows-feed "$WORK_DIR/releases.win-x64-stable.json" ./feed-upload/*.nupkg --repo "$REPO" --clobber
+
+          EXISTING_ASSETS="$(gh release view windows-feed --repo "$REPO" --json assets --jq '.assets[].name')"
+          while IFS= read -r asset; do
+            [[ -z "$asset" ]] && continue
+            [[ "$asset" != *.nupkg ]] && continue
+            if ! printf '%s\n' "$KEEP_LIST" | grep -Fxq "$asset"; then
+              echo "Pruning stale feed asset: $asset"
+              gh release delete-asset windows-feed "$asset" --repo "$REPO" --yes || true
+            fi
+          done <<< "$EXISTING_ASSETS"

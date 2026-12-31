@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.12.35506.116
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xmusic.Core", "src\Xmusic.Core\Xmusic.Core.csproj", "{B5A0F6A8-8F24-4B8E-8B57-83066A43A101}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xmusic.Core.Tests", "src\Xmusic.Core.Tests\Xmusic.Core.Tests.csproj", "{B5A0F6A8-8F24-4B8E-8B57-83066A43A102}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xmusic.App", "src\Xmusic.App\Xmusic.App.csproj", "{B5A0F6A8-8F24-4B8E-8B57-83066A43A103}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A101}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A101}.Debug|x64.Build.0 = Debug|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A101}.Release|x64.ActiveCfg = Release|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A101}.Release|x64.Build.0 = Release|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A102}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A102}.Debug|x64.Build.0 = Debug|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A102}.Release|x64.ActiveCfg = Release|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A102}.Release|x64.Build.0 = Release|Any CPU
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A103}.Debug|x64.ActiveCfg = Debug|x64
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A103}.Debug|x64.Build.0 = Debug|x64
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A103}.Release|x64.ActiveCfg = Release|x64
+		{B5A0F6A8-8F24-4B8E-8B57-83066A43A103}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal

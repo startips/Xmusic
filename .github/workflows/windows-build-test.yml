@@ -1,0 +1,63 @@
+name: Run Windows build test
+
+on:
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - 'windows/**'
+  workflow_dispatch:
+
+concurrency:
+  group: windows-build-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Test Core & Build WinUI 3 NativeAOT (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Verify zh-CN / en-US localization parity
+        run: python windows/scripts/check_l10n.py
+
+      - name: Run Xmusic.Core unit tests
+        run: dotnet test windows/src/Xmusic.Core.Tests/Xmusic.Core.Tests.csproj -c Release --verbosity normal
+
+      - name: Fetch xmusic-sdk Windows x64 DLL
+        shell: pwsh
+        run: windows/scripts/fetch_sdk.ps1
+
+      - name: Publish WinUI 3 M0 prototype (NativeAOT x64, framework-dependent)
+        shell: pwsh
+        run: |
+          dotnet publish windows/src/Xmusic.App/Xmusic.App.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            -p:PublishAot=true `
+            -p:WindowsAppSDKSelfContained=false `
+            -o windows/build/publish-x64
+
+          $files = Get-ChildItem -Path windows/build/publish-x64 -Recurse -File
+          $totalMb = [Math]::Round(($files | Measure-Object -Property Length -Sum).Sum / 1MB, 2)
+          $exeMb = [Math]::Round((Get-Item windows/build/publish-x64/Xmusic.exe).Length / 1MB, 2)
+          Write-Host "Published NativeAOT output: Xmusic.exe=${exeMb} MB, total=${totalMb} MB"
+          "### Xmusic Windows M0 NativeAOT Build Size" >> $env:GITHUB_STEP_SUMMARY
+          "- **Xmusic.exe**: ${exeMb} MB" >> $env:GITHUB_STEP_SUMMARY
+          "- **Total uncompressed output (with xmusic_sdk_ffi.dll)**: ${totalMb} MB" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload M0 prototype artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xmusic-Windows-M0-x64-NativeAOT
+          path: windows/build/publish-x64
+          retention-days: 14

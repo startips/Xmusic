@@ -8,6 +8,8 @@ on:
     paths-ignore:
       - 'macos/**'
       - '.github/workflows/macos-*.yml'
+      - 'windows/**'
+      - '.github/workflows/windows-*.yml'
 
 jobs:
   test:
