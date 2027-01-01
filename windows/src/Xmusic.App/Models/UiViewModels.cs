@@ -18,9 +18,16 @@ public sealed class TrackRowVm
     public string Singer => Track.Singer;
     public string AlbumName => Track.AlbumName;
     public string Interval => Track.Interval;
-    public string SourceBadge => Track.Source.Equals("local", StringComparison.OrdinalIgnoreCase)
-        ? AppStrings.T("LOCAL", "本地")
-        : PlatformSources.DisplayName(Track.Source, AppStrings.IsChinese);
+    public string SourceBadge => Track.Source.ToLowerInvariant() switch
+    {
+        "local" => AppStrings.T("LOCAL", "本地"),
+        "wy" => AppStrings.T("WY", "小芸"),
+        "kw" => AppStrings.T("KW", "小蜗"),
+        "tx" => AppStrings.T("TX", "小秋"),
+        "kg" => AppStrings.T("KG", "小枸"),
+        "mg" => AppStrings.T("MG", "小蜜"),
+        _ => Track.Source.ToUpperInvariant(),
+    };
     public string QualityBadgeText => Track.BestQualityBadge?.Text ?? string.Empty;
     public Visibility QualityBadgeVisibility => string.IsNullOrEmpty(QualityBadgeText) ? Visibility.Collapsed : Visibility.Visible;
     public ImageSource? CoverImage { get; }
@@ -44,6 +51,7 @@ public sealed class SongListCardVm
         ? PlatformSources.DisplayName(Item.Source, AppStrings.IsChinese)
         : Item.Author;
     public string PlayCount => Item.PlayCount;
+    public Visibility PlayCountVisibility => string.IsNullOrWhiteSpace(Item.PlayCount) ? Visibility.Collapsed : Visibility.Visible;
     public ImageSource? CoverImage { get; }
 
     public SongListCardVm(SongListItem item)

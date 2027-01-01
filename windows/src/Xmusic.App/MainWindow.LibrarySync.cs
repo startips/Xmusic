@@ -480,6 +480,7 @@ public sealed partial class MainWindow
         };
         ApplyThemeAwareProgressColors();
         UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
+        ApplyThemeSeed(_settings.ThemeSeedId);
     }
 
     private void OnSelectThemeSeedClick(object sender, RoutedEventArgs e)
@@ -501,27 +502,35 @@ public sealed partial class MainWindow
         var darkColor = Color.FromArgb(255, (byte)(seed.R * 0.85), (byte)(seed.G * 0.85), (byte)(seed.B * 0.85));
         var brush = new SolidColorBrush(color);
         var darkBrush = new SolidColorBrush(darkColor);
+        var navPillLight = new SolidColorBrush(Color.FromArgb(0x1D, seed.R, seed.G, seed.B));
+        var navPillDark = new SolidColorBrush(Color.FromArgb(0x2A, seed.R, seed.G, seed.B));
 
         if (Application.Current.Resources is ResourceDictionary res)
         {
-            void UpdateDict(ResourceDictionary d, SolidColorBrush primary)
+            void UpdateDict(ResourceDictionary d, SolidColorBrush primary, SolidColorBrush navPill)
             {
                 d["AccentFillColorDefaultBrush"] = primary;
                 d["AccentFillColorSecondaryBrush"] = brush;
                 d["SliderTrackValueFill"] = primary;
                 d["SliderThumbBackground"] = primary;
                 d["ToggleSwitchFillOn"] = primary;
+                d["NavActivePillBrush"] = navPill;
             }
-            UpdateDict(res, RootGrid.ActualTheme == ElementTheme.Light ? darkBrush : brush);
+            bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
+            UpdateDict(res, isLight ? darkBrush : brush, isLight ? navPillLight : navPillDark);
             if (res.ThemeDictionaries.TryGetValue("Light", out var lightObj) && lightObj is ResourceDictionary lightDict)
             {
-                UpdateDict(lightDict, darkBrush);
+                UpdateDict(lightDict, darkBrush, navPillLight);
             }
             if (res.ThemeDictionaries.TryGetValue("Default", out var darkObj) && darkObj is ResourceDictionary darkDict)
             {
-                UpdateDict(darkDict, brush);
+                UpdateDict(darkDict, brush, navPillDark);
             }
         }
+
+        // Breathe subtle Ambient Top Glow with active brand seed
+        bool lightTheme = RootGrid.ActualTheme == ElementTheme.Light;
+        AmbientGlowTopStop.Color = Color.FromArgb(lightTheme ? (byte)0x1D : (byte)0x26, seed.R, seed.G, seed.B);
 
         DockProgressBar.AccentColor = color;
         DockProgressBar.ForceRedraw();
@@ -554,7 +563,7 @@ public sealed partial class MainWindow
         NavMyPlaylistsLabel.Text = AppStrings.T("My Playlists", "自建歌单");
         NavSettingsLabel.Text = AppStrings.T("Settings", "设置");
 
-        // Search page (Songs + Song Lists + 6 platform labels)
+        // Search page (Songs + Song Lists + 6 platform labels + Quick Discover + Table Headers)
         SearchSubmitBtn.Content = AppStrings.T("Search", "搜索");
         SearchTypeSongsBtn.Content = AppStrings.T("Songs", "单曲");
         SearchTypeListsBtn.Content = AppStrings.T("Song Lists", "歌单");
@@ -564,6 +573,22 @@ public sealed partial class MainWindow
         SearchSrcTxBtn.Content = PlatformSources.DisplayName("tx", zh);
         SearchSrcKgBtn.Content = PlatformSources.DisplayName("kg", zh);
         SearchSrcMgBtn.Content = PlatformSources.DisplayName("mg", zh);
+        DiscoverWelcomeTitle.Text = AppStrings.T("Discover Music", "发现好音乐");
+        DiscoverWelcomeSubtitle.Text = AppStrings.T(
+            "Search across five platforms or explore curated playlists, charts, and personalized radio.",
+            "跨五平台搜索海量曲库，或探索精选歌单、实时榜单与私人电台。"
+        );
+        QuickCardSongListsTitle.Text = AppStrings.T("Song Lists", "歌单广场");
+        QuickCardSongListsDesc.Text = AppStrings.T("Browse trending tags & curated mixes", "按流派分类浏览热门与精选歌单");
+        QuickCardBoardsTitle.Text = AppStrings.T("Leaderboards", "排行榜");
+        QuickCardBoardsDesc.Text = AppStrings.T("Daily top charts across platforms", "同步各大平台每日热歌与新歌榜");
+        QuickCardRadioTitle.Text = AppStrings.T("Private Radio", "私人电台");
+        QuickCardRadioDesc.Text = AppStrings.T("Personalized on-device taste station", "基于本地听歌画像为你专属推荐");
+        QuickSearchHeader.Text = AppStrings.T("Popular Searches", "热门搜索");
+        SearchColTitleLabel.Text = AppStrings.T("Title", "歌曲");
+        SearchColArtistLabel.Text = AppStrings.T("Artist", "歌手");
+        SearchColAlbumLabel.Text = AppStrings.T("Album", "专辑");
+        SearchColTimeLabel.Text = AppStrings.T("Time", "时长");
         UpdateSearchPlaceholderAndVisibility();
         RefreshSearchStatusBanner();
 
@@ -651,13 +676,12 @@ public sealed partial class MainWindow
         CustomSourceCardTitle.Text = AppStrings.T("Custom Music Source (QuickJS-NG)", "自定义音源（QuickJS-NG）");
         CustomSourceUrlBox.PlaceholderText = AppStrings.T("Paste custom source script URL (https://…)", "粘贴自定义音源脚本 URL（https://…）");
         LoadCustomSourceBtn.Content = AppStrings.T("Load Source", "加载音源");
-        AutoFailoverToggle.Header = AppStrings.T("Auto-failover across backup sources & quality tiers", "自动故障切换备用音源与音质降级");
+        AutoFailoverRowLabel.Text = AppStrings.T("Auto-failover across backup sources & quality tiers", "自动故障切换备用音源与音质降级");
         RemoveCustomSourceBtn.Content = AppStrings.T("Remove Selected Source", "移除所选音源");
         InitSdkStatus();
         RefreshCustomSourcesUi();
 
         EqCardTitle.Text = AppStrings.T("Equalizer & Audio DSP (64-bit)", "均衡器与 64-bit 音效 DSP");
-        EqEnabledToggle.Header = AppStrings.T("Enable 5-Band Parametric EQ", "启用 5 段参量均衡器");
         EqPresetFlatBtn.Content = AppStrings.T("Flat", "原声");
         EqPresetBassBtn.Content = AppStrings.T("Bass", "低音");
         EqPresetVocalBtn.Content = AppStrings.T("Vocal", "人声");
@@ -666,7 +690,7 @@ public sealed partial class MainWindow
         EqPresetClassicalBtn.Content = AppStrings.T("Classical", "古典");
         BassBoostLabel.Text = AppStrings.T("Bass Boost (85Hz)", "低音增强 (85Hz)");
         LoudnessGainLabel.Text = AppStrings.T("Loudness Gain", "响度增益");
-        VolumeNormToggle.Header = AppStrings.T("Adaptive Loudness Normalization", "自适应响度均衡");
+        VolumeNormRowLabel.Text = AppStrings.T("Adaptive Loudness Normalization", "自适应响度均衡");
 
         CloudSyncCardTitle.Text = AppStrings.T("Cloud Sync & Backup (6 Modules)", "6 模块双向云同步与备份");
         SyncServerUrlBox.PlaceholderText = AppStrings.T("https://sync.example.com", "同步服务器地址（https://…）");
@@ -680,13 +704,13 @@ public sealed partial class MainWindow
         if (_syncClient is not null) RefreshSyncUi(_syncClient.Snapshot);
 
         DesktopIntegrationTitle.Text = AppStrings.T("Desktop Integration & Hotkeys", "桌面集成与全局热键");
-        DesktopLyricsToggle.Header = AppStrings.T("Desktop Floating Lyrics (Always-on-top)", "桌面悬浮歌词（始终置顶）");
-        DesktopLyricsLockToggle.Header = AppStrings.T("Lock Desktop Lyrics (Click-through)", "锁定桌面歌词（鼠标穿透）");
-        MinimizeToTrayToggle.Header = AppStrings.T("Minimize to System Tray when closing window", "关闭窗口时最小化到系统托盘");
-        GlobalHotkeysToggle.Header = AppStrings.T("Global Hotkeys (Ctrl+Alt+Space / ← / → / L)", "全局媒体快捷键 (Ctrl+Alt+Space / ← / → / L)");
+        DesktopLyricsRowLabel.Text = AppStrings.T("Desktop Floating Lyrics (Always-on-top)", "桌面悬浮歌词（始终置顶）");
+        DesktopLyricsLockRowLabel.Text = AppStrings.T("Lock Desktop Lyrics (Click-through)", "锁定桌面歌词（鼠标穿透）");
+        MinimizeToTrayRowLabel.Text = AppStrings.T("Minimize to System Tray when closing window", "关闭窗口时最小化到系统托盘");
+        GlobalHotkeysRowLabel.Text = AppStrings.T("Global Hotkeys (Ctrl+Alt+Space / ← / → / L)", "全局媒体快捷键 (Ctrl+Alt+Space / ← / → / L)");
 
         AudioMotionCardTitle.Text = AppStrings.T("Audio & Motion", "音频与动效");
-        WasapiExclusiveToggle.Header = AppStrings.T("WASAPI Exclusive Mode (Bit-perfect Hi-Fi)", "WASAPI 独占模式（源码直出 Hi-Fi）");
+        WasapiExclusiveRowLabel.Text = AppStrings.T("WASAPI Exclusive Mode (Bit-perfect Hi-Fi)", "WASAPI 独占模式（源码直出 Hi-Fi）");
         ProgressEffectRowLabel.Text = AppStrings.T("Progress Bar Effect", "进度条动效");
         InterfaceMotionRowLabel.Text = AppStrings.T("Interface Motion", "界面动效风格");
         EffectWaveBtn.Content = AppStrings.T("Wave", "液态波浪");
@@ -697,8 +721,8 @@ public sealed partial class MainWindow
         UpdateChannelRowLabel.Text = AppStrings.T("Update Channel", "更新通道");
         ChannelStableBtn.Content = AppStrings.T("Stable", "稳定版");
         ChannelDevBtn.Content = AppStrings.T("Dev Preview", "开发预览版");
-        AutoCheckToggle.Header = AppStrings.T("Automatically check for updates", "自动检查更新");
-        AutoDownloadToggle.Header = AppStrings.T("Download in background and install on quit", "后台静默下载并在退出时安装");
+        AutoCheckRowLabel.Text = AppStrings.T("Automatically check for updates", "自动检查更新");
+        AutoDownloadRowLabel.Text = AppStrings.T("Download in background and install on quit", "后台静默下载并在退出时安装");
         RefreshUpdateUi();
 
         // Localize On/Off state labels on all ToggleSwitch controls so OS locale never bleeds through

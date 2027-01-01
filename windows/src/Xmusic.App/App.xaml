@@ -20,32 +20,60 @@
 
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF3E9C6B" />
-                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF328258" />
-                    <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FF3E9C6B" />
-                    <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FF328258" />
-                    <SolidColorBrush x:Key="SliderThumbBackground" Color="#FF3E9C6B" />
-                    <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FF328258" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF3E9C6B" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF328258" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF2E9E66" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF3FB57A" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF248554" />
+                    <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FF2E9E66" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FF3FB57A" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FF248554" />
+                    <SolidColorBrush x:Key="SliderThumbBackground" Color="#FF2E9E66" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FF3FB57A" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FF248554" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF2E9E66" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF3FB57A" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF248554" />
+
+                    <!-- Liquid Glass Light Surface Tokens -->
+                    <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#52F4F6F7" />
+                    <SolidColorBrush x:Key="CanvasSurfaceBrush" Color="#E4FFFFFF" />
+                    <SolidColorBrush x:Key="GlassCardSurfaceBrush" Color="#CCFFFFFF" />
+                    <SolidColorBrush x:Key="GlassCardBorderBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="DockGlassBrush" Color="#F0FFFFFF" />
+                    <SolidColorBrush x:Key="DockBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="ChipFillBrush" Color="#0C000000" />
+                    <SolidColorBrush x:Key="ChipHoverBrush" Color="#16000000" />
+                    <SolidColorBrush x:Key="ChipPressedBrush" Color="#20000000" />
+                    <SolidColorBrush x:Key="NavActivePillBrush" Color="#1D2E9E66" />
+                    <SolidColorBrush x:Key="SubtleDividerBrush" Color="#12000000" />
+                    <SolidColorBrush x:Key="RowBadgeBgBrush" Color="#0F000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF5FBC8B" />
-                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF3F9A6A" />
-                    <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FF5FBC8B" />
-                    <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FF3F9A6A" />
-                    <SolidColorBrush x:Key="SliderThumbBackground" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FF5FBC8B" />
-                    <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FF3F9A6A" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF4DAF7C" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF5FBC8B" />
-                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF3F9A6A" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF45B87F" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF58C790" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF369E6A" />
+                    <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FF45B87F" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FF58C790" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FF369E6A" />
+                    <SolidColorBrush x:Key="SliderThumbBackground" Color="#FF45B87F" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FF58C790" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FF369E6A" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF45B87F" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF58C790" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF369E6A" />
+
+                    <!-- Liquid Glass Dark Surface Tokens -->
+                    <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#3C101413" />
+                    <SolidColorBrush x:Key="CanvasSurfaceBrush" Color="#A6141917" />
+                    <SolidColorBrush x:Key="GlassCardSurfaceBrush" Color="#12FFFFFF" />
+                    <SolidColorBrush x:Key="GlassCardBorderBrush" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="DockGlassBrush" Color="#E61A201E" />
+                    <SolidColorBrush x:Key="DockBorderBrush" Color="#24FFFFFF" />
+                    <SolidColorBrush x:Key="ChipFillBrush" Color="#12FFFFFF" />
+                    <SolidColorBrush x:Key="ChipHoverBrush" Color="#1EFFFFFF" />
+                    <SolidColorBrush x:Key="ChipPressedBrush" Color="#28FFFFFF" />
+                    <SolidColorBrush x:Key="NavActivePillBrush" Color="#2A45B87F" />
+                    <SolidColorBrush x:Key="SubtleDividerBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="RowBadgeBgBrush" Color="#18FFFFFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

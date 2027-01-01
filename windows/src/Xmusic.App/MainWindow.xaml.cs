@@ -72,19 +72,54 @@ public sealed partial class MainWindow : Window
     private string? _loadedSourceName;
     private Style? _accentButtonStyle;
     private Style? _defaultButtonStyle;
+    private Style? _navActiveStyle;
+    private Style? _navIdleStyle;
 
     private Style? ResolveAccentButtonStyle() =>
         _accentButtonStyle
-        ??= SearchSubmitBtn.Style
-        ?? (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var s) ? s as Style : null);
+        ??= (RootGrid.Resources.TryGetValue("ActiveChipBtnStyle", out var s) ? s as Style : null)
+        ?? SearchSubmitBtn.Style;
 
     private Style? ResolveDefaultButtonStyle() =>
         _defaultButtonStyle
-        ??= (Application.Current.Resources.TryGetValue("DefaultButtonStyle", out var s) ? s as Style : null);
+        ??= (RootGrid.Resources.TryGetValue("SoftChipBtnStyle", out var s) ? s as Style : null);
 
     private void SetPillActive(Button btn, bool active)
     {
         btn.Style = active ? ResolveAccentButtonStyle() : ResolveDefaultButtonStyle();
+    }
+
+    private void UpdateActiveSidebarNav(UIElement activePage)
+    {
+        _navActiveStyle ??= RootGrid.Resources.TryGetValue("SidebarNavActiveBtnStyle", out var a) ? a as Style : null;
+        _navIdleStyle ??= RootGrid.Resources.TryGetValue("SidebarNavBtnStyle", out var i) ? i as Style : null;
+        if (_navActiveStyle is null || _navIdleStyle is null) return;
+
+        Button activeBtn = NavSearchBtn;
+        if (activePage == SongListsPage) activeBtn = NavSongListsBtn;
+        else if (activePage == LeaderboardsPage) activeBtn = NavLeaderboardsBtn;
+        else if (activePage == PrivateRadioPage) activeBtn = NavPrivateRadioBtn;
+        else if (activePage == HistoryStatsPage) activeBtn = NavHistoryBtn;
+        else if (activePage == SettingsPage) activeBtn = SettingsBtn;
+        else if (activePage == LibraryPage)
+        {
+            activeBtn = _activeLibraryMode switch
+            {
+                "local" => NavLocalMusicBtn,
+                "playlists" => NavMyPlaylistsBtn,
+                _ => NavFavoritesBtn,
+            };
+        }
+
+        Button[] allNav =
+        [
+            NavSearchBtn, NavSongListsBtn, NavLeaderboardsBtn, NavPrivateRadioBtn,
+            NavFavoritesBtn, NavHistoryBtn, NavLocalMusicBtn, NavMyPlaylistsBtn, SettingsBtn,
+        ];
+        foreach (var btn in allNav)
+        {
+            btn.Style = btn == activeBtn ? _navActiveStyle : _navIdleStyle;
+        }
     }
 
     public MainWindow()
@@ -121,6 +156,7 @@ public sealed partial class MainWindow : Window
         {
             ApplyThemeAwareProgressColors();
             UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
+            ApplyThemeSeed(_settings.ThemeSeedId);
         };
         DockProgressBar.SeekRequested += OnSeekProgress01;
         NowPlayingProgressBar.SeekRequested += OnSeekProgress01;
@@ -339,6 +375,7 @@ public sealed partial class MainWindow : Window
         LibraryPage.Visibility = activePage == LibraryPage ? Visibility.Visible : Visibility.Collapsed;
         HistoryStatsPage.Visibility = activePage == HistoryStatsPage ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = activePage == SettingsPage ? Visibility.Visible : Visibility.Collapsed;
+        UpdateActiveSidebarNav(activePage);
         Motion.AnimateEntranceGate(activePage);
     }
 
@@ -426,6 +463,15 @@ public sealed partial class MainWindow : Window
 
     private void OnSearchSubmitClick(object sender, RoutedEventArgs e) => _ = PerformSearchAsync();
 
+    private void OnQuickSearchChipClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string kw && !string.IsNullOrWhiteSpace(kw))
+        {
+            SearchInputBox.Text = kw;
+            _ = PerformSearchAsync();
+        }
+    }
+
     private void OnSearchTypeClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is string mode && mode != _searchMode)
@@ -469,8 +515,15 @@ public sealed partial class MainWindow : Window
     private void UpdateSearchPlaceholderAndVisibility()
     {
         bool isLists = _searchMode == "songlists";
-        SearchResultsList.Visibility = isLists ? Visibility.Collapsed : Visibility.Visible;
-        SearchSongListsGrid.Visibility = isLists ? Visibility.Visible : Visibility.Collapsed;
+        bool hasSongs = _searchRows.Count > 0;
+        bool hasLists = _searchSongListCards.Count > 0;
+        bool showEmpty = isLists ? !hasLists : !hasSongs;
+        if (SearchSpinner.IsActive) showEmpty = false;
+
+        SearchEmptyState.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+        SearchColumnHeader.Visibility = (!isLists && hasSongs) ? Visibility.Visible : Visibility.Collapsed;
+        SearchResultsList.Visibility = (!isLists && hasSongs) ? Visibility.Visible : Visibility.Collapsed;
+        SearchSongListsGrid.Visibility = (isLists && hasLists) ? Visibility.Visible : Visibility.Collapsed;
         SearchInputBox.PlaceholderText = isLists
             ? AppStrings.T("Search song lists across 5 platforms…", "跨五平台搜索歌单…")
             : AppStrings.T("Search songs, artists, albums across 5 platforms…", "跨五平台搜索歌曲、歌手、专辑…");
@@ -521,6 +574,7 @@ public sealed partial class MainWindow : Window
             }
             RefreshSearchStatusBanner();
             SearchStatusBanner.Visibility = Visibility.Visible;
+            UpdateSearchPlaceholderAndVisibility();
         }
         catch (Exception ex)
         {
@@ -532,6 +586,7 @@ public sealed partial class MainWindow : Window
         {
             SearchSpinner.IsActive = false;
             SearchSpinner.Visibility = Visibility.Collapsed;
+            UpdateSearchPlaceholderAndVisibility();
         }
     }
 

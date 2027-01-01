@@ -9,6 +9,278 @@
 
     <Grid x:Name="RootGrid" KeyDown="OnRootKeyDown" AllowDrop="True" DragOver="OnRootDragOver" Drop="OnRootDrop">
         <Grid.Resources>
+            <!-- 1. Frameless Sidebar Navigation Item (Idle) -->
+            <Style x:Key="SidebarNavBtnStyle" TargetType="Button">
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="NavRoot"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="NavRoot.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="NavRoot.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 2. Frameless Sidebar Navigation Item (Active Tinted Glass Pill) -->
+            <Style x:Key="SidebarNavActiveBtnStyle" TargetType="Button">
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Background" Value="{ThemeResource NavActivePillBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="NavRoot"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="NavRoot.Opacity" Value="0.92" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="NavRoot.Opacity" Value="0.82" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 3. Frameless Ghost Icon Button (Zero border/background until hover) -->
+            <Style x:Key="GhostIconBtnStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="GhostRoot"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="GhostRoot.Background" Value="{ThemeResource ChipHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="GhostRoot.Background" Value="{ThemeResource ChipPressedBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 4. Soft Translucent Chip Button (Borderless filter/tag/segment pill) -->
+            <Style x:Key="SoftChipBtnStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource ChipFillBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="13,6" />
+                <Setter Property="CornerRadius" Value="15" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="ChipRoot"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="ChipRoot.Background" Value="{ThemeResource ChipHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="ChipRoot.Background" Value="{ThemeResource ChipPressedBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ChipRoot.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 5. Active Solid Brand Accent Chip / Primary Button (Borderless) -->
+            <Style x:Key="ActiveChipBtnStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                <Setter Property="Foreground" Value="White" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="13,6" />
+                <Setter Property="CornerRadius" Value="15" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="ChipRoot"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="ChipRoot.Background" Value="{ThemeResource AccentFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="ChipRoot.Background" Value="{ThemeResource AccentFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ChipRoot.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 6. Quick-Discover Glass Card Button -->
+            <Style x:Key="GlassActionCardBtnStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource GlassCardSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource GlassCardBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="16,14" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border
+                                x:Name="ActionCardRoot"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="ActionCardRoot.Background" Value="{ThemeResource ChipHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="ActionCardRoot.Background" Value="{ThemeResource ChipPressedBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 7. Borderless Song List Card Container (Zero hover outline in Light/Dark theme) -->
             <Style x:Key="SongListCardContainerStyle" TargetType="GridViewItem">
                 <Setter Property="Margin" Value="3" />
                 <Setter Property="Padding" Value="0" />
@@ -19,7 +291,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="GridViewItem">
-                            <Grid x:Name="CardRoot" CornerRadius="12" Background="Transparent" BorderThickness="0">
+                            <Grid x:Name="CardRoot" CornerRadius="14" Background="Transparent" BorderThickness="0">
                                 <VisualStateManager.VisualStateGroups>
                                     <VisualStateGroup x:Name="CommonStates">
                                         <VisualState x:Name="Normal" />
@@ -46,92 +318,159 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+
+            <!-- 8. Clean Borderless Track Row Container -->
+            <Style x:Key="TrackRowContainerStyle" TargetType="ListViewItem">
+                <Setter Property="Margin" Value="0,1" />
+                <Setter Property="Padding" Value="8,0" />
+                <Setter Property="MinHeight" Value="44" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListViewItem">
+                            <Border
+                                x:Name="RowRoot"
+                                CornerRadius="10"
+                                Background="Transparent"
+                                Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RowRoot.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RowRoot.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Selected">
+                                            <VisualState.Setters>
+                                                <Setter Target="RowRoot.Background" Value="{ThemeResource NavActivePillBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PointerOverSelected">
+                                            <VisualState.Setters>
+                                                <Setter Target="RowRoot.Background" Value="{ThemeResource NavActivePillBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 9. Liquid Glass Settings Card -->
+            <Style x:Key="SettingsCardStyle" TargetType="Border">
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="20,16" />
+                <Setter Property="Background" Value="{ThemeResource GlassCardSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource GlassCardBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+            </Style>
         </Grid.Resources>
 
-        <!-- Main 2-pane shell (Sidebar + Content + Floating Queue + Floating Dock) -->
+        <!-- Main 2-pane Liquid Glass shell (Translucent Mica Sidebar + Elevated Canvas + Floating Glass Dock) -->
         <Grid x:Name="MainShellGrid">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarCol" Width="220" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Sidebar -->
-            <Grid Grid.Column="0" Background="#0AFFFFFF" BorderBrush="#12FFFFFF" BorderThickness="0,0,1,0">
+            <!-- Left Translucent Navigation Sidebar -->
+            <Grid
+                Grid.Column="0"
+                Background="{ThemeResource SidebarSurfaceBrush}"
+                BorderBrush="{ThemeResource SubtleDividerBrush}"
+                BorderThickness="0,0,1,0">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="46" />
+                    <RowDefinition Height="52" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0" Margin="16,0,10,0" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <Border Width="22" Height="22" CornerRadius="6" Background="#204DAF7C">
+                <!-- Brand Logo + Quick Command Palette trigger -->
+                <Grid Grid.Row="0" Margin="16,4,12,0" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                        <Border Width="24" Height="24" CornerRadius="7" Background="#1C4DAF7C">
                             <Image x:Name="SidebarLogoImage" Stretch="UniformToFill" />
                         </Border>
-                        <TextBlock Text="Xmusic" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock Text="Xmusic" FontSize="15.5" FontWeight="Bold" VerticalAlignment="Center" />
                     </StackPanel>
                     <Button
                         x:Name="OpenCommandPaletteBtn"
                         AutomationProperties.Name="Command Palette"
                         Content="Ctrl+K"
+                        Style="{StaticResource SoftChipBtnStyle}"
                         HorizontalAlignment="Right"
                         FontSize="10.5"
-                        Padding="7,2"
+                        Padding="8,3"
                         CornerRadius="8"
-                        Opacity="0.72"
+                        Opacity="0.78"
                         Click="OnOpenCommandPaletteClick" />
                 </Grid>
 
+                <!-- Frameless Sidebar Navigation List -->
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Spacing="4" Padding="10,8">
-                        <TextBlock x:Name="SectionDiscoverLabel" Text="DISCOVER" FontSize="11" FontWeight="SemiBold" Opacity="0.55" Margin="10,4,0,4" />
-                        <Button x:Name="NavSearchBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavSearchClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xE721;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                    <StackPanel Spacing="2" Padding="10,6">
+                        <TextBlock x:Name="SectionDiscoverLabel" Text="DISCOVER" FontSize="10.5" FontWeight="SemiBold" Opacity="0.48" Margin="12,6,0,5" CharacterSpacing="60" />
+                        <Button x:Name="NavSearchBtn" Style="{StaticResource SidebarNavActiveBtnStyle}" Click="OnNavSearchClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock x:Name="NavSearchLabel" Text="Search" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavSongListsBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavSongListsClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xE8FD;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                        <Button x:Name="NavSongListsBtn" Style="{StaticResource SidebarNavBtnStyle}" Click="OnNavSongListsClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE8FD;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock x:Name="NavSongListsLabel" Text="Song Lists" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavLeaderboardsBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavLeaderboardsClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xE9D2;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                        <Button x:Name="NavLeaderboardsBtn" Style="{StaticResource SidebarNavBtnStyle}" Click="OnNavLeaderboardsClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE9D2;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock x:Name="NavLeaderboardsLabel" Text="Leaderboards" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavPrivateRadioBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavPrivateRadioClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xEC05;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                        <Button x:Name="NavPrivateRadioBtn" Style="{StaticResource SidebarNavBtnStyle}" Click="OnNavPrivateRadioClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xEC05;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock x:Name="NavPrivateRadioLabel" Text="Private Radio" />
                             </StackPanel>
                         </Button>
 
-                        <TextBlock x:Name="SectionLibraryLabel" Text="LIBRARY" FontSize="11" FontWeight="SemiBold" Opacity="0.55" Margin="10,14,0,4" />
-                        <Button x:Name="NavFavoritesBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavFavoritesClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xEB51;" FontSize="13.5" Foreground="#FFE5484D" />
+                        <TextBlock x:Name="SectionLibraryLabel" Text="LIBRARY" FontSize="10.5" FontWeight="SemiBold" Opacity="0.48" Margin="12,18,0,5" CharacterSpacing="60" />
+                        <Button x:Name="NavFavoritesBtn" Style="{StaticResource SidebarNavBtnStyle}" Click="OnNavFavoritesClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xEB51;" FontSize="14" Foreground="#FFE5484D" />
                                 <TextBlock x:Name="NavFavoritesLabel" Text="Favorites" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavHistoryBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavHistoryClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xE81C;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                        <Button x:Name="NavHistoryBtn" Style="{StaticResource SidebarNavBtnStyle}" Click="OnNavHistoryClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE81C;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock x:Name="NavHistoryLabel" Text="History &amp; Stats" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavLocalMusicBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavLocalMusicClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xE8B7;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                        <Button x:Name="NavLocalMusicBtn" Style="{StaticResource SidebarNavBtnStyle}" Click="OnNavLocalMusicClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock x:Name="NavLocalMusicLabel" Text="Local Music" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="NavMyPlaylistsBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavMyPlaylistsClick">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <FontIcon Glyph="&#xE93C;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                        <Button x:Name="NavMyPlaylistsBtn" Style="{StaticResource SidebarNavBtnStyle}" Click="OnNavMyPlaylistsClick">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <FontIcon Glyph="&#xE93C;" FontSize="14" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                 <TextBlock x:Name="NavMyPlaylistsLabel" Text="My Playlists" />
                             </StackPanel>
                         </Button>
@@ -139,7 +478,7 @@
                 </ScrollViewer>
 
                 <!-- Settings footer with real Velopack red-dot update indicator -->
-                <Border Grid.Row="2" BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="10,8">
+                <Border Grid.Row="2" BorderBrush="{ThemeResource SubtleDividerBrush}" BorderThickness="0,1,0,0" Padding="10,8">
                     <Grid ColumnSpacing="6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -148,11 +487,9 @@
                         <Button
                             x:Name="SettingsBtn"
                             Grid.Column="0"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left"
-                            CornerRadius="16"
+                            Style="{StaticResource SidebarNavBtnStyle}"
                             Click="OnNavSettingsClick">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
                                 <Grid Width="18" Height="18">
                                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                                     <Ellipse
@@ -173,10 +510,10 @@
                             x:Name="SidebarUpdatePill"
                             Grid.Column="1"
                             Visibility="Collapsed"
-                            Padding="8,4"
+                            Style="{StaticResource SoftChipBtnStyle}"
+                            Padding="9,4"
                             CornerRadius="12"
                             Background="#24E5484D"
-                            BorderBrush="#40E5484D"
                             Click="OnUpdatePrimaryActionClick">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <Ellipse Width="6" Height="6" Fill="#FFE5484D" />
@@ -187,17 +524,33 @@
                 </Border>
             </Grid>
 
-            <!-- Main Content Area + Floating Queue Card + Floating Dock -->
-            <Grid Grid.Column="1">
-                <!-- PAGE 1: SEARCH -->
-                <Grid x:Name="SearchPage" Padding="24,46,24,0" Visibility="Visible">
+            <!-- Elevated Right Content Canvas + Ambient Top Glow + Floating Glass Drawers & Dock -->
+            <Grid Grid.Column="1" Background="{ThemeResource CanvasSurfaceBrush}">
+                <!-- Dynamic Ambient Brand Glow Wash (reacts to theme seed & album mood) -->
+                <Border
+                    x:Name="AmbientTopGlow"
+                    Height="220"
+                    VerticalAlignment="Top"
+                    IsHitTestVisible="False">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                            <GradientStop x:Name="AmbientGlowTopStop" Color="#1F4DAF7C" Offset="0.0" />
+                            <GradientStop Color="#004DAF7C" Offset="1.0" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+
+                <!-- PAGE 1: SEARCH & QUICK DISCOVER -->
+                <Grid x:Name="SearchPage" Padding="28,46,28,0" Visibility="Visible">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
+                    <!-- Pill Search Bar -->
                     <Grid Grid.Row="0" ColumnSpacing="10" Margin="0,0,0,12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -206,69 +559,158 @@
                         <TextBox
                             x:Name="SearchInputBox"
                             Grid.Column="0"
+                            CornerRadius="14"
+                            Padding="14,9"
+                            FontSize="13.5"
                             PlaceholderText="Search songs, artists, albums across 5 platforms…"
                             KeyDown="OnSearchBoxKeyDown" />
                         <Button
                             x:Name="SearchSubmitBtn"
                             Grid.Column="1"
                             Content="Search"
-                            Style="{StaticResource AccentButtonStyle}"
-                            CornerRadius="16"
+                            Style="{StaticResource ActiveChipBtnStyle}"
+                            CornerRadius="14"
+                            Padding="18,9"
+                            FontSize="13"
                             Click="OnSearchSubmitClick" />
                     </Grid>
 
-                    <!-- Search type & platform filter pills -->
+                    <!-- Soft Borderless Type & Platform Filter Chips -->
                     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,10">
                         <StackPanel x:Name="SearchSourceBar" Orientation="Horizontal" Spacing="6">
-                            <Button x:Name="SearchTypeSongsBtn" Tag="songs" Content="Songs" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnSearchTypeClick" />
-                            <Button x:Name="SearchTypeListsBtn" Tag="songlists" Content="Song Lists" CornerRadius="14" Click="OnSearchTypeClick" />
-                            <Border Width="1" Height="18" Background="{ThemeResource CardStrokeColorDefaultBrush}" Margin="4,0" VerticalAlignment="Center" />
-                            <Button x:Name="SearchSrcAllBtn" Tag="all" Content="All" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnSearchSourceClick" />
-                            <Button x:Name="SearchSrcWyBtn" Tag="wy" Content="WY Music" CornerRadius="14" Click="OnSearchSourceClick" />
-                            <Button x:Name="SearchSrcKwBtn" Tag="kw" Content="KW Music" CornerRadius="14" Click="OnSearchSourceClick" />
-                            <Button x:Name="SearchSrcTxBtn" Tag="tx" Content="TX Music" CornerRadius="14" Click="OnSearchSourceClick" />
-                            <Button x:Name="SearchSrcKgBtn" Tag="kg" Content="KG Music" CornerRadius="14" Click="OnSearchSourceClick" />
-                            <Button x:Name="SearchSrcMgBtn" Tag="mg" Content="MG Music" CornerRadius="14" Click="OnSearchSourceClick" />
+                            <Button x:Name="SearchTypeSongsBtn" Tag="songs" Content="Songs" Style="{StaticResource ActiveChipBtnStyle}" Click="OnSearchTypeClick" />
+                            <Button x:Name="SearchTypeListsBtn" Tag="songlists" Content="Song Lists" Style="{StaticResource SoftChipBtnStyle}" Click="OnSearchTypeClick" />
+                            <Border Width="1" Height="16" Background="{ThemeResource SubtleDividerBrush}" Margin="6,0" VerticalAlignment="Center" />
+                            <Button x:Name="SearchSrcAllBtn" Tag="all" Content="All" Style="{StaticResource ActiveChipBtnStyle}" Click="OnSearchSourceClick" />
+                            <Button x:Name="SearchSrcWyBtn" Tag="wy" Content="WY Music" Style="{StaticResource SoftChipBtnStyle}" Click="OnSearchSourceClick" />
+                            <Button x:Name="SearchSrcKwBtn" Tag="kw" Content="KW Music" Style="{StaticResource SoftChipBtnStyle}" Click="OnSearchSourceClick" />
+                            <Button x:Name="SearchSrcTxBtn" Tag="tx" Content="TX Music" Style="{StaticResource SoftChipBtnStyle}" Click="OnSearchSourceClick" />
+                            <Button x:Name="SearchSrcKgBtn" Tag="kg" Content="KG Music" Style="{StaticResource SoftChipBtnStyle}" Click="OnSearchSourceClick" />
+                            <Button x:Name="SearchSrcMgBtn" Tag="mg" Content="MG Music" Style="{StaticResource SoftChipBtnStyle}" Click="OnSearchSourceClick" />
                             <ProgressRing x:Name="SearchSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" Margin="8,0,0,0" />
                         </StackPanel>
                     </ScrollViewer>
 
-                    <TextBlock x:Name="SearchStatusBanner" Grid.Row="2" FontSize="12" Opacity="0.72" Margin="2,0,0,8" Visibility="Collapsed" />
+                    <TextBlock x:Name="SearchStatusBanner" Grid.Row="2" FontSize="12" Opacity="0.62" Margin="4,0,0,8" Visibility="Collapsed" />
+
+                    <!-- Clean Table Column Header (visible when song search results exist) -->
+                    <Grid x:Name="SearchColumnHeader" Grid.Row="3" ColumnSpacing="10" Padding="12,4,12,8" Visibility="Collapsed" BorderBrush="{ThemeResource SubtleDividerBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="28" />
+                            <ColumnDefinition Width="36" />
+                            <ColumnDefinition Width="3*" />
+                            <ColumnDefinition Width="2*" />
+                            <ColumnDefinition Width="2*" />
+                            <ColumnDefinition Width="52" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="#" FontSize="11" Opacity="0.45" HorizontalAlignment="Right" />
+                        <TextBlock x:Name="SearchColTitleLabel" Grid.Column="2" Text="Title" FontSize="11" FontWeight="SemiBold" Opacity="0.48" />
+                        <TextBlock x:Name="SearchColArtistLabel" Grid.Column="3" Text="Artist" FontSize="11" FontWeight="SemiBold" Opacity="0.48" />
+                        <TextBlock x:Name="SearchColAlbumLabel" Grid.Column="4" Text="Album" FontSize="11" FontWeight="SemiBold" Opacity="0.48" />
+                        <TextBlock x:Name="SearchColTimeLabel" Grid.Column="5" Text="Time" FontSize="11" FontWeight="SemiBold" Opacity="0.48" HorizontalAlignment="Right" />
+                    </Grid>
+
+                    <!-- Quick Discover Welcome Surface (shown before first search so startup feels rich & inviting) -->
+                    <ScrollViewer x:Name="SearchEmptyState" Grid.Row="4" VerticalScrollBarVisibility="Auto" Padding="0,12,0,116">
+                        <StackPanel Spacing="22">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="DiscoverWelcomeTitle" Text="Discover Music" FontSize="24" FontWeight="Bold" />
+                                <TextBlock x:Name="DiscoverWelcomeSubtitle" Text="Search across five platforms or explore curated playlists, charts, and personalized radio." FontSize="13" Opacity="0.62" TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <!-- Quick Jump Glass Cards -->
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Style="{StaticResource GlassActionCardBtnStyle}" Click="OnNavSongListsClick">
+                                    <StackPanel Spacing="8">
+                                        <Border Width="34" Height="34" CornerRadius="10" Background="{ThemeResource NavActivePillBrush}" HorizontalAlignment="Left">
+                                            <FontIcon Glyph="&#xE8FD;" FontSize="15" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                        </Border>
+                                        <TextBlock x:Name="QuickCardSongListsTitle" Text="Song Lists" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="QuickCardSongListsDesc" Text="Browse trending tags &amp; curated mixes" FontSize="11.5" Opacity="0.60" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="1" Style="{StaticResource GlassActionCardBtnStyle}" Click="OnNavLeaderboardsClick">
+                                    <StackPanel Spacing="8">
+                                        <Border Width="34" Height="34" CornerRadius="10" Background="{ThemeResource NavActivePillBrush}" HorizontalAlignment="Left">
+                                            <FontIcon Glyph="&#xE9D2;" FontSize="15" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                        </Border>
+                                        <TextBlock x:Name="QuickCardBoardsTitle" Text="Leaderboards" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="QuickCardBoardsDesc" Text="Daily top charts across platforms" FontSize="11.5" Opacity="0.60" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" Style="{StaticResource GlassActionCardBtnStyle}" Click="OnNavPrivateRadioClick">
+                                    <StackPanel Spacing="8">
+                                        <Border Width="34" Height="34" CornerRadius="10" Background="{ThemeResource NavActivePillBrush}" HorizontalAlignment="Left">
+                                            <FontIcon Glyph="&#xEC05;" FontSize="15" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                        </Border>
+                                        <TextBlock x:Name="QuickCardRadioTitle" Text="Private Radio" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="QuickCardRadioDesc" Text="Personalized on-device taste station" FontSize="11.5" Opacity="0.60" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <!-- Quick Hot Search Chips -->
+                            <StackPanel Spacing="10">
+                                <TextBlock x:Name="QuickSearchHeader" Text="Popular Searches" FontSize="13" FontWeight="SemiBold" Opacity="0.72" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Tag="周杰伦" Content="周杰伦" Style="{StaticResource SoftChipBtnStyle}" Click="OnQuickSearchChipClick" />
+                                    <Button Tag="林俊杰" Content="林俊杰" Style="{StaticResource SoftChipBtnStyle}" Click="OnQuickSearchChipClick" />
+                                    <Button Tag="陈奕迅" Content="陈奕迅" Style="{StaticResource SoftChipBtnStyle}" Click="OnQuickSearchChipClick" />
+                                    <Button Tag="Coldplay" Content="Coldplay" Style="{StaticResource SoftChipBtnStyle}" Click="OnQuickSearchChipClick" />
+                                    <Button Tag="Taylor Swift" Content="Taylor Swift" Style="{StaticResource SoftChipBtnStyle}" Click="OnQuickSearchChipClick" />
+                                    <Button Tag="YOASOBI" Content="YOASOBI" Style="{StaticResource SoftChipBtnStyle}" Click="OnQuickSearchChipClick" />
+                                    <Button Tag="轻音乐" Content="轻音乐" Style="{StaticResource SoftChipBtnStyle}" Click="OnQuickSearchChipClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
 
                     <ListView
                         x:Name="SearchResultsList"
-                        Grid.Row="3"
-                        Padding="0,0,0,108"
+                        Grid.Row="4"
+                        Padding="0,0,0,112"
+                        Visibility="Collapsed"
                         SelectionMode="Single"
                         IsItemClickEnabled="True"
+                        ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
                         ItemClick="OnSearchTrackClick">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:TrackRowVm">
-                                <Grid Height="44" ColumnSpacing="10" Padding="4,2">
+                                <Grid Height="46" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="32" />
-                                        <ColumnDefinition Width="34" />
+                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="36" />
                                         <ColumnDefinition Width="3*" />
                                         <ColumnDefinition Width="2*" />
                                         <ColumnDefinition Width="2*" />
-                                        <ColumnDefinition Width="56" />
+                                        <ColumnDefinition Width="52" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
-                                    <Border Grid.Column="1" Width="32" Height="32" CornerRadius="6" Background="#244DAF7C">
+                                    <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.48" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                    <Border Grid.Column="1" Width="34" Height="34" CornerRadius="7" Background="#204DAF7C">
                                         <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                     </Border>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                        <Border Visibility="{x:Bind QualityBadgeVisibility}" Background="#244DAF7C" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind QualityBadgeText}" FontSize="9.5" FontWeight="SemiBold" Foreground="#FF4DAF7C" />
+                                    <Grid Grid.Column="2" ColumnSpacing="6" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                        <Border Grid.Column="1" Visibility="{x:Bind QualityBadgeVisibility}" Background="#224DAF7C" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind QualityBadgeText}" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
                                         </Border>
-                                        <Border Background="#16FFFFFF" CornerRadius="4" Padding="4,1" VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind SourceBadge}" FontSize="9.5" Opacity="0.72" />
+                                        <Border Grid.Column="2" Background="{ThemeResource RowBadgeBgBrush}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind SourceBadge}" FontSize="9.5" Opacity="0.68" />
                                         </Border>
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12" Opacity="0.72" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                    <TextBlock Grid.Column="4" Text="{x:Bind AlbumName}" FontSize="12" Opacity="0.58" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                    <TextBlock Grid.Column="5" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.6" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                    </Grid>
+                                    <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12.5" Opacity="0.68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <TextBlock Grid.Column="4" Text="{x:Bind AlbumName}" FontSize="12" Opacity="0.54" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <TextBlock Grid.Column="5" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.54" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -276,8 +718,8 @@
 
                     <GridView
                         x:Name="SearchSongListsGrid"
-                        Grid.Row="3"
-                        Padding="0,0,0,108"
+                        Grid.Row="4"
+                        Padding="0,4,0,112"
                         Visibility="Collapsed"
                         IsItemClickEnabled="True"
                         SelectionMode="None"
@@ -285,12 +727,37 @@
                         ItemClick="OnSearchSongListCardClick">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="models:SongListCardVm">
-                                <StackPanel Width="154" Spacing="6" Margin="5">
-                                    <Border Width="154" Height="154" CornerRadius="12" Background="#204DAF7C" BorderThickness="0">
-                                        <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
-                                    </Border>
-                                    <TextBlock Text="{x:Bind Name}" FontSize="12.5" FontWeight="Medium" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{x:Bind Author}" FontSize="11" Opacity="0.62" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                <StackPanel Width="154" Spacing="7" Margin="6">
+                                    <Grid Width="154" Height="154">
+                                        <Border CornerRadius="12" Background="#1C4DAF7C" BorderBrush="{ThemeResource GlassCardBorderBrush}" BorderThickness="1">
+                                            <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
+                                        </Border>
+                                        <Border
+                                            Visibility="{x:Bind PlayCountVisibility}"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Margin="7"
+                                            Padding="7,2"
+                                            CornerRadius="10"
+                                            Background="#96101513">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Glyph="&#xE768;" FontSize="8.5" Foreground="White" />
+                                                <TextBlock Text="{x:Bind PlayCount}" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border
+                                            Width="32"
+                                            Height="32"
+                                            CornerRadius="16"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Margin="8"
+                                            Background="#CC141B18">
+                                            <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="White" Margin="1,0,0,0" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock Text="{x:Bind Name}" FontSize="13" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind Author}" FontSize="11.5" Opacity="0.58" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </DataTemplate>
                         </GridView.ItemTemplate>
@@ -298,36 +765,36 @@
                 </Grid>
 
                 <!-- PAGE 2: SONG LISTS -->
-                <Grid x:Name="SongListsPage" Padding="24,46,24,0" Visibility="Collapsed">
+                <Grid x:Name="SongListsPage" Padding="28,46,28,0" Visibility="Collapsed">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,8">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="SongListBackBtn" Content="← Back" CornerRadius="14" Visibility="Collapsed" Click="OnSongListBackClick" />
-                            <TextBlock x:Name="SongListsHeader" Text="Song Lists" FontSize="22" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <Button x:Name="SlSrcWyBtn" Tag="wy" Content="WY" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnSongListSourceClick" />
-                            <Button x:Name="SlSrcKwBtn" Tag="kw" Content="KW" CornerRadius="14" Click="OnSongListSourceClick" />
-                            <Button x:Name="SlSrcTxBtn" Tag="tx" Content="TX" CornerRadius="14" Click="OnSongListSourceClick" />
-                            <Button x:Name="SlSrcKgBtn" Tag="kg" Content="KG" CornerRadius="14" Click="OnSongListSourceClick" />
-                            <Button x:Name="SlSrcMgBtn" Tag="mg" Content="MG" CornerRadius="14" Click="OnSongListSourceClick" />
-                            <Border Width="1" Height="18" Background="{ThemeResource CardStrokeColorDefaultBrush}" Margin="4,0" VerticalAlignment="Center" />
-                            <Button x:Name="SlSortHotBtn" Tag="hot" Content="Hot" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnSongListSortClick" />
-                            <Button x:Name="SlSortNewBtn" Tag="new" Content="New" CornerRadius="14" Click="OnSongListSortClick" />
-                            <ProgressRing x:Name="SongListsSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" />
+                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <Button x:Name="SongListBackBtn" Content="← Back" Style="{StaticResource SoftChipBtnStyle}" Visibility="Collapsed" Click="OnSongListBackClick" />
+                            <TextBlock x:Name="SongListsHeader" Text="Song Lists" FontSize="23" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <Button x:Name="SlSrcWyBtn" Tag="wy" Content="WY" Style="{StaticResource ActiveChipBtnStyle}" Click="OnSongListSourceClick" />
+                            <Button x:Name="SlSrcKwBtn" Tag="kw" Content="KW" Style="{StaticResource SoftChipBtnStyle}" Click="OnSongListSourceClick" />
+                            <Button x:Name="SlSrcTxBtn" Tag="tx" Content="TX" Style="{StaticResource SoftChipBtnStyle}" Click="OnSongListSourceClick" />
+                            <Button x:Name="SlSrcKgBtn" Tag="kg" Content="KG" Style="{StaticResource SoftChipBtnStyle}" Click="OnSongListSourceClick" />
+                            <Button x:Name="SlSrcMgBtn" Tag="mg" Content="MG" Style="{StaticResource SoftChipBtnStyle}" Click="OnSongListSourceClick" />
+                            <Border Width="1" Height="16" Background="{ThemeResource SubtleDividerBrush}" Margin="5,0" VerticalAlignment="Center" />
+                            <Button x:Name="SlSortHotBtn" Tag="hot" Content="Hot" Style="{StaticResource ActiveChipBtnStyle}" Click="OnSongListSortClick" />
+                            <Button x:Name="SlSortNewBtn" Tag="new" Content="New" Style="{StaticResource SoftChipBtnStyle}" Click="OnSongListSortClick" />
+                            <ProgressRing x:Name="SongListsSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" Margin="4,0,0,0" />
                         </StackPanel>
                     </ScrollViewer>
 
                     <!-- Song Lists category tags bar -->
-                    <Grid x:Name="SongListTagsBar" Grid.Row="1" ColumnSpacing="8" Margin="0,0,0,10">
+                    <Grid x:Name="SongListTagsBar" Grid.Row="1" ColumnSpacing="8" Margin="0,0,0,12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="SongListAllTagsBtn" Grid.Column="0" Content="Categories" CornerRadius="14" Padding="10,4" FontSize="12">
+                        <Button x:Name="SongListAllTagsBtn" Grid.Column="0" Content="Categories" Style="{StaticResource SoftChipBtnStyle}" Padding="11,5" FontSize="12">
                             <Button.Flyout>
                                 <Flyout x:Name="SongListTagsFlyout" Placement="BottomEdgeAlignedLeft">
                                     <ScrollViewer MaxHeight="360" MaxWidth="500" VerticalScrollBarVisibility="Auto">
@@ -344,19 +811,44 @@
                     <GridView
                         x:Name="SongListsGrid"
                         Grid.Row="2"
-                        Padding="0,0,0,108"
+                        Padding="0,0,0,112"
                         IsItemClickEnabled="True"
                         SelectionMode="None"
                         ItemContainerStyle="{StaticResource SongListCardContainerStyle}"
                         ItemClick="OnSongListCardClick">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="models:SongListCardVm">
-                                <StackPanel Width="154" Spacing="6" Margin="5">
-                                    <Border Width="154" Height="154" CornerRadius="12" Background="#204DAF7C" BorderThickness="0">
-                                        <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
-                                    </Border>
-                                    <TextBlock Text="{x:Bind Name}" FontSize="12.5" FontWeight="Medium" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{x:Bind Author}" FontSize="11" Opacity="0.62" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                <StackPanel Width="154" Spacing="7" Margin="6">
+                                    <Grid Width="154" Height="154">
+                                        <Border CornerRadius="12" Background="#1C4DAF7C" BorderBrush="{ThemeResource GlassCardBorderBrush}" BorderThickness="1">
+                                            <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
+                                        </Border>
+                                        <Border
+                                            Visibility="{x:Bind PlayCountVisibility}"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Top"
+                                            Margin="7"
+                                            Padding="7,2"
+                                            CornerRadius="10"
+                                            Background="#96101513">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Glyph="&#xE768;" FontSize="8.5" Foreground="White" />
+                                                <TextBlock Text="{x:Bind PlayCount}" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border
+                                            Width="32"
+                                            Height="32"
+                                            CornerRadius="16"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Margin="8"
+                                            Background="#CC141B18">
+                                            <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="White" Margin="1,0,0,0" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock Text="{x:Bind Name}" FontSize="13" FontWeight="SemiBold" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{x:Bind Author}" FontSize="11.5" Opacity="0.58" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                             </DataTemplate>
                         </GridView.ItemTemplate>
@@ -365,27 +857,28 @@
                     <ListView
                         x:Name="SongListDetailTracks"
                         Grid.Row="2"
-                        Padding="0,0,0,108"
+                        Padding="0,0,0,112"
                         Visibility="Collapsed"
                         IsItemClickEnabled="True"
+                        ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
                         ItemClick="OnSongListDetailTrackClick">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:TrackRowVm">
-                                <Grid Height="44" ColumnSpacing="10" Padding="4,2">
+                                <Grid Height="46" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="32" />
-                                        <ColumnDefinition Width="34" />
+                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="36" />
                                         <ColumnDefinition Width="3*" />
                                         <ColumnDefinition Width="2*" />
-                                        <ColumnDefinition Width="56" />
+                                        <ColumnDefinition Width="52" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
-                                    <Border Grid.Column="1" Width="32" Height="32" CornerRadius="6" Background="#244DAF7C">
+                                    <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.48" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                    <Border Grid.Column="1" Width="34" Height="34" CornerRadius="7" Background="#204DAF7C">
                                         <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                     </Border>
                                     <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                    <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12" Opacity="0.72" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                    <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.6" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                    <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12.5" Opacity="0.68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.54" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -393,25 +886,25 @@
                 </Grid>
 
                 <!-- PAGE 3: LEADERBOARDS -->
-                <Grid x:Name="LeaderboardsPage" Padding="24,46,24,0" Visibility="Collapsed">
+                <Grid x:Name="LeaderboardsPage" Padding="28,46,28,0" Visibility="Collapsed">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,12">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock x:Name="LeaderboardsPageTitle" Text="Leaderboards" FontSize="22" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <Button x:Name="LbSrcWyBtn" Tag="wy" Content="WY" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnLeaderboardSourceClick" />
-                            <Button x:Name="LbSrcKwBtn" Tag="kw" Content="KW" CornerRadius="14" Click="OnLeaderboardSourceClick" />
-                            <Button x:Name="LbSrcTxBtn" Tag="tx" Content="TX" CornerRadius="14" Click="OnLeaderboardSourceClick" />
-                            <Button x:Name="LbSrcKgBtn" Tag="kg" Content="KG" CornerRadius="14" Click="OnLeaderboardSourceClick" />
-                            <Button x:Name="LbSrcMgBtn" Tag="mg" Content="MG" CornerRadius="14" Click="OnLeaderboardSourceClick" />
-                            <ProgressRing x:Name="LeaderboardsSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" />
+                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,14">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <TextBlock x:Name="LeaderboardsPageTitle" Text="Leaderboards" FontSize="23" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <Button x:Name="LbSrcWyBtn" Tag="wy" Content="WY" Style="{StaticResource ActiveChipBtnStyle}" Click="OnLeaderboardSourceClick" />
+                            <Button x:Name="LbSrcKwBtn" Tag="kw" Content="KW" Style="{StaticResource SoftChipBtnStyle}" Click="OnLeaderboardSourceClick" />
+                            <Button x:Name="LbSrcTxBtn" Tag="tx" Content="TX" Style="{StaticResource SoftChipBtnStyle}" Click="OnLeaderboardSourceClick" />
+                            <Button x:Name="LbSrcKgBtn" Tag="kg" Content="KG" Style="{StaticResource SoftChipBtnStyle}" Click="OnLeaderboardSourceClick" />
+                            <Button x:Name="LbSrcMgBtn" Tag="mg" Content="MG" Style="{StaticResource SoftChipBtnStyle}" Click="OnLeaderboardSourceClick" />
+                            <ProgressRing x:Name="LeaderboardsSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" Margin="4,0,0,0" />
                         </StackPanel>
                     </ScrollViewer>
 
-                    <Grid Grid.Row="1" ColumnSpacing="14">
+                    <Grid Grid.Row="1" ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="LeaderboardSidebarCol" Width="210" />
                             <ColumnDefinition Width="*" />
@@ -420,11 +913,12 @@
                         <ListView
                             x:Name="LeaderboardList"
                             Grid.Column="0"
-                            Padding="0,0,0,108"
+                            Padding="0,0,0,112"
+                            ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
                             SelectionChanged="OnLeaderboardSelected">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:LeaderboardRowVm">
-                                    <TextBlock Text="{x:Bind Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" MaxLines="1" Padding="4,6" />
+                                    <TextBlock Text="{x:Bind Name}" FontSize="13" TextTrimming="CharacterEllipsis" MaxLines="1" Padding="4,8" />
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
@@ -432,26 +926,27 @@
                         <ListView
                             x:Name="LeaderboardTracksList"
                             Grid.Column="1"
-                            Padding="0,0,0,108"
+                            Padding="0,0,0,112"
                             IsItemClickEnabled="True"
+                            ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
                             ItemClick="OnLeaderboardTrackClick">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:TrackRowVm">
-                                    <Grid Height="44" ColumnSpacing="10" Padding="4,2">
+                                    <Grid Height="46" ColumnSpacing="10">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="32" />
-                                            <ColumnDefinition Width="34" />
+                                            <ColumnDefinition Width="28" />
+                                            <ColumnDefinition Width="36" />
                                             <ColumnDefinition Width="3*" />
                                             <ColumnDefinition Width="2*" />
-                                            <ColumnDefinition Width="56" />
+                                            <ColumnDefinition Width="52" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
-                                        <Border Grid.Column="1" Width="32" Height="32" CornerRadius="6" Background="#244DAF7C">
+                                        <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.48" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                        <Border Grid.Column="1" Width="34" Height="34" CornerRadius="7" Background="#204DAF7C">
                                             <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                         </Border>
                                         <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                        <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12" Opacity="0.72" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                        <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.6" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                        <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12.5" Opacity="0.68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.54" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -460,67 +955,7 @@
                 </Grid>
 
                 <!-- PAGE 4B: PRIVATE RADIO -->
-                <Grid x:Name="PrivateRadioPage" Padding="24,46,24,0" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" Margin="0,0,0,10" ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock x:Name="RadioPageTitle" Text="Private Radio" FontSize="22" FontWeight="Bold" />
-                            <TextBlock x:Name="RadioPageSubtitle" Text="Personalized on-device radio tuned to your taste" FontSize="12" Opacity="0.68" />
-                        </StackPanel>
-                        <Button x:Name="RadioRefreshBtn" Grid.Column="1" Content="Refresh Radio" Style="{StaticResource AccentButtonStyle}" CornerRadius="16" Click="OnRadioRefreshClick" />
-                        <Button x:Name="RadioDislikeBtn" Grid.Column="2" Content="Dislike &amp; Skip" CornerRadius="16" Click="OnRadioDislikeCurrentClick" />
-                    </Grid>
-
-                    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,12">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Button x:Name="RadioGenreMandopopBtn" Tag="mandopop" Content="Mandopop" CornerRadius="14" Click="OnRadioGenreClick" />
-                            <Button x:Name="RadioGenreWesternBtn" Tag="western" Content="Western" CornerRadius="14" Click="OnRadioGenreClick" />
-                            <Button x:Name="RadioGenreRockBtn" Tag="rock" Content="Rock" CornerRadius="14" Click="OnRadioGenreClick" />
-                            <Button x:Name="RadioGenreFolkBtn" Tag="folk" Content="Folk" CornerRadius="14" Click="OnRadioGenreClick" />
-                            <Button x:Name="RadioGenreAcgBtn" Tag="acg" Content="ACG" CornerRadius="14" Click="OnRadioGenreClick" />
-                            <Button x:Name="RadioGenreChillBtn" Tag="light" Content="Chill" CornerRadius="14" Click="OnRadioGenreClick" />
-                            <ProgressRing x:Name="RadioSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" Margin="8,0,0,0" />
-                        </StackPanel>
-                    </ScrollViewer>
-
-                    <ListView x:Name="RadioTracksList" Grid.Row="2" Padding="0,0,0,108" IsItemClickEnabled="True" ItemClick="OnRadioTrackClick">
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="models:RadioTrackRowVm">
-                                <Grid Height="48" ColumnSpacing="10" Padding="4,2">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="30" />
-                                        <ColumnDefinition Width="36" />
-                                        <ColumnDefinition Width="2*" />
-                                        <ColumnDefinition Width="2*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
-                                    <Border Grid.Column="1" Width="34" Height="34" CornerRadius="6" Background="#244DAF7C">
-                                        <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
-                                    </Border>
-                                    <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                    <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12" Opacity="0.72" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                    <Border Grid.Column="4" Background="#1A4DAF7C" CornerRadius="8" Padding="8,2" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind ReasonText}" FontSize="10.5" Opacity="0.88" />
-                                    </Border>
-                                </Grid>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-                </Grid>
-
-                <!-- PAGE 4: LIBRARY (Favorites, Local Music, My Playlists) -->
-                <Grid x:Name="LibraryPage" Padding="24,46,24,0" Visibility="Collapsed">
+                <Grid x:Name="PrivateRadioPage" Padding="28,46,28,0" Visibility="Collapsed">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -533,72 +968,149 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock x:Name="LibraryPageTitle" Text="Favorites" FontSize="22" FontWeight="Bold" />
-                            <TextBlock x:Name="LibraryPageSubtitle" Text="0 tracks" FontSize="12" Opacity="0.68" />
+                        <StackPanel Grid.Column="0" Spacing="3">
+                            <TextBlock x:Name="RadioPageTitle" Text="Private Radio" FontSize="23" FontWeight="Bold" />
+                            <TextBlock x:Name="RadioPageSubtitle" Text="Personalized on-device radio tuned to your taste" FontSize="12.5" Opacity="0.62" />
                         </StackPanel>
-                        <Button x:Name="LibraryPlayAllBtn" Grid.Column="1" Content="Play All" Style="{StaticResource AccentButtonStyle}" CornerRadius="16" Click="OnLibraryPlayAllClick" />
-                        <Button x:Name="DeletePlaylistBtn" Grid.Column="2" Content="Delete Playlist" CornerRadius="16" Visibility="Collapsed" Click="OnDeleteSelectedPlaylistClick" />
+                        <Button x:Name="RadioRefreshBtn" Grid.Column="1" Content="Refresh Radio" Style="{StaticResource ActiveChipBtnStyle}" Padding="16,8" Click="OnRadioRefreshClick" />
+                        <Button x:Name="RadioDislikeBtn" Grid.Column="2" Content="Dislike &amp; Skip" Style="{StaticResource SoftChipBtnStyle}" Padding="14,8" Click="OnRadioDislikeCurrentClick" />
+                    </Grid>
+
+                    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button x:Name="RadioGenreMandopopBtn" Tag="mandopop" Content="Mandopop" Style="{StaticResource SoftChipBtnStyle}" Click="OnRadioGenreClick" />
+                            <Button x:Name="RadioGenreWesternBtn" Tag="western" Content="Western" Style="{StaticResource SoftChipBtnStyle}" Click="OnRadioGenreClick" />
+                            <Button x:Name="RadioGenreRockBtn" Tag="rock" Content="Rock" Style="{StaticResource SoftChipBtnStyle}" Click="OnRadioGenreClick" />
+                            <Button x:Name="RadioGenreFolkBtn" Tag="folk" Content="Folk" Style="{StaticResource SoftChipBtnStyle}" Click="OnRadioGenreClick" />
+                            <Button x:Name="RadioGenreAcgBtn" Tag="acg" Content="ACG" Style="{StaticResource SoftChipBtnStyle}" Click="OnRadioGenreClick" />
+                            <Button x:Name="RadioGenreChillBtn" Tag="light" Content="Chill" Style="{StaticResource SoftChipBtnStyle}" Click="OnRadioGenreClick" />
+                            <ProgressRing x:Name="RadioSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <ListView
+                        x:Name="RadioTracksList"
+                        Grid.Row="2"
+                        Padding="0,0,0,112"
+                        IsItemClickEnabled="True"
+                        ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
+                        ItemClick="OnRadioTrackClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:RadioTrackRowVm">
+                                <Grid Height="48" ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="36" />
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.48" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                    <Border Grid.Column="1" Width="34" Height="34" CornerRadius="7" Background="#204DAF7C">
+                                        <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
+                                    </Border>
+                                    <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12.5" Opacity="0.68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <Border Grid.Column="4" Background="{ThemeResource NavActivePillBrush}" CornerRadius="10" Padding="9,3" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind ReasonText}" FontSize="10.5" Opacity="0.88" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+
+                <!-- PAGE 4: LIBRARY (Favorites, Local Music, My Playlists) -->
+                <Grid x:Name="LibraryPage" Padding="28,46,28,0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,14" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="3">
+                            <TextBlock x:Name="LibraryPageTitle" Text="Favorites" FontSize="23" FontWeight="Bold" />
+                            <TextBlock x:Name="LibraryPageSubtitle" Text="0 tracks" FontSize="12.5" Opacity="0.62" />
+                        </StackPanel>
+                        <Button x:Name="LibraryPlayAllBtn" Grid.Column="1" Content="Play All" Style="{StaticResource ActiveChipBtnStyle}" Padding="16,8" Click="OnLibraryPlayAllClick" />
+                        <Button x:Name="DeletePlaylistBtn" Grid.Column="2" Content="Delete Playlist" Style="{StaticResource SoftChipBtnStyle}" Padding="14,8" Visibility="Collapsed" Click="OnDeleteSelectedPlaylistClick" />
                     </Grid>
 
                     <!-- Action bar for Local Music or My Playlists -->
-                    <Grid x:Name="LibraryLocalBar" Grid.Row="1" ColumnSpacing="8" Margin="0,0,0,10" Visibility="Collapsed">
+                    <Grid x:Name="LibraryLocalBar" Grid.Row="1" ColumnSpacing="8" Margin="0,0,0,12" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" MaxWidth="460" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="LocalFolderPathBox" Grid.Column="0" PlaceholderText="Paste local music folder path or drag &amp; drop audio files anywhere…" />
-                        <Button x:Name="ScanLocalFolderBtn" Grid.Column="1" Content="Scan Folder" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnScanLocalFolderClick" />
+                        <TextBox x:Name="LocalFolderPathBox" Grid.Column="0" CornerRadius="12" PlaceholderText="Paste local music folder path or drag &amp; drop audio files anywhere…" />
+                        <Button x:Name="ScanLocalFolderBtn" Grid.Column="1" Content="Scan Folder" Style="{StaticResource ActiveChipBtnStyle}" Padding="16,7" Click="OnScanLocalFolderClick" />
                     </Grid>
 
-                    <Grid x:Name="LibraryCreatePlaylistBar" Grid.Row="1" ColumnSpacing="8" Margin="0,0,0,10" Visibility="Collapsed">
+                    <Grid x:Name="LibraryCreatePlaylistBar" Grid.Row="1" ColumnSpacing="8" Margin="0,0,0,12" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" MaxWidth="340" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="NewPlaylistNameBox" Grid.Column="0" PlaceholderText="New playlist name…" />
-                        <Button x:Name="CreatePlaylistBtn" Grid.Column="1" Content="Create Playlist" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnCreatePlaylistClick" />
+                        <TextBox x:Name="NewPlaylistNameBox" Grid.Column="0" CornerRadius="12" PlaceholderText="New playlist name…" />
+                        <Button x:Name="CreatePlaylistBtn" Grid.Column="1" Content="Create Playlist" Style="{StaticResource ActiveChipBtnStyle}" Padding="16,7" Click="OnCreatePlaylistClick" />
                     </Grid>
 
-                    <Grid Grid.Row="2" ColumnSpacing="14">
+                    <Grid Grid.Row="2" ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="LibraryPlaylistsCol" Width="0" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <ListView x:Name="UserPlaylistsList" Grid.Column="0" Padding="0,0,0,108" SelectionChanged="OnUserPlaylistSelected">
+                        <ListView
+                            x:Name="UserPlaylistsList"
+                            Grid.Column="0"
+                            Padding="0,0,0,112"
+                            ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
+                            SelectionChanged="OnUserPlaylistSelected">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:UserPlaylistRowVm">
-                                    <Grid Padding="6,6" ColumnSpacing="8">
+                                    <Grid Padding="4,6" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind CountText}" FontSize="11" Opacity="0.58" Typography.NumeralAlignment="Tabular" />
+                                        <TextBlock Grid.Column="0" Text="{x:Bind Name}" FontSize="13" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind CountText}" FontSize="11" Opacity="0.54" Typography.NumeralAlignment="Tabular" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
 
-                        <ListView x:Name="LibraryTracksList" Grid.Column="1" Padding="0,0,0,108" IsItemClickEnabled="True" ItemClick="OnLibraryTrackClick">
+                        <ListView
+                            x:Name="LibraryTracksList"
+                            Grid.Column="1"
+                            Padding="0,0,0,112"
+                            IsItemClickEnabled="True"
+                            ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
+                            ItemClick="OnLibraryTrackClick">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:TrackRowVm">
-                                    <Grid Height="44" ColumnSpacing="10" Padding="4,2">
+                                    <Grid Height="46" ColumnSpacing="10">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="32" />
-                                            <ColumnDefinition Width="34" />
+                                            <ColumnDefinition Width="28" />
+                                            <ColumnDefinition Width="36" />
                                             <ColumnDefinition Width="3*" />
                                             <ColumnDefinition Width="2*" />
-                                            <ColumnDefinition Width="56" />
+                                            <ColumnDefinition Width="52" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
-                                        <Border Grid.Column="1" Width="32" Height="32" CornerRadius="6" Background="#244DAF7C">
+                                        <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.48" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                        <Border Grid.Column="1" Width="34" Height="34" CornerRadius="7" Background="#204DAF7C">
                                             <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                         </Border>
                                         <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                        <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12" Opacity="0.72" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                        <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.6" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                        <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12.5" Opacity="0.68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.54" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -607,50 +1119,50 @@
                 </Grid>
 
                 <!-- PAGE 5: HISTORY & LISTENING STATS -->
-                <Grid x:Name="HistoryStatsPage" Padding="24,46,24,0" Visibility="Collapsed">
+                <Grid x:Name="HistoryStatsPage" Padding="28,46,28,0" Visibility="Collapsed">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock x:Name="HistoryStatsTitle" Grid.Row="0" Text="History &amp; Listening Stats" FontSize="22" FontWeight="Bold" Margin="0,0,0,12" />
+                    <TextBlock x:Name="HistoryStatsTitle" Grid.Row="0" Text="History &amp; Listening Stats" FontSize="23" FontWeight="Bold" Margin="0,0,0,14" />
 
-                    <!-- KPI Cards -->
-                    <Grid Grid.Row="1" ColumnSpacing="10" Margin="0,0,0,14">
+                    <!-- Liquid Glass KPI Cards -->
+                    <Grid Grid.Row="1" ColumnSpacing="12" Margin="0,0,0,18">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Border Grid.Column="0" CornerRadius="12" Padding="14" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="2">
-                                <TextBlock x:Name="KpiPlaysLabel" Text="Total Plays" FontSize="11" Opacity="0.65" />
-                                <TextBlock x:Name="KpiPlaysValue" Text="0" FontSize="22" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
+                        <Border Grid.Column="0" Style="{StaticResource SettingsCardStyle}" Padding="16,14">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="KpiPlaysLabel" Text="Total Plays" FontSize="11.5" Opacity="0.58" />
+                                <TextBlock x:Name="KpiPlaysValue" Text="0" FontSize="24" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="1" CornerRadius="12" Padding="14" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="2">
-                                <TextBlock x:Name="KpiTimeLabel" Text="Total Minutes" FontSize="11" Opacity="0.65" />
-                                <TextBlock x:Name="KpiTimeValue" Text="0" FontSize="22" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
+                        <Border Grid.Column="1" Style="{StaticResource SettingsCardStyle}" Padding="16,14">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="KpiTimeLabel" Text="Total Minutes" FontSize="11.5" Opacity="0.58" />
+                                <TextBlock x:Name="KpiTimeValue" Text="0" FontSize="24" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="2" CornerRadius="12" Padding="14" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="2">
-                                <TextBlock x:Name="KpiTodayLabel" Text="Today (min)" FontSize="11" Opacity="0.65" />
-                                <TextBlock x:Name="KpiTodayValue" Text="0" FontSize="22" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
+                        <Border Grid.Column="2" Style="{StaticResource SettingsCardStyle}" Padding="16,14">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="KpiTodayLabel" Text="Today (min)" FontSize="11.5" Opacity="0.58" />
+                                <TextBlock x:Name="KpiTodayValue" Text="0" FontSize="24" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="3" CornerRadius="12" Padding="14" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="2">
-                                <TextBlock x:Name="KpiStreakLabel" Text="Streak (days)" FontSize="11" Opacity="0.65" />
-                                <TextBlock x:Name="KpiStreakValue" Text="0" FontSize="22" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
+                        <Border Grid.Column="3" Style="{StaticResource SettingsCardStyle}" Padding="16,14">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="KpiStreakLabel" Text="Streak (days)" FontSize="11.5" Opacity="0.58" />
+                                <TextBlock x:Name="KpiStreakValue" Text="0" FontSize="24" FontWeight="Bold" Typography.NumeralAlignment="Tabular" />
                             </StackPanel>
                         </Border>
                     </Grid>
 
-                    <Grid Grid.Row="2" ColumnSpacing="14">
+                    <Grid Grid.Row="2" ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="StatsArtistsCol" Width="230" />
                             <ColumnDefinition Width="*" />
@@ -661,13 +1173,13 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <TextBlock x:Name="TopArtistsHeader" Text="Top Artists" FontSize="13.5" FontWeight="SemiBold" Margin="2,0,0,6" />
-                            <ListView x:Name="StatsTopArtistsList" Grid.Row="1" Padding="0,0,0,108" SelectionMode="None">
+                            <TextBlock x:Name="TopArtistsHeader" Text="Top Artists" FontSize="13.5" FontWeight="SemiBold" Opacity="0.82" Margin="4,0,0,8" />
+                            <ListView x:Name="StatsTopArtistsList" Grid.Row="1" Padding="0,0,0,112" SelectionMode="None" ItemContainerStyle="{StaticResource TrackRowContainerStyle}">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="models:ArtistStatRowVm">
-                                        <StackPanel Padding="4,5" Spacing="1">
-                                            <TextBlock Text="{x:Bind Singer}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                            <TextBlock Text="{x:Bind DetailText}" FontSize="11" Opacity="0.62" />
+                                        <StackPanel Padding="2,6" Spacing="2">
+                                            <TextBlock Text="{x:Bind Singer}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                            <TextBlock Text="{x:Bind DetailText}" FontSize="11" Opacity="0.58" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
@@ -679,25 +1191,31 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <TextBlock x:Name="RecentPlayedHeader" Text="Recently Played" FontSize="13.5" FontWeight="SemiBold" Margin="2,0,0,6" />
-                            <ListView x:Name="StatsRecentList" Grid.Row="1" Padding="0,0,0,108" IsItemClickEnabled="True" ItemClick="OnHistoryTrackClick">
+                            <TextBlock x:Name="RecentPlayedHeader" Text="Recently Played" FontSize="13.5" FontWeight="SemiBold" Opacity="0.82" Margin="4,0,0,8" />
+                            <ListView
+                                x:Name="StatsRecentList"
+                                Grid.Row="1"
+                                Padding="0,0,0,112"
+                                IsItemClickEnabled="True"
+                                ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
+                                ItemClick="OnHistoryTrackClick">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="models:TrackRowVm">
-                                        <Grid Height="44" ColumnSpacing="10" Padding="4,2">
+                                        <Grid Height="46" ColumnSpacing="10">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="32" />
-                                                <ColumnDefinition Width="34" />
+                                                <ColumnDefinition Width="28" />
+                                                <ColumnDefinition Width="36" />
                                                 <ColumnDefinition Width="3*" />
                                                 <ColumnDefinition Width="2*" />
-                                                <ColumnDefinition Width="56" />
+                                                <ColumnDefinition Width="52" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
-                                            <Border Grid.Column="1" Width="32" Height="32" CornerRadius="6" Background="#244DAF7C">
+                                            <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.48" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                            <Border Grid.Column="1" Width="34" Height="34" CornerRadius="7" Background="#204DAF7C">
                                                 <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                             </Border>
                                             <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                            <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12" Opacity="0.72" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                            <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.6" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                            <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12.5" Opacity="0.68" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                            <TextBlock Grid.Column="4" Text="{x:Bind Interval}" FontSize="11.5" Opacity="0.54" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
@@ -706,61 +1224,63 @@
                     </Grid>
                 </Grid>
 
-                <!-- PAGE 6: SETTINGS (Appearance/Language, Sources, EQ/DSP, Cloud Sync, Velopack Updates) -->
-                <ScrollViewer x:Name="SettingsPage" Padding="28,46,28,120" Visibility="Collapsed">
+                <!-- PAGE 6: SETTINGS (Compact Liquid Glass Settings Cards) -->
+                <ScrollViewer x:Name="SettingsPage" Padding="32,46,32,126" Visibility="Collapsed">
                     <StackPanel Spacing="16" MaxWidth="740" HorizontalAlignment="Left">
-                        <TextBlock x:Name="SettingsPageTitle" Text="Settings" FontSize="22" FontWeight="Bold" />
+                        <TextBlock x:Name="SettingsPageTitle" Text="Settings" FontSize="24" FontWeight="Bold" Margin="0,0,0,2" />
 
                         <!-- Appearance & Language Card -->
-                        <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="12">
-                                <TextBlock x:Name="AppearanceCardTitle" Text="Appearance &amp; Language" FontSize="14" FontWeight="SemiBold" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="13">
+                                <TextBlock x:Name="AppearanceCardTitle" Text="Appearance &amp; Language" FontSize="14.5" FontWeight="SemiBold" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="LanguageRowLabel" Text="Language" VerticalAlignment="Center" FontSize="12.5" Opacity="0.82" />
+                                    <TextBlock x:Name="LanguageRowLabel" Text="Language" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="LangZhBtn" Content="简体中文" CornerRadius="14" Click="OnSelectLangZh" />
-                                        <Button x:Name="LangEnBtn" Content="English" CornerRadius="14" Click="OnSelectLangEn" />
+                                        <Button x:Name="LangZhBtn" Content="简体中文" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectLangZh" />
+                                        <Button x:Name="LangEnBtn" Content="English" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectLangEn" />
                                     </StackPanel>
                                 </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ThemeModeRowLabel" Text="Theme Mode" VerticalAlignment="Center" FontSize="12.5" Opacity="0.82" />
+                                    <TextBlock x:Name="ThemeModeRowLabel" Text="Theme Mode" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="ThemeSystemBtn" Content="System" CornerRadius="14" Click="OnSelectThemeSystem" />
-                                        <Button x:Name="ThemeLightBtn" Content="Light" CornerRadius="14" Click="OnSelectThemeLight" />
-                                        <Button x:Name="ThemeDarkBtn" Content="Dark" CornerRadius="14" Click="OnSelectThemeDark" />
+                                        <Button x:Name="ThemeSystemBtn" Content="System" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectThemeSystem" />
+                                        <Button x:Name="ThemeLightBtn" Content="Light" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectThemeLight" />
+                                        <Button x:Name="ThemeDarkBtn" Content="Dark" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectThemeDark" />
                                     </StackPanel>
                                 </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ThemeSeedRowLabel" Text="Brand Theme Color" VerticalAlignment="Center" FontSize="12.5" Opacity="0.82" />
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="SeedXmusicBtn" Tag="xmusic" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                    <TextBlock x:Name="ThemeSeedRowLabel" Text="Brand Theme Color" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="SeedXmusicBtn" Tag="xmusic" Width="28" Height="28" CornerRadius="14" Style="{StaticResource GhostIconBtnStyle}" Click="OnSelectThemeSeedClick">
                                             <Ellipse Width="20" Height="20" Fill="#FF4DAF7C" />
                                         </Button>
-                                        <Button x:Name="SeedOceanBtn" Tag="ocean" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                        <Button x:Name="SeedOceanBtn" Tag="ocean" Width="28" Height="28" CornerRadius="14" Style="{StaticResource GhostIconBtnStyle}" Click="OnSelectThemeSeedClick">
                                             <Ellipse Width="20" Height="20" Fill="#FF3B82CE" />
                                         </Button>
-                                        <Button x:Name="SeedIrisBtn" Tag="iris" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                        <Button x:Name="SeedIrisBtn" Tag="iris" Width="28" Height="28" CornerRadius="14" Style="{StaticResource GhostIconBtnStyle}" Click="OnSelectThemeSeedClick">
                                             <Ellipse Width="20" Height="20" Fill="#FF7C5CCC" />
                                         </Button>
-                                        <Button x:Name="SeedCoralBtn" Tag="coral" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                        <Button x:Name="SeedCoralBtn" Tag="coral" Width="28" Height="28" CornerRadius="14" Style="{StaticResource GhostIconBtnStyle}" Click="OnSelectThemeSeedClick">
                                             <Ellipse Width="20" Height="20" Fill="#FFDA5C72" />
                                         </Button>
-                                        <Button x:Name="SeedAmberBtn" Tag="amber" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                        <Button x:Name="SeedAmberBtn" Tag="amber" Width="28" Height="28" CornerRadius="14" Style="{StaticResource GhostIconBtnStyle}" Click="OnSelectThemeSeedClick">
                                             <Ellipse Width="20" Height="20" Fill="#FFD4842A" />
                                         </Button>
-                                        <Button x:Name="SeedSlateBtn" Tag="slate" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                        <Button x:Name="SeedSlateBtn" Tag="slate" Width="28" Height="28" CornerRadius="14" Style="{StaticResource GhostIconBtnStyle}" Click="OnSelectThemeSeedClick">
                                             <Ellipse Width="20" Height="20" Fill="#FF5C7682" />
                                         </Button>
                                     </StackPanel>
@@ -769,21 +1289,29 @@
                         </Border>
 
                         <!-- Custom Source Import -->
-                        <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="10">
-                                <TextBlock x:Name="CustomSourceCardTitle" Text="Custom Music Source (QuickJS-NG)" FontSize="14" FontWeight="SemiBold" />
-                                <TextBlock x:Name="SdkStatusText" FontSize="12" Opacity="0.78" TextWrapping="Wrap" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock x:Name="CustomSourceCardTitle" Text="Custom Music Source (QuickJS-NG)" FontSize="14.5" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SdkStatusText" FontSize="12" Opacity="0.68" TextWrapping="Wrap" />
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="CustomSourceUrlBox" Grid.Column="0" PlaceholderText="Paste custom source script URL (https://…)" />
-                                    <Button x:Name="LoadCustomSourceBtn" Grid.Column="1" Content="Load Source" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnLoadCustomSourceClick" />
+                                    <TextBox x:Name="CustomSourceUrlBox" Grid.Column="0" CornerRadius="12" PlaceholderText="Paste custom source script URL (https://…)" />
+                                    <Button x:Name="LoadCustomSourceBtn" Grid.Column="1" Content="Load Source" Style="{StaticResource ActiveChipBtnStyle}" Padding="16,7" Click="OnLoadCustomSourceClick" />
                                 </Grid>
-                                <TextBlock x:Name="CustomSourceStatusText" FontSize="12" Opacity="0.8" />
-                                <ToggleSwitch x:Name="AutoFailoverToggle" Header="Auto-failover across backup sources &amp; quality tiers" IsOn="True" Toggled="OnAutoFailoverToggled" />
-                                <ListView x:Name="CustomSourcesList" MaxHeight="140" SelectionMode="Single" SelectionChanged="OnCustomSourceSelected">
+                                <TextBlock x:Name="CustomSourceStatusText" FontSize="12" Opacity="0.78" />
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="AutoFailoverRowLabel" Text="Auto-failover across backup sources &amp; quality tiers" VerticalAlignment="Center" FontSize="13" Opacity="0.82" TextWrapping="Wrap" />
+                                    <ToggleSwitch x:Name="AutoFailoverToggle" Grid.Column="1" MinWidth="0" IsOn="True" Toggled="OnAutoFailoverToggled" />
+                                </Grid>
+                                <ListView x:Name="CustomSourcesList" MaxHeight="140" SelectionMode="Single" ItemContainerStyle="{StaticResource TrackRowContainerStyle}" SelectionChanged="OnCustomSourceSelected">
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="models:CustomSourceRowVm">
                                             <Grid Padding="4,4" ColumnSpacing="10">
@@ -792,27 +1320,33 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0" Text="{x:Bind Name}" FontSize="12.5" FontWeight="Medium" />
-                                                <TextBlock Grid.Column="1" Text="{x:Bind StatusText}" FontSize="11" Opacity="0.68" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind StatusText}" FontSize="11" Opacity="0.65" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
-                                <Button x:Name="RemoveCustomSourceBtn" Content="Remove Selected Source" CornerRadius="14" Click="OnRemoveCustomSourceClick" />
+                                <Button x:Name="RemoveCustomSourceBtn" Content="Remove Selected Source" Style="{StaticResource SoftChipBtnStyle}" HorizontalAlignment="Left" Click="OnRemoveCustomSourceClick" />
                             </StackPanel>
                         </Border>
 
                         <!-- 5-Band Parametric EQ & DSP -->
-                        <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="10">
-                                <TextBlock x:Name="EqCardTitle" Text="Equalizer &amp; Audio DSP (64-bit)" FontSize="14" FontWeight="SemiBold" />
-                                <ToggleSwitch x:Name="EqEnabledToggle" Header="Enable 5-Band Parametric EQ" Toggled="OnEqToggleChanged" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="EqCardTitle" Text="Equalizer &amp; Audio DSP (64-bit)" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <ToggleSwitch x:Name="EqEnabledToggle" Grid.Column="1" MinWidth="0" Toggled="OnEqToggleChanged" />
+                                </Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <Button x:Name="EqPresetFlatBtn" Tag="flat" Content="Flat" CornerRadius="14" Click="OnSelectEqPresetClick" />
-                                    <Button x:Name="EqPresetBassBtn" Tag="bass" Content="Bass" CornerRadius="14" Click="OnSelectEqPresetClick" />
-                                    <Button x:Name="EqPresetVocalBtn" Tag="vocal" Content="Vocal" CornerRadius="14" Click="OnSelectEqPresetClick" />
-                                    <Button x:Name="EqPresetEdmBtn" Tag="electronic" Content="EDM" CornerRadius="14" Click="OnSelectEqPresetClick" />
-                                    <Button x:Name="EqPresetRockBtn" Tag="rock" Content="Rock" CornerRadius="14" Click="OnSelectEqPresetClick" />
-                                    <Button x:Name="EqPresetClassicalBtn" Tag="classical" Content="Classical" CornerRadius="14" Click="OnSelectEqPresetClick" />
+                                    <Button x:Name="EqPresetFlatBtn" Tag="flat" Content="Flat" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEqPresetClick" />
+                                    <Button x:Name="EqPresetBassBtn" Tag="bass" Content="Bass" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEqPresetClick" />
+                                    <Button x:Name="EqPresetVocalBtn" Tag="vocal" Content="Vocal" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEqPresetClick" />
+                                    <Button x:Name="EqPresetEdmBtn" Tag="electronic" Content="EDM" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEqPresetClick" />
+                                    <Button x:Name="EqPresetRockBtn" Tag="rock" Content="Rock" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEqPresetClick" />
+                                    <Button x:Name="EqPresetClassicalBtn" Tag="classical" Content="Classical" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEqPresetClick" />
                                 </StackPanel>
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
@@ -823,23 +1357,23 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
-                                        <TextBlock Text="60 Hz" FontSize="11" Opacity="0.7" HorizontalAlignment="Center" />
+                                        <TextBlock Text="60 Hz" FontSize="11" Opacity="0.65" HorizontalAlignment="Center" />
                                         <Slider x:Name="EqBand0Slider" Minimum="-12" Maximum="12" Value="0" ValueChanged="OnEqSliderChanged" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Text="230 Hz" FontSize="11" Opacity="0.7" HorizontalAlignment="Center" />
+                                        <TextBlock Text="230 Hz" FontSize="11" Opacity="0.65" HorizontalAlignment="Center" />
                                         <Slider x:Name="EqBand1Slider" Minimum="-12" Maximum="12" Value="0" ValueChanged="OnEqSliderChanged" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Spacing="2">
-                                        <TextBlock Text="910 Hz" FontSize="11" Opacity="0.7" HorizontalAlignment="Center" />
+                                        <TextBlock Text="910 Hz" FontSize="11" Opacity="0.65" HorizontalAlignment="Center" />
                                         <Slider x:Name="EqBand2Slider" Minimum="-12" Maximum="12" Value="0" ValueChanged="OnEqSliderChanged" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="3" Spacing="2">
-                                        <TextBlock Text="3.6 kHz" FontSize="11" Opacity="0.7" HorizontalAlignment="Center" />
+                                        <TextBlock Text="3.6 kHz" FontSize="11" Opacity="0.65" HorizontalAlignment="Center" />
                                         <Slider x:Name="EqBand3Slider" Minimum="-12" Maximum="12" Value="0" ValueChanged="OnEqSliderChanged" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="4" Spacing="2">
-                                        <TextBlock Text="14 kHz" FontSize="11" Opacity="0.7" HorizontalAlignment="Center" />
+                                        <TextBlock Text="14 kHz" FontSize="11" Opacity="0.65" HorizontalAlignment="Center" />
                                         <Slider x:Name="EqBand4Slider" Minimum="-12" Maximum="12" Value="0" ValueChanged="OnEqSliderChanged" />
                                     </StackPanel>
                                 </Grid>
@@ -849,87 +1383,135 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="2">
-                                        <TextBlock x:Name="BassBoostLabel" Text="Bass Boost (85Hz)" FontSize="11.5" Opacity="0.75" />
+                                        <TextBlock x:Name="BassBoostLabel" Text="Bass Boost (85Hz)" FontSize="11.5" Opacity="0.72" />
                                         <Slider x:Name="BassBoostSlider" Minimum="0" Maximum="1000" Value="0" ValueChanged="OnEqSliderChanged" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock x:Name="LoudnessGainLabel" Text="Loudness Gain" FontSize="11.5" Opacity="0.75" />
+                                        <TextBlock x:Name="LoudnessGainLabel" Text="Loudness Gain" FontSize="11.5" Opacity="0.72" />
                                         <Slider x:Name="LoudnessSlider" Minimum="0" Maximum="1500" Value="0" ValueChanged="OnEqSliderChanged" />
                                     </StackPanel>
                                 </Grid>
-                                <ToggleSwitch x:Name="VolumeNormToggle" Header="Adaptive Loudness Normalization" Toggled="OnEqToggleChanged" />
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="VolumeNormRowLabel" Text="Adaptive Loudness Normalization" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="VolumeNormToggle" Grid.Column="1" MinWidth="0" Toggled="OnEqToggleChanged" />
+                                </Grid>
                             </StackPanel>
                         </Border>
 
                         <!-- Cloud Sync & Backup -->
-                        <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="10">
-                                <TextBlock x:Name="CloudSyncCardTitle" Text="Cloud Sync &amp; Backup (6 Modules)" FontSize="14" FontWeight="SemiBold" />
-                                <TextBlock x:Name="SyncStatusText" Text="Not paired with sync-server" FontSize="12" Opacity="0.78" TextWrapping="Wrap" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock x:Name="CloudSyncCardTitle" Text="Cloud Sync &amp; Backup (6 Modules)" FontSize="14.5" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SyncStatusText" Text="Not paired with sync-server" FontSize="12" Opacity="0.70" TextWrapping="Wrap" />
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2*" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="SyncServerUrlBox" Grid.Column="0" PlaceholderText="https://sync.example.com" />
-                                    <PasswordBox x:Name="SyncSecretBox" Grid.Column="1" PlaceholderText="Pair code / key" />
-                                    <TextBox x:Name="SyncDeviceNameBox" Grid.Column="2" PlaceholderText="Device name" />
+                                    <TextBox x:Name="SyncServerUrlBox" Grid.Column="0" CornerRadius="12" PlaceholderText="https://sync.example.com" />
+                                    <PasswordBox x:Name="SyncSecretBox" Grid.Column="1" CornerRadius="12" PlaceholderText="Pair code / key" />
+                                    <TextBox x:Name="SyncDeviceNameBox" Grid.Column="2" CornerRadius="12" PlaceholderText="Device name" />
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="SyncPairBtn" Content="Pair &amp; Sync" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnSyncPairClick" />
-                                    <Button x:Name="SyncNowBtn" Content="Sync Now" CornerRadius="14" Click="OnSyncNowClick" />
-                                    <Button x:Name="SyncUnpairBtn" Content="Unpair" CornerRadius="14" Click="OnSyncUnpairClick" />
+                                    <Button x:Name="SyncPairBtn" Content="Pair &amp; Sync" Style="{StaticResource ActiveChipBtnStyle}" Click="OnSyncPairClick" />
+                                    <Button x:Name="SyncNowBtn" Content="Sync Now" Style="{StaticResource SoftChipBtnStyle}" Click="OnSyncNowClick" />
+                                    <Button x:Name="SyncUnpairBtn" Content="Unpair" Style="{StaticResource SoftChipBtnStyle}" Click="OnSyncUnpairClick" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="ExportBackupBtn" Content="Export Backup" CornerRadius="14" Click="OnExportBackupClick" />
-                                    <Button x:Name="ImportBackupBtn" Content="Import Latest Backup" CornerRadius="14" Click="OnImportBackupClick" />
+                                    <Button x:Name="ExportBackupBtn" Content="Export Backup" Style="{StaticResource SoftChipBtnStyle}" Click="OnExportBackupClick" />
+                                    <Button x:Name="ImportBackupBtn" Content="Import Latest Backup" Style="{StaticResource SoftChipBtnStyle}" Click="OnImportBackupClick" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
 
                         <!-- Desktop Integration (Tray, Lyrics, Hotkeys) -->
-                        <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
-                            <StackPanel Spacing="10">
-                                <TextBlock x:Name="DesktopIntegrationTitle" Text="Desktop Integration &amp; Hotkeys" FontSize="14" FontWeight="SemiBold" />
-                                <ToggleSwitch x:Name="DesktopLyricsToggle" Header="Desktop Floating Lyrics (Always-on-top)" Toggled="OnDesktopLyricsToggled" />
-                                <ToggleSwitch x:Name="DesktopLyricsLockToggle" Header="Lock Desktop Lyrics (Click-through)" Toggled="OnDesktopLyricsLockToggled" />
-                                <ToggleSwitch x:Name="MinimizeToTrayToggle" Header="Minimize to System Tray when closing window" Toggled="OnMinimizeToTrayToggled" />
-                                <ToggleSwitch x:Name="GlobalHotkeysToggle" Header="Global Hotkeys (Ctrl+Alt+Space / ← / → / L)" IsOn="True" Toggled="OnGlobalHotkeysToggled" />
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock x:Name="DesktopIntegrationTitle" Text="Desktop Integration &amp; Hotkeys" FontSize="14.5" FontWeight="SemiBold" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="DesktopLyricsRowLabel" Text="Desktop Floating Lyrics (Always-on-top)" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="DesktopLyricsToggle" Grid.Column="1" MinWidth="0" Toggled="OnDesktopLyricsToggled" />
+                                </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="DesktopLyricsLockRowLabel" Text="Lock Desktop Lyrics (Click-through)" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="DesktopLyricsLockToggle" Grid.Column="1" MinWidth="0" Toggled="OnDesktopLyricsLockToggled" />
+                                </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="MinimizeToTrayRowLabel" Text="Minimize to System Tray when closing window" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="MinimizeToTrayToggle" Grid.Column="1" MinWidth="0" Toggled="OnMinimizeToTrayToggled" />
+                                </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="GlobalHotkeysRowLabel" Text="Global Hotkeys (Ctrl+Alt+Space / ← / → / L)" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="GlobalHotkeysToggle" Grid.Column="1" MinWidth="0" IsOn="True" Toggled="OnGlobalHotkeysToggled" />
+                                </Grid>
                             </StackPanel>
                         </Border>
 
                         <!-- Audio & Motion -->
-                        <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="12">
-                                <TextBlock x:Name="AudioMotionCardTitle" Text="Audio &amp; Motion" FontSize="14" FontWeight="SemiBold" />
-                                <ToggleSwitch x:Name="WasapiExclusiveToggle" Header="WASAPI Exclusive Mode (Bit-perfect Hi-Fi)" Toggled="OnWasapiExclusiveToggled" />
+                                <TextBlock x:Name="AudioMotionCardTitle" Text="Audio &amp; Motion" FontSize="14.5" FontWeight="SemiBold" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ProgressEffectRowLabel" Text="Progress Bar Effect" VerticalAlignment="Center" FontSize="12.5" Opacity="0.82" />
+                                    <TextBlock x:Name="WasapiExclusiveRowLabel" Text="WASAPI Exclusive Mode (Bit-perfect Hi-Fi)" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="WasapiExclusiveToggle" Grid.Column="1" MinWidth="0" Toggled="OnWasapiExclusiveToggled" />
+                                </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ProgressEffectRowLabel" Text="Progress Bar Effect" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="EffectWaveBtn" Content="Wave" CornerRadius="14" Click="OnSelectEffectWave" />
-                                        <Button x:Name="EffectBarsBtn" Content="Spectrum" CornerRadius="14" Click="OnSelectEffectBars" />
-                                        <Button x:Name="EffectOffBtn" Content="Static" CornerRadius="14" Click="OnSelectEffectOff" />
+                                        <Button x:Name="EffectWaveBtn" Content="Wave" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEffectWave" />
+                                        <Button x:Name="EffectBarsBtn" Content="Spectrum" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEffectBars" />
+                                        <Button x:Name="EffectOffBtn" Content="Static" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectEffectOff" />
                                     </StackPanel>
                                 </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="InterfaceMotionRowLabel" Text="Interface Motion" VerticalAlignment="Center" FontSize="12.5" Opacity="0.82" />
-                                    <Button x:Name="ToggleMotionBtn" Grid.Column="1" Content="Motion: Lively" CornerRadius="14" Click="OnToggleMotionClick" />
+                                    <TextBlock x:Name="InterfaceMotionRowLabel" Text="Interface Motion" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <Button x:Name="ToggleMotionBtn" Grid.Column="1" Content="Motion: Lively" Style="{StaticResource SoftChipBtnStyle}" Click="OnToggleMotionClick" />
                                 </Grid>
-                                <TextBlock x:Name="MotionStatusText" FontSize="11.5" Opacity="0.68" />
+                                <TextBlock x:Name="MotionStatusText" FontSize="11.5" Opacity="0.58" />
                             </StackPanel>
                         </Border>
 
                         <!-- Real Velopack Auto-Update Card -->
-                        <Border x:Name="UpdateCard" CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Border x:Name="UpdateCard" Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="12">
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
@@ -939,70 +1521,90 @@
                                     </Grid.ColumnDefinitions>
                                     <Ellipse x:Name="UpdateCardDot" Grid.Column="0" Width="8" Height="8" Fill="#FFE5484D" Visibility="Collapsed" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock x:Name="UpdateStatusTitle" Text="App Updates" FontSize="13.5" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="UpdateVersionSubtitle" FontSize="11.5" Opacity="0.72" />
+                                        <TextBlock x:Name="UpdateStatusTitle" Text="App Updates" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="UpdateVersionSubtitle" FontSize="12" Opacity="0.65" />
                                     </StackPanel>
-                                    <Button x:Name="UpdatePrimaryBtn" Grid.Column="2" Content="Check for Updates" CornerRadius="16" Click="OnUpdatePrimaryActionClick" />
+                                    <Button x:Name="UpdatePrimaryBtn" Grid.Column="2" Content="Check for Updates" Style="{StaticResource ActiveChipBtnStyle}" Click="OnUpdatePrimaryActionClick" />
                                 </Grid>
 
                                 <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" />
                                 <TextBlock x:Name="UpdateErrorText" FontSize="11.5" Foreground="#FFFF6961" TextWrapping="Wrap" Visibility="Collapsed" />
 
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="UpdateChannelRowLabel" Text="Update Channel" VerticalAlignment="Center" FontSize="12.5" Opacity="0.8" />
+                                    <TextBlock x:Name="UpdateChannelRowLabel" Text="Update Channel" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="ChannelStableBtn" Content="Stable" CornerRadius="14" Click="OnSelectStableChannelClick" />
-                                        <Button x:Name="ChannelDevBtn" Content="Dev Preview" CornerRadius="14" Click="OnSelectDevChannelClick" />
+                                        <Button x:Name="ChannelStableBtn" Content="Stable" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectStableChannelClick" />
+                                        <Button x:Name="ChannelDevBtn" Content="Dev Preview" Style="{StaticResource SoftChipBtnStyle}" Click="OnSelectDevChannelClick" />
                                     </StackPanel>
                                 </Grid>
-
-                                <ToggleSwitch x:Name="AutoCheckToggle" Header="Automatically check for updates" Toggled="OnAutoCheckToggled" />
-                                <ToggleSwitch x:Name="AutoDownloadToggle" Header="Download in background and install on quit" Toggled="OnAutoDownloadToggled" />
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="AutoCheckRowLabel" Text="Automatically check for updates" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="AutoCheckToggle" Grid.Column="1" MinWidth="0" Toggled="OnAutoCheckToggled" />
+                                </Grid>
+                                <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="AutoDownloadRowLabel" Text="Download in background and install on quit" VerticalAlignment="Center" FontSize="13" Opacity="0.82" />
+                                    <ToggleSwitch x:Name="AutoDownloadToggle" Grid.Column="1" MinWidth="0" Toggled="OnAutoDownloadToggled" />
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- Floating Track Comments Drawer above the dock -->
+                <!-- Floating Track Comments Glass Drawer above the dock -->
                 <Border
                     x:Name="CommentsCard"
                     Width="380"
                     MaxHeight="480"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
-                    Margin="0,0,24,92"
-                    CornerRadius="18"
-                    Padding="14"
+                    Margin="0,0,26,98"
+                    CornerRadius="20"
+                    Padding="16"
                     Visibility="Collapsed"
-                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <Grid RowSpacing="8">
+                    Background="{ThemeResource DockGlassBrush}"
+                    BorderBrush="{ThemeResource DockBorderBrush}"
+                    BorderThickness="1"
+                    Translation="0,0,32">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <Grid RowSpacing="10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <Grid Grid.Row="0">
-                            <TextBlock x:Name="CommentsCardTitle" Text="Comments" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <Button x:Name="CloseCommentsBtn" Content="✕" HorizontalAlignment="Right" CornerRadius="12" Padding="8,2" Click="OnToggleCommentsClick" />
+                            <TextBlock x:Name="CommentsCardTitle" Text="Comments" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button x:Name="CloseCommentsBtn" Content="✕" HorizontalAlignment="Right" Width="28" Height="28" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleCommentsClick" />
                         </Grid>
                         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
-                            <Button x:Name="CommentsHotBtn" Content="Hot" CornerRadius="12" Click="OnCommentsHotClick" />
-                            <Button x:Name="CommentsLatestBtn" Content="Latest" CornerRadius="12" Click="OnCommentsLatestClick" />
+                            <Button x:Name="CommentsHotBtn" Content="Hot" Style="{StaticResource ActiveChipBtnStyle}" Padding="11,4" FontSize="12" Click="OnCommentsHotClick" />
+                            <Button x:Name="CommentsLatestBtn" Content="Latest" Style="{StaticResource SoftChipBtnStyle}" Padding="11,4" FontSize="12" Click="OnCommentsLatestClick" />
                             <ProgressRing x:Name="CommentsSpinner" Width="16" Height="16" IsActive="False" Visibility="Collapsed" Margin="6,0,0,0" />
                         </StackPanel>
-                        <ListView x:Name="CommentsListView" Grid.Row="2" SelectionMode="None">
+                        <ListView x:Name="CommentsListView" Grid.Row="2" SelectionMode="None" ItemContainerStyle="{StaticResource TrackRowContainerStyle}">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:CommentRowVm">
-                                    <StackPanel Padding="4,6" Spacing="3">
+                                    <StackPanel Padding="2,6" Spacing="3">
                                         <TextBlock Text="{x:Bind UserName}" FontSize="12" FontWeight="SemiBold" Opacity="0.82" />
                                         <TextBlock Text="{x:Bind Text}" FontSize="12.5" TextWrapping="Wrap" />
-                                        <TextBlock Text="{x:Bind MetaText}" FontSize="10.5" Opacity="0.55" />
+                                        <TextBlock Text="{x:Bind MetaText}" FontSize="10.5" Opacity="0.52" />
                                     </StackPanel>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -1010,35 +1612,39 @@
                     </Grid>
                 </Border>
 
-                <!-- Floating Up Next Queue Card above the dock (zero content reflow) -->
+                <!-- Floating Up Next Queue Glass Card above the dock -->
                 <Border
                     x:Name="QueueCard"
                     Width="340"
                     MaxHeight="460"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
-                    Margin="0,0,24,92"
-                    CornerRadius="18"
-                    Padding="14"
+                    Margin="0,0,26,98"
+                    CornerRadius="20"
+                    Padding="16"
                     Visibility="Collapsed"
-                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                    <Grid RowSpacing="8">
+                    Background="{ThemeResource DockGlassBrush}"
+                    BorderBrush="{ThemeResource DockBorderBrush}"
+                    BorderThickness="1"
+                    Translation="0,0,32">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
+                    <Grid RowSpacing="10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <Grid Grid.Row="0">
-                            <TextBlock x:Name="QueueCardTitle" Text="Up Next" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            <Button Content="✕" HorizontalAlignment="Right" CornerRadius="12" Padding="8,2" Click="OnToggleQueueClick" />
+                            <TextBlock x:Name="QueueCardTitle" Text="Up Next" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="✕" HorizontalAlignment="Right" Width="28" Height="28" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleQueueClick" />
                         </Grid>
-                        <ListView x:Name="QueueListView" Grid.Row="1" IsItemClickEnabled="True" ItemClick="OnQueueTrackClick">
+                        <ListView x:Name="QueueListView" Grid.Row="1" IsItemClickEnabled="True" ItemContainerStyle="{StaticResource TrackRowContainerStyle}" ItemClick="OnQueueTrackClick">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="models:TrackRowVm">
-                                    <StackPanel Padding="4,4" Spacing="1">
+                                    <StackPanel Padding="2,5" Spacing="1">
                                         <TextBlock Text="{x:Bind Name}" FontSize="12.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                        <TextBlock Text="{x:Bind Singer}" FontSize="11" Opacity="0.65" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock Text="{x:Bind Singer}" FontSize="11" Opacity="0.60" TextTrimming="CharacterEllipsis" MaxLines="1" />
                                     </StackPanel>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -1046,26 +1652,30 @@
                     </Grid>
                 </Border>
 
-                <!-- Floating Acrylic Player Dock -->
+                <!-- Liquid Glass Floating Capsule Player Dock -->
                 <Border
                     x:Name="FloatingDock"
-                    Height="72"
-                    MaxWidth="860"
+                    Height="76"
+                    MaxWidth="880"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Bottom"
-                    Margin="24,0,24,14"
-                    CornerRadius="18"
-                    Padding="12,6"
-                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                    Margin="26,0,26,16"
+                    CornerRadius="22"
+                    Padding="14,7,14,5"
+                    Background="{ThemeResource DockGlassBrush}"
+                    BorderBrush="{ThemeResource DockBorderBrush}"
+                    BorderThickness="1"
+                    Translation="0,0,28">
+                    <Border.Shadow>
+                        <ThemeShadow />
+                    </Border.Shadow>
                     <Grid RowSpacing="2">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*" />
-                            <RowDefinition Height="16" />
+                            <RowDefinition Height="14" />
                         </Grid.RowDefinitions>
 
-                        <Grid Grid.Row="0" ColumnSpacing="12">
+                        <Grid Grid.Row="0" ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -1078,16 +1688,16 @@
                                 x:Name="DockCoverButton"
                                 AutomationProperties.Name="Open Now Playing"
                                 Grid.Column="0"
-                                Width="42"
-                                Height="42"
+                                Width="44"
+                                Height="44"
                                 Padding="0"
                                 BorderThickness="0"
                                 Background="Transparent"
                                 HorizontalContentAlignment="Stretch"
                                 VerticalContentAlignment="Stretch"
-                                CornerRadius="9"
+                                CornerRadius="10"
                                 Click="OnToggleNowPlayingClick">
-                                <Border CornerRadius="9" Background="#FF4DAF7C">
+                                <Border CornerRadius="10" Background="{ThemeResource AccentFillColorDefaultBrush}">
                                     <Grid>
                                         <FontIcon Glyph="&#xE8D6;" FontSize="18" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         <Image x:Name="DockCoverImage" Stretch="UniformToFill" />
@@ -1096,54 +1706,56 @@
                             </Button>
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                <TextBlock x:Name="DockTrackTitle" Text="Not Playing" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                                <TextBlock x:Name="DockTrackSubtitle" Text="Select a song to play" FontSize="11" Opacity="0.68" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <TextBlock x:Name="DockTrackTitle" Text="Not Playing" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                <TextBlock x:Name="DockTrackSubtitle" Text="Select a song to play" FontSize="11.5" Opacity="0.60" TextTrimming="CharacterEllipsis" MaxLines="1" />
                             </StackPanel>
 
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Button x:Name="PlayModeBtn" AutomationProperties.Name="Cycle Play Mode" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnCyclePlayModeClick">
-                                    <FontIcon x:Name="PlayModeIcon" Glyph="&#xE8EE;" FontSize="12" />
+                            <!-- Hero Frameless Playback Transport -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button x:Name="PlayModeBtn" AutomationProperties.Name="Cycle Play Mode" Width="32" Height="32" Style="{StaticResource GhostIconBtnStyle}" Click="OnCyclePlayModeClick">
+                                    <FontIcon x:Name="PlayModeIcon" Glyph="&#xE8EE;" FontSize="13" Opacity="0.78" />
                                 </Button>
-                                <Button x:Name="PrevBtn" AutomationProperties.Name="Previous Track" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnPrevClick">
-                                    <FontIcon Glyph="&#xE892;" FontSize="12" />
+                                <Button x:Name="PrevBtn" AutomationProperties.Name="Previous Track" Width="34" Height="34" Style="{StaticResource GhostIconBtnStyle}" Click="OnPrevClick">
+                                    <FontIcon Glyph="&#xE892;" FontSize="13.5" />
                                 </Button>
-                                <Button x:Name="PlayPauseBtn" AutomationProperties.Name="Play or Pause" Width="34" Height="34" CornerRadius="17" Padding="0" Style="{StaticResource AccentButtonStyle}" Click="OnTogglePlayClick">
-                                    <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="13" />
+                                <Button x:Name="PlayPauseBtn" AutomationProperties.Name="Play or Pause" Width="38" Height="38" CornerRadius="19" Padding="0" Style="{StaticResource ActiveChipBtnStyle}" Margin="4,0" Click="OnTogglePlayClick">
+                                    <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="14.5" Foreground="White" />
                                 </Button>
-                                <Button x:Name="NextBtn" AutomationProperties.Name="Next Track" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnNextClick">
-                                    <FontIcon Glyph="&#xE893;" FontSize="12" />
+                                <Button x:Name="NextBtn" AutomationProperties.Name="Next Track" Width="34" Height="34" Style="{StaticResource GhostIconBtnStyle}" Click="OnNextClick">
+                                    <FontIcon Glyph="&#xE893;" FontSize="13.5" />
+                                </Button>
+                                <Button x:Name="DockFavoriteBtn" AutomationProperties.Name="Toggle Favorite" Width="32" Height="32" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleFavoriteClick">
+                                    <FontIcon x:Name="DockFavoriteIcon" Glyph="&#xEB51;" FontSize="13.5" Opacity="0.82" />
                                 </Button>
                             </StackPanel>
 
-                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <Button x:Name="DockFavoriteBtn" AutomationProperties.Name="Toggle Favorite" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleFavoriteClick">
-                                    <FontIcon x:Name="DockFavoriteIcon" Glyph="&#xEB51;" FontSize="12.5" />
+                            <!-- Frameless Utility Controls + Volume -->
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock x:Name="DockTimeText" Text="00:00 / 00:00" FontSize="11" Opacity="0.58" VerticalAlignment="Center" Margin="0,0,4,0" Typography.NumeralAlignment="Tabular" />
+                                <Slider x:Name="VolumeSlider" AutomationProperties.Name="Volume" Width="74" Minimum="0" Maximum="100" Value="85" VerticalAlignment="Center" Margin="0,0,4,0" ValueChanged="OnVolumeChanged" />
+                                <Button x:Name="DockLyricsBtn" AutomationProperties.Name="Desktop Lyrics" Width="32" Height="32" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleDesktopLyricsClick">
+                                    <FontIcon Glyph="&#xE8D2;" FontSize="13" Opacity="0.78" />
                                 </Button>
-                                <TextBlock x:Name="DockTimeText" Text="00:00 / 00:00" FontSize="11" Opacity="0.68" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
-                                <Slider x:Name="VolumeSlider" AutomationProperties.Name="Volume" Width="74" Minimum="0" Maximum="100" Value="85" VerticalAlignment="Center" ValueChanged="OnVolumeChanged" />
-                                <Button x:Name="DockLyricsBtn" AutomationProperties.Name="Desktop Lyrics" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleDesktopLyricsClick">
-                                    <FontIcon Glyph="&#xE8D2;" FontSize="12.5" />
+                                <Button x:Name="DockMiniPlayerBtn" AutomationProperties.Name="Mini Player" Width="32" Height="32" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleMiniPlayerClick">
+                                    <FontIcon Glyph="&#xE944;" FontSize="13" Opacity="0.78" />
                                 </Button>
-                                <Button x:Name="DockMiniPlayerBtn" AutomationProperties.Name="Mini Player" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleMiniPlayerClick">
-                                    <FontIcon Glyph="&#xE944;" FontSize="12.5" />
+                                <Button x:Name="DockCommentsBtn" AutomationProperties.Name="Toggle Comments" Width="32" Height="32" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleCommentsClick">
+                                    <FontIcon Glyph="&#xE8BD;" FontSize="13" Opacity="0.78" />
                                 </Button>
-                                <Button x:Name="DockCommentsBtn" AutomationProperties.Name="Toggle Comments" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleCommentsClick">
-                                    <FontIcon Glyph="&#xE8BD;" FontSize="12.5" />
-                                </Button>
-                                <Button x:Name="QueueBtn" AutomationProperties.Name="Toggle Queue" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleQueueClick">
-                                    <FontIcon Glyph="&#xE90B;" FontSize="12.5" />
+                                <Button x:Name="QueueBtn" AutomationProperties.Name="Toggle Queue" Width="32" Height="32" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleQueueClick">
+                                    <FontIcon Glyph="&#xE90B;" FontSize="13" Opacity="0.78" />
                                 </Button>
                             </StackPanel>
                         </Grid>
 
-                        <visuals:ProgressEffectView x:Name="DockProgressBar" Grid.Row="1" Height="16" />
+                        <visuals:ProgressEffectView x:Name="DockProgressBar" Grid.Row="1" Height="14" Margin="4,0" />
                     </Grid>
                 </Border>
             </Grid>
         </Grid>
 
-        <!-- Persistent full-bleed Immersive Now Playing Overlay (Collapsed when closed = zero idle GPU/layout) -->
-        <Grid x:Name="NowPlayingOverlay" Background="#FF0E1614" Visibility="Collapsed" IsHitTestVisible="False">
+        <!-- Persistent full-bleed Immersive Now Playing Overlay -->
+        <Grid x:Name="NowPlayingOverlay" Background="#FF0D1412" Visibility="Collapsed" IsHitTestVisible="False">
             <visuals:FluidBgView x:Name="FluidBg" />
 
             <Grid x:Name="NowPlayingContentGrid" Padding="48,52,48,36">
@@ -1153,13 +1765,17 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Left column: flying artwork + controls -->
-                <StackPanel x:Name="NowPlayingLeftCol" Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="18" Width="340">
+                <StackPanel x:Name="NowPlayingLeftCol" Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="20" Width="340">
                     <Border
                         x:Name="NowPlayingCover"
                         Width="320"
                         Height="320"
-                        CornerRadius="18"
-                        Background="#FF4DAF7C">
+                        CornerRadius="20"
+                        Background="#FF4DAF7C"
+                        Translation="0,0,36">
+                        <Border.Shadow>
+                            <ThemeShadow />
+                        </Border.Shadow>
                         <Grid>
                             <FontIcon Glyph="&#xE8D6;" FontSize="96" Foreground="White" />
                             <Image x:Name="NowPlayingCoverImage" Stretch="UniformToFill" />
@@ -1168,29 +1784,29 @@
 
                     <StackPanel x:Name="NowPlayingMeta" Spacing="10">
                         <StackPanel Spacing="3">
-                            <TextBlock x:Name="NowPlayingTitle" Text="Not Playing" FontSize="20" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="NowPlayingArtist" Text="" FontSize="13.5" Foreground="#CCFFFFFF" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="NowPlayingTitle" Text="Not Playing" FontSize="21" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="NowPlayingArtist" Text="" FontSize="13.5" Foreground="#BBFFFFFF" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center" />
                         </StackPanel>
 
-                        <visuals:ProgressEffectView x:Name="NowPlayingProgressBar" Height="24" />
+                        <visuals:ProgressEffectView x:Name="NowPlayingProgressBar" Height="22" />
 
                         <Grid>
-                            <TextBlock x:Name="NpElapsedText" Text="00:00" FontSize="11.5" Foreground="#BBFFFFFF" Typography.NumeralAlignment="Tabular" />
-                            <TextBlock x:Name="NpDurationText" Text="00:00" FontSize="11.5" Foreground="#BBFFFFFF" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock x:Name="NpElapsedText" Text="00:00" FontSize="11.5" Foreground="#AAFFFFFF" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock x:Name="NpDurationText" Text="00:00" FontSize="11.5" Foreground="#AAFFFFFF" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
                         </Grid>
 
                         <StackPanel Orientation="Horizontal" Spacing="14" HorizontalAlignment="Center">
-                            <Button x:Name="NpFavoriteBtn" AutomationProperties.Name="Favorite Track" Width="36" Height="36" CornerRadius="18" Padding="0" Background="#22FFFFFF" Foreground="White" Click="OnToggleFavoriteClick">
-                                <FontIcon x:Name="NpFavoriteIcon" Glyph="&#xEB51;" FontSize="14" />
+                            <Button x:Name="NpFavoriteBtn" AutomationProperties.Name="Favorite Track" Width="38" Height="38" CornerRadius="19" Padding="0" Background="#1CFFFFFF" Foreground="White" BorderThickness="0" Click="OnToggleFavoriteClick">
+                                <FontIcon x:Name="NpFavoriteIcon" Glyph="&#xEB51;" FontSize="14.5" />
                             </Button>
-                            <Button Width="36" Height="36" CornerRadius="18" Padding="0" Background="#22FFFFFF" Foreground="White" Click="OnPrevClick">
-                                <FontIcon Glyph="&#xE892;" FontSize="14" />
+                            <Button Width="38" Height="38" CornerRadius="19" Padding="0" Background="#1CFFFFFF" Foreground="White" BorderThickness="0" Click="OnPrevClick">
+                                <FontIcon Glyph="&#xE892;" FontSize="14.5" />
                             </Button>
-                            <Button x:Name="NpPlayPauseBtn" Width="48" Height="48" CornerRadius="24" Padding="0" Background="#FFFFFFFF" Foreground="#FF111111" Click="OnTogglePlayClick">
-                                <FontIcon x:Name="NpPlayPauseIcon" Glyph="&#xE768;" FontSize="18" />
+                            <Button x:Name="NpPlayPauseBtn" Width="52" Height="52" CornerRadius="26" Padding="0" Background="#FFFFFFFF" Foreground="#FF111111" BorderThickness="0" Click="OnTogglePlayClick">
+                                <FontIcon x:Name="NpPlayPauseIcon" Glyph="&#xE768;" FontSize="19" />
                             </Button>
-                            <Button Width="36" Height="36" CornerRadius="18" Padding="0" Background="#22FFFFFF" Foreground="White" Click="OnNextClick">
-                                <FontIcon Glyph="&#xE893;" FontSize="14" />
+                            <Button Width="38" Height="38" CornerRadius="19" Padding="0" Background="#1CFFFFFF" Foreground="White" BorderThickness="0" Click="OnNextClick">
+                                <FontIcon Glyph="&#xE893;" FontSize="14.5" />
                             </Button>
                         </StackPanel>
                     </StackPanel>
@@ -1209,8 +1825,10 @@
                         Content="Close (Esc)"
                         HorizontalAlignment="Right"
                         CornerRadius="16"
-                        Background="#28FFFFFF"
+                        Padding="14,6"
+                        Background="#22FFFFFF"
                         Foreground="White"
+                        BorderThickness="0"
                         Click="OnToggleNowPlayingClick" />
 
                     <ListView
@@ -1243,13 +1861,13 @@
             </Grid>
         </Grid>
 
-        <!-- Compact Always-On-Top Mini Player Mode -->
+        <!-- Compact Always-On-Top Liquid Glass Mini Player Mode -->
         <Grid x:Name="MiniPlayerShell" Visibility="Collapsed" Padding="14,34,14,12">
             <Border
-                CornerRadius="16"
+                CornerRadius="18"
                 Padding="12"
-                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                Background="{ThemeResource DockGlassBrush}"
+                BorderBrush="{ThemeResource DockBorderBrush}"
                 BorderThickness="1">
                 <Grid ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
@@ -1258,7 +1876,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Width="48" Height="48" CornerRadius="10" Background="#FF4DAF7C">
+                    <Border Grid.Column="0" Width="48" Height="48" CornerRadius="10" Background="{ThemeResource AccentFillColorDefaultBrush}">
                         <Grid>
                             <FontIcon Glyph="&#xE8D6;" FontSize="20" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <Image x:Name="MiniCoverImage" Stretch="UniformToFill" />
@@ -1267,42 +1885,46 @@
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                         <TextBlock x:Name="MiniTrackTitle" Text="Not Playing" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                        <TextBlock x:Name="MiniTrackArtist" Text="Select a song to play" FontSize="11.5" Opacity="0.7" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                        <TextBlock x:Name="MiniTrackArtist" Text="Select a song to play" FontSize="11.5" Opacity="0.65" TextTrimming="CharacterEllipsis" MaxLines="1" />
                     </StackPanel>
 
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <Button Width="28" Height="28" CornerRadius="14" Padding="0" Click="OnPrevClick">
-                            <FontIcon Glyph="&#xE892;" FontSize="11" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Width="30" Height="30" Style="{StaticResource GhostIconBtnStyle}" Click="OnPrevClick">
+                            <FontIcon Glyph="&#xE892;" FontSize="11.5" />
                         </Button>
-                        <Button Width="32" Height="32" CornerRadius="16" Padding="0" Style="{StaticResource AccentButtonStyle}" Click="OnTogglePlayClick">
-                            <FontIcon x:Name="MiniPlayPauseIcon" Glyph="&#xE768;" FontSize="12.5" />
+                        <Button Width="34" Height="34" CornerRadius="17" Padding="0" Style="{StaticResource ActiveChipBtnStyle}" Click="OnTogglePlayClick">
+                            <FontIcon x:Name="MiniPlayPauseIcon" Glyph="&#xE768;" FontSize="13" Foreground="White" />
                         </Button>
-                        <Button Width="28" Height="28" CornerRadius="14" Padding="0" Click="OnNextClick">
-                            <FontIcon Glyph="&#xE893;" FontSize="11" />
+                        <Button Width="30" Height="30" Style="{StaticResource GhostIconBtnStyle}" Click="OnNextClick">
+                            <FontIcon Glyph="&#xE893;" FontSize="11.5" />
                         </Button>
-                        <Button x:Name="MiniExpandBtn" AutomationProperties.Name="Expand Player" Width="28" Height="28" CornerRadius="14" Padding="0" Click="OnToggleMiniPlayerClick">
-                            <FontIcon Glyph="&#xE740;" FontSize="11" />
+                        <Button x:Name="MiniExpandBtn" AutomationProperties.Name="Expand Player" Width="30" Height="30" Style="{StaticResource GhostIconBtnStyle}" Click="OnToggleMiniPlayerClick">
+                            <FontIcon Glyph="&#xE740;" FontSize="11.5" />
                         </Button>
                     </StackPanel>
                 </Grid>
             </Border>
         </Grid>
 
-        <!-- Ctrl+K Command Palette Overlay -->
-        <Grid x:Name="CommandPaletteOverlay" Visibility="Collapsed" Background="#66000000">
+        <!-- Ctrl+K Command Palette Glass Overlay -->
+        <Grid x:Name="CommandPaletteOverlay" Visibility="Collapsed" Background="#5A000000">
             <Button HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="Transparent" BorderThickness="0" Click="OnCommandPaletteBackdropClick" />
             <Border
                 x:Name="CommandPaletteCard"
-                Width="460"
+                Width="480"
                 MaxHeight="420"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Top"
                 Margin="0,78,0,0"
-                CornerRadius="18"
-                Padding="14"
-                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1">
+                CornerRadius="20"
+                Padding="16"
+                Background="{ThemeResource DockGlassBrush}"
+                BorderBrush="{ThemeResource DockBorderBrush}"
+                BorderThickness="1"
+                Translation="0,0,40">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
                 <Grid RowSpacing="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -1311,6 +1933,7 @@
                     <TextBox
                         x:Name="CommandPaletteInput"
                         Grid.Row="0"
+                        CornerRadius="12"
                         PlaceholderText="Type a command or jump to page… (Esc to close)"
                         TextChanged="OnCommandPaletteInputChanged"
                         KeyDown="OnCommandPaletteKeyDown" />
@@ -1318,12 +1941,13 @@
                         x:Name="CommandPaletteList"
                         Grid.Row="1"
                         IsItemClickEnabled="True"
+                        ItemContainerStyle="{StaticResource TrackRowContainerStyle}"
                         ItemClick="OnCommandPaletteItemClick">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="models:CommandPaletteItemVm">
-                                <Grid Padding="6,6">
+                                <Grid Padding="4,6">
                                     <TextBlock Text="{x:Bind Title}" FontSize="13" VerticalAlignment="Center" />
-                                    <TextBlock Text="{x:Bind Shortcut}" FontSize="11" Opacity="0.55" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind Shortcut}" FontSize="11" Opacity="0.52" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -1332,19 +1956,23 @@
             </Border>
         </Grid>
 
-        <!-- Toast host -->
+        <!-- Floating Glass Toast -->
         <Border
             x:Name="ToastBanner"
             HorizontalAlignment="Center"
             VerticalAlignment="Top"
             Margin="0,16,0,0"
-            Padding="16,9"
+            Padding="18,9"
             CornerRadius="18"
             Visibility="Collapsed"
             IsHitTestVisible="False"
-            Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-            BorderBrush="#26FFFFFF"
-            BorderThickness="1">
+            Background="{ThemeResource DockGlassBrush}"
+            BorderBrush="{ThemeResource DockBorderBrush}"
+            BorderThickness="1"
+            Translation="0,0,40">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
             <TextBlock x:Name="ToastText" FontSize="12.5" FontWeight="Medium" />
         </Border>
     </Grid>
