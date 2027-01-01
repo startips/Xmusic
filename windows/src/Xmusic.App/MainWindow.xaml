@@ -51,6 +51,12 @@
                                 <TextBlock x:Name="NavLeaderboardsLabel" Text="Leaderboards" />
                             </StackPanel>
                         </Button>
+                        <Button x:Name="NavPrivateRadioBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavPrivateRadioClick">
+                            <StackPanel Orientation="Horizontal" Spacing="9">
+                                <FontIcon Glyph="&#xEC05;" FontSize="13.5" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                                <TextBlock x:Name="NavPrivateRadioLabel" Text="Private Radio" />
+                            </StackPanel>
+                        </Button>
 
                         <TextBlock x:Name="SectionLibraryLabel" Text="LIBRARY" FontSize="11" FontWeight="SemiBold" Opacity="0.55" Margin="10,14,0,4" />
                         <Button x:Name="NavFavoritesBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" CornerRadius="16" Click="OnNavFavoritesClick">
@@ -345,6 +351,64 @@
                     </Grid>
                 </Grid>
 
+                <!-- PAGE 4B: PRIVATE RADIO -->
+                <Grid x:Name="PrivateRadioPage" Padding="24,46,24,0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,10" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock x:Name="RadioPageTitle" Text="Private Radio" FontSize="22" FontWeight="Bold" />
+                            <TextBlock x:Name="RadioPageSubtitle" Text="Personalized on-device radio tuned to your taste" FontSize="12" Opacity="0.68" />
+                        </StackPanel>
+                        <Button x:Name="RadioRefreshBtn" Grid.Column="1" Content="Refresh Radio" Style="{StaticResource AccentButtonStyle}" CornerRadius="16" Click="OnRadioRefreshClick" />
+                        <Button x:Name="RadioDislikeBtn" Grid.Column="2" Content="Dislike &amp; Skip" CornerRadius="16" Click="OnRadioDislikeCurrentClick" />
+                    </Grid>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="0,0,0,12">
+                        <Button Tag="mandopop" Content="Mandopop" CornerRadius="14" Click="OnRadioGenreClick" />
+                        <Button Tag="western" Content="Western" CornerRadius="14" Click="OnRadioGenreClick" />
+                        <Button Tag="rock" Content="Rock" CornerRadius="14" Click="OnRadioGenreClick" />
+                        <Button Tag="folk" Content="Folk" CornerRadius="14" Click="OnRadioGenreClick" />
+                        <Button Tag="acg" Content="ACG" CornerRadius="14" Click="OnRadioGenreClick" />
+                        <Button Tag="light" Content="Chill" CornerRadius="14" Click="OnRadioGenreClick" />
+                        <ProgressRing x:Name="RadioSpinner" Width="18" Height="18" IsActive="False" Visibility="Collapsed" Margin="8,0,0,0" />
+                    </StackPanel>
+
+                    <ListView x:Name="RadioTracksList" Grid.Row="2" Padding="0,0,0,108" IsItemClickEnabled="True" ItemClick="OnRadioTrackClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:RadioTrackRowVm">
+                                <Grid Height="48" ColumnSpacing="10" Padding="4,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="30" />
+                                        <ColumnDefinition Width="36" />
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="2*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{x:Bind IndexText}" FontSize="11.5" Opacity="0.55" VerticalAlignment="Center" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular" />
+                                    <Border Grid.Column="1" Width="34" Height="34" CornerRadius="6" Background="#244DAF7C">
+                                        <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
+                                    </Border>
+                                    <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <TextBlock Grid.Column="3" Text="{x:Bind Singer}" FontSize="12" Opacity="0.72" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                    <Border Grid.Column="4" Background="#1A4DAF7C" CornerRadius="8" Padding="8,2" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind ReasonText}" FontSize="10.5" Opacity="0.88" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+
                 <!-- PAGE 4: LIBRARY (Favorites, Local Music, My Playlists) -->
                 <Grid x:Name="LibraryPage" Padding="24,46,24,0" Visibility="Collapsed">
                     <Grid.RowDefinitions>
@@ -563,12 +627,24 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ThemeSeedRowLabel" Text="Brand Theme Color" VerticalAlignment="Center" FontSize="12.5" Opacity="0.82" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="SeedXmusicBtn" Tag="xmusic" Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FF4DAF7C" Click="OnSelectThemeSeedClick" />
-                                        <Button x:Name="SeedOceanBtn" Tag="ocean" Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FF3B82CE" Click="OnSelectThemeSeedClick" />
-                                        <Button x:Name="SeedIrisBtn" Tag="iris" Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FF7C5CCC" Click="OnSelectThemeSeedClick" />
-                                        <Button x:Name="SeedCoralBtn" Tag="coral" Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FFDA5C72" Click="OnSelectThemeSeedClick" />
-                                        <Button x:Name="SeedAmberBtn" Tag="amber" Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FFD4842A" Click="OnSelectThemeSeedClick" />
-                                        <Button x:Name="SeedSlateBtn" Tag="slate" Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FF5C7682" Click="OnSelectThemeSeedClick" />
+                                        <Button x:Name="SeedXmusicBtn" Tag="xmusic" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                            <Ellipse Width="20" Height="20" Fill="#FF4DAF7C" />
+                                        </Button>
+                                        <Button x:Name="SeedOceanBtn" Tag="ocean" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                            <Ellipse Width="20" Height="20" Fill="#FF3B82CE" />
+                                        </Button>
+                                        <Button x:Name="SeedIrisBtn" Tag="iris" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                            <Ellipse Width="20" Height="20" Fill="#FF7C5CCC" />
+                                        </Button>
+                                        <Button x:Name="SeedCoralBtn" Tag="coral" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                            <Ellipse Width="20" Height="20" Fill="#FFDA5C72" />
+                                        </Button>
+                                        <Button x:Name="SeedAmberBtn" Tag="amber" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                            <Ellipse Width="20" Height="20" Fill="#FFD4842A" />
+                                        </Button>
+                                        <Button x:Name="SeedSlateBtn" Tag="slate" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnSelectThemeSeedClick">
+                                            <Ellipse Width="20" Height="20" Fill="#FF5C7682" />
+                                        </Button>
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -588,6 +664,22 @@
                                     <Button x:Name="LoadCustomSourceBtn" Grid.Column="1" Content="Load Source" Style="{StaticResource AccentButtonStyle}" CornerRadius="14" Click="OnLoadCustomSourceClick" />
                                 </Grid>
                                 <TextBlock x:Name="CustomSourceStatusText" FontSize="12" Opacity="0.8" />
+                                <ToggleSwitch x:Name="AutoFailoverToggle" Header="Auto-failover across backup sources &amp; quality tiers" IsOn="True" Toggled="OnAutoFailoverToggled" />
+                                <ListView x:Name="CustomSourcesList" MaxHeight="140" SelectionMode="Single" SelectionChanged="OnCustomSourceSelected">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="models:CustomSourceRowVm">
+                                            <Grid Padding="4,4" ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{x:Bind Name}" FontSize="12.5" FontWeight="Medium" />
+                                                <TextBlock Grid.Column="1" Text="{x:Bind StatusText}" FontSize="11" Opacity="0.68" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <Button x:Name="RemoveCustomSourceBtn" Content="Remove Selected Source" CornerRadius="14" Click="OnRemoveCustomSourceClick" />
                             </StackPanel>
                         </Border>
 
@@ -744,6 +836,49 @@
                     </StackPanel>
                 </ScrollViewer>
 
+                <!-- Floating Track Comments Drawer above the dock -->
+                <Border
+                    x:Name="CommentsCard"
+                    Width="380"
+                    MaxHeight="480"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,24,92"
+                    CornerRadius="18"
+                    Padding="14"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                    <Grid RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0">
+                            <TextBlock x:Name="CommentsCardTitle" Text="Comments" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button x:Name="CloseCommentsBtn" Content="✕" HorizontalAlignment="Right" CornerRadius="12" Padding="8,2" Click="OnToggleCommentsClick" />
+                        </Grid>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
+                            <Button x:Name="CommentsHotBtn" Content="Hot" CornerRadius="12" Click="OnCommentsHotClick" />
+                            <Button x:Name="CommentsLatestBtn" Content="Latest" CornerRadius="12" Click="OnCommentsLatestClick" />
+                            <ProgressRing x:Name="CommentsSpinner" Width="16" Height="16" IsActive="False" Visibility="Collapsed" Margin="6,0,0,0" />
+                        </StackPanel>
+                        <ListView x:Name="CommentsListView" Grid.Row="2" SelectionMode="None">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="models:CommentRowVm">
+                                    <StackPanel Padding="4,6" Spacing="3">
+                                        <TextBlock Text="{x:Bind UserName}" FontSize="12" FontWeight="SemiBold" Opacity="0.82" />
+                                        <TextBlock Text="{x:Bind Text}" FontSize="12.5" TextWrapping="Wrap" />
+                                        <TextBlock Text="{x:Bind MetaText}" FontSize="10.5" Opacity="0.55" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Border>
+
                 <!-- Floating Up Next Queue Card above the dock (zero content reflow) -->
                 <Border
                     x:Name="QueueCard"
@@ -855,6 +990,9 @@
                                 </Button>
                                 <TextBlock x:Name="DockTimeText" Text="00:00 / 00:00" FontSize="11" Opacity="0.68" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
                                 <Slider x:Name="VolumeSlider" AutomationProperties.Name="Volume" Width="74" Minimum="0" Maximum="100" Value="85" VerticalAlignment="Center" ValueChanged="OnVolumeChanged" />
+                                <Button x:Name="DockCommentsBtn" AutomationProperties.Name="Toggle Comments" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleCommentsClick">
+                                    <FontIcon Glyph="&#xE8BD;" FontSize="12.5" />
+                                </Button>
                                 <Button x:Name="QueueBtn" AutomationProperties.Name="Toggle Queue" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleQueueClick">
                                     <FontIcon Glyph="&#xE90B;" FontSize="12.5" />
                                 </Button>

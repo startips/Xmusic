@@ -84,6 +84,55 @@ public sealed class ArtistStatRowVm
     }
 }
 
+public sealed class CustomSourceRowVm
+{
+    public string Id { get; }
+    public string Name { get; }
+    public string StatusText { get; }
+    public CustomSourceRowVm(string id, string name, bool isActive, bool cooledDown)
+    {
+        Id = id;
+        Name = name;
+        StatusText = isActive ? (cooledDown ? "Active (Cooldown)" : "Active") : (cooledDown ? "Backup (Cooldown)" : "Backup");
+    }
+}
+
+public sealed class RadioTrackRowVm
+{
+    public int Index { get; }
+    public string IndexText => Index.ToString();
+    public MusicTrack Track { get; }
+    public string Name => Track.Name;
+    public string Singer => Track.Singer;
+    public string ReasonText { get; }
+    public ImageSource? CoverImage { get; }
+
+    public RadioTrackRowVm(int index, MusicTrack track, string reasonText)
+    {
+        Index = index;
+        Track = track;
+        ReasonText = reasonText;
+        if (!string.IsNullOrWhiteSpace(track.Img) && Uri.TryCreate(track.Img, UriKind.Absolute, out var uri))
+        {
+            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 64 };
+        }
+    }
+}
+
+public sealed class CommentRowVm
+{
+    public string UserName { get; }
+    public string Text { get; }
+    public string MetaText { get; }
+    public CommentRowVm(CommentItem item)
+    {
+        UserName = string.IsNullOrWhiteSpace(item.UserName) ? "Listener" : item.UserName;
+        Text = item.Text;
+        string loc = string.IsNullOrWhiteSpace(item.Location) ? string.Empty : $" · {item.Location}";
+        MetaText = $"{item.TimeStr}{loc} · ♥ {item.LikedCount}";
+    }
+}
+
 public sealed class LyricLineVm : INotifyPropertyChanged
 {
     private static readonly SolidColorBrush ActiveBrush = new(Color.FromArgb(255, 255, 255, 255));

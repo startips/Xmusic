@@ -45,7 +45,7 @@ public static class TrackJsonCodec
                 var qObj = new JsonObject { ["type"] = q.Type };
                 if (!string.IsNullOrEmpty(q.Size)) qObj["size"] = q.Size;
                 if (!string.IsNullOrEmpty(q.Hash)) qObj["hash"] = q.Hash;
-                qArr.Add(qObj);
+                qArr.Add((JsonNode)qObj);
             }
             meta["qualitys"] = qArr;
             obj["qualities"] = qArr.DeepClone();

@@ -152,6 +152,79 @@ public sealed class MusicSdkService : IDisposable
     public Task<string?> GetPicUrlAsync(MusicTrack track) =>
         Task.Run(() => RequireSdk().GetPicUrl(track.Source, ToNativeTrack(track)));
 
+    public Task<CommentPageResult> GetCommentsAsync(MusicTrack track, bool hot = true, int page = 1, int limit = 25) =>
+        Task.Run(() =>
+        {
+            var sdk = RequireSdk();
+            var raw = hot
+                ? sdk.GetHotComments(track.Source, ToNativeTrack(track), page, limit)
+                : sdk.GetComments(track.Source, ToNativeTrack(track), page, limit);
+            var list = raw.comments.Select(c => new CommentItem(
+                Id: c.id,
+                UserName: c.userName,
+                Text: c.text,
+                TimeStr: c.timeStr,
+                LikedCount: c.likedCount ?? 0,
+                Avatar: c.avatar,
+                Location: c.location
+            )).ToList();
+            return new CommentPageResult(raw.source, list, raw.total, raw.page, raw.maxPage);
+        });
+
+    public async Task<(string Id, string Name, string Script)> FetchCustomSourceScriptAsync(string scriptUrl)
+    {
+        using var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+        };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Xmusic/0.1");
+        string script = await http.GetStringAsync(scriptUrl).ConfigureAwait(false);
+        var meta = XmusicSdkFfiMethods.ParseUserApiScriptHeader(script);
+        string name = string.IsNullOrWhiteSpace(meta?.name) ? "Custom Source" : meta.name;
+        string id = $"win_api_{Math.Abs(StringComparer.Ordinal.GetHashCode(scriptUrl)):X8}";
+        return (id, name, script);
+    }
+
+    public string LoadCustomSourceById(string id, string fallbackName, string script, bool setActive, ulong timeoutMs = 15_000)
+    {
+        var sdk = RequireSdk();
+        var meta = XmusicSdkFfiMethods.ParseUserApiScriptHeader(script);
+        string name = string.IsNullOrWhiteSpace(meta?.name) ? fallbackName : meta.name;
+        var info = new NativeUserApiScriptInfo(
+            id: id,
+            name: name,
+            description: meta?.description ?? string.Empty,
+            version: meta?.version ?? string.Empty,
+            author: meta?.author ?? string.Empty,
+            homepage: meta?.homepage ?? string.Empty,
+            script: script
+        );
+        sdk.UserApiLoadScriptById(info, timeoutMs, setActive);
+        return name;
+    }
+
+    public void UnloadCustomSourceById(string id)
+    {
+        if (EnsureSdk() is { } sdk)
+        {
+            try { sdk.UserApiUnloadScriptById(id); } catch { }
+        }
+    }
+
+    public bool SetActiveCustomSource(string id)
+    {
+        return EnsureSdk()?.UserApiSetActiveScript(id) ?? false;
+    }
+
+    public Task<ResolvedMusicUrl> ResolveMusicUrlByIdAsync(string apiId, MusicTrack track, string preferredQuality = "320k", bool forceRefresh = false) =>
+        Task.Run(() =>
+        {
+            var res = RequireSdk().UserApiResolveMusicUrlById(apiId, ToNativeTrack(track), preferredQuality, forceRefresh);
+            return new ResolvedMusicUrl(res.url, res.actualQuality, track.Source, apiId);
+        });
+
     public Task<string> LoadCustomSourceFromUrlAsync(string scriptUrl, ulong timeoutMs = 15_000) =>
         Task.Run(async () =>
         {

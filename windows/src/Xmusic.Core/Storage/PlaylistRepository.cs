@@ -330,10 +330,10 @@ public sealed class PlaylistRepository
     public JsonObject ExportSyncPayload()
     {
         var defArr = new JsonArray();
-        foreach (var t in GetTracks(ListIdDefault)) defArr.Add(TrackJsonCodec.ToJsonObject(t));
+        foreach (var t in GetTracks(ListIdDefault)) defArr.Add((JsonNode)TrackJsonCodec.ToJsonObject(t));
 
         var loveArr = new JsonArray();
-        foreach (var t in GetTracks(ListIdLove)) loveArr.Add(TrackJsonCodec.ToJsonObject(t));
+        foreach (var t in GetTracks(ListIdLove)) loveArr.Add((JsonNode)TrackJsonCodec.ToJsonObject(t));
 
         var userArr = new JsonArray();
         foreach (var pl in GetUserPlaylists())
@@ -347,9 +347,9 @@ public sealed class PlaylistRepository
             if (!string.IsNullOrEmpty(pl.Source)) plObj["source"] = pl.Source;
             if (!string.IsNullOrEmpty(pl.SourceListId)) plObj["sourceListId"] = pl.SourceListId;
             var listArr = new JsonArray();
-            foreach (var t in GetTracks(pl.Id)) listArr.Add(TrackJsonCodec.ToJsonObject(t));
+            foreach (var t in GetTracks(pl.Id)) listArr.Add((JsonNode)TrackJsonCodec.ToJsonObject(t));
             plObj["list"] = listArr;
-            userArr.Add(plObj);
+            userArr.Add((JsonNode)plObj);
         }
 
         return new JsonObject
@@ -477,7 +477,7 @@ public sealed class PlaylistRepository
             };
             if (!string.IsNullOrEmpty(pl.Source)) obj["source"] = pl.Source;
             if (!string.IsNullOrEmpty(pl.SourceListId)) obj["sourceListId"] = pl.SourceListId;
-            arr.Add(obj);
+            arr.Add((JsonNode)obj);
         }
         return arr.ToJsonString();
     }

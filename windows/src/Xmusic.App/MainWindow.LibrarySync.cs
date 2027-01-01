@@ -60,7 +60,9 @@ public sealed partial class MainWindow
                 {
                     _settings = next;
                     ApplyLoadedSettingsToUi();
-                })
+                }),
+                exportUserApis: () => _userApiPool?.ExportSyncPayload() ?? new System.Text.Json.Nodes.JsonObject(),
+                applyUserApis: payload => _userApiPool?.ApplyRemotePayload(payload)
             );
 
             _playlists.PlaylistsChanged += () => DispatcherQueue.TryEnqueue(() =>
@@ -410,7 +412,8 @@ public sealed partial class MainWindow
         string glyph = isFav ? "\uEB52" : "\uEB51"; // HeartFill vs Heart
         var red = new SolidColorBrush(Color.FromArgb(255, 0xE5, 0x48, 0x4D));
         DockFavoriteIcon.Glyph = glyph;
-        DockFavoriteIcon.Foreground = isFav ? red : null;
+        if (isFav) DockFavoriteIcon.Foreground = red;
+        else DockFavoriteIcon.ClearValue(IconElement.ForegroundProperty);
         NpFavoriteIcon.Glyph = glyph;
         NpFavoriteIcon.Foreground = isFav ? red : new SolidColorBrush(Color.FromArgb(255, 255, 255, 255));
     }
@@ -450,6 +453,7 @@ public sealed partial class MainWindow
             _ => ElementTheme.Default,
         };
         ApplyThemeAwareProgressColors();
+        UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
     }
 
     private void OnSelectThemeSeedClick(object sender, RoutedEventArgs e)
@@ -515,6 +519,12 @@ public sealed partial class MainWindow
         NavSearchLabel.Text = AppStrings.T("Search", "搜索");
         NavSongListsLabel.Text = AppStrings.T("Song Lists", "歌单广场");
         NavLeaderboardsLabel.Text = AppStrings.T("Leaderboards", "排行榜");
+        NavPrivateRadioLabel.Text = AppStrings.T("Private Radio", "私人电台");
+        RadioPageTitle.Text = AppStrings.T("Private Radio", "私人电台");
+        RadioRefreshBtn.Content = AppStrings.T("Refresh Radio", "换一批");
+        RadioDislikeBtn.Content = AppStrings.T("Dislike & Skip", "不喜欢并切歌");
+        CommentsHotBtn.Content = AppStrings.T("Hot", "最热");
+        CommentsLatestBtn.Content = AppStrings.T("Latest", "最新");
         NavFavoritesLabel.Text = AppStrings.T("Favorites", "我喜欢的音乐");
         NavHistoryLabel.Text = AppStrings.T("History & Stats", "听歌足迹");
         NavLocalMusicLabel.Text = AppStrings.T("Local Music", "本地音乐");

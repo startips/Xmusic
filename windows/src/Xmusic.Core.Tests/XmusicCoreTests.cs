@@ -1,7 +1,9 @@
 using System.Net;
 using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
+using Xmusic.Core.MusicSdk;
 using Xmusic.Core.Playback;
+using Xmusic.Core.Radio;
 using Xmusic.Core.Security;
 using Xmusic.Core.Storage;
 using Xmusic.Core.Sync;
@@ -245,5 +247,70 @@ public sealed class XmusicCoreTests
         Assert.Throws<ArgumentException>(() => XmusicSyncClient.NormalizeServerUrl("http://sync.example.com"));
         Assert.Equal("wss://sync.example.com/api/v1/ws", XmusicSyncClient.ToWebSocketUrl("https://sync.example.com"));
         Assert.Equal("ws://192.168.1.50:8787/api/v1/ws", XmusicSyncClient.ToWebSocketUrl("http://192.168.1.50:8787"));
+    }
+
+    [Fact]
+    public void UserApiPool_CircuitBreakerAndFailoverOrdering()
+    {
+        long now = 1_000_000;
+        var health = new UserApiHealthTracker(() => now);
+        Assert.False(health.IsCooledDown("api1", "wy"));
+        health.RecordFailure("api1", "wy");
+        Assert.False(health.IsCooledDown("api1", "wy"));
+        health.RecordFailure("api1", "wy"); // 2nd platform failure -> 120s platform cooldown
+        Assert.True(health.IsCooledDown("api1", "wy"));
+        Assert.False(health.IsCooledDown("api1", "tx"));
+        health.RecordFailure("api1", "tx"); // 3rd global failure -> global backoff
+        Assert.True(health.IsCooledDown("api1", "tx"));
+        health.RecordSuccess("api1", "wy");
+        Assert.False(health.IsCooledDown("api1", "wy"));
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "xmusic_api_test_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            using var storage = new XmusicStorageEngine(tempDir);
+            var pool = new UserApiPoolRepository(storage, health);
+            pool.AddOrUpdate("srcA", "Primary", "https://a.example/s.js", "//a", setActive: true);
+            pool.AddOrUpdate("srcB", "Backup", "https://b.example/s.js", "//b", setActive: false);
+            var ordered = pool.GetOrderedCandidates("wy", autoSwitch: true);
+            Assert.Equal(["srcA", "srcB"], ordered.Select(s => s.Id).ToArray());
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void PrivateRadio_FiltersDislikedTracksAndCapsArtistDiversity()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "xmusic_radio_test_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            using var storage = new XmusicStorageEngine(tempDir);
+            var profile = new TasteProfileStore(storage);
+            var playlists = new PlaylistRepository(storage);
+            var stats = new ListeningStatsRepository(storage);
+            var radio = new PrivateRadioEngine(profile, playlists, stats);
+
+            var disliked = new MusicTrack("wy_1", "wy", "1", "Skip Me", "ArtistX");
+            profile.DislikeTrack(disliked);
+            Assert.True(profile.IsDisliked(disliked));
+
+            var raw = new List<RadioCandidate>
+            {
+                new(disliked, "test", "测试", 2.0),
+                new(new MusicTrack("wy_2", "wy", "2", "Song A", "Coldplay"), "test", "测试", 1.9),
+                new(new MusicTrack("wy_3", "wy", "3", "Song B", "Coldplay"), "test", "测试", 1.8),
+                new(new MusicTrack("wy_4", "wy", "4", "Song C", "Coldplay"), "test", "测试", 1.7), // exceeds artist cap of 2
+                new(new MusicTrack("wy_5", "wy", "5", "Song D", "Jay Chou"), "test", "测试", 1.6),
+            };
+            var filtered = radio.RerankAndFilter(raw, limit: 10);
+            Assert.Equal(["wy_2", "wy_3", "wy_5"], filtered.Select(c => c.Track.Id).ToArray());
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
     }
 }

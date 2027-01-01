@@ -158,6 +158,24 @@ public sealed record ResolvedMusicUrl(
     string? ApiName = null
 );
 
+public sealed record CommentItem(
+    string Id,
+    string UserName,
+    string Text,
+    string TimeStr,
+    int LikedCount,
+    string? Avatar = null,
+    string? Location = null
+);
+
+public sealed record CommentPageResult(
+    string Source,
+    IReadOnlyList<CommentItem> Comments,
+    int Total,
+    int Page,
+    int MaxPage
+);
+
 public static class PlatformSources
 {
     public static readonly IReadOnlyList<string> AllPlatforms = ["wy", "kw", "tx", "kg", "mg"];

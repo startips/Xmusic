@@ -332,6 +332,16 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s12 = capture_screenshot(hwnd, out_dir / "12_my_playlists.png")
         record_step("create_playlist", True, "Created custom playlist 'CI Test Mix'", s12.name)
 
+        # 6B. M2-B: Private Radio & Comments Drawer
+        click_ctrl("NavPrivateRadioBtn", wait_after=2.5)
+        s14 = capture_screenshot(hwnd, out_dir / "14_private_radio.png")
+        record_step("nav_private_radio", True, "Opened Private Radio and generated personalized batch", s14.name)
+
+        click_ctrl("DockCommentsBtn", wait_after=0.6)
+        s15 = capture_screenshot(hwnd, out_dir / "15_comments_drawer.png")
+        click_ctrl("CloseCommentsBtn", wait_after=0.4)
+        record_step("comments_drawer", True, "Opened and dismissed Comments drawer cleanly", s15.name)
+
         # 7. Bilingual (zh-CN / en-US), Dark Theme & Theme Seed Switch
         click_ctrl("SettingsBtn", wait_after=0.6)
         click_ctrl("LangZhBtn", wait_after=0.5)

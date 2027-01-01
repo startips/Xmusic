@@ -89,7 +89,11 @@ public sealed partial class MainWindow : Window
         NowPlayingProgressBar.AccentColor = Color.FromArgb(255, 255, 255, 255);
         NowPlayingProgressBar.TrackColor = Color.FromArgb(64, 255, 255, 255);
         ApplyThemeAwareProgressColors();
-        RootGrid.ActualThemeChanged += (_, _) => ApplyThemeAwareProgressColors();
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            ApplyThemeAwareProgressColors();
+            UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
+        };
         DockProgressBar.SeekRequested += OnSeekProgress01;
         NowPlayingProgressBar.SeekRequested += OnSeekProgress01;
 
@@ -135,6 +139,7 @@ public sealed partial class MainWindow : Window
 
         InitSdkStatus();
         InitializeM2AStorageAndState();
+        InitializeM2BFeatures();
         RefreshMotionTelemetry();
         RefreshEffectButtons();
         RefreshUpdateUi();
@@ -290,6 +295,7 @@ public sealed partial class MainWindow : Window
         SearchPage.Visibility = activePage == SearchPage ? Visibility.Visible : Visibility.Collapsed;
         SongListsPage.Visibility = activePage == SongListsPage ? Visibility.Visible : Visibility.Collapsed;
         LeaderboardsPage.Visibility = activePage == LeaderboardsPage ? Visibility.Visible : Visibility.Collapsed;
+        PrivateRadioPage.Visibility = activePage == PrivateRadioPage ? Visibility.Visible : Visibility.Collapsed;
         LibraryPage.Visibility = activePage == LibraryPage ? Visibility.Visible : Visibility.Collapsed;
         HistoryStatsPage.Visibility = activePage == HistoryStatsPage ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = activePage == SettingsPage ? Visibility.Visible : Visibility.Collapsed;
@@ -328,6 +334,11 @@ public sealed partial class MainWindow : Window
             if (_isNowPlayingOpen)
             {
                 OnToggleNowPlayingClick(this, new RoutedEventArgs());
+                e.Handled = true;
+            }
+            else if (CommentsCard.Visibility == Visibility.Visible)
+            {
+                CommentsCard.Visibility = Visibility.Collapsed;
                 e.Handled = true;
             }
             else if (QueueCard.Visibility == Visibility.Visible)
@@ -596,7 +607,10 @@ public sealed partial class MainWindow : Window
         CustomSourceStatusText.Text = "Loading custom source script…";
         try
         {
-            _loadedSourceName = await _sdk.LoadCustomSourceFromUrlAsync(url);
+            var (id, name, script) = await _sdk.FetchCustomSourceScriptAsync(url);
+            _loadedSourceName = await Task.Run(() => _sdk.LoadCustomSourceById(id, name, script, setActive: true));
+            _userApiPool?.AddOrUpdate(id, _loadedSourceName, url, script, setActive: true);
+            _syncClient?.MarkModuleDirty(Xmusic.Core.Sync.SyncModules.UserApis);
             string? dir = Path.GetDirectoryName(SavedSourceUrlPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             await File.WriteAllTextAsync(SavedSourceUrlPath, url);
@@ -673,7 +687,9 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            var resolved = await _sdk.ResolveMusicUrlAsync(track, preferredQuality: "320k");
+            var resolved = _userApiPool is not null && _userApiPool.GetSources().Count > 0
+                ? await _userApiPool.ResolveWithFailoverAsync(_sdk, track, _settings.PlayQuality, _settings.AutoSwitchApiSource, _settings.AutoSwitchQuality)
+                : await _sdk.ResolveMusicUrlAsync(track, preferredQuality: _settings.PlayQuality);
             if (cts.IsCancellationRequested) return;
             DockTrackSubtitle.Text = $"{track.Singer} · {resolved.Quality.ToUpperInvariant()}";
             await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, cts.Token);
@@ -866,7 +882,9 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleQueueClick(object sender, RoutedEventArgs e)
     {
-        QueueCard.Visibility = QueueCard.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        bool show = QueueCard.Visibility != Visibility.Visible;
+        if (show) CommentsCard.Visibility = Visibility.Collapsed;
+        QueueCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnQueueTrackClick(object sender, ItemClickEventArgs e)
@@ -1068,7 +1086,7 @@ public sealed partial class MainWindow : Window
         }
 
         NowPlayingOverlay.IsHitTestVisible = _isNowPlayingOpen;
-        UpdateTitleBarCaptionColors(_isNowPlayingOpen);
+        UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
         FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
 
         Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: 220);
