@@ -15,10 +15,10 @@
 
 | 路径 | 职责 |
 | :--- | :--- |
-| `src/Xmusic.Core/` | 平台无关纯 .NET 9 核心层（领域模型、AppSettings 与 `windows.*` 本地隔离、6 套品牌种子色、64-bit 浮点 5 段 EQ DSP、1024-pt FFT 频谱分析、Fail-Closed SSRF 校验器、歌词解析与同步契约），支持在任意 OS 上执行 `dotnet test` |
-| `src/Xmusic.Core.Tests/` | xUnit 核心单元测试（对齐 Android / macOS 跨端契约与 DSP 参数） |
-| `src/Xmusic.App/` | WinUI 3 主应用（`Motion` 合成层弹簧引擎、`FluidBg.hlsl` + D3D11 流体背景、封面飞入沉浸页过渡、Win2D 波形进度条、WASAPI 播放与系统集成、`Strings/zh-CN` & `en-US`） |
-| `scripts/` | 中英双语校验（`check_l10n.py`）、`xmusic-sdk` Windows DLL 拉取与 UniFFI C# 绑定脚本（`fetch_sdk.ps1`） |
+| `src/Xmusic.Core/` | 平台无关纯 .NET 9 核心层（领域模型、SQLite WAL 存储、6 模块双向云同步 + DPAPI、多源自动切源熔断池、私人电台、6 套品牌种子色、64-bit 浮点 5 段 EQ DSP、1024-pt FFT 频谱、TUN/代理兼容 SSRF 校验器与歌词解析），支持任意 OS 执行 `dotnet test` |
+| `src/Xmusic.Core.Tests/` | xUnit 核心单元测试（对齐 Android / macOS 跨端契约、存储溢出、云同步、多源熔断、私人电台与 DSP 参数） |
+| `src/Xmusic.App/` | WinUI 3 主应用（`Motion` 合成层弹簧与微交互、Win2D GPU 4-Orb 流体背景与柔和波形进度条、封面飞入沉浸页、WASAPI 共享/独占后端、Win32 分层桌面歌词/系统托盘/全局热键/Mini Player/`Ctrl+K` 命令面板、`Strings/zh-CN` & `en-US`） |
+| `scripts/` | 中英双语校验（`check_l10n.py`）、`xmusic-sdk` 拉取（`fetch_sdk.ps1`）、Velopack 打包与语言包裁剪（`package_velopack.ps1`）、Feed 清理（`prune_feed.py`）及自动化 UIA 冒烟与截屏测试（`ui_smoke_test.py`） |
 
 ---
 

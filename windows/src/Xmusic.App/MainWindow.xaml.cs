@@ -164,12 +164,12 @@ public sealed partial class MainWindow : Window
             {
                 try
                 {
+                    // Enqueue heartbeat ping BEFORE sleeping so the UI thread has the full 1500ms window to respond.
+                    dq.TryEnqueue(() => Volatile.Write(ref _lastUiHeartbeatMs, Environment.TickCount64));
                     if (ct.WaitHandle.WaitOne(1500)) break;
 
-                    dq.TryEnqueue(() => Volatile.Write(ref _lastUiHeartbeatMs, Environment.TickCount64));
-
                     long gapMs = Environment.TickCount64 - Volatile.Read(ref _lastUiHeartbeatMs);
-                    if (gapMs >= 2500)
+                    if (gapMs >= 4500)
                     {
                         consecutiveStalls++;
                         if (consecutiveStalls <= 3 || consecutiveStalls % 4 == 0)

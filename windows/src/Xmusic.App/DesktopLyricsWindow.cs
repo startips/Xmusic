@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.UI;
@@ -105,10 +107,9 @@ public sealed class DesktopLyricsWindow : Window
 
         var root = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(212, 16, 24, 21)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(72, 77, 175, 124)),
+            Background = new SolidColorBrush(Color.FromArgb(236, 16, 24, 21)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(90, 77, 175, 124)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(16),
             Padding = new Thickness(16, 8, 16, 8),
             Child = new StackPanel
             {
@@ -117,13 +118,20 @@ public sealed class DesktopLyricsWindow : Window
                 Children = { _toolbar, _mainLine, _subLine },
             },
         };
+        root.PointerPressed += OnRootPointerPressed;
 
         Content = root;
-        ExtendsContentIntoTitleBar = true;
-
         _hwnd = WindowNative.GetWindowHandle(this);
         ConfigureOverlayPresenter();
         SetLocked(_isLocked);
+    }
+
+    private void OnRootPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isLocked || _hwnd == 0) return;
+        if (e.OriginalSource is Button) return;
+        ReleaseCapture();
+        SendMessageW(_hwnd, 0x00A1 /* WM_NCLBUTTONDOWN */, new nuint(2 /* HTCAPTION */), 0);
     }
 
     private void ConfigureOverlayPresenter()
@@ -138,6 +146,10 @@ public sealed class DesktopLyricsWindow : Window
                 presenter.IsResizable = false;
                 presenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
             }
+            // Ask Windows 11 DWM for crisp hardware rounded corners without white artifacts
+            int roundPref = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(_hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref roundPref, sizeof(int));
+
             var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
             int width = 540;
             int height = 104;
@@ -150,6 +162,15 @@ public sealed class DesktopLyricsWindow : Window
             Program.LogCrash("DesktopLyricsWindow.ConfigureOverlayPresenter", ex);
         }
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, ref int pvAttribute, int cbAttribute);
 
     public void UpdateLyric(string mainText, string? translation = null)
     {
