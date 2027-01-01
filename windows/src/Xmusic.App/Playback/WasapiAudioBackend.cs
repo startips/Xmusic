@@ -1,7 +1,7 @@
 using NAudio.CoreAudioApi;
-using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
+using Windows.Media.Devices;
 using Xmusic.Core.Playback;
 
 namespace Xmusic.App.Playback;
@@ -13,7 +13,8 @@ public sealed record AudioOutputDeviceInfo(string Id, string FriendlyName, bool 
 /// zero-allocation 64-bit DSP, 1024-pt FFT spectrum output, disk LRU streaming cache,
 /// generation tokens (no double playback), and headphone/DAC hot-plug auto-pause.
 /// </summary>
-public sealed class WasapiAudioBackend : IMMNotificationClient, IDisposable
+#pragma warning disable CS0618
+public sealed class WasapiAudioBackend : IDisposable
 {
     private readonly object _lock = new();
     private readonly AudioStreamCache _streamCache;
@@ -68,7 +69,7 @@ public sealed class WasapiAudioBackend : IMMNotificationClient, IDisposable
         _streamCache = new AudioStreamCache(cacheDirectory, maxCacheSizeMb);
         try
         {
-            _deviceEnumerator.RegisterEndpointNotificationCallback(this);
+            MediaDevice.DefaultAudioRenderDeviceChanged += OnDefaultRenderDeviceChanged;
         }
         catch
         {
@@ -341,39 +342,23 @@ public sealed class WasapiAudioBackend : IMMNotificationClient, IDisposable
         }
     }
 
-    // MARK: - IMMNotificationClient (headphone/USB DAC hot-plug handling)
+    // MARK: - Audio route change handling (headphone/USB DAC hot-plug)
 
-    public void OnDeviceStateChanged(string deviceId, DeviceState newState)
+    private void OnDefaultRenderDeviceChanged(object? sender, DefaultAudioRenderDeviceChangedEventArgs args)
     {
-        if (deviceId == _activeDeviceId && newState != DeviceState.Active)
+        if (args.Role != AudioDeviceRole.Default) return;
+        if (_activeDeviceId is not null && !string.Equals(_activeDeviceId, args.Id, StringComparison.OrdinalIgnoreCase))
         {
             Pause();
         }
         OutputDevicesChanged?.Invoke();
     }
 
-    public void OnDeviceAdded(string pwstrDeviceId) => OutputDevicesChanged?.Invoke();
-    public void OnDeviceRemoved(string deviceId)
-    {
-        if (deviceId == _activeDeviceId) Pause();
-        OutputDevicesChanged?.Invoke();
-    }
-
-    public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
-    {
-        if (flow == DataFlow.Render && role == Role.Multimedia)
-        {
-            OutputDevicesChanged?.Invoke();
-        }
-    }
-
-    public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        try { _deviceEnumerator.UnregisterEndpointNotificationCallback(this); } catch { }
+        try { MediaDevice.DefaultAudioRenderDeviceChanged -= OnDefaultRenderDeviceChanged; } catch { }
         lock (_lock)
         {
             StopInternalLocked();
@@ -398,12 +383,14 @@ public sealed class WasapiAudioBackend : IMMNotificationClient, IDisposable
             _spectrum = spectrum;
         }
 
-        public int Read(float[] buffer, int offset, int count)
+        public int Read(float[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public int Read(Span<float> buffer)
         {
-            int read = _source.Read(buffer, offset, count);
+            int read = _source.Read(buffer);
             if (read <= 0) return read;
 
-            var span = buffer.AsSpan(offset, read);
+            var span = buffer[..read];
             _dsp.ProcessStereoInterleaved(span);
 
             float vol = Volume;
@@ -428,3 +415,4 @@ public sealed class WasapiAudioBackend : IMMNotificationClient, IDisposable
         }
     }
 }
+#pragma warning restore CS0618
