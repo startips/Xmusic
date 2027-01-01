@@ -42,7 +42,17 @@ data class UserApiInfo(
   val homepage: String,
   val allowShowUpdateAlert: Boolean = true,
   val updatedAt: Long = 0L,
+  val sourceUrl: String = "",
 )
+
+data class UserApiSubscriptionRefreshResult(
+  val updatedCount: Int,
+  val upToDateCount: Int,
+  val failed: List<Pair<String, String>>,
+) {
+  val totalCount: Int
+    get() = updatedCount + upToDateCount + failed.size
+}
 
 @Immutable
 data class ParsedUserApiMeta(
@@ -272,10 +282,10 @@ class UserApiRepository(
     if (statusCode !in 200..299 || body.isBlank()) {
       throw IllegalStateException("Failed to fetch script (HTTP $statusCode)")
     }
-    importFromScript(body)
+    importFromScript(body, sourceUrl = cleanUrl)
   }
 
-  suspend fun importFromScript(script: String): UserApiInfo = withContext(Dispatchers.IO) {
+  suspend fun importFromScript(script: String, sourceUrl: String? = null): UserApiInfo = withContext(Dispatchers.IO) {
     require(script.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_BYTES) {
       "Script exceeds maximum size (2 MB)"
     }
@@ -284,6 +294,7 @@ class UserApiRepository(
     hydratedDeferred.await()
     val nowMs = System.currentTimeMillis()
     val name = meta.name.ifBlank { "user_api_${nowMs % 10000}" }
+    val cleanSourceUrl = sourceUrl?.trim().orEmpty()
     val info: UserApiInfo
     synchronized(apisLock) {
       val existing = _apis.value.firstOrNull {
@@ -298,6 +309,7 @@ class UserApiRepository(
         homepage = meta.homepage,
         allowShowUpdateAlert = existing?.allowShowUpdateAlert ?: true,
         updatedAt = nowMs,
+        sourceUrl = cleanSourceUrl,
       )
       val next = if (existing != null) {
         _apis.value.map { if (it.id == info.id) info else it }
@@ -328,6 +340,121 @@ class UserApiRepository(
     )
     onLocalApisMutated?.invoke()
     info
+  }
+
+  /**
+   * Manually refreshes all custom sources that were imported from a URL (`sourceUrl` non-blank).
+   * Unchanged scripts are skipped without disk writes, sandbox reloads, or sync triggers;
+   * invalid responses (non-2xx / HTML error pages / missing script header) never overwrite existing scripts.
+   */
+  suspend fun refreshAllSubscriptions(
+    fetcher: (suspend (String) -> Pair<Int, String>)? = null,
+  ): UserApiSubscriptionRefreshResult = withContext(Dispatchers.IO) {
+    hydratedDeferred.await()
+    val targets = synchronized(apisLock) {
+      _apis.value.filter { it.sourceUrl.isNotBlank() }
+    }
+    if (targets.isEmpty()) {
+      return@withContext UserApiSubscriptionRefreshResult(0, 0, emptyList())
+    }
+    val doFetch: suspend (String) -> Pair<Int, String> = fetcher ?: { url ->
+      AndroidHostHttpClient.fetchTextWithSsrf(
+        url = url,
+        maxBytes = MAX_SCRIPT_BYTES,
+      )
+    }
+    var updatedCount = 0
+    var upToDateCount = 0
+    val failed = ArrayList<Pair<String, String>>()
+
+    for (api in targets) {
+      val cleanUrl = api.sourceUrl.trim()
+      try {
+        if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
+          !cleanUrl.startsWith("https://", ignoreCase = true)
+        ) {
+          throw IllegalArgumentException("Invalid script URL")
+        }
+        val (statusCode, body) = doFetch(cleanUrl)
+        if (statusCode !in 200..299 || body.isBlank()) {
+          throw IllegalStateException("HTTP $statusCode")
+        }
+        if (body.toByteArray(Charsets.UTF_8).size > MAX_SCRIPT_BYTES) {
+          throw IllegalArgumentException("Script exceeds maximum size (2 MB)")
+        }
+        val meta = parseScriptHeader(body)
+          ?: throw IllegalArgumentException("Invalid custom source script header")
+        val existingScript = storageEngine.getItem("$KEY_USER_API_LIST${api.id}").orEmpty()
+        if (body == existingScript) {
+          upToDateCount += 1
+          continue
+        }
+        val nowMs = System.currentTimeMillis()
+        val updatedInfo: UserApiInfo? = synchronized(apisLock) {
+          val current = _apis.value.firstOrNull { it.id == api.id } ?: return@synchronized null
+          val nextInfo = UserApiInfo(
+            id = current.id,
+            name = meta.name.ifBlank { current.name },
+            description = meta.description,
+            version = meta.version,
+            author = meta.author,
+            homepage = meta.homepage,
+            allowShowUpdateAlert = current.allowShowUpdateAlert,
+            updatedAt = nowMs,
+            sourceUrl = cleanUrl,
+          )
+          _apis.value = _apis.value.map { if (it.id == current.id) nextInfo else it }
+          nextInfo
+        }
+        if (updatedInfo == null) continue
+        withContext(storageEngine.ioWriteDispatcher) {
+          val latest = synchronized(apisLock) { _apis.value }
+          storageEngine.multiSet(
+            listOf(
+              KEY_USER_API_LIST to serializeApiList(latest),
+              "$KEY_USER_API_LIST${updatedInfo.id}" to body,
+            ),
+          )
+        }
+        healthTracker.reset(updatedInfo.id)
+        refreshHealthSnapshots()
+        if (activeApiId == updatedInfo.id) {
+          activateApi(updatedInfo.id, forceReload = true)
+        } else {
+          _statusesById.value = _statusesById.value - updatedInfo.id
+          runCatching { nativeSdk.userApiUnloadScriptById(updatedInfo.id) }
+        }
+        updatedCount += 1
+        appLogRepository?.log(
+          LogLevel.INFO,
+          LogCategory.USER_API,
+          updatedInfo.name,
+          "Updated custom source subscription -> v${updatedInfo.version.ifBlank { "?" }}",
+          alwaysRecord = true,
+        )
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (e: Exception) {
+        val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        failed.add(api.name to reason)
+        appLogRepository?.log(
+          LogLevel.WARN,
+          LogCategory.USER_API,
+          api.name,
+          "Custom source subscription refresh failed: $reason",
+          throwable = e,
+        )
+      }
+    }
+
+    if (updatedCount > 0) {
+      onLocalApisMutated?.invoke()
+    }
+    UserApiSubscriptionRefreshResult(
+      updatedCount = updatedCount,
+      upToDateCount = upToDateCount,
+      failed = failed,
+    )
   }
 
   fun activateApi(
@@ -645,6 +772,9 @@ class UserApiRepository(
         put("allowShowUpdateAlert", info.allowShowUpdateAlert)
         put("script", script)
         put("updatedAt", info.updatedAt.takeIf { it > 0L } ?: fallbackTs)
+        if (info.sourceUrl.isNotBlank()) {
+          put("sourceUrl", info.sourceUrl)
+        }
       })
     }
     val out = JSONObject().put("apis", arr)
@@ -656,6 +786,9 @@ class UserApiRepository(
 
   fun applySyncedApisJson(remoteObj: JSONObject) {
     val arr = remoteObj.optJSONArray("apis") ?: return
+    val existingSourceUrls = synchronized(apisLock) {
+      _apis.value.associate { it.id to it.sourceUrl }
+    }
     val newList = ArrayList<UserApiInfo>(arr.length())
     val kvPairs = ArrayList<Pair<String, String>>(arr.length() + 1)
     for (i in 0 until arr.length()) {
@@ -663,6 +796,7 @@ class UserApiRepository(
       val id = o.optString("id", "").trim()
       val script = o.optString("script", "")
       if (id.isEmpty() || script.isBlank()) continue
+      val remoteSourceUrl = o.optString("sourceUrl", "").trim()
       val info = UserApiInfo(
         id = id,
         name = o.optString("name", id),
@@ -672,6 +806,7 @@ class UserApiRepository(
         homepage = o.optString("homepage", ""),
         allowShowUpdateAlert = o.optBoolean("allowShowUpdateAlert", true),
         updatedAt = o.optLong("updatedAt", 0L).coerceAtLeast(0L),
+        sourceUrl = remoteSourceUrl.ifEmpty { existingSourceUrls[id].orEmpty() },
       )
       newList.add(info)
       kvPairs.add("$KEY_USER_API_LIST$id" to script)
@@ -871,6 +1006,7 @@ class UserApiRepository(
           homepage = obj.optString("homepage", ""),
           allowShowUpdateAlert = obj.optBoolean("allowShowUpdateAlert", true),
           updatedAt = obj.optLong("updatedAt", 0L).coerceAtLeast(0L),
+          sourceUrl = obj.optString("sourceUrl", "").trim(),
         )
       }.filterNotNull()
     } catch (_: Exception) {
@@ -891,6 +1027,9 @@ class UserApiRepository(
         put("allowShowUpdateAlert", item.allowShowUpdateAlert)
         if (item.updatedAt > 0L) {
           put("updatedAt", item.updatedAt)
+        }
+        if (item.sourceUrl.isNotBlank()) {
+          put("sourceUrl", item.sourceUrl)
         }
       })
     }

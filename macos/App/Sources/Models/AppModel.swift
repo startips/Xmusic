@@ -325,6 +325,9 @@ final class AppStateModel {
     var sourceImportURL: String = ""
     var isImportingSource: Bool = false
     var sourceImportError: String?
+    var isRefreshingSources: Bool = false
+    var sourceRefreshMessage: String?
+    var sourceRefreshIsError: Bool = false
 
     // Cloud Sync state
     var syncState: XmusicSyncState = XmusicSyncState()
@@ -3699,6 +3702,7 @@ final class AppStateModel {
         guard !raw.isEmpty else { return }
         isImportingSource = true
         sourceImportError = nil
+        sourceRefreshMessage = nil
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -3712,6 +3716,54 @@ final class AppStateModel {
                 self.sourceImportError = error.localizedDescription
                 self.logRepo.log(level: .error, category: .userApi, tag: "UserApi", message: "Failed to import source from URL: \(error.localizedDescription)")
             }
+        }
+    }
+
+    func refreshSubscribedSources() {
+        guard !isRefreshingSources, !isImportingSource else { return }
+        isRefreshingSources = true
+        sourceRefreshMessage = nil
+        sourceRefreshIsError = false
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.userApiRepo.refreshAllSubscriptions()
+            self.isRefreshingSources = false
+            guard result.totalCount > 0 else { return }
+            let firstFailure = result.failed.first.map { "\($0.name): \($0.reason)" } ?? ""
+            let msg: String
+            if !result.failed.isEmpty && result.updatedCount > 0 {
+                self.sourceRefreshIsError = true
+                msg = String(
+                    format: String(localized: "settings.sources.refresh_failed_partial"),
+                    result.updatedCount,
+                    result.failed.count,
+                    firstFailure
+                )
+            } else if !result.failed.isEmpty {
+                self.sourceRefreshIsError = true
+                msg = String(
+                    format: String(localized: "settings.sources.refresh_failed_only"),
+                    firstFailure
+                )
+            } else if result.updatedCount > 0 && result.upToDateCount > 0 {
+                self.sourceRefreshIsError = false
+                msg = String(
+                    format: String(localized: "settings.sources.refresh_updated_partial"),
+                    result.updatedCount,
+                    result.upToDateCount
+                )
+            } else if result.updatedCount > 0 {
+                self.sourceRefreshIsError = false
+                msg = String(
+                    format: String(localized: "settings.sources.refresh_updated_all"),
+                    result.updatedCount
+                )
+            } else {
+                self.sourceRefreshIsError = false
+                msg = String(localized: "settings.sources.refresh_up_to_date")
+            }
+            self.sourceRefreshMessage = msg
+            self.showToast(msg)
         }
     }
 

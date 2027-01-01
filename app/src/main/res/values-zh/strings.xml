@@ -163,6 +163,13 @@
   <string name="settings_section_general">通用与关于</string>
   <string name="settings_source_import_btn">导入</string>
   <string name="settings_source_collapse_btn">收起</string>
+  <string name="settings_source_refresh_btn">更新</string>
+  <string name="settings_source_refreshing_btn">更新中…</string>
+  <string name="settings_source_refresh_updated_all">已更新 %1$d 个音源</string>
+  <string name="settings_source_refresh_updated_partial">已更新 %1$d 个，%2$d 个已是最新</string>
+  <string name="settings_source_refresh_up_to_date">所有订阅音源已是最新</string>
+  <string name="settings_source_refresh_failed_partial">已更新 %1$d 个，%2$d 个失败（%3$s）</string>
+  <string name="settings_source_refresh_failed_only">更新失败（%1$s）</string>
   <string name="settings_cache_custom">自定义</string>
   <string name="settings_cache_limit_hint">1–64 GB 整数（默认 1 GB）</string>
   <string name="settings_cache_limit_invalid">请输入 1–64 的正整数</string>

@@ -500,6 +500,8 @@ struct SettingsView: View {
 
     private var sourcesTab: some View {
         @Bindable var app = app
+        let orderedApis = app.orderedUserApis
+        let hasSubscribedSources = orderedApis.contains { !$0.sourceUrl.isEmpty }
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
@@ -509,13 +511,23 @@ struct SettingsView: View {
                         app.importSourceFromURL()
                     }
                     .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
-                    .disabled(app.isImportingSource || app.sourceImportURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(app.isImportingSource || app.isRefreshingSources || app.sourceImportURL.trimmingCharacters(in: .whitespaces).isEmpty)
                     Button("settings.sources.import_file") {
                         importSourceFileWithPanel()
                     }
                     .buttonStyle(SoftGlassPillButtonStyle(compact: true))
-                    .disabled(app.isImportingSource)
-                    if app.isImportingSource {
+                    .disabled(app.isImportingSource || app.isRefreshingSources)
+                    if hasSubscribedSources {
+                        Button {
+                            app.refreshSubscribedSources()
+                        } label: {
+                            Label("settings.sources.refresh", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(SoftGlassPillButtonStyle(prominentTint: app.effectiveAccentColor, compact: true))
+                        .disabled(app.isRefreshingSources || app.isImportingSource)
+                        .help(Text("settings.sources.refresh_help"))
+                    }
+                    if app.isImportingSource || app.isRefreshingSources {
                         ProgressView().controlSize(.small)
                     }
                 }
@@ -524,6 +536,12 @@ struct SettingsView: View {
                     Text(err)
                         .font(.system(size: 12))
                         .foregroundStyle(.red)
+                }
+
+                if let refreshMsg = app.sourceRefreshMessage {
+                    Text(refreshMsg)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(app.sourceRefreshIsError ? Color.red : app.effectiveAccentColor)
                 }
 
                 statusBanner
@@ -535,7 +553,6 @@ struct SettingsView: View {
 
                 Divider()
 
-                let orderedApis = app.orderedUserApis
                 let disabledFallback = Set(app.settings.apiSourceDisabledFallbackIds)
 
                 if orderedApis.isEmpty {
@@ -639,7 +656,7 @@ struct SettingsView: View {
                                 Button {
                                     app.setSourceFallbackEnabled(api.id, enabled: isFallbackOff)
                                 } label: {
-                                    Image(systemName: isFallbackOff ? "arrow.triangle.2.circlepath.circle" : "arrow.triangle.2.circlepath.circle.fill")
+                                    Image(systemName: isFallbackOff ? "slash.circle" : "arrow.left.arrow.right.circle.fill")
                                         .foregroundStyle(isFallbackOff ? Color.secondary : app.effectiveAccentColor)
                                 }
                                 .buttonStyle(.plain)

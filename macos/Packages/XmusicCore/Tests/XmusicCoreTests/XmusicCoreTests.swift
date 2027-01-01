@@ -2089,4 +2089,101 @@ extension XmusicCoreTests {
         XCTAssertNil(PlaybackRecoveryCodec.decode(nil))
         XCTAssertNil(PlaybackRecoveryCodec.decode("{\"currentTrack\":null}"))
     }
+
+    func testUserApiManualSubscriptionRefreshAndSyncFallback() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xmusic-sub-refresh-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storage = try XmusicStorageEngine(directoryURL: tempDir)
+        let repo = UserApiRepository(storage: storage)
+
+        let scriptV1 = """
+        /**
+         * @name SubSource
+         * @description First version
+         * @version 1.0.0
+         * @author Tester
+         */
+        globalThis.lx.send(globalThis.lx.EVENT_NAMES.inited, { sources: { wy: { actions: ['musicUrl'], qualitys: ['128k'] } } });
+        """
+        let scriptV2 = """
+        /**
+         * @name SubSource
+         * @description Second version
+         * @version 1.1.0
+         * @author Tester
+         */
+        globalThis.lx.send(globalThis.lx.EVENT_NAMES.inited, { sources: { wy: { actions: ['musicUrl'], qualitys: ['128k', '320k'] } } });
+        """
+        let localOnlyScript = """
+        /**
+         * @name LocalOnly
+         * @description Imported from file
+         * @version 1.0.0
+         * @author Local
+         */
+        globalThis.lx.send(globalThis.lx.EVENT_NAMES.inited, { sources: { wy: { actions: ['musicUrl'], qualitys: ['128k'] } } });
+        """
+
+        let subUrl = "https://example.com/sub.js"
+        let subInfo = try repo.importFromScript(scriptV1, sourceUrl: subUrl)
+        _ = try repo.importFromScript(localOnlyScript, sourceUrl: nil)
+        XCTAssertEqual(subInfo.sourceUrl, subUrl)
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func inc() { lock.withLock { value += 1 } }
+            func get() -> Int { lock.withLock { value } }
+        }
+        let mutations = Counter()
+        repo.onLocalApisMutated = { mutations.inc() }
+
+        // 1. Unchanged remote script -> upToDate, no mutation/sync triggered
+        let resSame = await repo.refreshAllSubscriptions { url in
+            XCTAssertEqual(url, subUrl)
+            return (200, scriptV1)
+        }
+        XCTAssertEqual(resSame.updatedCount, 0)
+        XCTAssertEqual(resSame.upToDateCount, 1)
+        XCTAssertTrue(resSame.failed.isEmpty)
+        XCTAssertEqual(mutations.get(), 0)
+
+        // 2. HTML error page / invalid header -> fails safely without clobbering stored v1 script
+        let resInvalid = await repo.refreshAllSubscriptions { _ in
+            (200, "<html><body>502 Bad Gateway</body></html>")
+        }
+        XCTAssertEqual(resInvalid.updatedCount, 0)
+        XCTAssertEqual(resInvalid.failed.count, 1)
+        XCTAssertEqual(mutations.get(), 0)
+        XCTAssertEqual(try storage.getItem("\(UserApiRepository.keyUserApiList)\(subInfo.id)"), scriptV1)
+
+        // 3. Valid v2 script -> updates metadata + script + triggers single sync mutation
+        let resUpdated = await repo.refreshAllSubscriptions { _ in
+            (200, scriptV2)
+        }
+        XCTAssertEqual(resUpdated.updatedCount, 1)
+        XCTAssertEqual(resUpdated.upToDateCount, 0)
+        XCTAssertTrue(resUpdated.failed.isEmpty)
+        XCTAssertEqual(mutations.get(), 1)
+        let updatedItem = try XCTUnwrap(repo.snapshot().apis.first(where: { $0.id == subInfo.id }))
+        XCTAssertEqual(updatedItem.version, "1.1.0")
+        XCTAssertEqual(updatedItem.sourceUrl, subUrl)
+        XCTAssertEqual(try storage.getItem("\(UserApiRepository.keyUserApiList)\(subInfo.id)"), scriptV2)
+
+        // 4. Sync export includes sourceUrl; applying remote payload without sourceUrl preserves local sourceUrl
+        let exported = repo.exportSyncPayloadObject()
+        let exportedApis = try XCTUnwrap(exported["apis"] as? [[String: Any]])
+        let exportedSub = try XCTUnwrap(exportedApis.first(where: { ($0["id"] as? String) == subInfo.id }))
+        XCTAssertEqual(exportedSub["sourceUrl"] as? String, subUrl)
+
+        let strippedApis = exportedApis.map { item -> [String: Any] in
+            var copy = item
+            copy.removeValue(forKey: "sourceUrl")
+            return copy
+        }
+        repo.applySyncedApisObject(["apis": strippedApis, "activeApiId": subInfo.id])
+        let preserved = try XCTUnwrap(repo.snapshot().apis.first(where: { $0.id == subInfo.id }))
+        XCTAssertEqual(preserved.sourceUrl, subUrl)
+    }
 }

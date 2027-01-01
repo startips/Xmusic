@@ -952,6 +952,7 @@ type userApiEntry struct {
 	AllowShowUpdateAlert bool   `json:"allowShowUpdateAlert"`
 	Script               string `json:"script"`
 	UpdatedAt            int64  `json:"updatedAt"`
+	SourceURL            string `json:"sourceUrl,omitempty"`
 }
 
 type userApisPayload struct {
@@ -967,7 +968,8 @@ func userApiContentEqual(a, b userApiEntry) bool {
 		a.Author == b.Author &&
 		a.Homepage == b.Homepage &&
 		a.AllowShowUpdateAlert == b.AllowShowUpdateAlert &&
-		a.Script == b.Script
+		a.Script == b.Script &&
+		a.SourceURL == b.SourceURL
 }
 
 func MergeUserApis(baseRaw, remoteRaw, localRaw []byte) ([]byte, error) {

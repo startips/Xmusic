@@ -10,6 +10,7 @@ public struct UserApiInfo: Codable, Equatable, Identifiable, Sendable {
     public let homepage: String
     public var allowShowUpdateAlert: Bool
     public var updatedAt: Int64
+    public var sourceUrl: String
 
     public init(
         id: String,
@@ -19,7 +20,8 @@ public struct UserApiInfo: Codable, Equatable, Identifiable, Sendable {
         author: String,
         homepage: String,
         allowShowUpdateAlert: Bool = true,
-        updatedAt: Int64 = 0
+        updatedAt: Int64 = 0,
+        sourceUrl: String = ""
     ) {
         self.id = id
         self.name = name
@@ -29,10 +31,11 @@ public struct UserApiInfo: Codable, Equatable, Identifiable, Sendable {
         self.homepage = homepage
         self.allowShowUpdateAlert = allowShowUpdateAlert
         self.updatedAt = updatedAt
+        self.sourceUrl = sourceUrl
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, description, version, author, homepage, allowShowUpdateAlert, updatedAt
+        case id, name, description, version, author, homepage, allowShowUpdateAlert, updatedAt, sourceUrl
     }
 
     public init(from decoder: Decoder) throws {
@@ -45,6 +48,34 @@ public struct UserApiInfo: Codable, Equatable, Identifiable, Sendable {
         homepage = try c.decodeIfPresent(String.self, forKey: .homepage) ?? ""
         allowShowUpdateAlert = try c.decodeIfPresent(Bool.self, forKey: .allowShowUpdateAlert) ?? true
         updatedAt = max(0, try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0)
+        sourceUrl = (try c.decodeIfPresent(String.self, forKey: .sourceUrl) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+public struct UserApiSubscriptionRefreshFailure: Equatable, Sendable {
+    public let name: String
+    public let reason: String
+
+    public init(name: String, reason: String) {
+        self.name = name
+        self.reason = reason
+    }
+}
+
+public struct UserApiSubscriptionRefreshResult: Equatable, Sendable {
+    public let updatedCount: Int
+    public let upToDateCount: Int
+    public let failed: [UserApiSubscriptionRefreshFailure]
+
+    public var totalCount: Int {
+        updatedCount + upToDateCount + failed.count
+    }
+
+    public init(updatedCount: Int, upToDateCount: Int, failed: [UserApiSubscriptionRefreshFailure]) {
+        self.updatedCount = updatedCount
+        self.upToDateCount = upToDateCount
+        self.failed = failed
     }
 }
 
@@ -115,6 +146,7 @@ public enum UserApiError: Error, LocalizedError, Sendable {
 public final class UserApiRepository: @unchecked Sendable {
     public static let keyUserApiList = "@user_api__"
     public static let urlCacheTTLSec: TimeInterval = 600.0
+    public static let maxScriptBytes = 2 * 1024 * 1024
 
     public var onStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
     public var onRemoteStateChanged: (@Sendable ([UserApiInfo], UserApiStatus, String) -> Void)?
@@ -237,16 +269,20 @@ public final class UserApiRepository: @unchecked Sendable {
         guard (200...299).contains(resp.statusCode), !resp.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw UserApiError.failed("Failed to fetch script (HTTP \(resp.statusCode))")
         }
-        return try importFromScript(resp.body)
+        return try importFromScript(resp.body, sourceUrl: clean)
     }
 
     @discardableResult
-    public func importFromScript(_ script: String) throws -> UserApiInfo {
+    public func importFromScript(_ script: String, sourceUrl: String? = nil) throws -> UserApiInfo {
+        guard script.utf8.count <= Self.maxScriptBytes else {
+            throw UserApiError.failed("Script exceeds maximum size (2 MB)")
+        }
         guard let meta = Self.parseScriptHeader(script) else {
             throw UserApiError.invalidScriptHeader
         }
         let ts = Int64(Date().timeIntervalSince1970 * 1000)
         let name = meta.name.isEmpty ? "user_api_\(ts % 10_000)" : meta.name
+        let cleanSourceUrl = sourceUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         lock.lock()
         let existing = apis.first {
@@ -261,7 +297,8 @@ public final class UserApiRepository: @unchecked Sendable {
             author: meta.author,
             homepage: meta.homepage,
             allowShowUpdateAlert: existing?.allowShowUpdateAlert ?? true,
-            updatedAt: ts
+            updatedAt: ts,
+            sourceUrl: cleanSourceUrl
         )
         if existing != nil {
             apis = apis.map { $0.id == info.id ? info : $0 }
@@ -280,6 +317,106 @@ public final class UserApiRepository: @unchecked Sendable {
         activateApi(info.id, inMemoryScript: script, forceReload: true)
         onLocalApisMutated?()
         return info
+    }
+
+    /// Manually refreshes all custom sources imported from a URL (`sourceUrl` non-empty).
+    /// Unchanged scripts are skipped without disk writes, sandbox reloads, or sync mutations;
+    /// invalid responses (non-2xx / HTML error pages / missing script header) never overwrite existing scripts.
+    public func refreshAllSubscriptions(
+        fetcher: (@Sendable (String) async throws -> (Int, String))? = nil
+    ) async -> UserApiSubscriptionRefreshResult {
+        let targets: [UserApiInfo] = lock.withLock {
+            apis.filter { !$0.sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        guard !targets.isEmpty else {
+            return UserApiSubscriptionRefreshResult(updatedCount: 0, upToDateCount: 0, failed: [])
+        }
+
+        let doFetch: @Sendable (String) async throws -> (Int, String) = fetcher ?? { url in
+            let resp = try await SdkHttp.getText(url: url)
+            return (resp.statusCode, resp.body)
+        }
+
+        var updatedCount = 0
+        var upToDateCount = 0
+        var failed: [UserApiSubscriptionRefreshFailure] = []
+
+        for api in targets {
+            let cleanUrl = api.sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                guard cleanUrl.hasPrefix("http://") || cleanUrl.hasPrefix("https://") else {
+                    throw UserApiError.invalidURL
+                }
+                let (statusCode, body) = try await doFetch(cleanUrl)
+                guard (200...299).contains(statusCode),
+                      !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw UserApiError.failed("HTTP \(statusCode)")
+                }
+                guard body.utf8.count <= Self.maxScriptBytes else {
+                    throw UserApiError.failed("Script exceeds maximum size (2 MB)")
+                }
+                guard let meta = Self.parseScriptHeader(body) else {
+                    throw UserApiError.invalidScriptHeader
+                }
+                let existingScript = (try? storage?.getItem("\(Self.keyUserApiList)\(api.id)")) ?? ""
+                if body == existingScript {
+                    upToDateCount += 1
+                    continue
+                }
+
+                let ts = Int64(Date().timeIntervalSince1970 * 1000)
+                let updateTuple: (UserApiInfo, [UserApiInfo], Bool)? = lock.withLock {
+                    guard let current = apis.first(where: { $0.id == api.id }) else { return nil }
+                    let nextInfo = UserApiInfo(
+                        id: current.id,
+                        name: meta.name.isEmpty ? current.name : meta.name,
+                        description: meta.description,
+                        version: meta.version,
+                        author: meta.author,
+                        homepage: meta.homepage,
+                        allowShowUpdateAlert: current.allowShowUpdateAlert,
+                        updatedAt: ts,
+                        sourceUrl: cleanUrl
+                    )
+                    apis = apis.map { $0.id == current.id ? nextInfo : $0 }
+                    return (nextInfo, apis, activeApiId == current.id)
+                }
+                guard let (updatedInfo, snapshotList, wasActive) = updateTuple else { continue }
+
+                if let storage {
+                    let listData = try JSONEncoder().encode(snapshotList)
+                    try storage.setItem(Self.keyUserApiList, value: String(decoding: listData, as: UTF8.self))
+                    try storage.setItem("\(Self.keyUserApiList)\(updatedInfo.id)", value: body)
+                }
+                healthTracker.reset(apiId: updatedInfo.id)
+                if wasActive {
+                    activateApi(updatedInfo.id, inMemoryScript: body, forceReload: true)
+                } else {
+                    let sdk = self.nativeSdk
+                    lock.withLock {
+                        _ = statusesById.removeValue(forKey: updatedInfo.id)
+                    }
+                    runtimeQueue.async { sdk.userApiUnloadScriptById(apiId: updatedInfo.id) }
+                    let snap = snapshot()
+                    emitState(snap.apis, snap.status, snap.activeApiId, fromRemoteSync: false)
+                }
+                updatedCount += 1
+                onLog?("I", "Updated custom source subscription: \(updatedInfo.name) -> v\(updatedInfo.version.isEmpty ? "?" : updatedInfo.version)")
+            } catch {
+                let reason = error.localizedDescription.isEmpty ? String(describing: error) : error.localizedDescription
+                failed.append(UserApiSubscriptionRefreshFailure(name: api.name, reason: reason))
+                onLog?("W", "Custom source subscription refresh failed (\(api.name)): \(reason)")
+            }
+        }
+
+        if updatedCount > 0 {
+            onLocalApisMutated?()
+        }
+        return UserApiSubscriptionRefreshResult(
+            updatedCount: updatedCount,
+            upToDateCount: upToDateCount,
+            failed: failed
+        )
     }
 
     public func activateApi(
@@ -489,7 +626,7 @@ public final class UserApiRepository: @unchecked Sendable {
                   !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 continue
             }
-            arr.append([
+            var entry: [String: Any] = [
                 "id": info.id,
                 "name": info.name,
                 "description": info.description,
@@ -499,7 +636,11 @@ public final class UserApiRepository: @unchecked Sendable {
                 "allowShowUpdateAlert": info.allowShowUpdateAlert,
                 "script": script,
                 "updatedAt": info.updatedAt > 0 ? info.updatedAt : nowMs,
-            ])
+            ]
+            if !info.sourceUrl.isEmpty {
+                entry["sourceUrl"] = info.sourceUrl
+            }
+            arr.append(entry)
         }
         var out: [String: Any] = ["apis": arr]
         if !snap.activeApiId.isEmpty {
@@ -511,6 +652,9 @@ public final class UserApiRepository: @unchecked Sendable {
     /// Applies remote synced `user_apis` payload (`{"apis": [...]}`) without re-triggering `onLocalApisMutated`.
     public func applySyncedApisObject(_ remoteObj: [String: Any], desiredActiveId: String? = nil) {
         guard let arr = remoteObj["apis"] as? [[String: Any]] else { return }
+        let existingSourceUrls: [String: String] = lock.withLock {
+            Dictionary(uniqueKeysWithValues: apis.map { ($0.id, $0.sourceUrl) })
+        }
         var newList: [UserApiInfo] = []
         var scripts: [String: String] = [:]
         for item in arr {
@@ -520,6 +664,8 @@ public final class UserApiRepository: @unchecked Sendable {
                   !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 continue
             }
+            let remoteSourceUrl = ((item["sourceUrl"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             let info = UserApiInfo(
                 id: id,
                 name: (item["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id,
@@ -528,7 +674,8 @@ public final class UserApiRepository: @unchecked Sendable {
                 author: (item["author"] as? String) ?? "",
                 homepage: (item["homepage"] as? String) ?? "",
                 allowShowUpdateAlert: (item["allowShowUpdateAlert"] as? Bool) ?? true,
-                updatedAt: max(0, (item["updatedAt"] as? NSNumber)?.int64Value ?? 0)
+                updatedAt: max(0, (item["updatedAt"] as? NSNumber)?.int64Value ?? 0),
+                sourceUrl: remoteSourceUrl.isEmpty ? (existingSourceUrls[id] ?? "") : remoteSourceUrl
             )
             newList.append(info)
             scripts[id] = script

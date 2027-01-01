@@ -53,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -68,10 +69,10 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.SyncDisabled
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -215,8 +216,12 @@ internal fun SettingsSheetContent(
   var urlInput by rememberSaveable { mutableStateOf("") }
   var importing by remember { mutableStateOf(false) }
   var importError by remember { mutableStateOf<String?>(null) }
+  var refreshingSources by remember { mutableStateOf(false) }
+  var refreshFeedback by remember { mutableStateOf<String?>(null) }
+  var refreshFeedbackIsError by remember { mutableStateOf(false) }
   var importExpandedOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
   val sourceImportExpanded = importExpandedOverride ?: (apis.isEmpty() && apiStatus !is UserApiStatus.Ready)
+  val hasSubscribedSources = remember(orderedApis) { orderedApis.any { it.sourceUrl.isNotBlank() } }
 
   val storedCacheGb = remember(settings.cacheMaxSizeMb) {
     resolveDisplayCacheLimitGb(settings.cacheMaxSizeMb)
@@ -312,6 +317,7 @@ internal fun SettingsSheetContent(
     }
     importing = true
     importError = null
+    refreshFeedback = null
     scope.launch {
       try {
         AppGraph.userApiRepository.importFromUrl(cleanUrl)
@@ -321,6 +327,67 @@ internal fun SettingsSheetContent(
         importError = e.message ?: resources.getString(R.string.user_api_add_failed_tip)
       } finally {
         importing = false
+      }
+    }
+  }
+
+  fun refreshSubscribedSources() {
+    if (refreshingSources || importing) return
+    refreshingSources = true
+    refreshFeedback = null
+    refreshFeedbackIsError = false
+    scope.launch {
+      try {
+        val result = AppGraph.userApiRepository.refreshAllSubscriptions()
+        val firstFailure = result.failed.firstOrNull()?.let { (name, reason) -> "$name: $reason" }
+        when {
+          result.totalCount == 0 -> {
+            refreshFeedback = null
+          }
+          result.failed.isNotEmpty() && result.updatedCount > 0 -> {
+            refreshFeedbackIsError = true
+            refreshFeedback = resources.getString(
+              R.string.settings_source_refresh_failed_partial,
+              result.updatedCount,
+              result.failed.size,
+              firstFailure.orEmpty(),
+            )
+          }
+          result.failed.isNotEmpty() -> {
+            refreshFeedbackIsError = true
+            refreshFeedback = resources.getString(
+              R.string.settings_source_refresh_failed_only,
+              firstFailure.orEmpty(),
+            )
+          }
+          result.updatedCount > 0 && result.upToDateCount > 0 -> {
+            refreshFeedbackIsError = false
+            refreshFeedback = resources.getString(
+              R.string.settings_source_refresh_updated_partial,
+              result.updatedCount,
+              result.upToDateCount,
+            )
+          }
+          result.updatedCount > 0 -> {
+            refreshFeedbackIsError = false
+            refreshFeedback = resources.getString(
+              R.string.settings_source_refresh_updated_all,
+              result.updatedCount,
+            )
+          }
+          else -> {
+            refreshFeedbackIsError = false
+            refreshFeedback = resources.getString(R.string.settings_source_refresh_up_to_date)
+          }
+        }
+      } catch (e: Exception) {
+        refreshFeedbackIsError = true
+        refreshFeedback = resources.getString(
+          R.string.settings_source_refresh_failed_only,
+          e.message ?: e.javaClass.simpleName,
+        )
+      } finally {
+        refreshingSources = false
       }
     }
   }
@@ -446,34 +513,76 @@ internal fun SettingsSheetContent(
               }
 
               Row(
-                modifier = Modifier
-                  .clip(CircleShape)
-                  .background(scheme.secondaryContainer.copy(alpha = 0.72f))
-                  .clickable {
-                    haptics.perform(HapticType.TICK)
-                    importExpandedOverride = !sourceImportExpanded
-                  }
-                  .padding(horizontal = 10.dp, vertical = 5.dp)
-                  .testTag("settings_source_import_toggle"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                Icon(
-                  imageVector = if (sourceImportExpanded) Icons.Rounded.Close else Icons.Rounded.Add,
-                  contentDescription = null,
-                  tint = scheme.onSecondaryContainer,
-                  modifier = Modifier.size(14.dp),
-                )
-                Text(
-                  text = stringResource(
-                    if (sourceImportExpanded) R.string.settings_source_collapse_btn
-                    else R.string.settings_source_import_btn,
-                  ),
-                  color = scheme.onSecondaryContainer,
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                )
+                if (hasSubscribedSources) {
+                  Row(
+                    modifier = Modifier
+                      .clip(CircleShape)
+                      .background(scheme.primaryContainer.copy(alpha = 0.72f))
+                      .clickable(enabled = !refreshingSources && !importing) {
+                        haptics.perform(HapticType.TICK)
+                        refreshSubscribedSources()
+                      }
+                      .padding(horizontal = 10.dp, vertical = 5.dp)
+                      .testTag("settings_source_refresh_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                  ) {
+                    if (refreshingSources) {
+                      XmusicLoadingIndicator(size = 14.dp, contained = false)
+                    } else {
+                      Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(14.dp),
+                      )
+                    }
+                    Text(
+                      text = stringResource(
+                        if (refreshingSources) R.string.settings_source_refreshing_btn
+                        else R.string.settings_source_refresh_btn,
+                      ),
+                      color = scheme.onPrimaryContainer,
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 1,
+                    )
+                  }
+                }
+
+                Row(
+                  modifier = Modifier
+                    .clip(CircleShape)
+                    .background(scheme.secondaryContainer.copy(alpha = 0.72f))
+                    .clickable {
+                      haptics.perform(HapticType.TICK)
+                      importExpandedOverride = !sourceImportExpanded
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("settings_source_import_toggle"),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                  Icon(
+                    imageVector = if (sourceImportExpanded) Icons.Rounded.Close else Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = scheme.onSecondaryContainer,
+                    modifier = Modifier.size(14.dp),
+                  )
+                  Text(
+                    text = stringResource(
+                      if (sourceImportExpanded) R.string.settings_source_collapse_btn
+                      else R.string.settings_source_import_btn,
+                    ),
+                    color = scheme.onSecondaryContainer,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                  )
+                }
               }
             }
 
@@ -485,6 +594,20 @@ internal fun SettingsSheetContent(
               lineHeight = 16.sp,
               modifier = Modifier.padding(top = 6.dp),
             )
+
+            refreshFeedback?.let { feedback ->
+              Text(
+                text = feedback,
+                color = if (refreshFeedbackIsError) scheme.error else scheme.primary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                  .padding(top = 6.dp)
+                  .testTag("settings_source_refresh_feedback"),
+              )
+            }
 
             AnimatedVisibility(
               visible = sourceImportExpanded,
@@ -698,7 +821,7 @@ internal fun SettingsSheetContent(
                             .testTag("settings_api_fallback_toggle_${api.id}"),
                         ) {
                           Icon(
-                            imageVector = if (isFallbackDisabled) Icons.Rounded.SyncDisabled else Icons.Rounded.Sync,
+                            imageVector = if (isFallbackDisabled) Icons.Rounded.Block else Icons.Rounded.SwapHoriz,
                             contentDescription = null,
                             tint = if (isFallbackDisabled) scheme.onSurfaceVariant else scheme.primary,
                             modifier = Modifier.size(15.dp),

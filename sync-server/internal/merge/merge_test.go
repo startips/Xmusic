@@ -222,17 +222,17 @@ func TestMergeSettingsEqDislikeUserApis(t *testing.T) {
 		t.Fatalf("expected 'b\\nc\\nd', got %q", dp.Rules)
 	}
 
-	// User APIs
-	uBase := []byte(`{"apis":[{"id":"a1","name":"Src1","script":"v1","updatedAt":100}]}`)
-	uRem := []byte(`{"apis":[{"id":"a1","name":"Src1","script":"v2","updatedAt":200}]}`)
-	uLoc := []byte(`{"apis":[{"id":"a1","name":"Src1","script":"v1","updatedAt":100},{"id":"a2","name":"Src2","script":"s2","updatedAt":150}]}`)
+	// User APIs (including optional sourceUrl preservation across 3-way merge)
+	uBase := []byte(`{"apis":[{"id":"a1","name":"Src1","script":"v1","sourceUrl":"https://example.com/s1.js","updatedAt":100}]}`)
+	uRem := []byte(`{"apis":[{"id":"a1","name":"Src1","script":"v2","sourceUrl":"https://example.com/s1.js","updatedAt":200}]}`)
+	uLoc := []byte(`{"apis":[{"id":"a1","name":"Src1","script":"v1","sourceUrl":"https://example.com/s1.js","updatedAt":100},{"id":"a2","name":"Src2","script":"s2","sourceUrl":"https://example.com/s2.js","updatedAt":150}]}`)
 	uOut, err := MergeUserApis(uBase, uRem, uLoc)
 	if err != nil {
 		t.Fatalf("MergeUserApis: %v", err)
 	}
 	var up userApisPayload
 	_ = json.Unmarshal(uOut, &up)
-	if len(up.Apis) != 2 || up.Apis[0].Script != "v2" {
+	if len(up.Apis) != 2 || up.Apis[0].Script != "v2" || up.Apis[0].SourceURL != "https://example.com/s1.js" || up.Apis[1].SourceURL != "https://example.com/s2.js" {
 		t.Fatalf("unexpected user_apis merge: %+v", up.Apis)
 	}
 }
