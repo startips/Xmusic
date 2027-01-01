@@ -24,6 +24,40 @@ if (-not $IconPath) {
 New-Item -ItemType Directory -Force -Path $FeedOutDir | Out-Null
 New-Item -ItemType Directory -Force -Path $DistOutDir | Out-Null
 
+# Prune unused Windows App SDK / .NET satellite language directories (keep only en / en-US / zh-CN / zh-Hans)
+$KeepLocales = @("en", "en-us", "zh-cn", "zh-hans")
+$ReservedNonLocales = @("assets", "visuals", "strings", "native", "runtimes", "x64", "win-x64", "ref", "microsoft.ui.xaml")
+$LocalePattern = '^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$'
+$RemovedDirs = 0
+$RemovedBytes = 0L
+
+foreach ($Dir in (Get-ChildItem -Path $PublishDir -Directory)) {
+    $LowerName = $Dir.Name.ToLowerInvariant()
+    if ($KeepLocales -contains $LowerName -or $ReservedNonLocales -contains $LowerName) {
+        continue
+    }
+    if ($LowerName -notmatch $LocalePattern) {
+        continue
+    }
+    $Files = @(Get-ChildItem -Path $Dir.FullName -File -Recurse)
+    $OnlyLocFiles = $true
+    foreach ($F in $Files) {
+        $FN = $F.Name.ToLowerInvariant()
+        if (-not ($FN.EndsWith(".mui") -or $FN.EndsWith(".pri") -or $FN.EndsWith(".resw") -or $FN.EndsWith(".resources.dll"))) {
+            $OnlyLocFiles = $false
+            break
+        }
+    }
+    if ($OnlyLocFiles) {
+        foreach ($F in $Files) { $RemovedBytes += $F.Length }
+        Remove-Item -Path $Dir.FullName -Recurse -Force
+        $RemovedDirs++
+    }
+}
+$RemovedMb = [Math]::Round($RemovedBytes / 1MB, 2)
+$RemainingDirs = (Get-ChildItem -Path $PublishDir -Directory | Select-Object -ExpandProperty Name) -join ", "
+Write-Host "==> Pruned $RemovedDirs unused language pack directories ($RemovedMb MB saved); remaining dirs: $RemainingDirs"
+
 Write-Host "==> Running vpk pack (version=$Version, channel=$Channel, icon=$IconPath)"
 $VpkArgs = @(
     "pack",

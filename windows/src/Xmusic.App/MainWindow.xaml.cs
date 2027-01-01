@@ -85,7 +85,7 @@ public sealed partial class MainWindow : Window
         LyricListView.ItemsSource = _lyricRows;
 
         DockProgressBar.ScaleMultiplier = 1.0f;
-        NowPlayingProgressBar.ScaleMultiplier = 1.6f;
+        NowPlayingProgressBar.ScaleMultiplier = 1.45f;
         NowPlayingProgressBar.AccentColor = Color.FromArgb(255, 255, 255, 255);
         DockProgressBar.SeekRequested += OnSeekProgress01;
         NowPlayingProgressBar.SeekRequested += OnSeekProgress01;
@@ -166,7 +166,7 @@ public sealed partial class MainWindow : Window
                             long gcMb = GC.GetTotalMemory(false) / (1024 * 1024);
                             Program.LogInfo(
                                 "UI-STALL",
-                                $"UI unresponsive for {gapMs}ms | phase={_lastUiPhase} | playing={_isPlaying} | pos={_audio.PositionSeconds:0.1}/{_audio.DurationSeconds:0.1}s | nowPlaying={_isNowPlayingOpen} | effect={DockProgressBar.Effect} | mem={wsMb}MB (gc={gcMb}MB)"
+                                $"UI unresponsive for {gapMs}ms | phase={_lastUiPhase} | playing={_isPlaying} | pos={_audio.PositionSeconds:F1}/{_audio.DurationSeconds:F1}s | nowPlaying={_isNowPlayingOpen} | effect={DockProgressBar.Effect} | mem={wsMb}MB (gc={gcMb}MB)"
                             );
                         }
                     }

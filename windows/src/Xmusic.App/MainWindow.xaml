@@ -446,7 +446,7 @@
                 <!-- Floating Acrylic Player Dock -->
                 <Border
                     x:Name="FloatingDock"
-                    Height="68"
+                    Height="72"
                     MaxWidth="780"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Bottom"
@@ -459,7 +459,7 @@
                     <Grid RowSpacing="2">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*" />
-                            <RowDefinition Height="14" />
+                            <RowDefinition Height="16" />
                         </Grid.RowDefinitions>
 
                         <Grid Grid.Row="0" ColumnSpacing="12">
@@ -516,7 +516,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <visuals:ProgressEffectView x:Name="DockProgressBar" Grid.Row="1" Height="14" />
+                        <visuals:ProgressEffectView x:Name="DockProgressBar" Grid.Row="1" Height="16" />
                     </Grid>
                 </Border>
             </Grid>
@@ -552,7 +552,7 @@
                             <TextBlock x:Name="NowPlayingArtist" Text="" FontSize="13.5" Foreground="#CCFFFFFF" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center" />
                         </StackPanel>
 
-                        <visuals:ProgressEffectView x:Name="NowPlayingProgressBar" Height="22" />
+                        <visuals:ProgressEffectView x:Name="NowPlayingProgressBar" Height="24" />
 
                         <Grid>
                             <TextBlock x:Name="NpElapsedText" Text="00:00" FontSize="11.5" Foreground="#BBFFFFFF" Typography.NumeralAlignment="Tabular" />

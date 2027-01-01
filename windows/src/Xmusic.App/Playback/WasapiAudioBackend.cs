@@ -235,7 +235,7 @@ public sealed class WasapiAudioBackend : IDisposable
             }
 
             output.Play();
-            Program.LogInfo("Audio", $"Started playback ({Path.GetFileName(filePath)}, dur={totalDuration:0.1}s, sr={sampleProvider.WaveFormat.SampleRate}Hz)");
+            Program.LogInfo("Audio", $"Started playback ({Path.GetFileName(filePath)}, dur={totalDuration:F1}s, sr={sampleProvider.WaveFormat.SampleRate}Hz)");
             PlaybackStateChanged?.Invoke(true);
         }
         catch (Exception ex)
@@ -347,7 +347,7 @@ public sealed class WasapiAudioBackend : IDisposable
         double pos = PositionSeconds;
         bool reachedEnd = args.Exception is null && dur > 0.5 && (dur - pos) <= 1.0;
 
-        Program.LogInfo("Audio", $"PlaybackStopped (pos={pos:0.1}/{dur:0.1}s, reachedEnd={reachedEnd}, err={args.Exception?.Message ?? "none"})");
+        Program.LogInfo("Audio", $"PlaybackStopped (pos={pos:F1}/{dur:F1}s, reachedEnd={reachedEnd}, err={args.Exception?.Message ?? "none"})");
         PlaybackStateChanged?.Invoke(false);
 
         if (args.Exception is not null)
