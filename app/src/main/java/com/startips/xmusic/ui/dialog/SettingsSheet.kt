@@ -128,6 +128,8 @@ import com.startips.xmusic.core.util.HapticType
 import com.startips.xmusic.core.util.PowerSaveMonitor
 import com.startips.xmusic.data.download.TrackDownloadManager
 import com.startips.xmusic.data.backup.BackupRepository
+import com.startips.xmusic.data.log.LogCategory
+import com.startips.xmusic.data.log.LogLevel
 import com.startips.xmusic.data.script.UserApiRepository
 import com.startips.xmusic.data.script.UserApiAutoSwitchOrchestrator
 import com.startips.xmusic.data.script.UserApiStatus
@@ -381,6 +383,14 @@ internal fun SettingsSheetContent(
           }
         }
       } catch (e: Exception) {
+        AppGraph.appLogRepository.log(
+          LogLevel.ERROR,
+          LogCategory.USER_API,
+          "UserApi",
+          "Custom source subscription refresh failed unexpectedly: ${e.message ?: e.javaClass.simpleName}",
+          throwable = e,
+          alwaysRecord = true,
+        )
         refreshFeedbackIsError = true
         refreshFeedback = resources.getString(
           R.string.settings_source_refresh_failed_only,
@@ -419,11 +429,25 @@ internal fun SettingsSheetContent(
     importError = null
     scope.launch {
       try {
-        val text = withContext(Dispatchers.IO) {
-          context.contentResolver.openInputStream(uri)?.use { stream ->
-            String(BackupRepository.readCappedBytes(stream, UserApiRepository.MAX_SCRIPT_BYTES), Charsets.UTF_8)
-          }
-        } ?: throw IllegalArgumentException(resources.getString(R.string.user_api_add_failed_tip))
+        val text = try {
+          withContext(Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+              String(BackupRepository.readCappedBytes(stream, UserApiRepository.MAX_SCRIPT_BYTES), Charsets.UTF_8)
+            }
+          } ?: throw IllegalArgumentException(resources.getString(R.string.user_api_add_failed_tip))
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (e: Exception) {
+          AppGraph.appLogRepository.log(
+            LogLevel.ERROR,
+            LogCategory.USER_API,
+            "UserApi",
+            "Failed to read local custom source file: ${e.message ?: e.javaClass.simpleName}",
+            throwable = e,
+            alwaysRecord = true,
+          )
+          throw e
+        }
         AppGraph.userApiRepository.importFromScript(text)
         importExpandedOverride = false
       } catch (ce: CancellationException) {

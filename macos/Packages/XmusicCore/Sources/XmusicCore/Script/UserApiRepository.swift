@@ -154,6 +154,7 @@ public final class UserApiRepository: @unchecked Sendable {
     public var onAutoPromotedPrimary: (@Sendable (String?, String) -> Void)?
     public var onAutoSwitchLog: (@Sendable (String, String) -> Void)?
     public var onLog: (@Sendable (String, String) -> Void)?
+    public var onLifecycleLog: (@Sendable (String, String) -> Void)?
     public var onLocalApisMutated: (@Sendable () -> Void)?
 
     public let healthTracker = UserApiHealthTracker()
@@ -182,6 +183,14 @@ public final class UserApiRepository: @unchecked Sendable {
             onStateChanged?(list, newStatus, apiId)
         }
         emitPoolState()
+    }
+
+    private func emitLifecycleLog(_ level: String, _ message: String) {
+        if let onLifecycleLog {
+            onLifecycleLog(level, message)
+        } else {
+            onLog?(level, message)
+        }
     }
 
     private func emitPoolState() {
@@ -331,6 +340,7 @@ public final class UserApiRepository: @unchecked Sendable {
         guard !targets.isEmpty else {
             return UserApiSubscriptionRefreshResult(updatedCount: 0, upToDateCount: 0, failed: [])
         }
+        emitLifecycleLog("I", "Checking \(targets.count) subscribed custom source(s) for updates")
 
         let doFetch: @Sendable (String) async throws -> (Int, String) = fetcher ?? { url in
             let resp = try await SdkHttp.getText(url: url)
@@ -361,6 +371,7 @@ public final class UserApiRepository: @unchecked Sendable {
                 let existingScript = (try? storage?.getItem("\(Self.keyUserApiList)\(api.id)")) ?? ""
                 if body == existingScript {
                     upToDateCount += 1
+                    emitLifecycleLog("I", "Custom source subscription is up to date (\(api.name), v\(api.version.isEmpty ? "?" : api.version))")
                     continue
                 }
 
@@ -401,17 +412,21 @@ public final class UserApiRepository: @unchecked Sendable {
                     emitState(snap.apis, snap.status, snap.activeApiId, fromRemoteSync: false)
                 }
                 updatedCount += 1
-                onLog?("I", "Updated custom source subscription: \(updatedInfo.name) -> v\(updatedInfo.version.isEmpty ? "?" : updatedInfo.version)")
+                emitLifecycleLog("I", "Updated custom source subscription: \(updatedInfo.name) -> v\(updatedInfo.version.isEmpty ? "?" : updatedInfo.version)")
             } catch {
                 let reason = error.localizedDescription.isEmpty ? String(describing: error) : error.localizedDescription
                 failed.append(UserApiSubscriptionRefreshFailure(name: api.name, reason: reason))
-                onLog?("W", "Custom source subscription refresh failed (\(api.name)): \(reason)")
+                emitLifecycleLog("W", "Custom source subscription refresh failed (\(api.name)): \(reason)")
             }
         }
 
         if updatedCount > 0 {
             onLocalApisMutated?()
         }
+        emitLifecycleLog(
+            failed.isEmpty ? "I" : "W",
+            "Subscription refresh finished: updated=\(updatedCount), upToDate=\(upToDateCount), failed=\(failed.count)"
+        )
         return UserApiSubscriptionRefreshResult(
             updatedCount: updatedCount,
             upToDateCount: upToDateCount,
@@ -575,7 +590,8 @@ public final class UserApiRepository: @unchecked Sendable {
     }
 
     public func removeApi(_ apiId: String) {
-        let (listCopy, wasActive, waitersToResume): ([UserApiInfo], Bool, [CheckedContinuation<UserApiStatus, Error>]) = lock.withLock {
+        let (listCopy, wasActive, waitersToResume, removedName): ([UserApiInfo], Bool, [CheckedContinuation<UserApiStatus, Error>], String) = lock.withLock {
+            let removed = apis.first(where: { $0.id == apiId })
             apis.removeAll { $0.id == apiId }
             statusesById.removeValue(forKey: apiId)
             slotTokens.removeValue(forKey: apiId)
@@ -583,10 +599,12 @@ public final class UserApiRepository: @unchecked Sendable {
             let pending = Array((slotInitWaiters.removeValue(forKey: apiId) ?? [:]).values)
             let wasAct = activeApiId == apiId
             if wasAct { activeApiId = "" }
-            return (apis, wasAct, pending)
+            let name = (removed?.name.isEmpty == false ? removed?.name : nil) ?? apiId
+            return (apis, wasAct, pending, name)
         }
         healthTracker.reset(apiId: apiId)
         waitersToResume.forEach { $0.resume(returning: .idle) }
+        emitLifecycleLog("I", "Removed custom source '\(removedName)' (id=\(apiId))")
 
         if let storage, let data = try? JSONEncoder().encode(listCopy) {
             try? storage.setItem(Self.keyUserApiList, value: String(decoding: data, as: UTF8.self))

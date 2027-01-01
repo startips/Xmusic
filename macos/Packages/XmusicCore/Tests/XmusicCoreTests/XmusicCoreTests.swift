@@ -2139,7 +2139,13 @@ extension XmusicCoreTests {
         let mutations = Counter()
         repo.onLocalApisMutated = { mutations.inc() }
 
-        // 1. Unchanged remote script -> upToDate, no mutation/sync triggered
+        let logDir = tempDir.appendingPathComponent("logs", isDirectory: true)
+        let logRepo = AppLogRepository(directoryURL: logDir) { AppSettings(enableUserApiLog: false) }
+        repo.onLifecycleLog = { level, message in
+            logRepo.log(level: LogLevel.fromToken(level), category: .userApi, tag: "UserApi", message: message, alwaysRecord: true)
+        }
+
+        // 1. Unchanged remote script -> upToDate, no mutation/sync triggered, lifecycle log recorded
         let resSame = await repo.refreshAllSubscriptions { url in
             XCTAssertEqual(url, subUrl)
             return (200, scriptV1)
@@ -2148,6 +2154,7 @@ extension XmusicCoreTests {
         XCTAssertEqual(resSame.upToDateCount, 1)
         XCTAssertTrue(resSame.failed.isEmpty)
         XCTAssertEqual(mutations.get(), 0)
+        XCTAssertTrue(logRepo.snapshot().entries.contains { $0.message.contains("up to date") })
 
         // 2. HTML error page / invalid header -> fails safely without clobbering stored v1 script
         let resInvalid = await repo.refreshAllSubscriptions { _ in
@@ -2157,6 +2164,7 @@ extension XmusicCoreTests {
         XCTAssertEqual(resInvalid.failed.count, 1)
         XCTAssertEqual(mutations.get(), 0)
         XCTAssertEqual(try storage.getItem("\(UserApiRepository.keyUserApiList)\(subInfo.id)"), scriptV1)
+        XCTAssertTrue(logRepo.snapshot().entries.contains { $0.level == .warn && $0.message.contains("refresh failed") })
 
         // 3. Valid v2 script -> updates metadata + script + triggers single sync mutation
         let resUpdated = await repo.refreshAllSubscriptions { _ in
@@ -2166,6 +2174,7 @@ extension XmusicCoreTests {
         XCTAssertEqual(resUpdated.upToDateCount, 0)
         XCTAssertTrue(resUpdated.failed.isEmpty)
         XCTAssertEqual(mutations.get(), 1)
+        XCTAssertTrue(logRepo.snapshot().entries.contains { $0.message.contains("Updated custom source subscription") })
         let updatedItem = try XCTUnwrap(repo.snapshot().apis.first(where: { $0.id == subInfo.id }))
         XCTAssertEqual(updatedItem.version, "1.1.0")
         XCTAssertEqual(updatedItem.sourceUrl, subUrl)

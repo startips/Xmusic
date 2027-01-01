@@ -334,7 +334,7 @@ class WebDavRepository(
           error("HTTP ${resp.code}")
         }
       }
-      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "WebDAV", "Connection test succeeded")
+      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "WebDAV", "Connection test succeeded", alwaysRecord = true)
       Unit
     }.onFailure { e ->
       appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "WebDAV", "Connection test failed: ${e.message}", e)
@@ -364,7 +364,7 @@ class WebDavRepository(
       }
       pruneOldSnapshots(cfg)
       listSnapshots(cfg)
-      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "WebDAV", "Uploaded backup $fileName")
+      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "WebDAV", "Uploaded backup $fileName", alwaysRecord = true)
       fileName
     }.onFailure { e ->
       appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "WebDAV", "Upload backup failed: ${e.message}", e)
@@ -420,6 +420,7 @@ class WebDavRepository(
           LogCategory.SYNC,
           "WebDAV",
           "Restored snapshot ${snapshot.name} (playlists=${summary.restoredPlaylistCount}, tracks=${summary.restoredTrackCount})",
+          alwaysRecord = true,
         )
       }.onFailure { e ->
         appLogRepository?.log(LogLevel.ERROR, LogCategory.SYNC, "WebDAV", "Restore snapshot ${snapshot.name} failed: ${e.message}", e)

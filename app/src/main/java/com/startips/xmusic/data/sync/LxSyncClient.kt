@@ -230,7 +230,7 @@ class LxSyncClient(
   fun connect(rawHost: String, authCode: String) {
     scope.launch {
       _state.update { it.copy(host = rawHost.trim(), isConnecting = true, lastError = null, statusMessage = "Connecting...") }
-      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "LxSync", "Connecting to ${rawHost.trim()}")
+      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "LxSync", "Connecting to ${rawHost.trim()}", alwaysRecord = true)
       try {
         val baseUrl = normalizeHostBaseUrl(rawHost)
         val keyInfo = withContext(Dispatchers.IO) {

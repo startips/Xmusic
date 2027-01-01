@@ -582,6 +582,9 @@ final class AppStateModel {
         self.userApiRepo.onLog = { level, message in
             logger.log(level: LogLevel.fromToken(level), category: .userApi, tag: "UserApi", message: message)
         }
+        self.userApiRepo.onLifecycleLog = { level, message in
+            logger.log(level: LogLevel.fromToken(level), category: .userApi, tag: "UserApi", message: message, alwaysRecord: true)
+        }
         self.userApiRepo.onAutoSwitchLog = { level, message in
             logger.log(level: LogLevel.fromToken(level), category: .playback, tag: "AutoSwitch", message: message)
         }
@@ -633,6 +636,9 @@ final class AppStateModel {
                 },
                 onLog: { level, tag, message in
                     logger.log(level: level, category: .sync, tag: tag, message: message)
+                },
+                onLifecycleLog: { level, tag, message in
+                    logger.log(level: level, category: .sync, tag: tag, message: message, alwaysRecord: true)
                 }
             )
         }
@@ -3895,11 +3901,29 @@ final class AppStateModel {
 
     func exportAllBackupJSON() -> String? {
         guard let storage, let playlistRepo else { return nil }
-        return try? BackupCodec.exportAllBackupJSON(
-            storage: storage,
-            playlists: playlistRepo,
-            currentSettings: settings
-        )
+        do {
+            let json = try BackupCodec.exportAllBackupJSON(
+                storage: storage,
+                playlists: playlistRepo,
+                currentSettings: settings
+            )
+            logRepo.log(
+                level: .info,
+                category: .data,
+                tag: "Backup",
+                message: "Exported full backup JSON (\(json.utf8.count) bytes)",
+                alwaysRecord: true
+            )
+            return json
+        } catch {
+            logRepo.log(
+                level: .error,
+                category: .data,
+                tag: "Backup",
+                message: "Failed to export full backup: \(error.localizedDescription)"
+            )
+            return nil
+        }
     }
 
     func handleDroppedURLs(_ urls: [URL]) {
@@ -3944,13 +3968,25 @@ final class AppStateModel {
 
         // 1. Custom JS sources
         for sURL in scriptURLs {
-            if let text = try? String(contentsOf: sURL, encoding: .utf8) {
-                do {
-                    let info = try userApiRepo.importFromScript(text)
-                    showToast(String(format: String(localized: "toast.source_imported"), info.name))
-                } catch {
-                    showToast(error.localizedDescription)
-                }
+            do {
+                let text = try String(contentsOf: sURL, encoding: .utf8)
+                let info = try userApiRepo.importFromScript(text)
+                logRepo.log(
+                    level: .info,
+                    category: .userApi,
+                    tag: "UserApi",
+                    message: "Imported custom source from drop: \(info.name) v\(info.version)",
+                    alwaysRecord: true
+                )
+                showToast(String(format: String(localized: "toast.source_imported"), info.name))
+            } catch {
+                logRepo.log(
+                    level: .error,
+                    category: .userApi,
+                    tag: "UserApi",
+                    message: "Failed to import dropped source (\(sURL.lastPathComponent)): \(error.localizedDescription)"
+                )
+                showToast(error.localizedDescription)
             }
         }
 
@@ -3994,14 +4030,34 @@ final class AppStateModel {
                 if let tasteStore {
                     self.tasteSummary = tasteStore.buildSummary()
                 }
+                logRepo.log(
+                    level: .info,
+                    category: .data,
+                    tag: "Backup",
+                    message: "Restored full backup (playlists=\(summary.restoredPlaylistCount), tracks=\(summary.restoredTrackCount))",
+                    alwaysRecord: true
+                )
                 showToast(String(format: String(localized: "toast.backup_restored"), summary.restoredPlaylistCount, summary.restoredTrackCount))
             } else {
                 let (name, tracks) = try BackupCodec.parseSinglePlaylistData(data)
                 let created = playlistRepo.createUserPlaylist(name: name, initialTracks: tracks)
                 selectedSidebar = .userPlaylist(created.id)
+                logRepo.log(
+                    level: .info,
+                    category: .data,
+                    tag: "Backup",
+                    message: "Imported playlist '\(created.name)' (\(tracks.count) tracks)",
+                    alwaysRecord: true
+                )
                 showToast(String(format: String(localized: "toast.playlist_imported"), created.name, tracks.count))
             }
         } catch {
+            logRepo.log(
+                level: .error,
+                category: .data,
+                tag: "Backup",
+                message: "Failed to import backup/playlist (\(url.lastPathComponent)): \(error.localizedDescription)"
+            )
             showToast(error.localizedDescription)
         }
     }

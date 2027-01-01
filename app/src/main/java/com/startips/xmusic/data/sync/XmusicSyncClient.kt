@@ -398,7 +398,7 @@ class XmusicSyncClient(
         permissionHelper.getDeviceName().ifBlank { "Xmusic Android" }
       }
       _state.update { it.copy(serverUrl = baseUrl, isConnecting = true, lastError = null, statusMessage = "Pairing...") }
-      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "CloudSync", "Pairing with $baseUrl as $devName")
+      appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "CloudSync", "Pairing with $baseUrl as $devName", alwaysRecord = true)
 
       try {
         val pairObj = withContext(Dispatchers.IO) {
@@ -440,6 +440,7 @@ class XmusicSyncClient(
           )
         }
         _state.update { it.copy(isConnecting = false, lastError = null, statusMessage = "Paired") }
+        appLogRepository?.log(LogLevel.INFO, LogCategory.SYNC, "CloudSync", "Paired with $serverName ($devId)", alwaysRecord = true)
         openWebSocketIfNeeded()
         withContext(Dispatchers.IO) {
           syncAllInternal(forceInitialPush = true)
@@ -473,6 +474,13 @@ class XmusicSyncClient(
     closeWebSocket("Unpaired")
     _state.update { it.copy(isConnected = false, isConnecting = false, isSyncing = false, lastError = null, statusMessage = "") }
     if (cfg.isPaired) {
+      appLogRepository?.log(
+        LogLevel.INFO,
+        LogCategory.SYNC,
+        "CloudSync",
+        "Unpaired from ${cfg.serverUrl} (deviceId=${cfg.deviceId})",
+        alwaysRecord = true,
+      )
       scope.launch(Dispatchers.IO) {
         runCatching {
           val req = Request.Builder()
@@ -702,6 +710,7 @@ class XmusicSyncClient(
           LogCategory.SYNC,
           "CloudSync",
           "Sync completed (server=$serverName, devices=$deviceCount)",
+          alwaysRecord = true,
         )
       } catch (e: UnauthorizedException) {
         appLogRepository?.log(LogLevel.WARN, LogCategory.SYNC, "CloudSync", "Sync rejected: unauthorized token")

@@ -111,6 +111,7 @@ public actor XmusicSyncClient {
     private let onEqProfilesRestored: (@Sendable () -> Void)?
     private let onStateChanged: (@Sendable (XmusicSyncState) -> Void)?
     private let onLog: (@Sendable (LogLevel, String, String) -> Void)?
+    private let onLifecycleLog: (@Sendable (LogLevel, String, String) -> Void)?
 
     private var config: StoredSyncConfig
     private var tokenStoredInKeychain = false
@@ -148,7 +149,8 @@ public actor XmusicSyncClient {
         applyRestoredSettings: @escaping @Sendable (AppSettings, String) -> Void,
         onEqProfilesRestored: (@Sendable () -> Void)? = nil,
         onStateChanged: (@Sendable (XmusicSyncState) -> Void)? = nil,
-        onLog: (@Sendable (LogLevel, String, String) -> Void)? = nil
+        onLog: (@Sendable (LogLevel, String, String) -> Void)? = nil,
+        onLifecycleLog: (@Sendable (LogLevel, String, String) -> Void)? = nil
     ) {
         self.storage = storage
         self.playlists = playlists
@@ -170,6 +172,7 @@ public actor XmusicSyncClient {
         self.onEqProfilesRestored = onEqProfilesRestored
         self.onStateChanged = onStateChanged
         self.onLog = onLog
+        self.onLifecycleLog = onLifecycleLog
 
         var loaded = XmusicSyncContract.parseConfigJSON(try? storage.getItem(XmusicSyncContract.keyConfig))
         var inKeychain = false
@@ -296,7 +299,7 @@ public actor XmusicSyncClient {
             state.lastError = nil
             state.statusMessage = "Paired"
             emitState()
-            onLog?(.info, "Sync", "Paired device \(returnedDeviceName) (\(deviceId)) with \(baseUrl)")
+            emitLifecycleLog(.info, "Sync", "Paired device \(returnedDeviceName) (\(deviceId)) with \(baseUrl)")
 
             openWebSocketIfNeeded()
             await syncAllInternal(forceInitialPush: true)
@@ -339,6 +342,7 @@ public actor XmusicSyncClient {
         emitState()
 
         if old.isPaired {
+            emitLifecycleLog(.info, "Sync", "Unpaired from \(old.serverUrl) (deviceId=\(old.deviceId))")
             _ = try? await executeJSONRequest(
                 urlString: "\(old.serverUrl)/api/v1/devices/\(old.deviceId)",
                 method: "DELETE",
@@ -592,7 +596,7 @@ public actor XmusicSyncClient {
                 state.lastError = nil
                 state.statusMessage = "Synced"
                 emitState()
-                onLog?(.info, "Sync", "Full sync completed (\(deviceCount) devices)")
+                emitLifecycleLog(.info, "Sync", "Full sync completed (\(deviceCount) devices)")
             } catch XmusicSyncError.unauthorized {
                 onLog?(.error, "Sync", "Full sync unauthorized (401)")
                 handleUnauthorized(forToken: activeToken)
@@ -602,6 +606,14 @@ public actor XmusicSyncClient {
                 emitState()
                 onLog?(.error, "Sync", "Full sync failed: \(error.localizedDescription)")
             }
+        }
+    }
+
+    private func emitLifecycleLog(_ level: LogLevel, _ tag: String, _ message: String) {
+        if let onLifecycleLog {
+            onLifecycleLog(level, tag, message)
+        } else {
+            onLog?(level, tag, message)
         }
     }
 

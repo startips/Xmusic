@@ -272,25 +272,69 @@ class UserApiRepository(
 
   suspend fun importFromUrl(url: String): UserApiInfo = withContext(Dispatchers.IO) {
     val cleanUrl = url.trim()
-    require(cleanUrl.startsWith("http://", ignoreCase = true) || cleanUrl.startsWith("https://", ignoreCase = true)) {
-      "Invalid script URL"
+    if (!cleanUrl.startsWith("http://", ignoreCase = true) && !cleanUrl.startsWith("https://", ignoreCase = true)) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.USER_API,
+        "UserApi",
+        "Failed to import custom source from URL: invalid script URL",
+        alwaysRecord = true,
+      )
+      throw IllegalArgumentException("Invalid script URL")
     }
-    val (statusCode, body) = AndroidHostHttpClient.fetchTextWithSsrf(
-      url = cleanUrl,
-      maxBytes = MAX_SCRIPT_BYTES,
-    )
+    val (statusCode, body) = try {
+      AndroidHostHttpClient.fetchTextWithSsrf(
+        url = cleanUrl,
+        maxBytes = MAX_SCRIPT_BYTES,
+      )
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (e: Exception) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.USER_API,
+        "UserApi",
+        "Failed to fetch custom source from URL ($cleanUrl): ${e.message ?: e.javaClass.simpleName}",
+        throwable = e,
+        alwaysRecord = true,
+      )
+      throw e
+    }
     if (statusCode !in 200..299 || body.isBlank()) {
-      throw IllegalStateException("Failed to fetch script (HTTP $statusCode)")
+      val msg = "Failed to fetch script (HTTP $statusCode)"
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.USER_API,
+        "UserApi",
+        "Failed to import custom source from URL ($cleanUrl): $msg",
+        alwaysRecord = true,
+      )
+      throw IllegalStateException(msg)
     }
     importFromScript(body, sourceUrl = cleanUrl)
   }
 
   suspend fun importFromScript(script: String, sourceUrl: String? = null): UserApiInfo = withContext(Dispatchers.IO) {
-    require(script.toByteArray(Charsets.UTF_8).size <= MAX_SCRIPT_BYTES) {
-      "Script exceeds maximum size (2 MB)"
+    if (script.toByteArray(Charsets.UTF_8).size > MAX_SCRIPT_BYTES) {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.USER_API,
+        "UserApi",
+        "Failed to import custom source: script exceeds maximum size (2 MB)",
+        alwaysRecord = true,
+      )
+      throw IllegalArgumentException("Script exceeds maximum size (2 MB)")
     }
-    val meta = parseScriptHeader(script)
-      ?: throw IllegalArgumentException("Invalid custom source script header")
+    val meta = parseScriptHeader(script) ?: run {
+      appLogRepository?.log(
+        LogLevel.ERROR,
+        LogCategory.USER_API,
+        "UserApi",
+        "Failed to import custom source: invalid custom source script header",
+        alwaysRecord = true,
+      )
+      throw IllegalArgumentException("Invalid custom source script header")
+    }
     hydratedDeferred.await()
     val nowMs = System.currentTimeMillis()
     val name = meta.name.ifBlank { "user_api_${nowMs % 10000}" }
@@ -335,7 +379,7 @@ class UserApiRepository(
       LogLevel.INFO,
       LogCategory.USER_API,
       info.name,
-      "Imported custom source v${info.version.ifBlank { "?" }} (author=${info.author.ifBlank { "unknown" }})",
+      "Imported custom source v${info.version.ifBlank { "?" }} (author=${info.author.ifBlank { "unknown" }}, origin=${if (cleanSourceUrl.isNotBlank()) "url" else "local"})",
       alwaysRecord = true,
     )
     onLocalApisMutated?.invoke()
@@ -357,6 +401,13 @@ class UserApiRepository(
     if (targets.isEmpty()) {
       return@withContext UserApiSubscriptionRefreshResult(0, 0, emptyList())
     }
+    appLogRepository?.log(
+      LogLevel.INFO,
+      LogCategory.USER_API,
+      "UserApi",
+      "Checking ${targets.size} subscribed custom source(s) for updates",
+      alwaysRecord = true,
+    )
     val doFetch: suspend (String) -> Pair<Int, String> = fetcher ?: { url ->
       AndroidHostHttpClient.fetchTextWithSsrf(
         url = url,
@@ -387,6 +438,13 @@ class UserApiRepository(
         val existingScript = storageEngine.getItem("$KEY_USER_API_LIST${api.id}").orEmpty()
         if (body == existingScript) {
           upToDateCount += 1
+          appLogRepository?.log(
+            LogLevel.INFO,
+            LogCategory.USER_API,
+            api.name,
+            "Custom source subscription is up to date (v${api.version.ifBlank { "?" }})",
+            alwaysRecord = true,
+          )
           continue
         }
         val nowMs = System.currentTimeMillis()
@@ -443,6 +501,7 @@ class UserApiRepository(
           api.name,
           "Custom source subscription refresh failed: $reason",
           throwable = e,
+          alwaysRecord = true,
         )
       }
     }
@@ -450,6 +509,13 @@ class UserApiRepository(
     if (updatedCount > 0) {
       onLocalApisMutated?.invoke()
     }
+    appLogRepository?.log(
+      if (failed.isEmpty()) LogLevel.INFO else LogLevel.WARN,
+      LogCategory.USER_API,
+      "UserApi",
+      "Subscription refresh finished: updated=$updatedCount, upToDate=$upToDateCount, failed=${failed.size}",
+      alwaysRecord = true,
+    )
     UserApiSubscriptionRefreshResult(
       updatedCount = updatedCount,
       upToDateCount = upToDateCount,
@@ -702,11 +768,12 @@ class UserApiRepository(
   }
 
   fun removeApi(apiId: String) {
-    val next = synchronized(apisLock) {
+    val (next, removedName) = synchronized(apisLock) {
       if (!apisHydrated) preHydrationRemovedIds.add(apiId)
+      val removed = _apis.value.firstOrNull { it.id == apiId }
       val filtered = _apis.value.filterNot { it.id == apiId }
       _apis.value = filtered
-      filtered
+      filtered to (removed?.name?.ifBlank { null } ?: apiId)
     }
     healthTracker.reset(apiId)
     slotTokens.remove(apiId)
@@ -725,7 +792,7 @@ class UserApiRepository(
       LogLevel.INFO,
       LogCategory.USER_API,
       "UserApi",
-      "Removed custom source (id=$apiId)",
+      "Removed custom source '$removedName' (id=$apiId)",
       alwaysRecord = true,
     )
     scope.launch(storageEngine.ioWriteDispatcher) {
