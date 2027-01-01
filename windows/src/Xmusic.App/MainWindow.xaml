@@ -522,8 +522,8 @@
             </Grid>
         </Grid>
 
-        <!-- Persistent full-bleed Immersive Now Playing Overlay -->
-        <Grid x:Name="NowPlayingOverlay" Opacity="0" IsHitTestVisible="False">
+        <!-- Persistent full-bleed Immersive Now Playing Overlay (Collapsed when closed = zero idle GPU/layout) -->
+        <Grid x:Name="NowPlayingOverlay" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
             <visuals:FluidBgView x:Name="FluidBg" />
 
             <Grid Padding="48,42">

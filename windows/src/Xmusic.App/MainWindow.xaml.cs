@@ -28,8 +28,14 @@ public sealed partial class MainWindow : Window
     private readonly SmtcController? _smtc;
     private readonly PlaybackQueuePlanner _planner = new();
     private readonly VelopackUpdateController _updater = new();
-    private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly float[] _spectrumBuf = new float[AudioSpectrumAnalyzer.BandCount];
+    private readonly CancellationTokenSource _watchdogCts = new();
+    private long _lastUiHeartbeatMs = Environment.TickCount64;
+    private volatile string _lastUiPhase = "Startup";
+    private int _lastDisplayedSec = -1;
+    private int _lastDisplayedDurSec = -1;
+    private int _nowPlayingAnimGen;
 
     private readonly ObservableCollection<TrackRowVm> _searchRows = [];
     private readonly ObservableCollection<SongListCardVm> _songListCards = [];
@@ -114,6 +120,8 @@ public sealed partial class MainWindow : Window
 
         Closed += (_, _) =>
         {
+            Program.LogInfo("App", "MainWindow closing");
+            _watchdogCts.Cancel();
             _tickTimer.Stop();
             _updater.QueueInstallOnQuitIfReady();
             _audio.Dispose();
@@ -125,8 +133,60 @@ public sealed partial class MainWindow : Window
         RefreshMotionTelemetry();
         RefreshEffectButtons();
         RefreshUpdateUi();
+        StartUiStallWatchdog();
         _updater.StartBackgroundCheckIfNeeded();
         _ = LoadSavedCustomSourceIfPresentAsync();
+        Program.LogInfo("App", $"MainWindow initialized (v{_updater.CurrentVersion}, sdk={_sdk.CoreVersion})");
+    }
+
+    private void StartUiStallWatchdog()
+    {
+        Volatile.Write(ref _lastUiHeartbeatMs, Environment.TickCount64);
+        var dq = DispatcherQueue;
+        var ct = _watchdogCts.Token;
+
+        var thread = new Thread(() =>
+        {
+            int consecutiveStalls = 0;
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    if (ct.WaitHandle.WaitOne(1500)) break;
+
+                    dq.TryEnqueue(() => Volatile.Write(ref _lastUiHeartbeatMs, Environment.TickCount64));
+
+                    long gapMs = Environment.TickCount64 - Volatile.Read(ref _lastUiHeartbeatMs);
+                    if (gapMs >= 2500)
+                    {
+                        consecutiveStalls++;
+                        if (consecutiveStalls <= 3 || consecutiveStalls % 4 == 0)
+                        {
+                            long wsMb = Environment.WorkingSet / (1024 * 1024);
+                            long gcMb = GC.GetTotalMemory(false) / (1024 * 1024);
+                            Program.LogInfo(
+                                "UI-STALL",
+                                $"UI unresponsive for {gapMs}ms | phase={_lastUiPhase} | playing={_isPlaying} | pos={_audio.PositionSeconds:0.1}/{_audio.DurationSeconds:0.1}s | nowPlaying={_isNowPlayingOpen} | effect={DockProgressBar.Effect} | mem={wsMb}MB (gc={gcMb}MB)"
+                            );
+                        }
+                    }
+                    else if (consecutiveStalls > 0)
+                    {
+                        Program.LogInfo("UI-STALL", $"UI recovered after {consecutiveStalls} stalled checks");
+                        consecutiveStalls = 0;
+                    }
+                }
+                catch
+                {
+                    // Never crash watchdog thread
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "XmusicUiWatchdog",
+        };
+        thread.Start();
     }
 
     private void TrySetWindowIconAndLogo()
@@ -527,7 +587,11 @@ public sealed partial class MainWindow : Window
         _currentTrack = track;
         _parsedLyrics = ParsedLyrics.Empty;
         _activeLyricIdx = -1;
+        _lastDisplayedSec = -1;
+        _lastDisplayedDurSec = -1;
         _lyricRows.Clear();
+        _lastUiPhase = $"PlayTrack:{track.Source}";
+        Program.LogInfo("Play", $"Requesting track '{track.Name}' ({track.Source}/{track.Id})");
 
         DockTrackTitle.Text = track.Name;
         DockTrackSubtitle.Text = $"{track.Singer} · Resolving…";
@@ -586,15 +650,27 @@ public sealed partial class MainWindow : Window
 
     private void OnPlaybackStateChanged(bool playing)
     {
+        _lastUiPhase = playing ? "PlaybackStarted" : "PlaybackPaused";
         _isPlaying = playing;
         string glyph = playing ? "\uE769" : "\uE768";
         PlayPauseIcon.Glyph = glyph;
         NpPlayPauseIcon.Glyph = glyph;
-        _smtc?.UpdatePlaybackState(playing);
+        try { _smtc?.UpdatePlaybackState(playing); } catch { }
         FluidBg.SetState(_isNowPlayingOpen, playing);
 
         if (playing) _tickTimer.Start();
-        else _tickTimer.Stop();
+        else
+        {
+            _tickTimer.Stop();
+            // Render one settled frame so wave/bars transition cleanly when paused
+            double dur = _audio.DurationSeconds;
+            double p01 = dur > 0 ? Math.Clamp(_audio.PositionSeconds / dur, 0.0, 1.0) : 0.0;
+            DockProgressBar.UpdateState(p01, false, !_isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+            if (_isNowPlayingOpen)
+            {
+                NowPlayingProgressBar.UpdateState(p01, false, true, ReadOnlySpan<float>.Empty, 0f);
+            }
+        }
 
         if (_isNowPlayingOpen)
         {
@@ -604,20 +680,41 @@ public sealed partial class MainWindow : Window
 
     private void OnProgressTick(object? sender, object e)
     {
+        _lastUiPhase = "ProgressTick";
+        Volatile.Write(ref _lastUiHeartbeatMs, Environment.TickCount64);
+
         double pos = _audio.PositionSeconds;
         double dur = _audio.DurationSeconds;
         double p01 = dur > 0 ? Math.Clamp(pos / dur, 0.0, 1.0) : 0.0;
 
-        float bass = _audio.Spectrum.SampleBands(_spectrumBuf);
-        FluidBg.SetBeatEnergy(bass);
-        DockProgressBar.UpdateState(p01, _isPlaying, !_isNowPlayingOpen, _spectrumBuf, bass);
-        NowPlayingProgressBar.UpdateState(p01, _isPlaying, _isNowPlayingOpen, _spectrumBuf, bass);
+        bool needSpectrum = _isNowPlayingOpen || DockProgressBar.Effect != ProgressEffect.Off;
+        float bass = needSpectrum ? _audio.Spectrum.SampleBands(_spectrumBuf) : 0f;
 
-        string posStr = FormatTime(pos);
-        string durStr = FormatTime(dur);
-        DockTimeText.Text = $"{posStr} / {durStr}";
-        NpElapsedText.Text = posStr;
-        NpDurationText.Text = durStr;
+        if (_isNowPlayingOpen)
+        {
+            FluidBg.SetBeatEnergy(bass);
+            NowPlayingProgressBar.UpdateState(p01, _isPlaying, true, _spectrumBuf, bass);
+        }
+        else
+        {
+            DockProgressBar.UpdateState(p01, _isPlaying, true, _spectrumBuf, bass);
+        }
+
+        int posSec = (int)pos;
+        int durSec = (int)dur;
+        if (posSec != _lastDisplayedSec || durSec != _lastDisplayedDurSec)
+        {
+            _lastDisplayedSec = posSec;
+            _lastDisplayedDurSec = durSec;
+            string posStr = FormatTime(pos);
+            string durStr = FormatTime(dur);
+            DockTimeText.Text = $"{posStr} / {durStr}";
+            if (_isNowPlayingOpen)
+            {
+                NpElapsedText.Text = posStr;
+                NpDurationText.Text = durStr;
+            }
+        }
 
         if (_parsedLyrics.Lines.Count > 0)
         {
@@ -641,6 +738,7 @@ public sealed partial class MainWindow : Window
                 }
             }
         }
+        _lastUiPhase = "Idle";
     }
 
     private void OnSeekProgress01(double p01)
@@ -728,6 +826,8 @@ public sealed partial class MainWindow : Window
     {
         DockProgressBar.Effect = effect;
         NowPlayingProgressBar.Effect = effect;
+        DockProgressBar.ForceRedraw();
+        NowPlayingProgressBar.ForceRedraw();
         RefreshEffectButtons();
     }
 
@@ -862,9 +962,20 @@ public sealed partial class MainWindow : Window
 
     // MARK: - Immersive Now Playing Cover Flight Transition
 
-    private void OnToggleNowPlayingClick(object sender, RoutedEventArgs e)
+    private async void OnToggleNowPlayingClick(object sender, RoutedEventArgs e)
     {
+        _lastUiPhase = "ToggleNowPlaying";
         _isNowPlayingOpen = !_isNowPlayingOpen;
+        int gen = ++_nowPlayingAnimGen;
+
+        if (_isNowPlayingOpen)
+        {
+            NowPlayingOverlay.Visibility = Visibility.Visible;
+            NowPlayingOverlay.UpdateLayout();
+            NpElapsedText.Text = FormatTime(_audio.PositionSeconds);
+            NpDurationText.Text = FormatTime(_audio.DurationSeconds);
+        }
+
         NowPlayingOverlay.IsHitTestVisible = _isNowPlayingOpen;
         FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
 
@@ -896,6 +1007,10 @@ public sealed partial class MainWindow : Window
 
             AnimateContentBlock(NowPlayingMeta, show: true, order: 0);
             AnimateContentBlock(NowPlayingLyrics, show: true, order: 1);
+            if (_activeLyricIdx >= 0 && _activeLyricIdx < _lyricRows.Count)
+            {
+                LyricListView.ScrollIntoView(_lyricRows[_activeLyricIdx], ScrollIntoViewAlignment.Default);
+            }
         }
         else
         {
@@ -904,7 +1019,14 @@ public sealed partial class MainWindow : Window
 
             Motion.AnimateScale(NowPlayingCover, collapsedScale, Motion.CoverClose);
             Motion.AnimateTranslation(NowPlayingCover, new Vector3(dx, dy, 0f), Motion.CoverClose);
+
+            await Task.Delay(260);
+            if (gen == _nowPlayingAnimGen && !_isNowPlayingOpen)
+            {
+                NowPlayingOverlay.Visibility = Visibility.Collapsed;
+            }
         }
+        _lastUiPhase = "Idle";
     }
 
     private static void AnimateContentBlock(UIElement block, bool show, int order)

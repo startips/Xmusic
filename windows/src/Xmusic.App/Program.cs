@@ -7,20 +7,49 @@ namespace Xmusic.App;
 
 public static class Program
 {
-    public static string CrashLogPath => Path.Combine(
+    private static readonly object LogLock = new();
+    private const long MaxAppLogBytes = 512 * 1024;
+
+    public static string AppDataDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Xmusic",
-        "crash.log"
+        "Xmusic"
     );
+
+    public static string CrashLogPath => Path.Combine(AppDataDir, "crash.log");
+    public static string AppLogPath => Path.Combine(AppDataDir, "app.log");
+
+    public static void LogInfo(string category, string message)
+    {
+        try
+        {
+            lock (LogLock)
+            {
+                Directory.CreateDirectory(AppDataDir);
+                if (File.Exists(AppLogPath) && new FileInfo(AppLogPath).Length > MaxAppLogBytes)
+                {
+                    string prev = AppLogPath + ".prev";
+                    File.Move(AppLogPath, prev, overwrite: true);
+                }
+                File.AppendAllText(AppLogPath, $"[{DateTimeOffset.Now:O}] [{category}] {message}\n");
+            }
+        }
+        catch
+        {
+            // Ignore logging failures
+        }
+    }
 
     public static void LogCrash(string context, Exception ex)
     {
         try
         {
-            string? dir = Path.GetDirectoryName(CrashLogPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string entry = $"[{DateTimeOffset.Now:O}] {context}\n{ex}\n\n";
-            File.AppendAllText(CrashLogPath, entry);
+            lock (LogLock)
+            {
+                Directory.CreateDirectory(AppDataDir);
+                string entry = $"[{DateTimeOffset.Now:O}] {context}\n{ex}\n\n";
+                File.AppendAllText(CrashLogPath, entry);
+                File.AppendAllText(AppLogPath, $"[{DateTimeOffset.Now:O}] [ERROR:{context}] {ex.GetType().Name}: {ex.Message}\n");
+            }
         }
         catch
         {

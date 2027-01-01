@@ -43,6 +43,8 @@ public sealed partial class FluidBgView : SwapChainPanel
     private bool _isPlaying = true;
     private float _beatEnergy;
     private bool _renderingHooked;
+    private bool _initAttempted;
+    private double _lastRenderSec;
     private uint _width;
     private uint _height;
 
@@ -57,6 +59,11 @@ public sealed partial class FluidBgView : SwapChainPanel
     {
         _isVisible = isVisible;
         _isPlaying = isPlaying;
+        if (_isVisible)
+        {
+            EnsureDeviceResources();
+            ResizeSwapChain();
+        }
         UpdateRenderLoopSubscription();
         if (_isVisible)
         {
@@ -72,10 +79,15 @@ public sealed partial class FluidBgView : SwapChainPanel
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        EnsureDeviceResources();
-        ResizeSwapChain();
-        UpdateRenderLoopSubscription();
-        if (_isVisible) RenderFrame();
+        // Lazily initialize D3D11 only when Now Playing is actually visible to avoid
+        // idle GPU SwapChain overhead on the main window.
+        if (_isVisible)
+        {
+            EnsureDeviceResources();
+            ResizeSwapChain();
+            UpdateRenderLoopSubscription();
+            RenderFrame();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -120,12 +132,16 @@ public sealed partial class FluidBgView : SwapChainPanel
             UnhookRenderLoop();
             return;
         }
+        double now = _clock.Elapsed.TotalSeconds;
+        if (now - _lastRenderSec < 1.0 / 32.0) return; // Smooth ~30fps fluid shader without saturating UI thread
+        _lastRenderSec = now;
         RenderFrame();
     }
 
     private void EnsureDeviceResources()
     {
-        if (_device is not null) return;
+        if (_device is not null || _initAttempted) return;
+        _initAttempted = true;
 
         string hlslPath = Path.Combine(AppContext.BaseDirectory, "Visuals", "FluidBg.hlsl");
         if (!File.Exists(hlslPath)) return;
@@ -220,13 +236,22 @@ public sealed partial class FluidBgView : SwapChainPanel
         uint h = Math.Max(1u, (uint)Math.Ceiling(ActualHeight * Math.Max(1.0, CompositionScaleY)));
         if (w == _width && h == _height) return;
 
-        _width = w;
-        _height = h;
-        _context.OMSetRenderTargets(Array.Empty<ID3D11RenderTargetView>());
-        _rtv?.Dispose();
-        _rtv = null;
-        _swapChain.ResizeBuffers(2, _width, _height, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();
-        CreateRenderTargetView();
+        try
+        {
+            _width = w;
+            _height = h;
+            _context.OMSetRenderTargets(Array.Empty<ID3D11RenderTargetView>());
+            _rtv?.Dispose();
+            _rtv = null;
+            _swapChain.ResizeBuffers(2, _width, _height, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();
+            CreateRenderTargetView();
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("FluidBgView.ResizeSwapChain", ex);
+            UnhookRenderLoop();
+            DisposeResources();
+        }
     }
 
     private unsafe void RenderFrame()
@@ -236,40 +261,51 @@ public sealed partial class FluidBgView : SwapChainPanel
             return;
         }
 
-        float t = (float)_clock.Elapsed.TotalSeconds;
-        float w = _width;
-        float h = _height;
-        float minDim = MathF.Min(w, h);
-        float pulse = 1f + _beatEnergy * 0.18f;
-
-        var uniforms = new FluidUniforms
+        try
         {
-            ResolutionAndTime = new Vector4(w, h, t, 0f),
-            BaseColor = new Vector4(0.055f, 0.085f, 0.075f, 1f),
-            Orb0 = new Vector4(w * (0.28f + 0.14f * MathF.Sin(t * 0.23f)), h * (0.30f + 0.12f * MathF.Cos(t * 0.19f)), minDim * 0.78f * pulse, 0.92f),
-            Orb1 = new Vector4(w * (0.74f + 0.12f * MathF.Cos(t * 0.21f)), h * (0.34f + 0.14f * MathF.Sin(t * 0.17f)), minDim * 0.72f * pulse, 0.85f),
-            Orb2 = new Vector4(w * (0.36f + 0.15f * MathF.Sin(t * 0.15f + 1.8f)), h * (0.74f + 0.10f * MathF.Cos(t * 0.22f)), minDim * 0.76f, 0.80f),
-            Orb3 = new Vector4(w * (0.72f + 0.11f * MathF.Cos(t * 0.18f + 0.9f)), h * (0.72f + 0.12f * MathF.Sin(t * 0.20f)), minDim * 0.68f, 0.78f),
-            // Xmusic Emerald Mint brand fluid palette
-            Col0 = new Vector4(0.30f, 0.69f, 0.49f, 0.68f),
-            Col1 = new Vector4(0.16f, 0.44f, 0.56f, 0.62f),
-            Col2 = new Vector4(0.11f, 0.31f, 0.28f, 0.70f),
-            Col3 = new Vector4(0.42f, 0.72f, 0.58f, 0.48f),
-        };
+            float t = (float)_clock.Elapsed.TotalSeconds;
+            float w = _width;
+            float h = _height;
+            float minDim = MathF.Min(w, h);
+            float pulse = 1f + _beatEnergy * 0.18f;
 
-        var mapped = _context.Map(_cbuffer, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
-        *(FluidUniforms*)mapped.DataPointer = uniforms;
-        _context.Unmap(_cbuffer, 0);
+            var uniforms = new FluidUniforms
+            {
+                ResolutionAndTime = new Vector4(w, h, t, 0f),
+                BaseColor = new Vector4(0.055f, 0.085f, 0.075f, 1f),
+                Orb0 = new Vector4(w * (0.28f + 0.14f * MathF.Sin(t * 0.23f)), h * (0.30f + 0.12f * MathF.Cos(t * 0.19f)), minDim * 0.78f * pulse, 0.92f),
+                Orb1 = new Vector4(w * (0.74f + 0.12f * MathF.Cos(t * 0.21f)), h * (0.34f + 0.14f * MathF.Sin(t * 0.17f)), minDim * 0.72f * pulse, 0.85f),
+                Orb2 = new Vector4(w * (0.36f + 0.15f * MathF.Sin(t * 0.15f + 1.8f)), h * (0.74f + 0.10f * MathF.Cos(t * 0.22f)), minDim * 0.76f, 0.80f),
+                Orb3 = new Vector4(w * (0.72f + 0.11f * MathF.Cos(t * 0.18f + 0.9f)), h * (0.72f + 0.12f * MathF.Sin(t * 0.20f)), minDim * 0.68f, 0.78f),
+                // Xmusic Emerald Mint brand fluid palette
+                Col0 = new Vector4(0.30f, 0.69f, 0.49f, 0.68f),
+                Col1 = new Vector4(0.16f, 0.44f, 0.56f, 0.62f),
+                Col2 = new Vector4(0.11f, 0.31f, 0.28f, 0.70f),
+                Col3 = new Vector4(0.42f, 0.72f, 0.58f, 0.48f),
+            };
 
-        _context.RSSetViewport(new Viewport(0, 0, w, h, 0f, 1f));
-        _context.OMSetRenderTargets(_rtv);
-        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        _context.VSSetShader(_vs);
-        _context.PSSetShader(_ps);
-        _context.PSSetConstantBuffer(0, _cbuffer);
-        _context.Draw(3, 0);
+            var mapped = _context.Map(_cbuffer, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
+            *(FluidUniforms*)mapped.DataPointer = uniforms;
+            _context.Unmap(_cbuffer, 0);
 
-        _swapChain.Present(1, PresentFlags.None);
+            _context.RSSetViewport(new Viewport(0, 0, w, h, 0f, 1f));
+            _context.OMSetRenderTargets(_rtv);
+            _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            _context.VSSetShader(_vs);
+            _context.PSSetShader(_ps);
+            _context.PSSetConstantBuffer(0, _cbuffer);
+            _context.Draw(3, 0);
+
+            // CompositionTarget.Rendering is already DWM VSync-paced; Present(0) avoids
+            // double-VSync blocking on the UI thread.
+            _swapChain.Present(0, PresentFlags.None).CheckError();
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("FluidBgView.RenderFrame", ex);
+            UnhookRenderLoop();
+            DisposeResources();
+        }
     }
 
     private void DisposeResources()

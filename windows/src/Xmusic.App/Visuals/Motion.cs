@@ -16,9 +16,28 @@ public readonly record struct SpringSpec(double PeriodSec, float DampingRatio);
 public static class Motion
 {
     private static readonly UISettings UiSettings = new();
+    private static volatile bool _animationsEnabled = ReadAnimationsEnabled();
+
+    static Motion()
+    {
+        try
+        {
+            UiSettings.AnimationsEnabledChanged += (sender, _) => _animationsEnabled = sender.AnimationsEnabled;
+        }
+        catch
+        {
+            // Ignore if UISettings notifications are unavailable
+        }
+    }
+
+    private static bool ReadAnimationsEnabled()
+    {
+        try { return UiSettings.AnimationsEnabled; }
+        catch { return true; }
+    }
 
     public static InterfaceMotion Style { get; private set; } = InterfaceMotion.Lively;
-    public static bool IsReduced => !UiSettings.AnimationsEnabled;
+    public static bool IsReduced => !_animationsEnabled;
     public static bool IsLively => !IsReduced && Style == InterfaceMotion.Lively;
 
     public static void Apply(InterfaceMotion next) => Style = next;
