@@ -134,12 +134,14 @@ public sealed partial class MainWindow : Window
             _audio.Dispose();
             _smtc?.Dispose();
             _sdk.Dispose();
+            DisposeM3DesktopSoul();
             DisposeM2AResources();
         };
 
         InitSdkStatus();
         InitializeM2AStorageAndState();
         InitializeM2BFeatures();
+        InitializeM3DesktopSoul();
         RefreshMotionTelemetry();
         RefreshEffectButtons();
         RefreshUpdateUi();
@@ -299,9 +301,14 @@ public sealed partial class MainWindow : Window
         LibraryPage.Visibility = activePage == LibraryPage ? Visibility.Visible : Visibility.Collapsed;
         HistoryStatsPage.Visibility = activePage == HistoryStatsPage ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = activePage == SettingsPage ? Visibility.Visible : Visibility.Collapsed;
+        Motion.AnimateEntranceGate(activePage);
     }
 
-    private void OnNavSearchClick(object sender, RoutedEventArgs e) => ShowPage(SearchPage);
+    private void OnNavSearchClick(object sender, RoutedEventArgs e)
+    {
+        Motion.AnimateJellyPill(NavSearchBtn);
+        ShowPage(SearchPage);
+    }
 
     private async void OnNavSongListsClick(object sender, RoutedEventArgs e)
     {
@@ -329,9 +336,21 @@ public sealed partial class MainWindow : Window
 
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.K && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        {
+            if (CommandPaletteOverlay.Visibility == Visibility.Visible) CloseCommandPalette();
+            else OpenCommandPalette();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == VirtualKey.Escape)
         {
-            if (_isNowPlayingOpen)
+            if (CommandPaletteOverlay.Visibility == Visibility.Visible)
+            {
+                CloseCommandPalette();
+                e.Handled = true;
+            }
+            else if (_isNowPlayingOpen)
             {
                 OnToggleNowPlayingClick(this, new RoutedEventArgs());
                 e.Handled = true;
@@ -671,6 +690,8 @@ public sealed partial class MainWindow : Window
             : null;
         DockCoverImage.Source = art;
         NowPlayingCoverImage.Source = art;
+        SyncMiniPlayerState();
+        UpdateDesktopLyricsCurrentLine();
 
         try { _smtc?.UpdateMetadata(track); } catch { }
 
@@ -733,6 +754,7 @@ public sealed partial class MainWindow : Window
         string glyph = playing ? "\uE769" : "\uE768";
         PlayPauseIcon.Glyph = glyph;
         NpPlayPauseIcon.Glyph = glyph;
+        SyncMiniPlayerState();
         try { _smtc?.UpdatePlaybackState(playing); } catch { }
         FluidBg.SetState(_isNowPlayingOpen, playing);
 
@@ -817,6 +839,7 @@ public sealed partial class MainWindow : Window
                     var activeVm = _lyricRows[_activeLyricIdx];
                     activeVm.IsActive = true;
                     DockTrackSubtitle.Text = activeVm.Text;
+                    UpdateDesktopLyricsCurrentLine();
                     if (_isNowPlayingOpen)
                     {
                         LyricListView.ScrollIntoView(activeVm, ScrollIntoViewAlignment.Default);

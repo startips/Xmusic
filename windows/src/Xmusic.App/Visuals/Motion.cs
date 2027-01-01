@@ -152,6 +152,96 @@ public static class Motion
         element.AddHandler(UIElement.PointerCanceledEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(Release), handledEventsToo: true);
     }
 
+    /// <summary>
+    /// JellyPill squash-and-stretch spring pulse on sidebar/tab activation.
+    /// </summary>
+    public static void AnimateJellyPill(UIElement element)
+    {
+        if (IsReduced) return;
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        EnsureCenterPoint(element, visual);
+        var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
+        anim.Duration = TimeSpan.FromMilliseconds(260);
+        anim.InsertKeyFrame(0.0f, new Vector3(1.00f, 1.00f, 1f));
+        anim.InsertKeyFrame(0.35f, new Vector3(Scale(1.04f), Scale(0.95f), 1f));
+        anim.InsertKeyFrame(0.70f, new Vector3(Scale(0.99f), Scale(1.02f), 1f));
+        anim.InsertKeyFrame(1.0f, new Vector3(1.00f, 1.00f, 1f));
+        visual.StartAnimation(nameof(Visual.Scale), anim);
+    }
+
+    /// <summary>
+    /// EntranceGate: crisp slide-up + fade entrance when switching content pages.
+    /// </summary>
+    public static void AnimateEntranceGate(UIElement page)
+    {
+        if (IsReduced) return;
+        ElementCompositionPreview.SetIsTranslationEnabled(page, true);
+        var visual = ElementCompositionPreview.GetElementVisual(page);
+        visual.Opacity = 0f;
+        visual.Properties.InsertVector3("Translation", new Vector3(0f, 14f, 0f));
+        AnimateOpacity(page, 1f, durationMs: 180);
+        AnimateTranslation(page, Vector3.Zero, Pop);
+    }
+
+    /// <summary>
+    /// LikeBurst: 8 radial Composition SpriteVisual star particles + 3-stage heart scale spring.
+    /// Runs 100% on the DWM compositor thread with zero XAML layout cost.
+    /// </summary>
+    public static void AnimateLikeBurst(UIElement anchor)
+    {
+        if (IsReduced) return;
+        var visual = ElementCompositionPreview.GetElementVisual(anchor);
+        EnsureCenterPoint(anchor, visual);
+
+        var heartAnim = visual.Compositor.CreateVector3KeyFrameAnimation();
+        heartAnim.Duration = TimeSpan.FromMilliseconds(360);
+        heartAnim.InsertKeyFrame(0.0f, new Vector3(1.0f, 1.0f, 1f));
+        heartAnim.InsertKeyFrame(0.28f, new Vector3(0.78f, 0.78f, 1f));
+        heartAnim.InsertKeyFrame(0.62f, new Vector3(Scale(1.26f), Scale(1.26f), 1f));
+        heartAnim.InsertKeyFrame(1.0f, new Vector3(1.0f, 1.0f, 1f));
+        visual.StartAnimation(nameof(Visual.Scale), heartAnim);
+
+        try
+        {
+            var compositor = visual.Compositor;
+            var container = compositor.CreateContainerVisual();
+            float cx = anchor is FrameworkElement fe && fe.ActualWidth > 0 ? (float)(fe.ActualWidth * 0.5) : 15f;
+            float cy = anchor is FrameworkElement fe2 && fe2.ActualHeight > 0 ? (float)(fe2.ActualHeight * 0.5) : 15f;
+            container.Offset = new Vector3(cx, cy, 0f);
+
+            var brush = compositor.CreateColorBrush(Windows.UI.Color.FromArgb(255, 0xE5, 0x48, 0x4D));
+            for (int i = 0; i < 8; i++)
+            {
+                float angle = i * MathF.PI * 0.25f;
+                float dist = (i % 2 == 0) ? 20f : 14f;
+                var dot = compositor.CreateSpriteVisual();
+                dot.Size = new Vector2(4f, 4f);
+                dot.Brush = brush;
+                dot.Offset = new Vector3(-2f, -2f, 0f);
+
+                var move = compositor.CreateVector3KeyFrameAnimation();
+                move.Duration = TimeSpan.FromMilliseconds(360);
+                move.InsertKeyFrame(1f, new Vector3(MathF.Cos(angle) * dist - 2f, MathF.Sin(angle) * dist - 2f, 0f));
+
+                var fade = compositor.CreateScalarKeyFrameAnimation();
+                fade.Duration = TimeSpan.FromMilliseconds(360);
+                fade.InsertKeyFrame(0f, 1f);
+                fade.InsertKeyFrame(0.65f, 0.9f);
+                fade.InsertKeyFrame(1f, 0f);
+
+                dot.StartAnimation(nameof(Visual.Offset), move);
+                dot.StartAnimation(nameof(Visual.Opacity), fade);
+                container.Children.InsertAtTop(dot);
+            }
+
+            ElementCompositionPreview.SetElementChildVisual(anchor, container);
+        }
+        catch
+        {
+            // Ignore particle visual failures on unsupported drivers
+        }
+    }
+
     private static void EnsureCenterPoint(UIElement element, Visual visual)
     {
         if (element is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)

@@ -9,7 +9,7 @@
 
     <Grid x:Name="RootGrid" KeyDown="OnRootKeyDown" AllowDrop="True" DragOver="OnRootDragOver" Drop="OnRootDrop">
         <!-- Main 2-pane shell (Sidebar + Content + Floating Queue + Floating Dock) -->
-        <Grid>
+        <Grid x:Name="MainShellGrid">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="228" />
                 <ColumnDefinition Width="*" />
@@ -23,12 +23,24 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="16,0,0,0">
-                    <Border Width="22" Height="22" CornerRadius="6" Background="#204DAF7C">
-                        <Image x:Name="SidebarLogoImage" Stretch="UniformToFill" />
-                    </Border>
-                    <TextBlock Text="Xmusic" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </StackPanel>
+                <Grid Grid.Row="0" Margin="16,0,10,0" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Width="22" Height="22" CornerRadius="6" Background="#204DAF7C">
+                            <Image x:Name="SidebarLogoImage" Stretch="UniformToFill" />
+                        </Border>
+                        <TextBlock Text="Xmusic" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button
+                        x:Name="OpenCommandPaletteBtn"
+                        AutomationProperties.Name="Command Palette"
+                        Content="Ctrl+K"
+                        HorizontalAlignment="Right"
+                        FontSize="10.5"
+                        Padding="7,2"
+                        CornerRadius="8"
+                        Opacity="0.72"
+                        Click="OnOpenCommandPaletteClick" />
+                </Grid>
 
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="4" Padding="10,8">
@@ -768,6 +780,17 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Desktop Integration (Tray, Lyrics, Hotkeys) -->
+                        <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                            <StackPanel Spacing="10">
+                                <TextBlock x:Name="DesktopIntegrationTitle" Text="Desktop Integration &amp; Hotkeys" FontSize="14" FontWeight="SemiBold" />
+                                <ToggleSwitch x:Name="DesktopLyricsToggle" Header="Desktop Floating Lyrics (Always-on-top)" Toggled="OnDesktopLyricsToggled" />
+                                <ToggleSwitch x:Name="DesktopLyricsLockToggle" Header="Lock Desktop Lyrics (Click-through)" Toggled="OnDesktopLyricsLockToggled" />
+                                <ToggleSwitch x:Name="MinimizeToTrayToggle" Header="Minimize to System Tray when closing window" Toggled="OnMinimizeToTrayToggled" />
+                                <ToggleSwitch x:Name="GlobalHotkeysToggle" Header="Global Hotkeys (Ctrl+Alt+Space / ← / → / L)" IsOn="True" Toggled="OnGlobalHotkeysToggled" />
+                            </StackPanel>
+                        </Border>
+
                         <!-- Audio & Motion -->
                         <Border CornerRadius="12" Padding="16" Background="#10FFFFFF" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                             <StackPanel Spacing="12">
@@ -919,7 +942,7 @@
                 <Border
                     x:Name="FloatingDock"
                     Height="72"
-                    MaxWidth="780"
+                    MaxWidth="860"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Bottom"
                     Margin="24,0,24,14"
@@ -990,6 +1013,12 @@
                                 </Button>
                                 <TextBlock x:Name="DockTimeText" Text="00:00 / 00:00" FontSize="11" Opacity="0.68" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
                                 <Slider x:Name="VolumeSlider" AutomationProperties.Name="Volume" Width="74" Minimum="0" Maximum="100" Value="85" VerticalAlignment="Center" ValueChanged="OnVolumeChanged" />
+                                <Button x:Name="DockLyricsBtn" AutomationProperties.Name="Desktop Lyrics" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleDesktopLyricsClick">
+                                    <FontIcon Glyph="&#xE8D2;" FontSize="12.5" />
+                                </Button>
+                                <Button x:Name="DockMiniPlayerBtn" AutomationProperties.Name="Mini Player" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleMiniPlayerClick">
+                                    <FontIcon Glyph="&#xE944;" FontSize="12.5" />
+                                </Button>
                                 <Button x:Name="DockCommentsBtn" AutomationProperties.Name="Toggle Comments" Width="30" Height="30" CornerRadius="15" Padding="0" Click="OnToggleCommentsClick">
                                     <FontIcon Glyph="&#xE8BD;" FontSize="12.5" />
                                 </Button>
@@ -1104,6 +1133,95 @@
                     </ListView>
                 </Grid>
             </Grid>
+        </Grid>
+
+        <!-- Compact Always-On-Top Mini Player Mode -->
+        <Grid x:Name="MiniPlayerShell" Visibility="Collapsed" Padding="14,34,14,12">
+            <Border
+                CornerRadius="16"
+                Padding="12"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Width="48" Height="48" CornerRadius="10" Background="#FF4DAF7C">
+                        <Grid>
+                            <FontIcon Glyph="&#xE8D6;" FontSize="20" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Image x:Name="MiniCoverImage" Stretch="UniformToFill" />
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="MiniTrackTitle" Text="Not Playing" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                        <TextBlock x:Name="MiniTrackArtist" Text="Select a song to play" FontSize="11.5" Opacity="0.7" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Width="28" Height="28" CornerRadius="14" Padding="0" Click="OnPrevClick">
+                            <FontIcon Glyph="&#xE892;" FontSize="11" />
+                        </Button>
+                        <Button Width="32" Height="32" CornerRadius="16" Padding="0" Style="{StaticResource AccentButtonStyle}" Click="OnTogglePlayClick">
+                            <FontIcon x:Name="MiniPlayPauseIcon" Glyph="&#xE768;" FontSize="12.5" />
+                        </Button>
+                        <Button Width="28" Height="28" CornerRadius="14" Padding="0" Click="OnNextClick">
+                            <FontIcon Glyph="&#xE893;" FontSize="11" />
+                        </Button>
+                        <Button x:Name="MiniExpandBtn" AutomationProperties.Name="Expand Player" Width="28" Height="28" CornerRadius="14" Padding="0" Click="OnToggleMiniPlayerClick">
+                            <FontIcon Glyph="&#xE740;" FontSize="11" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Ctrl+K Command Palette Overlay -->
+        <Grid x:Name="CommandPaletteOverlay" Visibility="Collapsed" Background="#66000000">
+            <Button HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="Transparent" BorderThickness="0" Click="OnCommandPaletteBackdropClick" />
+            <Border
+                x:Name="CommandPaletteCard"
+                Width="460"
+                MaxHeight="420"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,78,0,0"
+                CornerRadius="18"
+                Padding="14"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <Grid RowSpacing="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBox
+                        x:Name="CommandPaletteInput"
+                        Grid.Row="0"
+                        PlaceholderText="Type a command or jump to page… (Esc to close)"
+                        TextChanged="OnCommandPaletteInputChanged"
+                        KeyDown="OnCommandPaletteKeyDown" />
+                    <ListView
+                        x:Name="CommandPaletteList"
+                        Grid.Row="1"
+                        IsItemClickEnabled="True"
+                        ItemClick="OnCommandPaletteItemClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:CommandPaletteItemVm">
+                                <Grid Padding="6,6">
+                                    <TextBlock Text="{x:Bind Title}" FontSize="13" VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind Shortcut}" FontSize="11" Opacity="0.55" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </Border>
         </Grid>
 
         <!-- Toast host -->

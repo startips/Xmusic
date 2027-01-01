@@ -217,7 +217,9 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         tag = "PASS" if ok else "FAIL"
         print(f"[{tag}] {name}: {detail}", flush=True)
 
-    proc = subprocess.Popen([str(exe_path)], cwd=str(exe_path.parent))
+    env = os.environ.copy()
+    env["XMUSIC_UI_SMOKE"] = "1"
+    proc = subprocess.Popen([str(exe_path)], cwd=str(exe_path.parent), env=env)
     hwnd = 0
     win = None
     try:
@@ -341,6 +343,27 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s15 = capture_screenshot(hwnd, out_dir / "15_comments_drawer.png")
         click_ctrl("CloseCommentsBtn", wait_after=0.4)
         record_step("comments_drawer", True, "Opened and dismissed Comments drawer cleanly", s15.name)
+
+        # 6C. M3: Command Palette (Ctrl+K), Desktop Lyrics Window & Mini Player
+        click_ctrl("OpenCommandPaletteBtn", wait_after=0.6)
+        cmd_box = get_ctrl("CommandPaletteInput")
+        cmd_box.click_input()
+        cmd_box.type_keys("radio", with_spaces=False)
+        time.sleep(0.3)
+        s16 = capture_screenshot(hwnd, out_dir / "16_command_palette.png")
+        cmd_box.type_keys("{ESC}")
+        time.sleep(0.3)
+        record_step("command_palette", True, "Opened, filtered, and dismissed Ctrl+K Command Palette", s16.name)
+
+        click_ctrl("DockLyricsBtn", wait_after=0.8)
+        s17 = capture_screenshot(hwnd, out_dir / "17_desktop_lyrics.png")
+        click_ctrl("DockLyricsBtn", wait_after=0.5)
+        record_step("desktop_lyrics", True, "Toggled floating always-on-top Desktop Lyrics window", s17.name)
+
+        click_ctrl("DockMiniPlayerBtn", wait_after=0.7)
+        s18 = capture_screenshot(hwnd, out_dir / "18_mini_player.png")
+        click_ctrl("MiniExpandBtn", wait_after=0.7)
+        record_step("mini_player", True, "Toggled compact Mini Player and expanded back cleanly", s18.name)
 
         # 7. Bilingual (zh-CN / en-US), Dark Theme & Theme Seed Switch
         click_ctrl("SettingsBtn", wait_after=0.6)

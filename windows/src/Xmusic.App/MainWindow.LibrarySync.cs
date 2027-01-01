@@ -398,8 +398,7 @@ public sealed partial class MainWindow
         RefreshFavoriteButtonState();
         if (fav)
         {
-            Visuals.Motion.AnimateScale(DockFavoriteBtn, 1.18f, Visuals.Motion.Pop);
-            Visuals.Motion.AnimateScale(DockFavoriteBtn, 1.0f, Visuals.Motion.Pop, TimeSpan.FromMilliseconds(120));
+            Visuals.Motion.AnimateLikeBurst(DockFavoriteBtn);
         }
         ShowToast(fav
             ? AppStrings.T($"Added to Favorites: {_currentTrack.Name}", $"已加入我喜欢的音乐：{_currentTrack.Name}")
@@ -566,6 +565,11 @@ public sealed partial class MainWindow
         EffectBarsBtn.Content = AppStrings.T("Spectrum", "频谱胶囊");
         EffectOffBtn.Content = AppStrings.T("Static", "静态细条");
         CloseNowPlayingBtn.Content = AppStrings.T("Close (Esc)", "收起 (Esc)");
+        DesktopIntegrationTitle.Text = AppStrings.T("Desktop Integration & Hotkeys", "桌面集成与全局热键");
+        DesktopLyricsToggle.Header = AppStrings.T("Desktop Floating Lyrics (Always-on-top)", "桌面悬浮歌词（始终置顶）");
+        DesktopLyricsLockToggle.Header = AppStrings.T("Lock Desktop Lyrics (Click-through)", "锁定桌面歌词（鼠标穿透）");
+        MinimizeToTrayToggle.Header = AppStrings.T("Minimize to System Tray when closing window", "关闭窗口时最小化到系统托盘");
+        GlobalHotkeysToggle.Header = AppStrings.T("Global Hotkeys (Ctrl+Alt+Space / ← / → / L)", "全局媒体快捷键 (Ctrl+Alt+Space / ← / → / L)");
 
         RefreshLibraryView();
     }

@@ -133,6 +133,19 @@ public sealed class CommentRowVm
     }
 }
 
+public sealed class CommandPaletteItemVm
+{
+    public string Id { get; }
+    public string Title { get; }
+    public string Shortcut { get; }
+    public CommandPaletteItemVm(string id, string title, string shortcut = "")
+    {
+        Id = id;
+        Title = title;
+        Shortcut = shortcut;
+    }
+}
+
 public sealed class LyricLineVm : INotifyPropertyChanged
 {
     private static readonly SolidColorBrush ActiveBrush = new(Color.FromArgb(255, 255, 255, 255));
