@@ -744,13 +744,14 @@ struct MainDetailContentView: View {
                             .help(String(localized: "action.refresh"))
                         }
 
-                        if !app.songListHotTags.isEmpty || !app.songListTagGroups.isEmpty {
+                        if !app.songListHotTags.isEmpty || !app.songListTagGroups.isEmpty || app.isLoadingSongListTags {
                             SongListTagBarView(
                                 hotTags: app.songListHotTags,
                                 tagGroups: app.songListTagGroups,
                                 selectedTagId: app.selectedSongListTagId,
                                 sourceKey: app.songListSource.rawValue,
                                 slideDirection: songListSourceDirection,
+                                isLoading: app.isLoadingSongListTags,
                                 accentColor: app.effectiveAccentColor,
                                 primaryText: primaryText,
                                 secondaryText: secondaryText,
@@ -773,7 +774,10 @@ struct MainDetailContentView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else {
-                        let popsIn = songListEntrance.isOpen(for: app.songLists.first?.id)
+                        let entranceKey: String? = app.songLists.first.map {
+                            "\(app.songListLoadedContext)|\($0.id)"
+                        }
+                        let popsIn = songListEntrance.isOpen(for: entranceKey)
                         ScrollView {
                             LazyVGrid(
                                 columns: [GridItem(.adaptive(minimum: 164, maximum: 204), spacing: 20)],
@@ -795,6 +799,7 @@ struct MainDetailContentView: View {
                             .padding(.top, 10)
                             .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
                         }
+                        .id(app.songListLoadedContext)
                         .scrollEdgeEffectStyle(.soft, for: .all)
                     }
                 }
@@ -2756,6 +2761,7 @@ private struct SongListTagBarView: View {
     let selectedTagId: String
     let sourceKey: String
     let slideDirection: Int
+    var isLoading: Bool = false
     let accentColor: Color
     let primaryText: Color
     let secondaryText: Color
@@ -2779,39 +2785,50 @@ private struct SongListTagBarView: View {
 
     var body: some View {
         let activeHover: String? = hoverOcclusion.isBackgroundOccluded ? nil : hoveredTagId
-        let barKey = "\(sourceKey):\(hotTags.prefix(5).map(\.id).joined(separator: ","))"
+        let isWaitingTags = isLoading && hotTags.isEmpty && tagGroups.isEmpty
+        let barKey = isWaitingTags
+            ? "\(sourceKey):__loading__"
+            : "\(sourceKey):\(hotTags.prefix(5).map(\.id).joined(separator: ","))"
         HStack(spacing: 8) {
             ZStack(alignment: .leading) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        tagPill(
-                            id: "",
-                            label: String(localized: "stats.filter.all"),
-                            isSelected: selectedTagId.isEmpty,
-                            isHovered: activeHover == ""
-                        )
-
-                        ForEach(displayedTags) { tag in
+                if isWaitingTags {
+                    Color.clear
+                        .frame(height: 32)
+                        .id(barKey)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
                             tagPill(
-                                id: tag.id,
-                                label: tag.name,
-                                isSelected: selectedTagId == tag.id,
-                                isHovered: activeHover == tag.id
+                                id: "",
+                                label: String(localized: "stats.filter.all"),
+                                isSelected: selectedTagId.isEmpty,
+                                isHovered: activeHover == ""
                             )
+
+                            ForEach(displayedTags) { tag in
+                                tagPill(
+                                    id: tag.id,
+                                    label: tag.name,
+                                    isSelected: selectedTagId == tag.id,
+                                    isHovered: activeHover == tag.id
+                                )
+                            }
                         }
+                        .padding(.vertical, 2)
+                        .animation(Motion.glide, value: selectedTagId)
                     }
-                    .padding(.vertical, 2)
-                }
-                .id(barKey)
-                .transition(Motion.slideSwap(direction: slideDirection, distance: 20))
-                .onHover { inside in
-                    if !inside {
-                        withAnimation(Motion.row) {
-                            hoveredTagId = nil
+                    .id(barKey)
+                    .transition(Motion.slideSwap(direction: slideDirection, distance: 20))
+                    .onHover { inside in
+                        if !inside {
+                            withAnimation(Motion.row) {
+                                hoveredTagId = nil
+                            }
                         }
                     }
                 }
             }
+            .frame(minHeight: 32)
             .clipped()
             .animation(Motion.swap, value: barKey)
 
@@ -2891,9 +2908,7 @@ private struct SongListTagBarView: View {
 
     private func tagPill(id: String, label: String, isSelected: Bool, isHovered: Bool) -> some View {
         Button {
-            withAnimation(Motion.glide) {
-                onSelectTag(id)
-            }
+            onSelectTag(id)
         } label: {
             Text(label)
                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))

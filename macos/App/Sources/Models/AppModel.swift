@@ -275,6 +275,10 @@ final class AppStateModel {
     var selectedSongListTagId: String = ""
     var isLoadingSongListTags: Bool = false
     var songLists: [SongListItem] = []
+    /// Tracks the `(source|tagId)` key of the currently populated `songLists` batch so
+    /// platform switches and category switches (cached or uncached) share the exact same
+    /// `.popIn` entrance animation without leaking `Motion.glide` into the card grid.
+    var songListLoadedContext: String = ""
     var isLoadingSongLists: Bool = false
     var songListError: String?
     var activeSongListId: String?
@@ -2655,6 +2659,7 @@ final class AppStateModel {
         var displayedCached = false
         if !force, let mem = browseCache.peekSongLists(source: src.rawValue, sortId: "hot", tagId: activeTagId, page: 1) {
             songLists = mem.data.list
+            songListLoadedContext = mem.data.list.isEmpty ? "" : "\(src.rawValue)|\(activeTagId)"
             displayedCached = !mem.data.list.isEmpty
             if !mem.isStale {
                 isLoadingSongLists = false
@@ -2663,6 +2668,7 @@ final class AppStateModel {
         } else if !force {
             // Avoid briefly showing another platform's or tag's cards while loading from disk/network.
             songLists = []
+            songListLoadedContext = ""
         }
 
         isLoadingSongLists = true
@@ -2678,6 +2684,7 @@ final class AppStateModel {
                 guard !Task.isCancelled, self.songListSource == src, self.selectedSongListTagId == activeTagId else { return }
                 if let diskLookup {
                     self.songLists = diskLookup.data.list
+                    self.songListLoadedContext = diskLookup.data.list.isEmpty ? "" : "\(src.rawValue)|\(activeTagId)"
                     hasFallbackData = !diskLookup.data.list.isEmpty
                     if !diskLookup.isStale {
                         self.isLoadingSongLists = false
@@ -2694,6 +2701,7 @@ final class AppStateModel {
                 let res = try await sdk.getSongLists(sortId: "hot", tagId: activeTagId, page: 1)
                 guard !Task.isCancelled, self.songListSource == src, self.selectedSongListTagId == activeTagId else { return }
                 self.songLists = res.list
+                self.songListLoadedContext = res.list.isEmpty ? "" : "\(src.rawValue)|\(activeTagId)"
                 self.isLoadingSongLists = false
                 if res.list.isEmpty {
                     self.songListError = String(localized: "songlists.empty")
