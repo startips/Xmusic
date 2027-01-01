@@ -138,21 +138,17 @@ public sealed class DesktopLyricsWindow : Window
     {
         try
         {
-            if (AppWindow.Presenter is OverlappedPresenter presenter)
-            {
-                presenter.IsAlwaysOnTop = true;
-                presenter.IsMaximizable = false;
-                presenter.IsMinimizable = false;
-                presenter.IsResizable = false;
-                presenter.SetBorderAndTitleBar(hasBorder: false, hasTitleBar: false);
-            }
+            var presenter = OverlappedPresenter.CreateForContextMenu();
+            presenter.IsAlwaysOnTop = true;
+            AppWindow.SetPresenter(presenter);
+
             // Ask Windows 11 DWM for crisp hardware rounded corners without white artifacts
             int roundPref = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(_hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref roundPref, sizeof(int));
 
             var display = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
             int width = 540;
-            int height = 104;
+            int height = 96;
             int x = display.WorkArea.X + Math.Max(0, (display.WorkArea.Width - width) / 2);
             int y = display.WorkArea.Y + Math.Max(0, display.WorkArea.Height - height - 120);
             AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
