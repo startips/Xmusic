@@ -11,6 +11,7 @@
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
+    <AppxGenerateProjectPriFile>true</AppxGenerateProjectPriFile>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <Nullable>enable</Nullable>
@@ -57,4 +58,31 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- Workaround for Windows App SDK + PublishAot + Unpackaged omitting resources.pri / .xbf from PublishDir -->
+  <Target Name="CopyWinUIAssetsForAot" AfterTargets="Publish" Condition="'$(PublishAot)' == 'true' and '$(WindowsPackageType)' == 'None'">
+    <Copy SourceFiles="$(OutDir)resources.pri"
+          DestinationFiles="$(PublishDir)resources.pri"
+          Condition="Exists('$(OutDir)resources.pri') and !Exists('$(PublishDir)resources.pri')" />
+    <Copy SourceFiles="$(OutDir)$(AssemblyName).pri"
+          DestinationFiles="$(PublishDir)resources.pri"
+          Condition="Exists('$(OutDir)$(AssemblyName).pri') and !Exists('$(PublishDir)resources.pri')" />
+    <Copy SourceFiles="$(IntermediateOutputPath)resources.pri"
+          DestinationFiles="$(PublishDir)resources.pri"
+          Condition="Exists('$(IntermediateOutputPath)resources.pri') and !Exists('$(PublishDir)resources.pri')" />
+    <Copy SourceFiles="$(IntermediateOutputPath)$(AssemblyName).pri"
+          DestinationFiles="$(PublishDir)resources.pri"
+          Condition="Exists('$(IntermediateOutputPath)$(AssemblyName).pri') and !Exists('$(PublishDir)resources.pri')" />
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName).pri"
+          DestinationFiles="$(PublishDir)resources.pri"
+          Condition="Exists('$(PublishDir)$(AssemblyName).pri') and !Exists('$(PublishDir)resources.pri')" />
+
+    <ItemGroup>
+      <_OutXbf Include="$(OutDir)**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_OutXbf)"
+          DestinationFiles="@(_OutXbf->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"
+          Condition="'@(_OutXbf)' != ''" />
+  </Target>
 </Project>
