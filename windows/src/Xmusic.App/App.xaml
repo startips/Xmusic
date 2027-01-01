@@ -8,6 +8,46 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!-- Xmusic Emerald Mint brand accent palette (aligned with Android & macOS) -->
+            <Color x:Key="SystemAccentColor">#FF4DAF7C</Color>
+            <Color x:Key="SystemAccentColorLight1">#FF5FBC8B</Color>
+            <Color x:Key="SystemAccentColorLight2">#FF7ACBA0</Color>
+            <Color x:Key="SystemAccentColorLight3">#FF9EDBB9</Color>
+            <Color x:Key="SystemAccentColorDark1">#FF3F9A6A</Color>
+            <Color x:Key="SystemAccentColorDark2">#FF328258</Color>
+            <Color x:Key="SystemAccentColorDark3">#FF256845</Color>
+
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF3E9C6B" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF328258" />
+                    <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FF3E9C6B" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FF328258" />
+                    <SolidColorBrush x:Key="SliderThumbBackground" Color="#FF3E9C6B" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FF328258" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF3E9C6B" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF328258" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF5FBC8B" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF3F9A6A" />
+                    <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FF5FBC8B" />
+                    <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FF3F9A6A" />
+                    <SolidColorBrush x:Key="SliderThumbBackground" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FF5FBC8B" />
+                    <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#FF3F9A6A" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF4DAF7C" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF5FBC8B" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF3F9A6A" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

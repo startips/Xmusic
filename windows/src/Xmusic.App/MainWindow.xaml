@@ -419,7 +419,7 @@
                     Padding="14"
                     Visibility="Collapsed"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                    BorderBrush="#24FFFFFF"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <Grid RowSpacing="8">
                         <Grid.RowDefinitions>
@@ -454,7 +454,7 @@
                     CornerRadius="18"
                     Padding="12,6"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                    BorderBrush="#22FFFFFF"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1">
                     <Grid RowSpacing="2">
                         <Grid.RowDefinitions>
@@ -478,11 +478,15 @@
                                 Width="42"
                                 Height="42"
                                 Padding="0"
+                                BorderThickness="0"
+                                Background="Transparent"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch"
                                 CornerRadius="9"
                                 Click="OnToggleNowPlayingClick">
                                 <Border CornerRadius="9" Background="#FF4DAF7C">
                                     <Grid>
-                                        <FontIcon Glyph="&#xE8D6;" FontSize="18" Foreground="White" />
+                                        <FontIcon Glyph="&#xE8D6;" FontSize="18" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         <Image x:Name="DockCoverImage" Stretch="UniformToFill" />
                                     </Grid>
                                 </Border>

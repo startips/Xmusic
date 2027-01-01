@@ -87,6 +87,9 @@ public sealed partial class MainWindow : Window
         DockProgressBar.ScaleMultiplier = 1.0f;
         NowPlayingProgressBar.ScaleMultiplier = 1.45f;
         NowPlayingProgressBar.AccentColor = Color.FromArgb(255, 255, 255, 255);
+        NowPlayingProgressBar.TrackColor = Color.FromArgb(64, 255, 255, 255);
+        ApplyThemeAwareProgressColors();
+        RootGrid.ActualThemeChanged += (_, _) => ApplyThemeAwareProgressColors();
         DockProgressBar.SeekRequested += OnSeekProgress01;
         NowPlayingProgressBar.SeekRequested += OnSeekProgress01;
 
@@ -208,6 +211,49 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             Program.LogCrash("MainWindow.TrySetWindowIconAndLogo", ex);
+        }
+    }
+
+    private void ApplyThemeAwareProgressColors()
+    {
+        bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
+        DockProgressBar.TrackColor = isLight
+            ? Color.FromArgb(46, 0, 0, 0)
+            : Color.FromArgb(56, 255, 255, 255);
+        DockProgressBar.AccentColor = isLight
+            ? Color.FromArgb(255, 0x3E, 0x9C, 0x6B)
+            : Color.FromArgb(255, 0x4D, 0xAF, 0x7C);
+        DockProgressBar.ForceRedraw();
+    }
+
+    private void UpdateTitleBarCaptionColors(bool darkOverlay)
+    {
+        try
+        {
+            var tb = AppWindow?.TitleBar;
+            if (tb is null) return;
+            if (darkOverlay)
+            {
+                tb.ButtonForegroundColor = Color.FromArgb(255, 245, 248, 246);
+                tb.ButtonHoverForegroundColor = Color.FromArgb(255, 255, 255, 255);
+                tb.ButtonHoverBackgroundColor = Color.FromArgb(40, 255, 255, 255);
+                tb.ButtonPressedForegroundColor = Color.FromArgb(255, 255, 255, 255);
+                tb.ButtonPressedBackgroundColor = Color.FromArgb(64, 255, 255, 255);
+                tb.ButtonInactiveForegroundColor = Color.FromArgb(160, 245, 248, 246);
+            }
+            else
+            {
+                tb.ButtonForegroundColor = null;
+                tb.ButtonHoverForegroundColor = null;
+                tb.ButtonHoverBackgroundColor = null;
+                tb.ButtonPressedForegroundColor = null;
+                tb.ButtonPressedBackgroundColor = null;
+                tb.ButtonInactiveForegroundColor = null;
+            }
+        }
+        catch
+        {
+            // Ignore if custom title bar colors are unsupported on host OS
         }
     }
 
@@ -991,6 +1037,7 @@ public sealed partial class MainWindow : Window
         }
 
         NowPlayingOverlay.IsHitTestVisible = _isNowPlayingOpen;
+        UpdateTitleBarCaptionColors(_isNowPlayingOpen);
         FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
 
         Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: 220);
