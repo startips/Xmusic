@@ -123,6 +123,26 @@ jobs:
           }
           Write-Host "Verified unpackaged self-contained WinUI 3 + Win2D + xmusic-sdk runtime payload."
 
+      - name: Run Automated UI Smoke Test & Capture Screenshots
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pywinauto pillow
+          python windows/scripts/ui_smoke_test.py `
+            --exe "windows/build/publish-x64/Xmusic.exe" `
+            --out-dir "windows/build/ui-smoke-report"
+          if (Test-Path "windows/build/ui-smoke-report/summary.md") {
+            Get-Content "windows/build/ui-smoke-report/summary.md" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Upload UI Smoke Screenshots & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-smoke-report
+          path: windows/build/ui-smoke-report/**
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Install Velopack CLI (vpk) & seed previous dev feed for delta packages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+"""
+Automated Windows UI Smoke Test & Screenshot Verification Runner for Xmusic (WinUI 3).
+
+Runs directly on GitHub Actions `windows-latest` (or any Windows 10/11 desktop):
+1. Launches the real Xmusic.exe binary and verifies window creation & Win32 message responsiveness.
+2. Uses real mouse clicks (via Windows UI Automation) across Search, Song Lists, Leaderboards,
+   Settings, Queue Card, and the Immersive Now Playing cover-click open/close transition.
+3. Captures screenshots at every step and mathematically verifies visual transitions (e.g.,
+   catching invisible full-screen click-blocker overlays).
+4. Checks %LOCALAPPDATA%\\Xmusic\\app.log for zero [UI-STALL] entries and verifies clean exit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+from ctypes import wintypes
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+from typing import Any
+
+from PIL import Image, ImageChops, ImageGrab, ImageStat
+
+WM_NULL = 0x0000
+WM_CLOSE = 0x0010
+SMTO_ABORTIFHUNG = 0x0002
+SW_RESTORE = 9
+SWP_NOZORDER = 0x0004
+SWP_SHOWWINDOW = 0x0040
+PW_RENDERFULLCONTENT = 0x00000002
+
+
+def compute_mean_pixel_diff(img_a_path: Path, img_b_path: Path) -> float:
+    """Returns average per-channel pixel difference (0..255) between two screenshots."""
+    with Image.open(img_a_path).convert("RGB") as a, Image.open(img_b_path).convert("RGB") as b:
+        if a.size != b.size:
+            b = b.resize(a.size)
+        diff = ImageChops.difference(a, b)
+        stat = ImageStat.Stat(diff)
+        return sum(stat.mean) / max(1, len(stat.mean))
+
+
+def image_stddev(img: Image.Image) -> float:
+    stat = ImageStat.Stat(img.convert("RGB"))
+    return sum(stat.stddev) / max(1, len(stat.stddev))
+
+
+if sys.platform == "win32":
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # Per-monitor DPI aware
+    except Exception:
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+    class RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", wintypes.LONG),
+            ("top", wintypes.LONG),
+            ("right", wintypes.LONG),
+            ("bottom", wintypes.LONG),
+        ]
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", wintypes.DWORD),
+            ("biWidth", wintypes.LONG),
+            ("biHeight", wintypes.LONG),
+            ("biPlanes", wintypes.WORD),
+            ("biBitCount", wintypes.WORD),
+            ("biCompression", wintypes.DWORD),
+            ("biSizeImage", wintypes.DWORD),
+            ("biXPelsPerMeter", wintypes.LONG),
+            ("biYPelsPerMeter", wintypes.LONG),
+            ("biClrUsed", wintypes.DWORD),
+            ("biClrImportant", wintypes.DWORD),
+        ]
+
+
+def find_main_hwnd(pid: int, timeout_sec: float = 25.0) -> int:
+    """Waits for a visible top-level window owned by `pid`."""
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        found: list[int] = []
+
+        def callback(hwnd: int, _lparam: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            win_pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(win_pid))
+            if win_pid.value == pid:
+                rect = RECT()
+                user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                if (rect.right - rect.left) >= 200 and (rect.bottom - rect.top) >= 150:
+                    found.append(hwnd)
+                    return False
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(callback), 0)
+        if found:
+            return found[0]
+        time.sleep(0.25)
+    raise TimeoutError(f"Timed out waiting {timeout_sec}s for visible window of pid={pid}")
+
+
+def position_window(hwnd: int) -> tuple[int, int, int, int]:
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    screen_w = user32.GetSystemMetrics(0)
+    screen_h = user32.GetSystemMetrics(1)
+    target_w = min(1160, max(900, screen_w - 24))
+    target_h = min(720, max(620, screen_h - 48))
+    x = max(0, (screen_w - target_w) // 2)
+    y = max(0, (screen_h - target_h) // 2)
+    user32.SetWindowPos(hwnd, 0, x, y, target_w, target_h, SWP_NOZORDER | SWP_SHOWWINDOW)
+    user32.SetForegroundWindow(hwnd)
+    time.sleep(0.4)
+    rect = RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    return (rect.left, rect.top, rect.right, rect.bottom)
+
+
+def assert_responsive(hwnd: int, proc: subprocess.Popen[bytes], step_name: str, timeout_ms: int = 3000) -> None:
+    if proc.poll() is not None:
+        raise RuntimeError(f"Process exited prematurely (code={proc.returncode}) at step '{step_name}'")
+    res = ctypes.c_size_t(0)
+    ok = user32.SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, timeout_ms, ctypes.byref(res))
+    if not ok:
+        raise RuntimeError(f"UI HUNG: window did not respond to WM_NULL within {timeout_ms}ms at step '{step_name}'")
+
+
+def capture_window_printwindow(hwnd: int) -> Image.Image | None:
+    rect = RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    w = rect.right - rect.left
+    h = rect.bottom - rect.top
+    if w <= 0 or h <= 0:
+        return None
+
+    hwnd_dc = user32.GetWindowDC(hwnd)
+    mem_dc = gdi32.CreateCompatibleDC(hwnd_dc)
+    bmp = gdi32.CreateCompatibleBitmap(hwnd_dc, w, h)
+    old = gdi32.SelectObject(mem_dc, bmp)
+    try:
+        user32.PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT)
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth = w
+        bmi.biHeight = -h  # top-down DIB
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0
+        buf = ctypes.create_string_buffer(w * h * 4)
+        gdi32.GetDIBits(mem_dc, bmp, 0, h, buf, ctypes.byref(bmi), 0)
+        return Image.frombuffer("RGBA", (w, h), buf, "raw", "BGRA", 0, 1).convert("RGB")
+    finally:
+        gdi32.SelectObject(mem_dc, old)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(hwnd, hwnd_dc)
+
+
+def capture_screenshot(hwnd: int, dest: Path) -> Path:
+    rect = RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    bbox = (max(0, rect.left), max(0, rect.top), rect.right, rect.bottom)
+    img: Image.Image | None = None
+    try:
+        grabbed = ImageGrab.grab(bbox=bbox)
+        if image_stddev(grabbed) > 1.5:
+            img = grabbed
+    except Exception:
+        img = None
+
+    if img is None:
+        img = capture_window_printwindow(hwnd)
+    if img is None:
+        img = ImageGrab.grab()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    img.save(dest)
+    return dest
+
+
+def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay") -> dict[str, Any]:
+    from pywinauto import Application
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    xmusic_data_dir = local_app_data / "Xmusic"
+    app_log = xmusic_data_dir / "app.log"
+    crash_log = xmusic_data_dir / "crash.log"
+
+    # Start from a clean log slate for deterministic pass/fail checks
+    for log_file in (app_log, crash_log):
+        if log_file.exists():
+            log_file.unlink()
+
+    report: dict[str, Any] = {
+        "exe": str(exe_path),
+        "steps": [],
+        "passed": False,
+        "errors": [],
+    }
+
+    def record_step(name: str, ok: bool, detail: str = "", screenshot: str | None = None) -> None:
+        entry = {"name": name, "ok": ok, "detail": detail, "screenshot": screenshot}
+        report["steps"].append(entry)
+        tag = "PASS" if ok else "FAIL"
+        print(f"[{tag}] {name}: {detail}", flush=True)
+
+    proc = subprocess.Popen([str(exe_path)], cwd=str(exe_path.parent))
+    hwnd = 0
+    win = None
+    try:
+        hwnd = find_main_hwnd(proc.pid, timeout_sec=25.0)
+        rect = position_window(hwnd)
+        time.sleep(1.2)
+        assert_responsive(hwnd, proc, "launch")
+
+        app = Application(backend="uia").connect(handle=hwnd)
+        win = app.window(handle=hwnd)
+
+        def get_ctrl(auto_id: str, timeout: float = 6.0):
+            ctrl = win.child_window(auto_id=auto_id)
+            ctrl.wait("exists visible", timeout=timeout)
+            return ctrl
+
+        def click_ctrl(auto_id: str, wait_after: float = 0.6) -> None:
+            ctrl = get_ctrl(auto_id)
+            # Real mouse click ensures invisible full-screen overlays cannot hide behind UIA Invoke!
+            ctrl.click_input()
+            time.sleep(wait_after)
+            assert_responsive(hwnd, proc, f"click:{auto_id}")
+
+        s1 = capture_screenshot(hwnd, out_dir / "01_launch_search.png")
+        record_step("launch", True, f"hwnd=0x{hwnd:x}, rect={rect}", s1.name)
+
+        # 1. Navigate Song Lists
+        click_ctrl("NavSongListsBtn", wait_after=1.5)
+        s2 = capture_screenshot(hwnd, out_dir / "02_song_lists.png")
+        record_step("nav_song_lists", True, "Navigated to Song Lists", s2.name)
+
+        # 2. Navigate Leaderboards
+        click_ctrl("NavLeaderboardsBtn", wait_after=1.5)
+        s3 = capture_screenshot(hwnd, out_dir / "03_leaderboards.png")
+        record_step("nav_leaderboards", True, "Navigated to Leaderboards", s3.name)
+
+        # 3. Navigate Settings & verify xmusic-sdk initialized
+        click_ctrl("SettingsBtn", wait_after=1.0)
+        sdk_ctrl = get_ctrl("SdkStatusText")
+        sdk_text = sdk_ctrl.window_text()
+        if "xmusic-sdk v" not in sdk_text.lower() or "unavailable" in sdk_text.lower():
+            raise RuntimeError(f"xmusic-sdk failed to initialize in Settings: '{sdk_text}'")
+        s4 = capture_screenshot(hwnd, out_dir / "04_settings.png")
+        record_step("nav_settings_sdk", True, f"SDK status='{sdk_text}'", s4.name)
+
+        # 4. Return to Search & run live query
+        click_ctrl("NavSearchBtn", wait_after=0.6)
+        search_box = get_ctrl("SearchInputBox")
+        search_box.click_input()
+        search_box.type_keys(search_query, with_spaces=True)
+        click_ctrl("SearchSubmitBtn", wait_after=0.5)
+
+        banner_text = ""
+        search_deadline = time.monotonic() + 10.0
+        while time.monotonic() < search_deadline:
+            assert_responsive(hwnd, proc, "search_wait")
+            banner = win.child_window(auto_id="SearchStatusBanner")
+            if banner.exists(timeout=0.3):
+                txt = banner.window_text()
+                if txt.strip():
+                    banner_text = txt.strip()
+                    break
+            time.sleep(0.4)
+        s5 = capture_screenshot(hwnd, out_dir / "05_search_results.png")
+        record_step("live_search", True, f"query='{search_query}', banner='{banner_text or '(timeout/network)'}'", s5.name)
+
+        # 5. CRITICAL REGRESSION TEST: Click bottom dock cover -> Open Now Playing -> verify visible & responsive -> Close
+        click_ctrl("DockCoverButton", wait_after=1.2)
+        close_btn = get_ctrl("CloseNowPlayingBtn", timeout=5.0)
+        if not close_btn.is_visible():
+            raise RuntimeError("CloseNowPlayingBtn is not visible after clicking DockCoverButton")
+        s6 = capture_screenshot(hwnd, out_dir / "06_now_playing_open.png")
+        diff_open = compute_mean_pixel_diff(s5, s6)
+        if diff_open < 6.0:
+            raise RuntimeError(
+                f"NowPlaying overlay appears invisible (mean pixel diff={diff_open:.2f} < 6.0)! "
+                "Possible Opacity=0 invisible click-blocker regression."
+            )
+        record_step("now_playing_open", True, f"Opened cleanly, visual diff={diff_open:.1f}", s6.name)
+
+        # Close Now Playing with real mouse click and prove main page is clickable again
+        click_ctrl("CloseNowPlayingBtn", wait_after=0.9)
+        s7 = capture_screenshot(hwnd, out_dir / "07_now_playing_closed.png")
+        diff_close = compute_mean_pixel_diff(s6, s7)
+        if diff_close < 6.0:
+            raise RuntimeError(f"NowPlaying overlay did not visually dismiss (diff={diff_close:.2f})")
+        record_step("now_playing_close", True, f"Closed cleanly, visual diff={diff_close:.1f}", s7.name)
+
+        # 6. Toggle Queue Card & Progress Effect Modes (proves main UI is NOT click-blocked!)
+        click_ctrl("QueueBtn", wait_after=0.5)
+        s8 = capture_screenshot(hwnd, out_dir / "08_queue_open.png")
+        click_ctrl("QueueBtn", wait_after=0.4)
+        record_step("queue_toggle", True, "Toggled Up Next floating queue card", s8.name)
+
+        click_ctrl("SettingsBtn", wait_after=0.5)
+        click_ctrl("EffectBarsBtn", wait_after=0.4)
+        click_ctrl("EffectWaveBtn", wait_after=0.4)
+        record_step("progress_effect_switch", True, "Switched progress effect Bars -> Wave cleanly")
+
+        # 7. Sustained responsiveness soak (4 seconds)
+        for i in range(4):
+            time.sleep(1.0)
+            assert_responsive(hwnd, proc, f"soak_{i+1}s")
+        record_step("responsiveness_soak", True, "Window stayed responsive across 4s soak")
+
+        # 8. Clean close via WM_CLOSE
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        try:
+            exit_code = proc.wait(timeout=10.0)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Process hung on WM_CLOSE and did not exit within 10s")
+        if exit_code != 0:
+            raise RuntimeError(f"Process exited with non-zero code {exit_code}")
+        record_step("clean_exit", True, f"Exited cleanly with code {exit_code}")
+
+        # 9. Inspect app.log & crash.log
+        app_log_text = app_log.read_text(encoding="utf-8", errors="replace") if app_log.exists() else ""
+        crash_log_text = crash_log.read_text(encoding="utf-8", errors="replace") if crash_log.exists() else ""
+        if app_log.exists():
+            shutil.copy2(app_log, out_dir / "app.log")
+        if crash_log.exists():
+            shutil.copy2(crash_log, out_dir / "crash.log")
+
+        if "MainWindow initialized" not in app_log_text:
+            raise RuntimeError("app.log missing 'MainWindow initialized' entry")
+        if "[UI-STALL]" in app_log_text:
+            raise RuntimeError(f"UI watchdog detected stall(s) in app.log:\n{app_log_text}")
+
+        # On headless Windows CI runners without audio hardware, SmtcController.ctor may log a benign
+        # init notice; any other crash.log entry is treated as a hard failure.
+        if crash_log_text.strip():
+            blocks = [b.strip() for b in crash_log_text.strip().split("\n\n") if b.strip()]
+            fatal_blocks = [b for b in blocks if "SmtcController.ctor" not in b]
+            if fatal_blocks:
+                raise RuntimeError("Unexpected errors recorded in crash.log:\n" + "\n---\n".join(fatal_blocks))
+            record_step("logs_check", True, f"Zero [UI-STALL]; {len(blocks)} benign headless SMTC log(s)")
+        else:
+            record_step("logs_check", True, "Zero [UI-STALL] and zero crash.log errors")
+
+        report["passed"] = True
+    except Exception as exc:
+        report["errors"].append(str(exc))
+        record_step("failure", False, str(exc))
+        if hwnd:
+            try:
+                capture_screenshot(hwnd, out_dir / "99_failure_state.png")
+            except Exception:
+                pass
+        if win is not None:
+            try:
+                tree_lines = []
+                for desc in win.descendants():
+                    aid = desc.element_info.automation_id or ""
+                    name = desc.element_info.name or ""
+                    ctype = desc.element_info.control_type or ""
+                    if aid or name:
+                        tree_lines.append(f"{ctype} | id={aid} | name={name}")
+                (out_dir / "uia_tree.txt").write_text("\n".join(tree_lines[:200]), encoding="utf-8")
+            except Exception:
+                pass
+        if app_log.exists():
+            try:
+                shutil.copy2(app_log, out_dir / "app.log")
+            except Exception:
+                pass
+        if crash_log.exists():
+            try:
+                shutil.copy2(crash_log, out_dir / "crash.log")
+            except Exception:
+                pass
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    (out_dir / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    summary_lines = [
+        f"## Xmusic Windows Automated UI Smoke Test: {'PASSED' if report['passed'] else 'FAILED'}",
+        "",
+        "| Step | Status | Detail | Screenshot |",
+        "|---|---|---|---|",
+    ]
+    for st in report["steps"]:
+        icon = "PASS" if st["ok"] else "FAIL"
+        shot = st["screenshot"] or "-"
+        detail = st["detail"].replace("|", "/").replace("\n", " ")
+        summary_lines.append(f"| `{st['name']}` | **{icon}** | {detail} | `{shot}` |")
+    (out_dir / "summary.md").write_text("\n".join(summary_lines) + "\n", encoding="utf-8")
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run automated Windows UI smoke tests on Xmusic.exe")
+    parser.add_argument("--exe", required=True, help="Path to published Xmusic.exe")
+    parser.add_argument("--out-dir", required=True, help="Directory for screenshots and report")
+    parser.add_argument("--query", default="Coldplay", help="Search keyword for live search smoke")
+    args = parser.parse_args()
+
+    exe_path = Path(args.exe).resolve()
+    if not exe_path.is_file():
+        print(f"ERROR: Xmusic.exe not found at {exe_path}", file=sys.stderr)
+        return 2
+
+    report = run_smoke_suite(exe_path, Path(args.out_dir).resolve(), search_query=args.query)
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

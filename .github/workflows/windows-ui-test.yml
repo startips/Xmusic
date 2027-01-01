@@ -1,0 +1,90 @@
+name: Windows UI Smoke Test
+
+on:
+  pull_request:
+    branches: [dev, master]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows-ui-test.yml'
+  workflow_dispatch:
+    inputs:
+      search_query:
+        description: 'Live search keyword for smoke test'
+        required: false
+        default: 'Coldplay'
+      use_aot:
+        description: 'Test NativeAOT build (true) or fast JIT build (false)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ui-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  WinUiSmoke:
+    name: Automated WinUI 3 UI Smoke & Screenshot Gate
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Verify l10n & script tests
+        run: |
+          python windows/scripts/check_l10n.py
+          python -m unittest discover -s windows/scripts -p "test_*.py" -v
+
+      - name: Run Xmusic.Core unit tests
+        run: dotnet test windows/src/Xmusic.Core.Tests/Xmusic.Core.Tests.csproj -c Release
+
+      - name: Fetch xmusic-sdk Windows x64 DLL
+        shell: pwsh
+        run: windows/scripts/fetch_sdk.ps1
+
+      - name: Publish WinUI 3 App for UI Smoke
+        env:
+          USE_AOT: ${{ inputs.use_aot || 'false' }}
+        shell: pwsh
+        run: |
+          $aot = if ($env:USE_AOT -eq 'true') { 'true' } else { 'false' }
+          dotnet publish windows/src/Xmusic.App/Xmusic.App.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            -p:PublishAot=$aot `
+            -p:SelfContained=true `
+            -p:WindowsAppSDKSelfContained=true `
+            -p:XmusicReleaseChannel=dev `
+            -o windows/build/ui-test-x64
+
+      - name: Run Automated UI Smoke Test & Capture Screenshots
+        env:
+          SEARCH_QUERY: ${{ inputs.search_query || 'Coldplay' }}
+        shell: pwsh
+        run: |
+          python -m pip install --quiet pywinauto pillow
+          python windows/scripts/ui_smoke_test.py `
+            --exe "windows/build/ui-test-x64/Xmusic.exe" `
+            --out-dir "windows/build/ui-smoke-report" `
+            --query "$env:SEARCH_QUERY"
+          if (Test-Path "windows/build/ui-smoke-report/summary.md") {
+            Get-Content "windows/build/ui-smoke-report/summary.md" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Upload UI Smoke Screenshots & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-smoke-report
+          path: windows/build/ui-smoke-report/**
+          if-no-files-found: ignore
+          retention-days: 7
