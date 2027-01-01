@@ -529,6 +529,10 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Run automated Windows UI smoke tests on Xmusic.exe")
     parser.add_argument("--exe", required=True, help="Path to published Xmusic.exe")
     parser.add_argument("--out-dir", required=True, help="Directory for screenshots and report")

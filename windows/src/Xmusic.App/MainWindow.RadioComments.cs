@@ -141,14 +141,12 @@ public sealed partial class MainWindow
 
     private void RefreshRadioGenrePillStyles()
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-        RadioGenreMandopopBtn.Style = _activeRadioGenre == "mandopop" ? accent : normal;
-        RadioGenreWesternBtn.Style = _activeRadioGenre == "western" ? accent : normal;
-        RadioGenreRockBtn.Style = _activeRadioGenre == "rock" ? accent : normal;
-        RadioGenreFolkBtn.Style = _activeRadioGenre == "folk" ? accent : normal;
-        RadioGenreAcgBtn.Style = _activeRadioGenre == "acg" ? accent : normal;
-        RadioGenreChillBtn.Style = _activeRadioGenre == "light" ? accent : normal;
+        SetPillActive(RadioGenreMandopopBtn, _activeRadioGenre == "mandopop");
+        SetPillActive(RadioGenreWesternBtn, _activeRadioGenre == "western");
+        SetPillActive(RadioGenreRockBtn, _activeRadioGenre == "rock");
+        SetPillActive(RadioGenreFolkBtn, _activeRadioGenre == "folk");
+        SetPillActive(RadioGenreAcgBtn, _activeRadioGenre == "acg");
+        SetPillActive(RadioGenreChillBtn, _activeRadioGenre == "light");
     }
 
     private async Task RefreshPrivateRadioAsync(string? genreId)
@@ -231,10 +229,8 @@ public sealed partial class MainWindow
 
     private void RefreshCommentsTabStyles()
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-        CommentsHotBtn.Style = _commentsHotMode ? accent : normal;
-        CommentsLatestBtn.Style = !_commentsHotMode ? accent : normal;
+        SetPillActive(CommentsHotBtn, _commentsHotMode);
+        SetPillActive(CommentsLatestBtn, !_commentsHotMode);
     }
 
     private async Task LoadCommentsForCurrentTrackAsync(bool hot)

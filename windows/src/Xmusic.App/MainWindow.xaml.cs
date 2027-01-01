@@ -70,6 +70,22 @@ public sealed partial class MainWindow : Window
     private CancellationTokenSource? _playCts;
     private CancellationTokenSource? _toastCts;
     private string? _loadedSourceName;
+    private Style? _accentButtonStyle;
+    private Style? _defaultButtonStyle;
+
+    private Style? ResolveAccentButtonStyle() =>
+        _accentButtonStyle
+        ??= SearchSubmitBtn.Style
+        ?? (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var s) ? s as Style : null);
+
+    private Style? ResolveDefaultButtonStyle() =>
+        _defaultButtonStyle
+        ??= (Application.Current.Resources.TryGetValue("DefaultButtonStyle", out var s) ? s as Style : null);
+
+    private void SetPillActive(Button btn, bool active)
+    {
+        btn.Style = active ? ResolveAccentButtonStyle() : ResolveDefaultButtonStyle();
+    }
 
     public MainWindow()
     {
@@ -439,17 +455,15 @@ public sealed partial class MainWindow : Window
 
     private void RefreshSearchPillStyles()
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-        SearchTypeSongsBtn.Style = _searchMode == "songs" ? accent : normal;
-        SearchTypeListsBtn.Style = _searchMode == "songlists" ? accent : normal;
+        SetPillActive(SearchTypeSongsBtn, _searchMode == "songs");
+        SetPillActive(SearchTypeListsBtn, _searchMode == "songlists");
 
-        SearchSrcAllBtn.Style = _searchSource == "all" ? accent : normal;
-        SearchSrcWyBtn.Style = _searchSource == "wy" ? accent : normal;
-        SearchSrcKwBtn.Style = _searchSource == "kw" ? accent : normal;
-        SearchSrcTxBtn.Style = _searchSource == "tx" ? accent : normal;
-        SearchSrcKgBtn.Style = _searchSource == "kg" ? accent : normal;
-        SearchSrcMgBtn.Style = _searchSource == "mg" ? accent : normal;
+        SetPillActive(SearchSrcAllBtn, _searchSource == "all");
+        SetPillActive(SearchSrcWyBtn, _searchSource == "wy");
+        SetPillActive(SearchSrcKwBtn, _searchSource == "kw");
+        SetPillActive(SearchSrcTxBtn, _searchSource == "tx");
+        SetPillActive(SearchSrcKgBtn, _searchSource == "kg");
+        SetPillActive(SearchSrcMgBtn, _searchSource == "mg");
     }
 
     private void UpdateSearchPlaceholderAndVisibility()
@@ -561,15 +575,13 @@ public sealed partial class MainWindow : Window
 
     private void RefreshSongListPillStyles()
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-        SlSrcWyBtn.Style = _songListSource == "wy" ? accent : normal;
-        SlSrcKwBtn.Style = _songListSource == "kw" ? accent : normal;
-        SlSrcTxBtn.Style = _songListSource == "tx" ? accent : normal;
-        SlSrcKgBtn.Style = _songListSource == "kg" ? accent : normal;
-        SlSrcMgBtn.Style = _songListSource == "mg" ? accent : normal;
-        SlSortHotBtn.Style = _songListSort == "hot" ? accent : normal;
-        SlSortNewBtn.Style = _songListSort == "new" ? accent : normal;
+        SetPillActive(SlSrcWyBtn, _songListSource == "wy");
+        SetPillActive(SlSrcKwBtn, _songListSource == "kw");
+        SetPillActive(SlSrcTxBtn, _songListSource == "tx");
+        SetPillActive(SlSrcKgBtn, _songListSource == "kg");
+        SetPillActive(SlSrcMgBtn, _songListSource == "mg");
+        SetPillActive(SlSortHotBtn, _songListSort == "hot");
+        SetPillActive(SlSortNewBtn, _songListSort == "new");
     }
 
     private void UpdateSongListsHeaderText()
@@ -610,8 +622,8 @@ public sealed partial class MainWindow : Window
 
     private void RebuildSongListTagPills(IReadOnlyList<SongListTag> hotTags, IReadOnlyList<SongListTagGroup> groups)
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+        var accent = ResolveAccentButtonStyle();
+        var normal = ResolveDefaultButtonStyle();
 
         SongListHotTagsPanel.Children.Clear();
         var allBtn = new Button
@@ -818,13 +830,11 @@ public sealed partial class MainWindow : Window
 
     private void RefreshLeaderboardPillStyles()
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-        LbSrcWyBtn.Style = _leaderboardSource == "wy" ? accent : normal;
-        LbSrcKwBtn.Style = _leaderboardSource == "kw" ? accent : normal;
-        LbSrcTxBtn.Style = _leaderboardSource == "tx" ? accent : normal;
-        LbSrcKgBtn.Style = _leaderboardSource == "kg" ? accent : normal;
-        LbSrcMgBtn.Style = _leaderboardSource == "mg" ? accent : normal;
+        SetPillActive(LbSrcWyBtn, _leaderboardSource == "wy");
+        SetPillActive(LbSrcKwBtn, _leaderboardSource == "kw");
+        SetPillActive(LbSrcTxBtn, _leaderboardSource == "tx");
+        SetPillActive(LbSrcKgBtn, _leaderboardSource == "kg");
+        SetPillActive(LbSrcMgBtn, _leaderboardSource == "mg");
     }
 
     private async Task LoadLeaderboardsAsync(string source)
@@ -1265,11 +1275,9 @@ public sealed partial class MainWindow : Window
 
     private void RefreshEffectButtons()
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-        EffectWaveBtn.Style = DockProgressBar.Effect == ProgressEffect.Wave ? accent : normal;
-        EffectBarsBtn.Style = DockProgressBar.Effect == ProgressEffect.Bars ? accent : normal;
-        EffectOffBtn.Style = DockProgressBar.Effect == ProgressEffect.Off ? accent : normal;
+        SetPillActive(EffectWaveBtn, DockProgressBar.Effect == ProgressEffect.Wave);
+        SetPillActive(EffectBarsBtn, DockProgressBar.Effect == ProgressEffect.Bars);
+        SetPillActive(EffectOffBtn, DockProgressBar.Effect == ProgressEffect.Off);
     }
 
     private void RefreshMotionTelemetry()
@@ -1404,10 +1412,8 @@ public sealed partial class MainWindow : Window
             UpdateErrorText.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
             UpdateErrorText.Text = _updater.LastErrorMessage ?? string.Empty;
 
-            var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-            var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-            ChannelStableBtn.Style = _updater.CurrentChannel == WindowsUpdateChannel.Stable ? accent : normal;
-            ChannelDevBtn.Style = _updater.CurrentChannel == WindowsUpdateChannel.Dev ? accent : normal;
+            SetPillActive(ChannelStableBtn, _updater.CurrentChannel == WindowsUpdateChannel.Stable);
+            SetPillActive(ChannelDevBtn, _updater.CurrentChannel == WindowsUpdateChannel.Dev);
 
             AutoCheckToggle.IsOn = _updater.AutoCheckEnabled;
             AutoCheckToggle.IsEnabled = _updater.IsInstalled;

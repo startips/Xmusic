@@ -10,7 +10,7 @@
     <Grid x:Name="RootGrid" KeyDown="OnRootKeyDown" AllowDrop="True" DragOver="OnRootDragOver" Drop="OnRootDrop">
         <Grid.Resources>
             <Style x:Key="SongListCardContainerStyle" TargetType="GridViewItem">
-                <Setter Property="Margin" Value="4" />
+                <Setter Property="Margin" Value="3" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
@@ -285,8 +285,8 @@
                         ItemClick="OnSearchSongListCardClick">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="models:SongListCardVm">
-                                <StackPanel Width="164" Spacing="6" Margin="6">
-                                    <Border Width="164" Height="164" CornerRadius="12" Background="#204DAF7C" BorderThickness="0">
+                                <StackPanel Width="154" Spacing="6" Margin="5">
+                                    <Border Width="154" Height="154" CornerRadius="12" Background="#204DAF7C" BorderThickness="0">
                                         <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                     </Border>
                                     <TextBlock Text="{x:Bind Name}" FontSize="12.5" FontWeight="Medium" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
@@ -351,8 +351,8 @@
                         ItemClick="OnSongListCardClick">
                         <GridView.ItemTemplate>
                             <DataTemplate x:DataType="models:SongListCardVm">
-                                <StackPanel Width="164" Spacing="6" Margin="6">
-                                    <Border Width="164" Height="164" CornerRadius="12" Background="#204DAF7C" BorderThickness="0">
+                                <StackPanel Width="154" Spacing="6" Margin="5">
+                                    <Border Width="154" Height="154" CornerRadius="12" Background="#204DAF7C" BorderThickness="0">
                                         <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                     </Border>
                                     <TextBlock Text="{x:Bind Name}" FontSize="12.5" FontWeight="Medium" MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />

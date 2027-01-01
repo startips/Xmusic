@@ -530,13 +530,11 @@ public sealed partial class MainWindow
 
     private void RefreshThemeAndLanguageButtons()
     {
-        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
-        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
-        LangZhBtn.Style = AppStrings.IsChinese ? accent : normal;
-        LangEnBtn.Style = !AppStrings.IsChinese ? accent : normal;
-        ThemeSystemBtn.Style = _settings.ThemeMode == ThemeMode.System ? accent : normal;
-        ThemeLightBtn.Style = _settings.ThemeMode == ThemeMode.Light ? accent : normal;
-        ThemeDarkBtn.Style = _settings.ThemeMode == ThemeMode.Dark ? accent : normal;
+        SetPillActive(LangZhBtn, AppStrings.IsChinese);
+        SetPillActive(LangEnBtn, !AppStrings.IsChinese);
+        SetPillActive(ThemeSystemBtn, _settings.ThemeMode == ThemeMode.System);
+        SetPillActive(ThemeLightBtn, _settings.ThemeMode == ThemeMode.Light);
+        SetPillActive(ThemeDarkBtn, _settings.ThemeMode == ThemeMode.Dark);
     }
 
     private void ApplyLocalization()
