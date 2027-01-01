@@ -116,7 +116,9 @@ public sealed partial class MainWindow
 
     private async void OnNavPrivateRadioClick(object sender, RoutedEventArgs e)
     {
+        Visuals.Motion.AnimateJellyPill(NavPrivateRadioBtn);
         ShowPage(PrivateRadioPage);
+        RefreshRadioGenrePillStyles();
         if (_radioRows.Count == 0)
         {
             await RefreshPrivateRadioAsync(_activeRadioGenre);
@@ -131,9 +133,22 @@ public sealed partial class MainWindow
         if (sender is Button btn && btn.Tag is string genreId)
         {
             _activeRadioGenre = genreId;
+            RefreshRadioGenrePillStyles();
             _tasteProfile?.SetSeedGenres([genreId]);
             await RefreshPrivateRadioAsync(genreId);
         }
+    }
+
+    private void RefreshRadioGenrePillStyles()
+    {
+        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+        RadioGenreMandopopBtn.Style = _activeRadioGenre == "mandopop" ? accent : normal;
+        RadioGenreWesternBtn.Style = _activeRadioGenre == "western" ? accent : normal;
+        RadioGenreRockBtn.Style = _activeRadioGenre == "rock" ? accent : normal;
+        RadioGenreFolkBtn.Style = _activeRadioGenre == "folk" ? accent : normal;
+        RadioGenreAcgBtn.Style = _activeRadioGenre == "acg" ? accent : normal;
+        RadioGenreChillBtn.Style = _activeRadioGenre == "light" ? accent : normal;
     }
 
     private async Task RefreshPrivateRadioAsync(string? genreId)
@@ -157,7 +172,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            ShowToast($"Radio refresh failed: {ex.Message}");
+            ShowToast(AppStrings.T($"Radio refresh failed: {ex.Message}", $"私人电台刷新失败：{ex.Message}"));
         }
         finally
         {
@@ -203,17 +218,28 @@ public sealed partial class MainWindow
     private async void OnCommentsHotClick(object sender, RoutedEventArgs e)
     {
         _commentsHotMode = true;
+        RefreshCommentsTabStyles();
         await LoadCommentsForCurrentTrackAsync(hot: true);
     }
 
     private async void OnCommentsLatestClick(object sender, RoutedEventArgs e)
     {
         _commentsHotMode = false;
+        RefreshCommentsTabStyles();
         await LoadCommentsForCurrentTrackAsync(hot: false);
+    }
+
+    private void RefreshCommentsTabStyles()
+    {
+        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+        CommentsHotBtn.Style = _commentsHotMode ? accent : normal;
+        CommentsLatestBtn.Style = !_commentsHotMode ? accent : normal;
     }
 
     private async Task LoadCommentsForCurrentTrackAsync(bool hot)
     {
+        RefreshCommentsTabStyles();
         _commentRows.Clear();
         if (_currentTrack is null || _currentTrack.Source == "local")
         {
@@ -241,7 +267,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            _commentRows.Add(new CommentRowVm(new CommentItem("err", "Xmusic", $"Failed to load comments: {ex.Message}", "", 0)));
+            _commentRows.Add(new CommentRowVm(new CommentItem("err", "Xmusic", AppStrings.T($"Failed to load comments: {ex.Message}", $"评论加载失败：{ex.Message}"), "", 0)));
         }
         finally
         {

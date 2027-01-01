@@ -45,4 +45,9 @@
   <data name="CustomSourceTitle" xml:space="preserve"><value>Custom Music Sources (QuickJS-NG)</value></data>
   <data name="CreatePlaylist" xml:space="preserve"><value>New Playlist</value></data>
   <data name="ScanLocalFolder" xml:space="preserve"><value>Add Folder</value></data>
+  <data name="SearchTypeSongs" xml:space="preserve"><value>Songs</value></data>
+  <data name="SearchTypeLists" xml:space="preserve"><value>Song Lists</value></data>
+  <data name="SongListCategories" xml:space="preserve"><value>Categories</value></data>
+  <data name="SongListSortHot" xml:space="preserve"><value>Hot</value></data>
+  <data name="SongListSortNew" xml:space="preserve"><value>New</value></data>
 </root>

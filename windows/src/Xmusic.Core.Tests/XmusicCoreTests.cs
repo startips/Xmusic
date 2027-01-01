@@ -31,6 +31,11 @@ public sealed class XmusicCoreTests
             WinProgressEffect = ProgressEffect.Bars,
             WinInterfaceMotion = InterfaceMotion.Calm,
             WinUpdateChannel = WindowsUpdateChannel.Dev,
+            WinWindowWidth = 1440,
+            WinWindowHeight = 900,
+            WinWindowX = 120,
+            WinWindowY = 80,
+            WinWindowMaximized = true,
         };
 
         var merged = SettingsCodec.MergeSettingsJson(androidSeedRaw, updated);
@@ -41,6 +46,11 @@ public sealed class XmusicCoreTests
         Assert.Equal(ProgressEffect.Bars, reparsed.WinProgressEffect);
         Assert.Equal(InterfaceMotion.Calm, reparsed.WinInterfaceMotion);
         Assert.Equal(WindowsUpdateChannel.Dev, reparsed.WinUpdateChannel);
+        Assert.Equal(1440, reparsed.WinWindowWidth);
+        Assert.Equal(900, reparsed.WinWindowHeight);
+        Assert.Equal(120, reparsed.WinWindowX);
+        Assert.Equal(80, reparsed.WinWindowY);
+        Assert.True(reparsed.WinWindowMaximized);
 
         var syncable = SettingsCodec.ExportSyncableSettings(merged, includeApiSource: false);
         Assert.Null(syncable["windows.useSystemAccent"]);
@@ -48,6 +58,9 @@ public sealed class XmusicCoreTests
         Assert.Null(syncable["windows.progressEffect"]);
         Assert.Null(syncable["windows.interfaceMotion"]);
         Assert.Null(syncable["windows.updateChannel"]);
+        Assert.Null(syncable["windows.windowWidth"]);
+        Assert.Null(syncable["windows.windowHeight"]);
+        Assert.Null(syncable["windows.windowMaximized"]);
         Assert.Null(syncable["macos.useSystemAccent"]);
         Assert.Null(syncable["common.apiSource"]);
         Assert.Equal("dynamic", syncable["theme.id"]?.GetValue<string>());

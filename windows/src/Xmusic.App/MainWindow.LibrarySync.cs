@@ -27,6 +27,8 @@ public sealed partial class MainWindow
     private string _activeLibraryMode = "favorites"; // "favorites" | "local" | "playlists"
     private bool _isSyncingSettingsControls;
     private long _lastStatsTickMs;
+    private string _lastTopArtistsSig = string.Empty;
+    private string _lastRecentTracksSig = string.Empty;
 
     private readonly ObservableCollection<TrackRowVm> _libraryRows = [];
     private readonly ObservableCollection<UserPlaylistRowVm> _userPlaylistRows = [];
@@ -74,7 +76,7 @@ public sealed partial class MainWindow
             _stats.StatsChanged += () =>
             {
                 _syncClient?.MarkModuleDirty(SyncModules.ListeningStats);
-                DispatcherQueue.TryEnqueue(RefreshHistoryStatsView);
+                DispatcherQueue.TryEnqueue(() => RefreshHistoryStatsView(force: false));
             };
             _syncClient.StateChanged += snap => DispatcherQueue.TryEnqueue(() => RefreshSyncUi(snap));
 
@@ -152,7 +154,7 @@ public sealed partial class MainWindow
             RefreshThemeAndLanguageButtons();
             RefreshFavoriteButtonState();
             RefreshLibraryView();
-            RefreshHistoryStatsView();
+            RefreshHistoryStatsView(force: HistoryStatsPage.Visibility == Visibility.Visible);
         }
         finally
         {
@@ -175,6 +177,7 @@ public sealed partial class MainWindow
 
     private void OnNavFavoritesClick(object sender, RoutedEventArgs e)
     {
+        Visuals.Motion.AnimateJellyPill(NavFavoritesBtn);
         _activeLibraryMode = "favorites";
         _activeLibraryListId = PlaylistRepository.ListIdLove;
         ShowPage(LibraryPage);
@@ -183,6 +186,7 @@ public sealed partial class MainWindow
 
     private void OnNavLocalMusicClick(object sender, RoutedEventArgs e)
     {
+        Visuals.Motion.AnimateJellyPill(NavLocalMusicBtn);
         _activeLibraryMode = "local";
         _activeLibraryListId = PlaylistRepository.ListIdLocal;
         ShowPage(LibraryPage);
@@ -191,6 +195,7 @@ public sealed partial class MainWindow
 
     private void OnNavMyPlaylistsClick(object sender, RoutedEventArgs e)
     {
+        Visuals.Motion.AnimateJellyPill(NavMyPlaylistsBtn);
         _activeLibraryMode = "playlists";
         var lists = _playlists?.GetUserPlaylists() ?? Array.Empty<UserPlaylistInfo>();
         if (lists.Count > 0 && !lists.Any(p => p.Id == _activeLibraryListId))
@@ -203,8 +208,9 @@ public sealed partial class MainWindow
 
     private void OnNavHistoryClick(object sender, RoutedEventArgs e)
     {
+        Visuals.Motion.AnimateJellyPill(NavHistoryBtn);
         ShowPage(HistoryStatsPage);
-        RefreshHistoryStatsView();
+        RefreshHistoryStatsView(force: true);
     }
 
     private void RefreshLibraryView()
@@ -216,7 +222,7 @@ public sealed partial class MainWindow
 
         LibraryLocalBar.Visibility = isLocalMode ? Visibility.Visible : Visibility.Collapsed;
         LibraryCreatePlaylistBar.Visibility = isPlaylistsMode ? Visibility.Visible : Visibility.Collapsed;
-        LibraryPlaylistsCol.Width = isPlaylistsMode ? new GridLength(220) : new GridLength(0);
+        LibraryPlaylistsCol.Width = isPlaylistsMode ? new GridLength(GetLibraryPlaylistsColumnWidth()) : new GridLength(0);
 
         if (isPlaylistsMode)
         {
@@ -259,27 +265,48 @@ public sealed partial class MainWindow
         LibraryPageSubtitle.Text = AppStrings.T($"{tracks.Count} tracks", $"共 {tracks.Count} 首歌曲");
     }
 
-    private void RefreshHistoryStatsView()
+    private static void SetTextIfChanged(TextBlock tb, string value)
+    {
+        if (!string.Equals(tb.Text, value, StringComparison.Ordinal))
+        {
+            tb.Text = value;
+        }
+    }
+
+    private void RefreshHistoryStatsView(bool force = false)
     {
         if (_stats is null || _playlists is null) return;
-        var snap = _stats.GetSnapshot();
-        KpiPlaysValue.Text = snap.TotalPlays.ToString();
-        KpiTimeValue.Text = (snap.TotalSeconds / 60).ToString();
-        KpiTodayValue.Text = (snap.TodaySeconds / 60).ToString();
-        KpiStreakValue.Text = snap.StreakDays.ToString();
+        if (!force && HistoryStatsPage.Visibility != Visibility.Visible) return;
 
-        _topArtistRows.Clear();
-        for (int i = 0; i < snap.TopArtists.Count; i++)
+        var snap = _stats.GetSnapshot();
+        SetTextIfChanged(KpiPlaysValue, snap.TotalPlays.ToString());
+        SetTextIfChanged(KpiTimeValue, (snap.TotalSeconds / 60).ToString());
+        SetTextIfChanged(KpiTodayValue, (snap.TodaySeconds / 60).ToString());
+        SetTextIfChanged(KpiStreakValue, snap.StreakDays.ToString());
+
+        int langFlag = AppStrings.IsChinese ? 1 : 0;
+        string topSig = string.Join("|", snap.TopArtists.Select(a => $"{a.Singer}:{a.PlayCount}:{a.TotalSeconds / 60}:{langFlag}"));
+        if (force || !string.Equals(topSig, _lastTopArtistsSig, StringComparison.Ordinal))
         {
-            var a = snap.TopArtists[i];
-            _topArtistRows.Add(new ArtistStatRowVm(i + 1, a.Singer, a.PlayCount, a.TotalSeconds));
+            _lastTopArtistsSig = topSig;
+            _topArtistRows.Clear();
+            for (int i = 0; i < snap.TopArtists.Count; i++)
+            {
+                var a = snap.TopArtists[i];
+                _topArtistRows.Add(new ArtistStatRowVm(i + 1, a.Singer, a.PlayCount, a.TotalSeconds));
+            }
         }
 
         var recent = _playlists.GetTracks(PlaylistRepository.ListIdDefault);
-        _historyRecentRows.Clear();
-        for (int i = 0; i < recent.Count; i++)
+        string recentSig = string.Join("|", recent.Select(t => $"{t.Id}:{t.Name}:{t.Singer}"));
+        if (force || !string.Equals(recentSig, _lastRecentTracksSig, StringComparison.Ordinal))
         {
-            _historyRecentRows.Add(new TrackRowVm(i + 1, recent[i]));
+            _lastRecentTracksSig = recentSig;
+            _historyRecentRows.Clear();
+            for (int i = 0; i < recent.Count; i++)
+            {
+                _historyRecentRows.Add(new TrackRowVm(i + 1, recent[i]));
+            }
         }
     }
 
@@ -462,7 +489,8 @@ public sealed partial class MainWindow
             _settings = _settings with { ThemeSeedId = seedId };
             ApplyThemeSeed(seedId);
             SaveAppSettings();
-            ShowToast(AppStrings.T($"Theme color: {seedId}", $"已切换主题色：{seedId}"));
+            var seed = XmusicThemeSeeds.Find(seedId);
+            ShowToast(AppStrings.T($"Theme color: {seed.NameEn}", $"已切换主题色：{seed.NameZh}"));
         }
     }
 
@@ -513,29 +541,97 @@ public sealed partial class MainWindow
 
     private void ApplyLocalization()
     {
+        bool zh = AppStrings.IsChinese;
+
+        // Sidebar & navigation
         SectionDiscoverLabel.Text = AppStrings.T("DISCOVER", "发现音乐");
         SectionLibraryLabel.Text = AppStrings.T("LIBRARY", "我的曲库");
         NavSearchLabel.Text = AppStrings.T("Search", "搜索");
         NavSongListsLabel.Text = AppStrings.T("Song Lists", "歌单广场");
         NavLeaderboardsLabel.Text = AppStrings.T("Leaderboards", "排行榜");
         NavPrivateRadioLabel.Text = AppStrings.T("Private Radio", "私人电台");
-        RadioPageTitle.Text = AppStrings.T("Private Radio", "私人电台");
-        RadioRefreshBtn.Content = AppStrings.T("Refresh Radio", "换一批");
-        RadioDislikeBtn.Content = AppStrings.T("Dislike & Skip", "不喜欢并切歌");
-        CommentsHotBtn.Content = AppStrings.T("Hot", "最热");
-        CommentsLatestBtn.Content = AppStrings.T("Latest", "最新");
         NavFavoritesLabel.Text = AppStrings.T("Favorites", "我喜欢的音乐");
         NavHistoryLabel.Text = AppStrings.T("History & Stats", "听歌足迹");
         NavLocalMusicLabel.Text = AppStrings.T("Local Music", "本地音乐");
         NavMyPlaylistsLabel.Text = AppStrings.T("My Playlists", "自建歌单");
         NavSettingsLabel.Text = AppStrings.T("Settings", "设置");
 
-        SearchInputBox.PlaceholderText = AppStrings.T("Search songs, artists, albums across 5 platforms…", "跨五平台搜索歌曲、歌手、专辑…");
+        // Search page (Songs + Song Lists + 6 platform labels)
         SearchSubmitBtn.Content = AppStrings.T("Search", "搜索");
+        SearchTypeSongsBtn.Content = AppStrings.T("Songs", "单曲");
+        SearchTypeListsBtn.Content = AppStrings.T("Song Lists", "歌单");
+        SearchSrcAllBtn.Content = PlatformSources.DisplayName("all", zh);
+        SearchSrcWyBtn.Content = PlatformSources.DisplayName("wy", zh);
+        SearchSrcKwBtn.Content = PlatformSources.DisplayName("kw", zh);
+        SearchSrcTxBtn.Content = PlatformSources.DisplayName("tx", zh);
+        SearchSrcKgBtn.Content = PlatformSources.DisplayName("kg", zh);
+        SearchSrcMgBtn.Content = PlatformSources.DisplayName("mg", zh);
+        UpdateSearchPlaceholderAndVisibility();
+        RefreshSearchStatusBanner();
+
+        // Song Lists page
+        SongListBackBtn.Content = AppStrings.T("← Back", "← 返回");
+        SlSrcWyBtn.Content = zh ? "小芸" : "WY";
+        SlSrcKwBtn.Content = zh ? "小蜗" : "KW";
+        SlSrcTxBtn.Content = zh ? "小秋" : "TX";
+        SlSrcKgBtn.Content = zh ? "小枸" : "KG";
+        SlSrcMgBtn.Content = zh ? "小蜜" : "MG";
+        SlSortHotBtn.Content = AppStrings.T("Hot", "最热");
+        SlSortNewBtn.Content = AppStrings.T("New", "最新");
+        SongListAllTagsBtn.Content = AppStrings.T("Categories", "全部分类");
+        UpdateSongListsHeaderText();
+        if (_songListTagsCache.TryGetValue(_songListSource, out var cachedTags))
+        {
+            RebuildSongListTagPills(cachedTags.Hot, cachedTags.Groups);
+        }
+
+        // Leaderboards page
+        LeaderboardsPageTitle.Text = AppStrings.T("Leaderboards", "排行榜");
+        LbSrcWyBtn.Content = zh ? "小芸" : "WY";
+        LbSrcKwBtn.Content = zh ? "小蜗" : "KW";
+        LbSrcTxBtn.Content = zh ? "小秋" : "TX";
+        LbSrcKgBtn.Content = zh ? "小枸" : "KG";
+        LbSrcMgBtn.Content = zh ? "小蜜" : "MG";
+
+        // Private Radio page
+        RadioPageTitle.Text = AppStrings.T("Private Radio", "私人电台");
+        if (_radioRows.Count == 0)
+        {
+            RadioPageSubtitle.Text = AppStrings.T("Personalized on-device radio tuned to your taste", "基于本地口味画像为你生成的专属电台");
+        }
+        else
+        {
+            RadioPageSubtitle.Text = AppStrings.T($"{_radioRows.Count} personalized recommendations ready", $"已为你生成 {_radioRows.Count} 首私人电台推荐");
+        }
+        RadioRefreshBtn.Content = AppStrings.T("Refresh Radio", "换一批");
+        RadioDislikeBtn.Content = AppStrings.T("Dislike & Skip", "不喜欢并切歌");
+        RadioGenreMandopopBtn.Content = AppStrings.T("Mandopop", "华语流行");
+        RadioGenreWesternBtn.Content = AppStrings.T("Western", "欧美流行");
+        RadioGenreRockBtn.Content = AppStrings.T("Rock", "摇滚");
+        RadioGenreFolkBtn.Content = AppStrings.T("Folk", "民谣");
+        RadioGenreAcgBtn.Content = "ACG";
+        RadioGenreChillBtn.Content = AppStrings.T("Chill", "轻音乐");
+
+        // Comments & Queue drawers
+        CommentsHotBtn.Content = AppStrings.T("Hot", "最热");
+        CommentsLatestBtn.Content = AppStrings.T("Latest", "最新");
+        if (_currentTrack is null || _currentTrack.Source == "local")
+        {
+            CommentsCardTitle.Text = AppStrings.T("Comments", "歌曲评论");
+        }
+        else
+        {
+            CommentsCardTitle.Text = AppStrings.T($"Comments · {_currentTrack.Name}", $"评论 · {_currentTrack.Name}");
+        }
+        RefreshQueueCardTitle();
+
+        // Library & History pages
         LibraryPlayAllBtn.Content = AppStrings.T("Play All", "播放全部");
         DeletePlaylistBtn.Content = AppStrings.T("Delete Playlist", "删除歌单");
         CreatePlaylistBtn.Content = AppStrings.T("Create Playlist", "新建歌单");
         ScanLocalFolderBtn.Content = AppStrings.T("Scan Folder", "扫描目录");
+        LocalFolderPathBox.PlaceholderText = AppStrings.T("Paste local music folder path or drag & drop audio files anywhere…", "粘贴本地音乐文件夹路径，或直接拖入音频文件…");
+        NewPlaylistNameBox.PlaceholderText = AppStrings.T("New playlist name…", "输入新建歌单名称…");
         HistoryStatsTitle.Text = AppStrings.T("History & Listening Stats", "听歌足迹与统计");
         KpiPlaysLabel.Text = AppStrings.T("Total Plays", "累计播放");
         KpiTimeLabel.Text = AppStrings.T("Total Minutes", "累计分钟");
@@ -544,6 +640,7 @@ public sealed partial class MainWindow
         TopArtistsHeader.Text = AppStrings.T("Top Artists", "最常听歌手");
         RecentPlayedHeader.Text = AppStrings.T("Recently Played", "最近播放");
 
+        // Settings page
         SettingsPageTitle.Text = AppStrings.T("Settings", "设置");
         AppearanceCardTitle.Text = AppStrings.T("Appearance & Language", "外观与语言");
         LanguageRowLabel.Text = AppStrings.T("Language", "界面语言");
@@ -552,26 +649,103 @@ public sealed partial class MainWindow
         ThemeSystemBtn.Content = AppStrings.T("System", "跟随系统");
         ThemeLightBtn.Content = AppStrings.T("Light", "浅色");
         ThemeDarkBtn.Content = AppStrings.T("Dark", "深色");
+
         CustomSourceCardTitle.Text = AppStrings.T("Custom Music Source (QuickJS-NG)", "自定义音源（QuickJS-NG）");
+        CustomSourceUrlBox.PlaceholderText = AppStrings.T("Paste custom source script URL (https://…)", "粘贴自定义音源脚本 URL（https://…）");
         LoadCustomSourceBtn.Content = AppStrings.T("Load Source", "加载音源");
+        AutoFailoverToggle.Header = AppStrings.T("Auto-failover across backup sources & quality tiers", "自动故障切换备用音源与音质降级");
+        RemoveCustomSourceBtn.Content = AppStrings.T("Remove Selected Source", "移除所选音源");
+        InitSdkStatus();
+        RefreshCustomSourcesUi();
+
         EqCardTitle.Text = AppStrings.T("Equalizer & Audio DSP (64-bit)", "均衡器与 64-bit 音效 DSP");
+        EqEnabledToggle.Header = AppStrings.T("Enable 5-Band Parametric EQ", "启用 5 段参量均衡器");
+        EqPresetFlatBtn.Content = AppStrings.T("Flat", "原声");
+        EqPresetBassBtn.Content = AppStrings.T("Bass", "低音");
+        EqPresetVocalBtn.Content = AppStrings.T("Vocal", "人声");
+        EqPresetEdmBtn.Content = AppStrings.T("EDM", "电子");
+        EqPresetRockBtn.Content = AppStrings.T("Rock", "摇滚");
+        EqPresetClassicalBtn.Content = AppStrings.T("Classical", "古典");
+        BassBoostLabel.Text = AppStrings.T("Bass Boost (85Hz)", "低音增强 (85Hz)");
+        LoudnessGainLabel.Text = AppStrings.T("Loudness Gain", "响度增益");
+        VolumeNormToggle.Header = AppStrings.T("Adaptive Loudness Normalization", "自适应响度均衡");
+
         CloudSyncCardTitle.Text = AppStrings.T("Cloud Sync & Backup (6 Modules)", "6 模块双向云同步与备份");
+        SyncServerUrlBox.PlaceholderText = AppStrings.T("https://sync.example.com", "同步服务器地址（https://…）");
+        SyncSecretBox.PlaceholderText = AppStrings.T("Pair code / key", "配对密钥 / 口令");
+        SyncDeviceNameBox.PlaceholderText = AppStrings.T("Device name", "设备名称");
         SyncPairBtn.Content = AppStrings.T("Pair & Sync", "配对并同步");
         SyncNowBtn.Content = AppStrings.T("Sync Now", "立即同步");
         SyncUnpairBtn.Content = AppStrings.T("Unpair", "解除配对");
         ExportBackupBtn.Content = AppStrings.T("Export Backup", "导出备份");
         ImportBackupBtn.Content = AppStrings.T("Import Latest Backup", "导入最新备份");
-        EffectWaveBtn.Content = AppStrings.T("Wave", "液态波浪");
-        EffectBarsBtn.Content = AppStrings.T("Spectrum", "频谱胶囊");
-        EffectOffBtn.Content = AppStrings.T("Static", "静态细条");
-        CloseNowPlayingBtn.Content = AppStrings.T("Close (Esc)", "收起 (Esc)");
+        if (_syncClient is not null) RefreshSyncUi(_syncClient.Snapshot);
+
         DesktopIntegrationTitle.Text = AppStrings.T("Desktop Integration & Hotkeys", "桌面集成与全局热键");
         DesktopLyricsToggle.Header = AppStrings.T("Desktop Floating Lyrics (Always-on-top)", "桌面悬浮歌词（始终置顶）");
         DesktopLyricsLockToggle.Header = AppStrings.T("Lock Desktop Lyrics (Click-through)", "锁定桌面歌词（鼠标穿透）");
         MinimizeToTrayToggle.Header = AppStrings.T("Minimize to System Tray when closing window", "关闭窗口时最小化到系统托盘");
         GlobalHotkeysToggle.Header = AppStrings.T("Global Hotkeys (Ctrl+Alt+Space / ← / → / L)", "全局媒体快捷键 (Ctrl+Alt+Space / ← / → / L)");
 
+        AudioMotionCardTitle.Text = AppStrings.T("Audio & Motion", "音频与动效");
+        WasapiExclusiveToggle.Header = AppStrings.T("WASAPI Exclusive Mode (Bit-perfect Hi-Fi)", "WASAPI 独占模式（源码直出 Hi-Fi）");
+        ProgressEffectRowLabel.Text = AppStrings.T("Progress Bar Effect", "进度条动效");
+        InterfaceMotionRowLabel.Text = AppStrings.T("Interface Motion", "界面动效风格");
+        EffectWaveBtn.Content = AppStrings.T("Wave", "液态波浪");
+        EffectBarsBtn.Content = AppStrings.T("Spectrum", "频谱胶囊");
+        EffectOffBtn.Content = AppStrings.T("Static", "静态细条");
+        RefreshMotionTelemetry();
+
+        UpdateChannelRowLabel.Text = AppStrings.T("Update Channel", "更新通道");
+        ChannelStableBtn.Content = AppStrings.T("Stable", "稳定版");
+        ChannelDevBtn.Content = AppStrings.T("Dev Preview", "开发预览版");
+        AutoCheckToggle.Header = AppStrings.T("Automatically check for updates", "自动检查更新");
+        AutoDownloadToggle.Header = AppStrings.T("Download in background and install on quit", "后台静默下载并在退出时安装");
+        RefreshUpdateUi();
+
+        // Localize On/Off state labels on all ToggleSwitch controls so OS locale never bleeds through
+        string onText = AppStrings.T("On", "开");
+        string offText = AppStrings.T("Off", "关");
+        ToggleSwitch[] toggles =
+        [
+            AutoFailoverToggle,
+            EqEnabledToggle,
+            VolumeNormToggle,
+            DesktopLyricsToggle,
+            DesktopLyricsLockToggle,
+            MinimizeToTrayToggle,
+            GlobalHotkeysToggle,
+            WasapiExclusiveToggle,
+            AutoCheckToggle,
+            AutoDownloadToggle,
+        ];
+        foreach (var sw in toggles)
+        {
+            sw.OnContent = onText;
+            sw.OffContent = offText;
+        }
+
+        // Dock, Now Playing, Mini Player, Command Palette & Desktop Lyrics
+        if (_currentTrack is null)
+        {
+            DockTrackTitle.Text = AppStrings.T("Not Playing", "未在播放");
+            DockTrackSubtitle.Text = AppStrings.T("Select a song to play", "选择歌曲开始播放");
+            NowPlayingTitle.Text = AppStrings.T("Not Playing", "未在播放");
+        }
+        SyncMiniPlayerState();
+        CloseNowPlayingBtn.Content = AppStrings.T("Close (Esc)", "收起 (Esc)");
+        CommandPaletteInput.PlaceholderText = AppStrings.T("Type a command or jump to page… (Esc to close)", "输入命令或快速跳转页面…（按 Esc 关闭）");
+        _desktopLyrics?.RefreshLocalization();
+
         RefreshLibraryView();
+        if (HistoryStatsPage.Visibility == Visibility.Visible)
+        {
+            RefreshHistoryStatsView(force: true);
+        }
+        else
+        {
+            _lastTopArtistsSig = string.Empty;
+        }
     }
 
     // MARK: - 5-Band Parametric EQ & Audio DSP
@@ -697,7 +871,8 @@ public sealed partial class MainWindow
             ? DateTimeOffset.FromUnixTimeMilliseconds(snap.LastSyncAt).ToLocalTime().ToString("HH:mm:ss")
             : "-";
         string err = string.IsNullOrEmpty(snap.LastError) ? string.Empty : $" · {snap.LastError}";
-        SyncStatusText.Text = $"{snap.ServerUrl} ({snap.DeviceName}) · {conn} · {snap.DeviceCount} devices · {synced}{err}";
+        string devCount = AppStrings.T($"{snap.DeviceCount} devices", $"{snap.DeviceCount} 台设备");
+        SyncStatusText.Text = $"{snap.ServerUrl} ({snap.DeviceName}) · {conn} · {devCount} · {synced}{err}";
         if (string.IsNullOrWhiteSpace(SyncServerUrlBox.Text)) SyncServerUrlBox.Text = snap.ServerUrl;
         if (string.IsNullOrWhiteSpace(SyncDeviceNameBox.Text)) SyncDeviceNameBox.Text = snap.DeviceName;
         SyncNowBtn.IsEnabled = !snap.IsSyncing;
@@ -722,7 +897,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            ShowToast($"Export failed: {ex.Message}", durationSec: 4.5);
+            ShowToast(AppStrings.T($"Export failed: {ex.Message}", $"导出失败：{ex.Message}"), durationSec: 4.5);
         }
     }
 
@@ -752,12 +927,12 @@ public sealed partial class MainWindow
                 ApplyLoadedSettingsToUi();
             });
             RefreshLibraryView();
-            RefreshHistoryStatsView();
+            RefreshHistoryStatsView(force: true);
             ShowToast(AppStrings.T($"Restored {plCount} playlists from {latest.Name}", $"已从 {latest.Name} 恢复 {plCount} 个歌单"));
         }
         catch (Exception ex)
         {
-            ShowToast($"Import failed: {ex.Message}", durationSec: 4.5);
+            ShowToast(AppStrings.T($"Import failed: {ex.Message}", $"导入失败：{ex.Message}"), durationSec: 4.5);
         }
     }
 }

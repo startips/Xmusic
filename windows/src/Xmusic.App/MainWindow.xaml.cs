@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
+using Xmusic.App.Localization;
 using Xmusic.App.Models;
 using Xmusic.App.Playback;
 using Xmusic.App.Update;
@@ -38,6 +39,7 @@ public sealed partial class MainWindow : Window
     private int _nowPlayingAnimGen;
 
     private readonly ObservableCollection<TrackRowVm> _searchRows = [];
+    private readonly ObservableCollection<SongListCardVm> _searchSongListCards = [];
     private readonly ObservableCollection<SongListCardVm> _songListCards = [];
     private readonly ObservableCollection<TrackRowVm> _songListDetailRows = [];
     private readonly ObservableCollection<LeaderboardRowVm> _leaderboardRows = [];
@@ -45,14 +47,23 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<TrackRowVm> _queueRows = [];
     private readonly ObservableCollection<LyricLineVm> _lyricRows = [];
 
+    private readonly Dictionary<string, (IReadOnlyList<SongListTag> Hot, IReadOnlyList<SongListTagGroup> Groups)> _songListTagsCache = new(StringComparer.OrdinalIgnoreCase);
+
     private List<MusicTrack> _queue = [];
     private MusicTrack? _currentTrack;
     private ParsedLyrics _parsedLyrics = ParsedLyrics.Empty;
     private int _activeLyricIdx = -1;
     private PlayMode _playMode = PlayMode.ListLoop;
+    private string _searchMode = "songs"; // "songs" | "songlists"
     private string _searchSource = "all";
     private string _songListSource = "wy";
+    private string _songListSort = "hot"; // "hot" | "new"
+    private string _songListTagId = string.Empty;
+    private string _songListTagName = string.Empty;
+    private bool _songListOpenedFromSearch;
     private string _leaderboardSource = "wy";
+    private int _lastSearchCount = -1;
+    private string _lastSearchModeLabel = "songs";
     private bool _isPlaying;
     private bool _isNowPlayingOpen;
     private bool _isSyncingUpdateControls;
@@ -77,6 +88,7 @@ public sealed partial class MainWindow : Window
         TrySetMicaBackdrop();
 
         SearchResultsList.ItemsSource = _searchRows;
+        SearchSongListsGrid.ItemsSource = _searchSongListCards;
         SongListsGrid.ItemsSource = _songListCards;
         SongListDetailTracks.ItemsSource = _songListDetailRows;
         LeaderboardList.ItemsSource = _leaderboardRows;
@@ -111,7 +123,7 @@ public sealed partial class MainWindow : Window
         _audio.PlaybackError += err => DispatcherQueue.TryEnqueue(() =>
         {
             Program.LogCrash("PlaybackError", new InvalidOperationException(err));
-            ShowToast($"Playback error: {err}", durationSec: 4.5);
+            ShowToast(AppStrings.T($"Playback error: {err}", $"播放出错：{err}"), durationSec: 4.5);
         });
 
         if (_smtc is not null)
@@ -128,6 +140,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Program.LogInfo("App", "MainWindow closing");
+            SaveWindowBoundsOnClose();
             _watchdogCts.Cancel();
             _tickTimer.Stop();
             _updater.QueueInstallOnQuitIfReady();
@@ -138,10 +151,13 @@ public sealed partial class MainWindow : Window
             DisposeM2AResources();
         };
 
-        InitSdkStatus();
         InitializeM2AStorageAndState();
         InitializeM2BFeatures();
         InitializeM3DesktopSoul();
+        InitSdkStatus();
+        RefreshSearchPillStyles();
+        RefreshSongListPillStyles();
+        RefreshLeaderboardPillStyles();
         RefreshMotionTelemetry();
         RefreshEffectButtons();
         RefreshUpdateUi();
@@ -282,11 +298,17 @@ public sealed partial class MainWindow : Window
     {
         if (_sdk.IsAvailable)
         {
-            SdkStatusText.Text = $"xmusic-sdk v{_sdk.CoreVersion} ready (wasmi + QuickJS-NG)";
+            SdkStatusText.Text = AppStrings.T(
+                $"xmusic-sdk v{_sdk.CoreVersion} ready (wasmi + QuickJS-NG)",
+                $"xmusic-sdk v{_sdk.CoreVersion} 已就绪（wasmi + QuickJS-NG）"
+            );
         }
         else
         {
-            SdkStatusText.Text = $"xmusic-sdk unavailable: {_sdk.InitError ?? "DLL missing"}";
+            SdkStatusText.Text = AppStrings.T(
+                $"xmusic-sdk unavailable: {_sdk.InitError ?? "DLL missing"}",
+                $"xmusic-sdk 不可用：{_sdk.InitError ?? "缺少 DLL"}"
+            );
         }
     }
 
@@ -312,15 +334,17 @@ public sealed partial class MainWindow : Window
 
     private async void OnNavSongListsClick(object sender, RoutedEventArgs e)
     {
+        Motion.AnimateJellyPill(NavSongListsBtn);
         ShowPage(SongListsPage);
         if (_songListCards.Count == 0)
         {
-            await LoadSongListsAsync(_songListSource);
+            await LoadSongListsAndTagsAsync(_songListSource);
         }
     }
 
     private async void OnNavLeaderboardsClick(object sender, RoutedEventArgs e)
     {
+        Motion.AnimateJellyPill(NavLeaderboardsBtn);
         ShowPage(LeaderboardsPage);
         if (_leaderboardRows.Count == 0)
         {
@@ -373,7 +397,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // MARK: - Search
+    // MARK: - Search (Songs + Song Lists)
 
     private void OnSearchBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -386,16 +410,65 @@ public sealed partial class MainWindow : Window
 
     private void OnSearchSubmitClick(object sender, RoutedEventArgs e) => _ = PerformSearchAsync();
 
-    private void OnSearchSourceClick(object sender, RoutedEventArgs e)
+    private void OnSearchTypeClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string src)
+        if (sender is Button btn && btn.Tag is string mode && mode != _searchMode)
         {
-            _searchSource = src;
+            _searchMode = mode;
+            RefreshSearchPillStyles();
+            UpdateSearchPlaceholderAndVisibility();
             if (!string.IsNullOrWhiteSpace(SearchInputBox.Text))
             {
                 _ = PerformSearchAsync();
             }
         }
+    }
+
+    private void OnSearchSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string src)
+        {
+            _searchSource = src;
+            RefreshSearchPillStyles();
+            if (!string.IsNullOrWhiteSpace(SearchInputBox.Text))
+            {
+                _ = PerformSearchAsync();
+            }
+        }
+    }
+
+    private void RefreshSearchPillStyles()
+    {
+        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+        SearchTypeSongsBtn.Style = _searchMode == "songs" ? accent : normal;
+        SearchTypeListsBtn.Style = _searchMode == "songlists" ? accent : normal;
+
+        SearchSrcAllBtn.Style = _searchSource == "all" ? accent : normal;
+        SearchSrcWyBtn.Style = _searchSource == "wy" ? accent : normal;
+        SearchSrcKwBtn.Style = _searchSource == "kw" ? accent : normal;
+        SearchSrcTxBtn.Style = _searchSource == "tx" ? accent : normal;
+        SearchSrcKgBtn.Style = _searchSource == "kg" ? accent : normal;
+        SearchSrcMgBtn.Style = _searchSource == "mg" ? accent : normal;
+    }
+
+    private void UpdateSearchPlaceholderAndVisibility()
+    {
+        bool isLists = _searchMode == "songlists";
+        SearchResultsList.Visibility = isLists ? Visibility.Collapsed : Visibility.Visible;
+        SearchSongListsGrid.Visibility = isLists ? Visibility.Visible : Visibility.Collapsed;
+        SearchInputBox.PlaceholderText = isLists
+            ? AppStrings.T("Search song lists across 5 platforms…", "跨五平台搜索歌单…")
+            : AppStrings.T("Search songs, artists, albums across 5 platforms…", "跨五平台搜索歌曲、歌手、专辑…");
+    }
+
+    private void RefreshSearchStatusBanner()
+    {
+        if (_lastSearchCount < 0) return;
+        string plat = PlatformSources.DisplayName(_searchSource, AppStrings.IsChinese);
+        SearchStatusBanner.Text = _lastSearchModeLabel == "songlists"
+            ? AppStrings.T($"Found {_lastSearchCount} song lists ({plat})", $"找到 {_lastSearchCount} 个歌单（{plat}）")
+            : AppStrings.T($"Found {_lastSearchCount} tracks ({plat})", $"找到 {_lastSearchCount} 首歌曲（{plat}）");
     }
 
     private async Task PerformSearchAsync()
@@ -406,21 +479,39 @@ public sealed partial class MainWindow : Window
         SearchSpinner.IsActive = true;
         SearchSpinner.Visibility = Visibility.Visible;
         SearchStatusBanner.Visibility = Visibility.Collapsed;
+        UpdateSearchPlaceholderAndVisibility();
 
         try
         {
-            var result = await _sdk.SearchMusicAsync(_searchSource, kw, page: 1, limit: 35);
-            _searchRows.Clear();
-            for (int i = 0; i < result.List.Count; i++)
+            if (_searchMode == "songlists")
             {
-                _searchRows.Add(new TrackRowVm(i + 1, result.List[i]));
+                var result = await _sdk.SearchSongListsAsync(_searchSource, kw, page: 1, limit: 24);
+                _searchSongListCards.Clear();
+                foreach (var item in result.List)
+                {
+                    _searchSongListCards.Add(new SongListCardVm(item));
+                }
+                _lastSearchCount = result.List.Count;
+                _lastSearchModeLabel = "songlists";
             }
-            SearchStatusBanner.Text = $"Found {result.List.Count} tracks ({_searchSource.ToUpperInvariant()})";
+            else
+            {
+                var result = await _sdk.SearchMusicAsync(_searchSource, kw, page: 1, limit: 35);
+                _searchRows.Clear();
+                for (int i = 0; i < result.List.Count; i++)
+                {
+                    _searchRows.Add(new TrackRowVm(i + 1, result.List[i]));
+                }
+                _lastSearchCount = result.List.Count;
+                _lastSearchModeLabel = "songs";
+            }
+            RefreshSearchStatusBanner();
             SearchStatusBanner.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
-            SearchStatusBanner.Text = $"Search failed: {ex.Message}";
+            _lastSearchCount = -1;
+            SearchStatusBanner.Text = AppStrings.T($"Search failed: {ex.Message}", $"搜索失败：{ex.Message}");
             SearchStatusBanner.Visibility = Visibility.Visible;
         }
         finally
@@ -438,15 +529,184 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // MARK: - Song Lists
+    private async void OnSearchSongListCardClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not SongListCardVm card) return;
+        await OpenSongListDetailAsync(card.Item, fromSearch: true);
+    }
+
+    // MARK: - Song Lists (Platforms + Hot/New Sort + Category Tags)
 
     private void OnSongListSourceClick(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is string src)
         {
             _songListSource = src;
-            _ = LoadSongListsAsync(src);
+            _songListTagId = string.Empty;
+            _songListTagName = string.Empty;
+            RefreshSongListPillStyles();
+            _ = LoadSongListsAndTagsAsync(src);
         }
+    }
+
+    private void OnSongListSortClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string sort && sort != _songListSort)
+        {
+            _songListSort = sort;
+            RefreshSongListPillStyles();
+            _ = LoadSongListsAsync(_songListSource);
+        }
+    }
+
+    private void RefreshSongListPillStyles()
+    {
+        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+        SlSrcWyBtn.Style = _songListSource == "wy" ? accent : normal;
+        SlSrcKwBtn.Style = _songListSource == "kw" ? accent : normal;
+        SlSrcTxBtn.Style = _songListSource == "tx" ? accent : normal;
+        SlSrcKgBtn.Style = _songListSource == "kg" ? accent : normal;
+        SlSrcMgBtn.Style = _songListSource == "mg" ? accent : normal;
+        SlSortHotBtn.Style = _songListSort == "hot" ? accent : normal;
+        SlSortNewBtn.Style = _songListSort == "new" ? accent : normal;
+    }
+
+    private void UpdateSongListsHeaderText()
+    {
+        if (SongListBackBtn.Visibility == Visibility.Visible) return;
+        string baseTitle = AppStrings.T("Song Lists", "歌单广场");
+        string plat = PlatformSources.DisplayName(_songListSource, AppStrings.IsChinese);
+        string tagSuffix = string.IsNullOrWhiteSpace(_songListTagName) ? string.Empty : $" · {_songListTagName}";
+        SongListsHeader.Text = $"{baseTitle} · {plat}{tagSuffix}";
+    }
+
+    private async Task LoadSongListsAndTagsAsync(string source)
+    {
+        RefreshSongListPillStyles();
+        var tagsTask = LoadSongListTagsAsync(source);
+        var listsTask = LoadSongListsAsync(source);
+        await Task.WhenAll(tagsTask, listsTask);
+    }
+
+    private async Task LoadSongListTagsAsync(string source)
+    {
+        try
+        {
+            if (!_songListTagsCache.TryGetValue(source, out var cached))
+            {
+                cached = await _sdk.GetSongListTagsAsync(source);
+                _songListTagsCache[source] = cached;
+            }
+            if (_songListSource != source) return;
+            RebuildSongListTagPills(cached.Hot, cached.Groups);
+        }
+        catch (Exception ex)
+        {
+            Program.LogInfo("SongLists", $"Tags load failed for {source}: {ex.Message}");
+            RebuildSongListTagPills([], []);
+        }
+    }
+
+    private void RebuildSongListTagPills(IReadOnlyList<SongListTag> hotTags, IReadOnlyList<SongListTagGroup> groups)
+    {
+        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+
+        SongListHotTagsPanel.Children.Clear();
+        var allBtn = new Button
+        {
+            Content = AppStrings.T("All", "全部"),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 4, 10, 4),
+            FontSize = 12,
+            Style = string.IsNullOrEmpty(_songListTagId) ? accent : normal,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(allBtn, "SongListTagAllBtn");
+        allBtn.Click += (_, _) => SelectSongListTag(string.Empty, string.Empty);
+        SongListHotTagsPanel.Children.Add(allBtn);
+
+        int tagIdx = 0;
+        foreach (var tag in hotTags.Take(16))
+        {
+            var captured = tag;
+            var btn = new Button
+            {
+                Content = captured.Name,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 4, 10, 4),
+                FontSize = 12,
+                Style = string.Equals(_songListTagId, captured.Id, StringComparison.Ordinal) ? accent : normal,
+            };
+            if (tagIdx == 0)
+            {
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(btn, "SongListFirstHotTagBtn");
+            }
+            tagIdx++;
+            btn.Click += (_, _) => SelectSongListTag(captured.Id, captured.Name);
+            SongListHotTagsPanel.Children.Add(btn);
+        }
+
+        SongListAllGroupsPanel.Children.Clear();
+        if (groups.Count == 0)
+        {
+            SongListAllGroupsPanel.Children.Add(new TextBlock
+            {
+                Text = AppStrings.T("No categories available for this platform.", "当前平台暂无更多分类。"),
+                FontSize = 12,
+                Opacity = 0.7,
+            });
+            return;
+        }
+
+        foreach (var group in groups)
+        {
+            var groupPanel = new StackPanel { Spacing = 6 };
+            groupPanel.Children.Add(new TextBlock
+            {
+                Text = group.Name,
+                FontSize = 12.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Opacity = 0.82,
+            });
+
+            // Lay out category pills in clean 5-item horizontal rows (zero external layout dependency)
+            for (int i = 0; i < group.List.Count; i += 5)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                foreach (var tag in group.List.Skip(i).Take(5))
+                {
+                    var captured = tag;
+                    var btn = new Button
+                    {
+                        Content = captured.Name,
+                        CornerRadius = new CornerRadius(12),
+                        Padding = new Thickness(9, 3, 9, 3),
+                        FontSize = 11.5,
+                        Style = string.Equals(_songListTagId, captured.Id, StringComparison.Ordinal) ? accent : normal,
+                    };
+                    btn.Click += (_, _) =>
+                    {
+                        SongListTagsFlyout.Hide();
+                        SelectSongListTag(captured.Id, captured.Name);
+                    };
+                    row.Children.Add(btn);
+                }
+                groupPanel.Children.Add(row);
+            }
+            SongListAllGroupsPanel.Children.Add(groupPanel);
+        }
+    }
+
+    private void SelectSongListTag(string tagId, string tagName)
+    {
+        _songListTagId = tagId;
+        _songListTagName = tagName;
+        if (_songListTagsCache.TryGetValue(_songListSource, out var cached))
+        {
+            RebuildSongListTagPills(cached.Hot, cached.Groups);
+        }
+        _ = LoadSongListsAsync(_songListSource);
     }
 
     private async Task LoadSongListsAsync(string source)
@@ -454,13 +714,16 @@ public sealed partial class MainWindow : Window
         SongListsSpinner.IsActive = true;
         SongListsSpinner.Visibility = Visibility.Visible;
         SongListBackBtn.Visibility = Visibility.Collapsed;
+        SongListTagsBar.Visibility = Visibility.Visible;
         SongListDetailTracks.Visibility = Visibility.Collapsed;
         SongListsGrid.Visibility = Visibility.Visible;
-        SongListsHeader.Text = $"Song Lists · {source.ToUpperInvariant()}";
+        _songListOpenedFromSearch = false;
+        UpdateSongListsHeaderText();
 
         try
         {
-            var page = await _sdk.GetSongListsAsync(source, sortId: "hot", tagId: "", page: 1);
+            var page = await _sdk.GetSongListsAsync(source, sortId: _songListSort, tagId: _songListTagId, page: 1);
+            if (_songListSource != source) return;
             _songListCards.Clear();
             foreach (var item in page.List)
             {
@@ -469,7 +732,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowToast($"Song lists failed: {ex.Message}");
+            ShowToast(AppStrings.T($"Song lists failed: {ex.Message}", $"歌单加载失败：{ex.Message}"));
         }
         finally
         {
@@ -481,11 +744,21 @@ public sealed partial class MainWindow : Window
     private async void OnSongListCardClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not SongListCardVm card) return;
+        await OpenSongListDetailAsync(card.Item, fromSearch: false);
+    }
+
+    private async Task OpenSongListDetailAsync(SongListItem item, bool fromSearch)
+    {
+        _songListOpenedFromSearch = fromSearch;
+        if (fromSearch)
+        {
+            ShowPage(SongListsPage);
+        }
         SongListsSpinner.IsActive = true;
         SongListsSpinner.Visibility = Visibility.Visible;
         try
         {
-            var detail = await _sdk.GetSongListDetailAsync(card.Item.Source, card.Item.Id, page: 1);
+            var detail = await _sdk.GetSongListDetailAsync(item.Source, item.Id, page: 1);
             _songListDetailRows.Clear();
             for (int i = 0; i < detail.Tracks.Count; i++)
             {
@@ -493,12 +766,13 @@ public sealed partial class MainWindow : Window
             }
             SongListsHeader.Text = detail.Name;
             SongListBackBtn.Visibility = Visibility.Visible;
+            SongListTagsBar.Visibility = Visibility.Collapsed;
             SongListsGrid.Visibility = Visibility.Collapsed;
             SongListDetailTracks.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
-            ShowToast($"Failed to open playlist: {ex.Message}");
+            ShowToast(AppStrings.T($"Failed to open playlist: {ex.Message}", $"打开歌单失败：{ex.Message}"));
         }
         finally
         {
@@ -509,10 +783,17 @@ public sealed partial class MainWindow : Window
 
     private void OnSongListBackClick(object sender, RoutedEventArgs e)
     {
+        bool goBackToSearch = _songListOpenedFromSearch;
+        _songListOpenedFromSearch = false;
         SongListBackBtn.Visibility = Visibility.Collapsed;
+        SongListTagsBar.Visibility = Visibility.Visible;
         SongListDetailTracks.Visibility = Visibility.Collapsed;
         SongListsGrid.Visibility = Visibility.Visible;
-        SongListsHeader.Text = $"Song Lists · {_songListSource.ToUpperInvariant()}";
+        UpdateSongListsHeaderText();
+        if (goBackToSearch)
+        {
+            ShowPage(SearchPage);
+        }
     }
 
     private void OnSongListDetailTrackClick(object sender, ItemClickEventArgs e)
@@ -530,12 +811,25 @@ public sealed partial class MainWindow : Window
         if (sender is Button btn && btn.Tag is string src)
         {
             _leaderboardSource = src;
+            RefreshLeaderboardPillStyles();
             _ = LoadLeaderboardsAsync(src);
         }
     }
 
+    private void RefreshLeaderboardPillStyles()
+    {
+        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+        LbSrcWyBtn.Style = _leaderboardSource == "wy" ? accent : normal;
+        LbSrcKwBtn.Style = _leaderboardSource == "kw" ? accent : normal;
+        LbSrcTxBtn.Style = _leaderboardSource == "tx" ? accent : normal;
+        LbSrcKgBtn.Style = _leaderboardSource == "kg" ? accent : normal;
+        LbSrcMgBtn.Style = _leaderboardSource == "mg" ? accent : normal;
+    }
+
     private async Task LoadLeaderboardsAsync(string source)
     {
+        RefreshLeaderboardPillStyles();
         LeaderboardsSpinner.IsActive = true;
         LeaderboardsSpinner.Visibility = Visibility.Visible;
         try
@@ -550,7 +844,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowToast($"Leaderboards failed: {ex.Message}");
+            ShowToast(AppStrings.T($"Leaderboards failed: {ex.Message}", $"排行榜加载失败：{ex.Message}"));
         }
         finally
         {
@@ -575,7 +869,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowToast($"Board tracks failed: {ex.Message}");
+            ShowToast(AppStrings.T($"Board tracks failed: {ex.Message}", $"榜单歌曲加载失败：{ex.Message}"));
         }
         finally
         {
@@ -609,11 +903,17 @@ public sealed partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(savedUrl)) return;
             CustomSourceUrlBox.Text = savedUrl;
             _loadedSourceName = await _sdk.LoadCustomSourceFromUrlAsync(savedUrl);
-            CustomSourceStatusText.Text = $"Active custom source: {_loadedSourceName}";
+            CustomSourceStatusText.Text = AppStrings.T(
+                $"Active custom source: {_loadedSourceName}",
+                $"当前自定义音源：{_loadedSourceName}"
+            );
         }
         catch (Exception ex)
         {
-            CustomSourceStatusText.Text = $"Saved source load failed: {ex.Message}";
+            CustomSourceStatusText.Text = AppStrings.T(
+                $"Saved source load failed: {ex.Message}",
+                $"已保存音源加载失败：{ex.Message}"
+            );
         }
     }
 
@@ -623,7 +923,7 @@ public sealed partial class MainWindow : Window
         if (url.Length == 0) return;
 
         LoadCustomSourceBtn.IsEnabled = false;
-        CustomSourceStatusText.Text = "Loading custom source script…";
+        CustomSourceStatusText.Text = AppStrings.T("Loading custom source script…", "正在加载自定义音源脚本…");
         try
         {
             var (id, name, script) = await _sdk.FetchCustomSourceScriptAsync(url);
@@ -633,12 +933,15 @@ public sealed partial class MainWindow : Window
             string? dir = Path.GetDirectoryName(SavedSourceUrlPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             await File.WriteAllTextAsync(SavedSourceUrlPath, url);
-            CustomSourceStatusText.Text = $"Active custom source: {_loadedSourceName}";
-            ShowToast($"Loaded source: {_loadedSourceName}");
+            CustomSourceStatusText.Text = AppStrings.T(
+                $"Active custom source: {_loadedSourceName}",
+                $"当前自定义音源：{_loadedSourceName}"
+            );
+            ShowToast(AppStrings.T($"Loaded source: {_loadedSourceName}", $"已加载音源：{_loadedSourceName}"));
         }
         catch (Exception ex)
         {
-            CustomSourceStatusText.Text = $"Load failed: {ex.Message}";
+            CustomSourceStatusText.Text = AppStrings.T($"Load failed: {ex.Message}", $"加载失败：{ex.Message}");
         }
         finally
         {
@@ -657,8 +960,15 @@ public sealed partial class MainWindow : Window
         {
             _queueRows.Add(new TrackRowVm(i + 1, _queue[i]));
         }
-        QueueCardTitle.Text = $"Up Next ({_queue.Count})";
+        RefreshQueueCardTitle();
         _ = PlayTrackAsync(target);
+    }
+
+    private void RefreshQueueCardTitle()
+    {
+        QueueCardTitle.Text = _queue.Count > 0
+            ? AppStrings.T($"Up Next ({_queue.Count})", $"待播清单 ({_queue.Count})")
+            : AppStrings.T("Up Next", "待播清单");
     }
 
     private async Task PlayTrackAsync(MusicTrack track)
@@ -681,7 +991,7 @@ public sealed partial class MainWindow : Window
         RefreshFavoriteButtonState();
 
         DockTrackTitle.Text = track.Name;
-        DockTrackSubtitle.Text = $"{track.Singer} · Resolving…";
+        DockTrackSubtitle.Text = AppStrings.T($"{track.Singer} · Resolving…", $"{track.Singer} · 解析音源中…");
         NowPlayingTitle.Text = track.Name;
         NowPlayingArtist.Text = track.Singer;
 
@@ -698,7 +1008,7 @@ public sealed partial class MainWindow : Window
         // Local audio file playback bypasses online SDK URL resolution
         if (!string.IsNullOrWhiteSpace(track.LocalPath) && File.Exists(track.LocalPath))
         {
-            DockTrackSubtitle.Text = $"{track.Singer} · LOCAL";
+            DockTrackSubtitle.Text = AppStrings.T($"{track.Singer} · LOCAL", $"{track.Singer} · 本地");
             _audio.PlayLocalFile(track.LocalPath);
             return;
         }
@@ -721,8 +1031,8 @@ public sealed partial class MainWindow : Window
             Program.LogCrash("PlayTrackAsync", ex);
             DockTrackSubtitle.Text = track.Singer;
             ShowToast(string.IsNullOrEmpty(_loadedSourceName)
-                ? "Load a custom music source in Settings to play online tracks"
-                : $"Failed to resolve track: {ex.Message}", durationSec: 4.5);
+                ? AppStrings.T("Load a custom music source in Settings to play online tracks", "请在「设置」中加载自定义音源以播放在线歌曲")
+                : AppStrings.T($"Failed to resolve track: {ex.Message}", $"音源解析失败：{ex.Message}"), durationSec: 4.5);
         }
     }
 
@@ -895,7 +1205,14 @@ public sealed partial class MainWindow : Window
         UpdatePlayModeIcon();
         _settings = _settings with { WinPlayMode = _playMode };
         SaveAppSettings(markSyncDirty: false);
-        ShowToast($"Play mode: {_playMode}");
+        string modeLabel = _playMode switch
+        {
+            PlayMode.SingleLoop => AppStrings.T("Single Loop", "单曲循环"),
+            PlayMode.Random => AppStrings.T("Shuffle", "随机播放"),
+            PlayMode.ListOrder => AppStrings.T("Sequential", "顺序播放"),
+            _ => AppStrings.T("List Loop", "列表循环"),
+        };
+        ShowToast(AppStrings.T($"Play mode: {modeLabel}", $"播放模式：{modeLabel}"));
     }
 
     private void OnVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
@@ -957,8 +1274,15 @@ public sealed partial class MainWindow : Window
 
     private void RefreshMotionTelemetry()
     {
-        ToggleMotionBtn.Content = Motion.Style == InterfaceMotion.Lively ? "Motion: Lively" : "Motion: Calm";
-        MotionStatusText.Text = $"Motion: {Motion.Style} | System Reduce Motion: {Motion.IsReduced} | CoverOpen: {Motion.CoverOpen.PeriodSec * 1000:0}ms / ζ={Motion.CoverOpen.DampingRatio:0.00}";
+        string styleLabel = Motion.Style == InterfaceMotion.Lively
+            ? AppStrings.T("Lively", "灵动")
+            : AppStrings.T("Calm", "克制");
+        ToggleMotionBtn.Content = AppStrings.T($"Motion: {styleLabel}", $"动效：{styleLabel}");
+        string reducedLabel = Motion.IsReduced ? AppStrings.T("On", "开启") : AppStrings.T("Off", "关闭");
+        MotionStatusText.Text = AppStrings.T(
+            $"Style: {styleLabel} | System Reduce Motion: {reducedLabel} | CoverOpen: {Motion.CoverOpen.PeriodSec * 1000:0}ms / ζ={Motion.CoverOpen.DampingRatio:0.00}",
+            $"风格：{styleLabel} | 系统减弱动态效果：{reducedLabel} | 展开时长：{Motion.CoverOpen.PeriodSec * 1000:0}ms / ζ={Motion.CoverOpen.DampingRatio:0.00}"
+        );
     }
 
     private void OnToggleMotionClick(object sender, RoutedEventArgs e)
@@ -1011,47 +1335,65 @@ public sealed partial class MainWindow : Window
             SidebarUpdatePill.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
             if (hasUpdate)
             {
-                SidebarUpdatePillText.Text = string.IsNullOrEmpty(_updater.AvailableVersion) ? "New" : $"v{_updater.AvailableVersion}";
+                SidebarUpdatePillText.Text = string.IsNullOrEmpty(_updater.AvailableVersion)
+                    ? AppStrings.T("New", "新版")
+                    : $"v{_updater.AvailableVersion}";
             }
 
-            string channelLabel = _updater.CurrentChannel == WindowsUpdateChannel.Dev ? "Dev Preview" : "Stable";
-            string checkedText = _updater.LastCheckedAt is { } ts ? $" · Checked {ts.ToLocalTime():HH:mm}" : string.Empty;
+            string channelLabel = _updater.CurrentChannel == WindowsUpdateChannel.Dev
+                ? AppStrings.T("Dev Preview", "开发预览版")
+                : AppStrings.T("Stable", "稳定版");
+            string checkedText = _updater.LastCheckedAt is { } ts
+                ? AppStrings.T($" · Checked {ts.ToLocalTime():HH:mm}", $" · 检查于 {ts.ToLocalTime():HH:mm}")
+                : string.Empty;
             UpdateVersionSubtitle.Text = $"v{_updater.CurrentVersion} ({channelLabel}){checkedText}";
 
             if (!_updater.IsInstalled)
             {
-                UpdateStatusTitle.Text = "Local Build (install Setup.exe to enable auto-updates)";
-                UpdatePrimaryBtn.Content = "Check for Updates";
+                UpdateStatusTitle.Text = AppStrings.T(
+                    "Local Build (install Setup.exe to enable auto-updates)",
+                    "本地开发构建（安装 Setup.exe 后启用自动更新）"
+                );
+                UpdatePrimaryBtn.Content = AppStrings.T("Check for Updates", "检查更新");
                 UpdatePrimaryBtn.IsEnabled = false;
             }
             else if (_updater.IsDownloading)
             {
-                UpdateStatusTitle.Text = $"Downloading v{_updater.AvailableVersion} ({_updater.DownloadProgressPercent}%)…";
+                UpdateStatusTitle.Text = AppStrings.T(
+                    $"Downloading v{_updater.AvailableVersion} ({_updater.DownloadProgressPercent}%)…",
+                    $"正在下载 v{_updater.AvailableVersion}（{_updater.DownloadProgressPercent}%）…"
+                );
                 UpdatePrimaryBtn.Content = $"{_updater.DownloadProgressPercent}%";
                 UpdatePrimaryBtn.IsEnabled = false;
             }
             else if (_updater.IsDownloadedReady)
             {
-                UpdateStatusTitle.Text = $"v{_updater.AvailableVersion} is ready to install";
-                UpdatePrimaryBtn.Content = "Restart to Update";
+                UpdateStatusTitle.Text = AppStrings.T(
+                    $"v{_updater.AvailableVersion} is ready to install",
+                    $"v{_updater.AvailableVersion} 已下载完成，等待重启安装"
+                );
+                UpdatePrimaryBtn.Content = AppStrings.T("Restart to Update", "重启并更新");
                 UpdatePrimaryBtn.IsEnabled = true;
             }
             else if (_updater.IsChecking)
             {
-                UpdateStatusTitle.Text = "Checking for updates…";
-                UpdatePrimaryBtn.Content = "Checking…";
+                UpdateStatusTitle.Text = AppStrings.T("Checking for updates…", "正在检查更新…");
+                UpdatePrimaryBtn.Content = AppStrings.T("Checking…", "检查中…");
                 UpdatePrimaryBtn.IsEnabled = false;
             }
             else if (hasUpdate)
             {
-                UpdateStatusTitle.Text = $"New version v{_updater.AvailableVersion} available";
-                UpdatePrimaryBtn.Content = "Update Now";
+                UpdateStatusTitle.Text = AppStrings.T(
+                    $"New version v{_updater.AvailableVersion} available",
+                    $"发现新版本 v{_updater.AvailableVersion}"
+                );
+                UpdatePrimaryBtn.Content = AppStrings.T("Update Now", "立即更新");
                 UpdatePrimaryBtn.IsEnabled = true;
             }
             else
             {
-                UpdateStatusTitle.Text = "You're up to date";
-                UpdatePrimaryBtn.Content = "Check for Updates";
+                UpdateStatusTitle.Text = AppStrings.T("You're up to date", "已是最新版本");
+                UpdatePrimaryBtn.Content = AppStrings.T("Check for Updates", "检查更新");
                 UpdatePrimaryBtn.IsEnabled = true;
             }
 
@@ -1112,7 +1454,7 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
         FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
 
-        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: 220);
+        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: 160);
 
         float collapsedScale = 0.14f;
         float dx = 0f;
@@ -1164,7 +1506,7 @@ public sealed partial class MainWindow : Window
             Motion.AnimateScale(NowPlayingCover, collapsedScale, Motion.CoverClose);
             Motion.AnimateTranslation(NowPlayingCover, new Vector3(dx, dy, 0f), Motion.CoverClose);
 
-            await Task.Delay(260);
+            await Task.Delay(190);
             if (gen == _nowPlayingAnimGen && !_isNowPlayingOpen)
             {
                 NowPlayingOverlay.Visibility = Visibility.Collapsed;
@@ -1181,16 +1523,16 @@ public sealed partial class MainWindow : Window
         {
             if (!Motion.IsReduced)
             {
-                visual.Properties.InsertVector3("Translation", new Vector3(0f, 28f, 0f));
+                visual.Properties.InsertVector3("Translation", new Vector3(0f, 16f, 0f));
             }
-            int delayMs = 70 + order * 30;
-            Motion.AnimateOpacity(block, 1f, durationMs: 220, delayMs: delayMs);
+            int delayMs = 35 + order * 20;
+            Motion.AnimateOpacity(block, 1f, durationMs: 150, delayMs: delayMs);
             Motion.AnimateTranslation(block, Vector3.Zero, Motion.ContentIn, TimeSpan.FromMilliseconds(delayMs));
         }
         else
         {
-            Motion.AnimateOpacity(block, 0f, durationMs: 120);
-            Motion.AnimateTranslation(block, new Vector3(0f, 18f, 0f), Motion.CoverClose);
+            Motion.AnimateOpacity(block, 0f, durationMs: 100);
+            Motion.AnimateTranslation(block, new Vector3(0f, 12f, 0f), Motion.CoverClose);
         }
     }
 

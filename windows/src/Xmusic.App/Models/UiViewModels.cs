@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI;
+using Xmusic.App.Localization;
 using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
 
@@ -17,7 +18,9 @@ public sealed class TrackRowVm
     public string Singer => Track.Singer;
     public string AlbumName => Track.AlbumName;
     public string Interval => Track.Interval;
-    public string SourceBadge => Track.Source.ToUpperInvariant();
+    public string SourceBadge => Track.Source.Equals("local", StringComparison.OrdinalIgnoreCase)
+        ? AppStrings.T("LOCAL", "本地")
+        : PlatformSources.DisplayName(Track.Source, AppStrings.IsChinese);
     public string QualityBadgeText => Track.BestQualityBadge?.Text ?? string.Empty;
     public Visibility QualityBadgeVisibility => string.IsNullOrEmpty(QualityBadgeText) ? Visibility.Collapsed : Visibility.Visible;
     public ImageSource? CoverImage { get; }
@@ -37,7 +40,9 @@ public sealed class SongListCardVm
 {
     public SongListItem Item { get; }
     public string Name => Item.Name;
-    public string Author => string.IsNullOrWhiteSpace(Item.Author) ? Item.Source.ToUpperInvariant() : Item.Author;
+    public string Author => string.IsNullOrWhiteSpace(Item.Author)
+        ? PlatformSources.DisplayName(Item.Source, AppStrings.IsChinese)
+        : Item.Author;
     public string PlayCount => Item.PlayCount;
     public ImageSource? CoverImage { get; }
 
@@ -80,7 +85,8 @@ public sealed class ArtistStatRowVm
     {
         RankText = rank.ToString();
         Singer = singer;
-        DetailText = $"{plays} plays · {Math.Max(1, seconds / 60)} min";
+        long mins = Math.Max(1, seconds / 60);
+        DetailText = AppStrings.T($"{plays} plays · {mins} min", $"{plays} 次播放 · {mins} 分钟");
     }
 }
 
@@ -93,7 +99,9 @@ public sealed class CustomSourceRowVm
     {
         Id = id;
         Name = name;
-        StatusText = isActive ? (cooledDown ? "Active (Cooldown)" : "Active") : (cooledDown ? "Backup (Cooldown)" : "Backup");
+        StatusText = isActive
+            ? (cooledDown ? AppStrings.T("Active (Cooldown)", "当前主源（冷却中）") : AppStrings.T("Active", "当前主源"))
+            : (cooledDown ? AppStrings.T("Backup (Cooldown)", "备用（冷却中）") : AppStrings.T("Backup", "备用"));
     }
 }
 
@@ -126,7 +134,7 @@ public sealed class CommentRowVm
     public string MetaText { get; }
     public CommentRowVm(CommentItem item)
     {
-        UserName = string.IsNullOrWhiteSpace(item.UserName) ? "Listener" : item.UserName;
+        UserName = string.IsNullOrWhiteSpace(item.UserName) ? AppStrings.T("Listener", "乐迷") : item.UserName;
         Text = item.Text;
         string loc = string.IsNullOrWhiteSpace(item.Location) ? string.Empty : $" · {item.Location}";
         MetaText = $"{item.TimeStr}{loc} · ♥ {item.LikedCount}";

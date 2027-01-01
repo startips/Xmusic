@@ -42,16 +42,17 @@ public static class Motion
 
     public static void Apply(InterfaceMotion next) => Style = next;
 
-    public static SpringSpec Press => Pick((0.30, 0.50f), (0.22, 0.80f));
-    public static SpringSpec Pop => Pick((0.36, 0.62f), (0.28, 0.84f));
-    public static SpringSpec Hover => Pick((0.28, 0.65f), (0.22, 0.80f));
-    public static SpringSpec Glide => Pick((0.36, 0.70f), (0.28, 0.84f));
-    public static SpringSpec Row => new(0.24, 0.80f);
-    public static SpringSpec Breath => Pick((0.50, 0.58f), (0.45, 0.82f));
-    public static SpringSpec Lyric => Pick((0.44, 0.64f), (0.42, 0.90f));
-    public static SpringSpec CoverOpen => Pick((0.46, 0.80f), (0.40, 0.94f));
-    public static SpringSpec CoverClose => Pick((0.40, 0.88f), (0.36, 0.96f));
-    public static SpringSpec ContentIn => Pick((0.42, 0.82f), (0.38, 0.94f));
+    public static SpringSpec Press => Pick((0.20, 0.72f), (0.16, 0.88f));
+    public static SpringSpec Pop => Pick((0.24, 0.76f), (0.18, 0.90f));
+    public static SpringSpec Hover => Pick((0.20, 0.76f), (0.16, 0.88f));
+    public static SpringSpec Glide => Pick((0.24, 0.80f), (0.20, 0.90f));
+    public static SpringSpec Row => new(0.18, 0.86f);
+    public static SpringSpec Breath => Pick((0.36, 0.68f), (0.30, 0.86f));
+    public static SpringSpec Lyric => Pick((0.30, 0.74f), (0.26, 0.90f));
+    public static SpringSpec CoverOpen => Pick((0.32, 0.84f), (0.26, 0.94f));
+    public static SpringSpec CoverClose => Pick((0.26, 0.90f), (0.22, 0.96f));
+    public static SpringSpec ContentIn => Pick((0.26, 0.86f), (0.22, 0.94f));
+    public static SpringSpec PageGate => new(0.18, 0.92f);
 
     private static SpringSpec Pick((double, float) lively, (double, float) calm)
     {
@@ -161,26 +162,38 @@ public static class Motion
         var visual = ElementCompositionPreview.GetElementVisual(element);
         EnsureCenterPoint(element, visual);
         var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
-        anim.Duration = TimeSpan.FromMilliseconds(260);
+        anim.Duration = TimeSpan.FromMilliseconds(170);
         anim.InsertKeyFrame(0.0f, new Vector3(1.00f, 1.00f, 1f));
-        anim.InsertKeyFrame(0.35f, new Vector3(Scale(1.04f), Scale(0.95f), 1f));
-        anim.InsertKeyFrame(0.70f, new Vector3(Scale(0.99f), Scale(1.02f), 1f));
+        anim.InsertKeyFrame(0.35f, new Vector3(Scale(1.035f), Scale(0.96f), 1f));
+        anim.InsertKeyFrame(0.70f, new Vector3(Scale(0.992f), Scale(1.015f), 1f));
         anim.InsertKeyFrame(1.0f, new Vector3(1.00f, 1.00f, 1f));
         visual.StartAnimation(nameof(Visual.Scale), anim);
     }
 
     /// <summary>
-    /// EntranceGate: crisp slide-up + fade entrance when switching content pages.
+    /// EntranceGate: crisp, low-latency entrance when switching content pages.
     /// </summary>
     public static void AnimateEntranceGate(UIElement page)
     {
-        if (IsReduced) return;
         ElementCompositionPreview.SetIsTranslationEnabled(page, true);
         var visual = ElementCompositionPreview.GetElementVisual(page);
-        visual.Opacity = 0f;
-        visual.Properties.InsertVector3("Translation", new Vector3(0f, 14f, 0f));
-        AnimateOpacity(page, 1f, durationMs: 180);
-        AnimateTranslation(page, Vector3.Zero, Pop);
+        if (IsReduced)
+        {
+            visual.Opacity = 1f;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            return;
+        }
+        if (Style == InterfaceMotion.Calm)
+        {
+            visual.Opacity = 0.45f;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            AnimateOpacity(page, 1f, durationMs: 80);
+            return;
+        }
+        visual.Opacity = 0.25f;
+        visual.Properties.InsertVector3("Translation", new Vector3(0f, 6f, 0f));
+        AnimateOpacity(page, 1f, durationMs: 110);
+        AnimateTranslation(page, Vector3.Zero, PageGate);
     }
 
     /// <summary>

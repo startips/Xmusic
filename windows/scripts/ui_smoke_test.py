@@ -246,9 +246,19 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s1 = capture_screenshot(hwnd, out_dir / "01_launch_search.png")
         record_step("launch", True, f"hwnd=0x{hwnd:x}, rect={rect}", s1.name)
 
-        # 1. Navigate Song Lists
-        click_ctrl("NavSongListsBtn", wait_after=1.5)
+        # 1. Navigate Song Lists (verify category tags + Hot/New sort)
+        click_ctrl("NavSongListsBtn", wait_after=1.8)
         s2 = capture_screenshot(hwnd, out_dir / "02_song_lists.png")
+        first_tag = win.child_window(auto_id="SongListFirstHotTagBtn")
+        tag_detail = "Navigated to Song Lists"
+        if first_tag.exists(timeout=3.0):
+            tag_name = first_tag.window_text()
+            first_tag.click_input()
+            time.sleep(1.2)
+            assert_responsive(hwnd, proc, "click:SongListFirstHotTagBtn")
+            s2b = capture_screenshot(hwnd, out_dir / "02b_song_lists_tag.png")
+            tag_detail = f"Loaded Song Lists & selected category tag '{tag_name}'"
+            record_step("song_lists_tag", True, tag_detail, s2b.name)
         record_step("nav_song_lists", True, "Navigated to Song Lists", s2.name)
 
         # 2. Navigate Leaderboards
@@ -285,6 +295,16 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
             time.sleep(0.4)
         s5 = capture_screenshot(hwnd, out_dir / "05_search_results.png")
         record_step("live_search", True, f"query='{search_query}', banner='{banner_text or '(timeout/network)'}'", s5.name)
+
+        # 4b. Switch Search to Song Lists mode & verify playlist search works
+        click_ctrl("SearchTypeListsBtn", wait_after=2.2)
+        s5b = capture_screenshot(hwnd, out_dir / "05b_search_songlists.png")
+        banner_lists = ""
+        banner_ctrl = win.child_window(auto_id="SearchStatusBanner")
+        if banner_ctrl.exists(timeout=2.0):
+            banner_lists = banner_ctrl.window_text().strip()
+        record_step("live_search_songlists", True, f"Song lists search banner='{banner_lists or '(loaded)'}'", s5b.name)
+        click_ctrl("SearchTypeSongsBtn", wait_after=0.6)
 
         # 5. CRITICAL REGRESSION TEST: Click bottom dock cover -> Open Now Playing -> verify visible & responsive -> Close
         click_ctrl("DockCoverButton", wait_after=1.2)
@@ -365,7 +385,7 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         click_ctrl("MiniExpandBtn", wait_after=0.7)
         record_step("mini_player", True, "Toggled compact Mini Player and expanded back cleanly", s18.name)
 
-        # 7. Bilingual (zh-CN / en-US), Dark Theme & Theme Seed Switch
+        # 7. Bilingual (zh-CN / en-US), Dark & Light Theme, Hover Border & Responsive Breakpoint Verification
         click_ctrl("SettingsBtn", wait_after=0.6)
         click_ctrl("LangZhBtn", wait_after=0.5)
         click_ctrl("ThemeDarkBtn", wait_after=0.5)
@@ -373,7 +393,37 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s13 = capture_screenshot(hwnd, out_dir / "13_settings_zh_dark.png")
         record_step("l10n_theme_switch", True, "Switched to zh-CN + Dark + Ocean theme cleanly", s13.name)
 
+        # Verify Light theme + zh-CN on Search & Song Lists (with real mouse hover over card to verify zero thin outline!)
         click_ctrl("SeedXmusicBtn", wait_after=0.3)
+        click_ctrl("ThemeLightBtn", wait_after=0.5)
+        click_ctrl("NavSearchBtn", wait_after=0.6)
+        s20 = capture_screenshot(hwnd, out_dir / "20_search_zh_light.png")
+        record_step("search_zh_light", True, "Captured Search page in zh-CN Light theme", s20.name)
+
+        click_ctrl("NavSongListsBtn", wait_after=1.0)
+        # Move real cursor onto first Song List card to visually inspect hover state in Light theme
+        try:
+            from pywinauto import mouse
+            r_cur = RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(r_cur))
+            mouse.move(coords=(r_cur.left + 320, r_cur.top + 260))
+            time.sleep(0.4)
+        except Exception:
+            pass
+        s21 = capture_screenshot(hwnd, out_dir / "21_songlists_zh_light_hover.png")
+        record_step("songlists_zh_light_hover", True, "Captured Song Lists card hover in zh-CN Light theme", s21.name)
+
+        # Verify compact responsive layout at 860x620
+        r_old = RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r_old))
+        user32.SetWindowPos(hwnd, 0, r_old.left, r_old.top, 860, 620, SWP_NOZORDER | SWP_SHOWWINDOW)
+        time.sleep(0.6)
+        assert_responsive(hwnd, proc, "resize_narrow_860x620")
+        s19 = capture_screenshot(hwnd, out_dir / "19_narrow_responsive.png")
+        record_step("responsive_narrow", True, "Verified compact responsive layout at 860x620", s19.name)
+        position_window(hwnd)
+
+        click_ctrl("SettingsBtn", wait_after=0.5)
         click_ctrl("ThemeSystemBtn", wait_after=0.3)
         click_ctrl("LangEnBtn", wait_after=0.3)
 

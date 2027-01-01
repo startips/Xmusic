@@ -52,6 +52,11 @@ public sealed record AppSettings
     public ProgressEffect WinProgressEffect { get; init; } = ProgressEffect.Wave;
     public InterfaceMotion WinInterfaceMotion { get; init; } = InterfaceMotion.Lively;
     public WindowsUpdateChannel? WinUpdateChannel { get; init; }
+    public int? WinWindowWidth { get; init; }
+    public int? WinWindowHeight { get; init; }
+    public int? WinWindowX { get; init; }
+    public int? WinWindowY { get; init; }
+    public bool WinWindowMaximized { get; init; }
 }
 
 /// <summary>
@@ -146,6 +151,11 @@ public static class SettingsCodec
             WinProgressEffect = ParseProgressEffect(GetNonEmptyString(obj["windows.progressEffect"])),
             WinInterfaceMotion = ParseInterfaceMotion(GetNonEmptyString(obj["windows.interfaceMotion"])),
             WinUpdateChannel = ParseUpdateChannel(GetNonEmptyString(obj["windows.updateChannel"])),
+            WinWindowWidth = GetOptionalInt(obj["windows.windowWidth"], 780, 7680),
+            WinWindowHeight = GetOptionalInt(obj["windows.windowHeight"], 540, 4320),
+            WinWindowX = GetOptionalInt(obj["windows.windowX"], -16384, 16384),
+            WinWindowY = GetOptionalInt(obj["windows.windowY"], -16384, 16384),
+            WinWindowMaximized = GetBool(obj["windows.windowMaximized"], false),
         };
     }
 
@@ -238,6 +248,16 @@ public static class SettingsCodec
             obj.Remove("windows.updateChannel");
         }
 
+        if (settings.WinWindowWidth is { } ww) obj["windows.windowWidth"] = Math.Clamp(ww, 780, 7680);
+        else obj.Remove("windows.windowWidth");
+        if (settings.WinWindowHeight is { } wh) obj["windows.windowHeight"] = Math.Clamp(wh, 540, 4320);
+        else obj.Remove("windows.windowHeight");
+        if (settings.WinWindowX is { } wx) obj["windows.windowX"] = Math.Clamp(wx, -16384, 16384);
+        else obj.Remove("windows.windowX");
+        if (settings.WinWindowY is { } wy) obj["windows.windowY"] = Math.Clamp(wy, -16384, 16384);
+        else obj.Remove("windows.windowY");
+        obj["windows.windowMaximized"] = settings.WinWindowMaximized;
+
         return SerializeSortedJson(obj);
     }
 
@@ -306,6 +326,17 @@ public static class SettingsCodec
             if (v.TryGetValue<string>(out var s) && int.TryParse(s, out var parsed)) return parsed;
         }
         return fallback;
+    }
+
+    private static int? GetOptionalInt(JsonNode? node, int min, int max)
+    {
+        if (node is JsonValue v)
+        {
+            if (v.TryGetValue<int>(out var i)) return Math.Clamp(i, min, max);
+            if (v.TryGetValue<double>(out var d)) return Math.Clamp((int)Math.Round(d), min, max);
+            if (v.TryGetValue<string>(out var s) && int.TryParse(s, out var parsed)) return Math.Clamp(parsed, min, max);
+        }
+        return null;
     }
 
     private static ThemeMode ParseThemeMode(string? s) => s?.ToLowerInvariant() switch

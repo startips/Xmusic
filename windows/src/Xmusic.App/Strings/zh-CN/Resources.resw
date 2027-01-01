@@ -45,4 +45,9 @@
   <data name="CustomSourceTitle" xml:space="preserve"><value>自定义音源（QuickJS-NG）</value></data>
   <data name="CreatePlaylist" xml:space="preserve"><value>新建歌单</value></data>
   <data name="ScanLocalFolder" xml:space="preserve"><value>添加本地目录</value></data>
+  <data name="SearchTypeSongs" xml:space="preserve"><value>单曲</value></data>
+  <data name="SearchTypeLists" xml:space="preserve"><value>歌单</value></data>
+  <data name="SongListCategories" xml:space="preserve"><value>全部分类</value></data>
+  <data name="SongListSortHot" xml:space="preserve"><value>最热</value></data>
+  <data name="SongListSortNew" xml:space="preserve"><value>最新</value></data>
 </root>

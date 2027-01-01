@@ -20,7 +20,9 @@ public sealed partial class MainWindow
     private nint _hwnd;
     private bool _allowTrueExit;
     private bool _isMiniPlayer;
+    private bool _isRestoringWindowBounds;
     private SizeInt32 _savedFullSize = new(1160, 720);
+    private readonly DispatcherTimer _windowBoundsSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
     private readonly ObservableCollection<CommandPaletteItemVm> _commandPaletteRows = [];
 
@@ -53,8 +55,22 @@ public sealed partial class MainWindow
         try
         {
             AppWindow.Closing += OnAppWindowClosing;
+            AppWindow.Changed += OnAppWindowChanged;
         }
         catch { }
+
+        _windowBoundsSaveTimer.Tick += (_, _) =>
+        {
+            _windowBoundsSaveTimer.Stop();
+            PersistCurrentWindowBounds();
+        };
+
+        RootGrid.SizeChanged += (_, e) => ApplyResponsiveLayout(e.NewSize.Width, e.NewSize.Height);
+        RestoreSavedWindowBounds();
+        ApplyResponsiveLayout(
+            RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : (_settings.WinWindowWidth ?? 1160),
+            RootGrid.ActualHeight > 0 ? RootGrid.ActualHeight : (_settings.WinWindowHeight ?? 720)
+        );
 
         _isSyncingSettingsControls = true;
         try
@@ -77,6 +93,7 @@ public sealed partial class MainWindow
 
     private void DisposeM3DesktopSoul()
     {
+        try { _windowBoundsSaveTimer.Stop(); } catch { }
         try
         {
             if (_desktopLyrics is not null)
@@ -87,6 +104,181 @@ public sealed partial class MainWindow
         }
         catch { }
         try { _desktopHost?.Dispose(); } catch { }
+    }
+
+    // MARK: - Window Geometry Persistence & Responsive Multi-Resolution Adaptation
+
+    private void RestoreSavedWindowBounds()
+    {
+        bool isUiSmoke = string.Equals(Environment.GetEnvironmentVariable("XMUSIC_UI_SMOKE"), "1", StringComparison.Ordinal);
+        _isRestoringWindowBounds = true;
+        try
+        {
+            if (AppWindow.Presenter is OverlappedPresenter op)
+            {
+                try
+                {
+                    op.PreferredMinimumWidth = 780;
+                    op.PreferredMinimumHeight = 540;
+                }
+                catch { }
+            }
+
+            if (isUiSmoke) return;
+
+            var primaryArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            var wa = primaryArea.WorkArea;
+            if (wa.Width <= 0 || wa.Height <= 0) return;
+
+            if (_settings.WinWindowWidth is { } savedW && _settings.WinWindowHeight is { } savedH)
+            {
+                int w = Math.Clamp(savedW, 780, Math.Max(780, wa.Width));
+                int h = Math.Clamp(savedH, 540, Math.Max(540, wa.Height));
+
+                int x = wa.X + Math.Max(0, (wa.Width - w) / 2);
+                int y = wa.Y + Math.Max(0, (wa.Height - h) / 2);
+
+                if (_settings.WinWindowX is { } savedX && _settings.WinWindowY is { } savedY)
+                {
+                    var targetArea = DisplayArea.GetFromPoint(
+                        new PointInt32(savedX + w / 2, savedY + h / 2),
+                        DisplayAreaFallback.Nearest
+                    );
+                    var twa = targetArea.WorkArea;
+                    if (twa.Width > 0 && twa.Height > 0)
+                    {
+                        w = Math.Clamp(savedW, 780, Math.Max(780, twa.Width));
+                        h = Math.Clamp(savedH, 540, Math.Max(540, twa.Height));
+                        x = Math.Clamp(savedX, twa.X, twa.X + Math.Max(0, twa.Width - w));
+                        y = Math.Clamp(savedY, twa.Y, twa.Y + Math.Max(0, twa.Height - h));
+                    }
+                }
+
+                AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
+                _savedFullSize = new SizeInt32(w, h);
+            }
+
+            if (_settings.WinWindowMaximized && AppWindow.Presenter is OverlappedPresenter maxOp)
+            {
+                maxOp.Maximize();
+            }
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("MainWindow.RestoreSavedWindowBounds", ex);
+        }
+        finally
+        {
+            _isRestoringWindowBounds = false;
+        }
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_isRestoringWindowBounds || _isMiniPlayer) return;
+        if (args.DidSizeChange || args.DidPositionChange)
+        {
+            _windowBoundsSaveTimer.Stop();
+            _windowBoundsSaveTimer.Start();
+        }
+    }
+
+    private void SaveWindowBoundsOnClose()
+    {
+        _windowBoundsSaveTimer.Stop();
+        PersistCurrentWindowBounds();
+    }
+
+    private void PersistCurrentWindowBounds()
+    {
+        bool isUiSmoke = string.Equals(Environment.GetEnvironmentVariable("XMUSIC_UI_SMOKE"), "1", StringComparison.Ordinal);
+        if (isUiSmoke || _isMiniPlayer || _storage is null) return;
+        try
+        {
+            if (AppWindow.Presenter is OverlappedPresenter op)
+            {
+                if (op.State == OverlappedPresenterState.Minimized) return;
+                if (op.State == OverlappedPresenterState.Maximized)
+                {
+                    if (!_settings.WinWindowMaximized)
+                    {
+                        _settings = _settings with { WinWindowMaximized = true };
+                        SaveAppSettings(markSyncDirty: false);
+                    }
+                    return;
+                }
+            }
+
+            var sz = AppWindow.Size;
+            var pos = AppWindow.Position;
+            if (sz.Width < 780 || sz.Height < 540) return;
+
+            _savedFullSize = sz;
+            if (_settings.WinWindowWidth == sz.Width
+                && _settings.WinWindowHeight == sz.Height
+                && _settings.WinWindowX == pos.X
+                && _settings.WinWindowY == pos.Y
+                && !_settings.WinWindowMaximized)
+            {
+                return;
+            }
+
+            _settings = _settings with
+            {
+                WinWindowWidth = sz.Width,
+                WinWindowHeight = sz.Height,
+                WinWindowX = pos.X,
+                WinWindowY = pos.Y,
+                WinWindowMaximized = false,
+            };
+            SaveAppSettings(markSyncDirty: false);
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("MainWindow.PersistCurrentWindowBounds", ex);
+        }
+    }
+
+    private double GetLibraryPlaylistsColumnWidth()
+    {
+        double w = RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : 1160;
+        if (w < 920) return 172;
+        if (w > 1440) return 248;
+        return 220;
+    }
+
+    private void ApplyResponsiveLayout(double width, double height)
+    {
+        if (width <= 0 || height <= 0 || _isMiniPlayer) return;
+
+        bool compact = width < 920;
+        bool wide = width > 1440;
+
+        SidebarCol.Width = new GridLength(compact ? 184 : (wide ? 244 : 220));
+        LeaderboardSidebarCol.Width = new GridLength(compact ? 168 : (wide ? 240 : 210));
+        StatsArtistsCol.Width = new GridLength(compact ? 176 : (wide ? 260 : 230));
+        if (_activeLibraryMode == "playlists")
+        {
+            LibraryPlaylistsCol.Width = new GridLength(GetLibraryPlaylistsColumnWidth());
+        }
+
+        DockTimeText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        VolumeSlider.Width = compact ? 58 : (wide ? 90 : 74);
+        FloatingDock.MaxWidth = compact ? 760 : (wide ? 980 : 860);
+        FloatingDock.Margin = compact
+            ? new Thickness(14, 0, 14, 12)
+            : (wide ? new Thickness(28, 0, 28, 16) : new Thickness(24, 0, 24, 14));
+
+        QueueCard.Width = compact ? Math.Clamp(width - 210, 260, 320) : (wide ? 380 : 340);
+        CommentsCard.Width = compact ? Math.Clamp(width - 210, 260, 340) : (wide ? 420 : 380);
+
+        NowPlayingContentGrid.Padding = compact
+            ? new Thickness(28, 44, 28, 28)
+            : (wide ? new Thickness(64, 56, 64, 40) : new Thickness(48, 52, 48, 36));
+        double coverSize = Math.Clamp(Math.Min(height * 0.42, width * 0.28), 180, 360);
+        NowPlayingCover.Width = coverSize;
+        NowPlayingCover.Height = coverSize;
+        NowPlayingLeftCol.Width = Math.Clamp(coverSize + 24, 240, 384);
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -301,6 +493,8 @@ public sealed partial class MainWindow
         var all = new List<CommandPaletteItemVm>
         {
             new("nav_search",       AppStrings.T("Go to Search", "前往搜索"), "Ctrl+K"),
+            new("nav_songlists",    AppStrings.T("Go to Song Lists", "前往歌单广场"), ""),
+            new("nav_leaderboards", AppStrings.T("Go to Leaderboards", "前往排行榜"), ""),
             new("nav_radio",        AppStrings.T("Go to Private Radio", "前往私人电台"), ""),
             new("nav_favorites",    AppStrings.T("Go to Favorites", "前往我喜欢的音乐"), ""),
             new("nav_history",      AppStrings.T("Go to History & Stats", "前往听歌足迹"), ""),
@@ -333,6 +527,8 @@ public sealed partial class MainWindow
         switch (id)
         {
             case "nav_search": OnNavSearchClick(this, new RoutedEventArgs()); break;
+            case "nav_songlists": OnNavSongListsClick(this, new RoutedEventArgs()); break;
+            case "nav_leaderboards": OnNavLeaderboardsClick(this, new RoutedEventArgs()); break;
             case "nav_radio": OnNavPrivateRadioClick(this, new RoutedEventArgs()); break;
             case "nav_favorites": OnNavFavoritesClick(this, new RoutedEventArgs()); break;
             case "nav_history": OnNavHistoryClick(this, new RoutedEventArgs()); break;

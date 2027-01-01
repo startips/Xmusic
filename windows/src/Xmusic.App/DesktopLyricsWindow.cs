@@ -62,7 +62,7 @@ public sealed class DesktopLyricsWindow : Window
 
         _lockBtn = new Button
         {
-            Content = _isLocked ? "Unlock" : "Lock",
+            Content = _isLocked ? AppStrings.T("Unlock", "解锁") : AppStrings.T("Lock", "锁定"),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8, 2, 8, 2),
             FontSize = 11,
@@ -193,11 +193,16 @@ public sealed class DesktopLyricsWindow : Window
         FontSizeChanged?.Invoke(_fontSize);
     }
 
+    public void RefreshLocalization()
+    {
+        _lockBtn.Content = _isLocked ? AppStrings.T("Unlock", "解锁") : AppStrings.T("Lock", "锁定");
+    }
+
     public void SetLocked(bool locked)
     {
         _isLocked = locked;
         _toolbar.Visibility = _isLocked ? Visibility.Collapsed : Visibility.Visible;
-        _lockBtn.Content = _isLocked ? "Unlock" : "Lock";
+        _lockBtn.Content = _isLocked ? AppStrings.T("Unlock", "解锁") : AppStrings.T("Lock", "锁定");
         Win32DesktopHost.SetClickThrough(_hwnd, _isLocked, toolWindow: true);
         LockChanged?.Invoke(_isLocked);
     }

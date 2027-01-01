@@ -72,6 +72,41 @@ public sealed class MusicSdkService : IDisposable
             );
         });
 
+    public Task<SongListPageResult> SearchSongListsAsync(string source, string keyword, int page = 1, int limit = 24) =>
+        Task.Run(() =>
+        {
+            var sdk = RequireSdk();
+            if (!string.Equals(source, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                var res = sdk.SearchSongLists(source, keyword, page, limit);
+                var items = res.list.Select(x => new SongListItem(
+                    Id: x.id, Name: x.name, Author: x.author, Img: x.img ?? string.Empty,
+                    PlayCount: x.playCount ?? string.Empty, Total: x.total.ToString(),
+                    Source: x.source, Description: x.desc ?? string.Empty
+                )).ToList();
+                return new SongListPageResult(items, res.total, res.page, res.limit, res.source);
+            }
+
+            var merged = new List<SongListItem>();
+            foreach (string plat in PlatformSources.AllPlatforms)
+            {
+                try
+                {
+                    var res = sdk.SearchSongLists(plat, keyword, page, Math.Max(6, limit / 3));
+                    foreach (var x in res.list)
+                    {
+                        merged.Add(new SongListItem(
+                            Id: x.id, Name: x.name, Author: x.author, Img: x.img ?? string.Empty,
+                            PlayCount: x.playCount ?? string.Empty, Total: x.total.ToString(),
+                            Source: x.source, Description: x.desc ?? string.Empty
+                        ));
+                    }
+                }
+                catch { }
+            }
+            return new SongListPageResult(merged, merged.Count, page, limit, "all");
+        });
+
     public Task<IReadOnlyList<string>> GetHotSearchAsync(string source = "wy") =>
         Task.Run<IReadOnlyList<string>>(() => RequireSdk().GetHotSearch(source));
 
