@@ -14,6 +14,7 @@ import com.startips.xmusic.data.musicsdk.WyPlatformSdk
 import com.startips.xmusic.data.musicsdk.common.SdkHttp
 import com.startips.xmusic.data.musicsdk.nativebridge.XmusicNativeSdkHolder
 import com.startips.xmusic.sdk.NativeHotUpdateStatus
+import com.startips.xmusic.sdk.NativeSourcesBundleInfo
 import com.startips.xmusic.data.radio.CachedMusicSdkRadioClient
 import com.startips.xmusic.data.radio.PrivateRadioChannelCache
 import com.startips.xmusic.data.radio.PrivateRadioEngine
@@ -41,6 +42,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -66,6 +69,8 @@ sealed interface PendingExternalImport {
  */
 object AppGraph {
   val pendingExternalImport = MutableStateFlow<PendingExternalImport?>(null)
+  private val _sourcesBundleInfo = MutableStateFlow<NativeSourcesBundleInfo?>(null)
+  val sourcesBundleInfo: StateFlow<NativeSourcesBundleInfo?> = _sourcesBundleInfo.asStateFlow()
   @Volatile
   private var initialized = false
 
@@ -163,9 +168,12 @@ object AppGraph {
       nativeSdkHolder = XmusicNativeSdkHolder.createForApp(ctx)
       userApiRepository = UserApiRepository(storageEngine, settingsRepository, nativeSdkHolder.sdk, appScope, appLogRepository)
       musicSdkRegistry = MusicSdkRegistry(appLogRepository, nativeSdkHolder.sdk)
+      _sourcesBundleInfo.value = runCatching { musicSdkRegistry.currentSourcesInfo() }.getOrNull()
+      browseCacheRepository = BrowseCacheRepository(storageEngine, musicSdkRegistry, appScope)
       appScope.launch(Dispatchers.IO) {
-        val current = runCatching { musicSdkRegistry.currentSourcesInfo() }.getOrNull()
+        val current = _sourcesBundleInfo.value ?: runCatching { musicSdkRegistry.currentSourcesInfo() }.getOrNull()
         if (current != null) {
+          _sourcesBundleInfo.value = current
           appLogRepository.log(
             LogLevel.INFO,
             LogCategory.SDK,
@@ -174,18 +182,58 @@ object AppGraph {
             alwaysRecord = true,
           )
         }
-        val outcome = runCatching { musicSdkRegistry.checkAndApplyHotUpdate() }.getOrNull()
-        if (outcome != null && outcome.status == NativeHotUpdateStatus.UPDATED) {
-          appLogRepository.log(
-            LogLevel.INFO,
-            LogCategory.SDK,
-            "XmusicSDK",
-            "Hot-updated WASM sources -> v${outcome.activeBundle.version} (${outcome.message})",
-            alwaysRecord = true,
-          )
-        }
+        runCatching { musicSdkRegistry.checkAndApplyHotUpdate() }
+          .onSuccess { outcome ->
+            _sourcesBundleInfo.value = outcome.activeBundle
+            when (outcome.status) {
+              NativeHotUpdateStatus.UPDATED -> {
+                runCatching { browseCacheRepository.clearAll() }
+                appLogRepository.log(
+                  LogLevel.INFO,
+                  LogCategory.SDK,
+                  "XmusicSDK",
+                  "Hot-updated WASM sources -> v${outcome.activeBundle.version} (${outcome.message}); cleared browse cache",
+                  alwaysRecord = true,
+                )
+              }
+              NativeHotUpdateStatus.ROLLED_BACK -> {
+                runCatching { browseCacheRepository.clearAll() }
+                appLogRepository.log(
+                  LogLevel.WARN,
+                  LogCategory.SDK,
+                  "XmusicSDK",
+                  "Rolled back WASM sources -> v${outcome.activeBundle.version} (${outcome.message}); cleared browse cache",
+                  alwaysRecord = true,
+                )
+              }
+              NativeHotUpdateStatus.UP_TO_DATE -> {
+                appLogRepository.log(
+                  LogLevel.INFO,
+                  LogCategory.SDK,
+                  "XmusicSDK",
+                  "WASM sources up to date (v${outcome.activeBundle.version})",
+                )
+              }
+              NativeHotUpdateStatus.DISABLED -> {
+                appLogRepository.log(
+                  LogLevel.INFO,
+                  LogCategory.SDK,
+                  "XmusicSDK",
+                  "WASM hot-update disabled (${outcome.message})",
+                )
+              }
+            }
+          }
+          .onFailure { err ->
+            appLogRepository.log(
+              LogLevel.WARN,
+              LogCategory.SDK,
+              "XmusicSDK",
+              "WASM hot-update check failed: ${err.message ?: err.javaClass.simpleName}",
+              throwable = err,
+            )
+          }
       }
-      browseCacheRepository = BrowseCacheRepository(storageEngine, musicSdkRegistry, appScope)
       downloadHelper = NativeDownloadHelper()
       localMusicRepository = LocalMusicRepository(
         context = ctx,

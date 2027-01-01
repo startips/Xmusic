@@ -1248,6 +1248,7 @@ struct SettingsView: View {
                         icon: "cpu",
                         titleKey: "about.repo.sdk.title",
                         subtitleKey: "about.repo.sdk.desc",
+                        badge: sdkSourcesBadge,
                         urlString: "https://github.com/startips/xmusic-sdk"
                     )
                     aboutLinkRow(
@@ -1434,10 +1435,20 @@ struct SettingsView: View {
         )
     }
 
+    private var sdkSourcesBadge: String? {
+        guard let info = app.sourcesBundleInfo else { return nil }
+        let ver = info.version.lowercased().hasPrefix("v") ? info.version : "v\(info.version)"
+        let origin = info.isBuiltin
+            ? String(localized: "about.sdk.sources.builtin")
+            : String(localized: "about.sdk.sources.hot_updated")
+        return String(format: String(localized: "about.sdk.sources.line"), ver, origin)
+    }
+
     private func aboutLinkRow(
         icon: String,
         titleKey: LocalizedStringKey,
         subtitleKey: LocalizedStringKey,
+        badge: String? = nil,
         urlString: String
     ) -> some View {
         Button {
@@ -1458,6 +1469,14 @@ struct SettingsView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                    if let badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(app.effectiveAccentColor)
+                            .lineLimit(1)
+                            .padding(.top, 1)
+                    }
                 }
                 Spacer()
                 Image(systemName: "arrow.up.right.square")

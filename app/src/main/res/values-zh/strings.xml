@@ -211,6 +211,9 @@
   <string name="about_repo_main_desc">Android / macOS 客户端与 Cloud Sync 服务端源码</string>
   <string name="about_repo_sdk_title">xmusic-sdk 音源底座</string>
   <string name="about_repo_sdk_desc">Rust 跨平台音源运行时（wasmi + QuickJS-NG）</string>
+  <string name="about_sdk_sources_line">音源规则 %1$s · %2$s</string>
+  <string name="about_sdk_sources_builtin">内置</string>
+  <string name="about_sdk_sources_hot_updated">热更新</string>
   <string name="about_repo_issues_title">问题反馈（Issues）</string>
   <string name="about_repo_issues_desc">提交 Bug、功能建议或查看发布记录</string>
   <string name="about_section_license">开源协议与致谢</string>

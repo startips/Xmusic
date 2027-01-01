@@ -763,6 +763,25 @@ class BrowseCacheRepository(
     }
   }
 
+  /**
+   * Clears both in-memory browse caches and persisted `@browse_cache__*` SQLite entries.
+   * Serialized on [XmusicStorageEngine.ioWriteDispatcher] with [saveDiskAsync].
+   */
+  suspend fun clearAll() {
+    clearMemory()
+    withContext(storageEngine.ioWriteDispatcher) {
+      runCatching {
+        val keys = storageEngine.getAllKeys().filter { it.startsWith(KEY_PREFIX) }
+        if (keys.isNotEmpty()) {
+          storageEngine.multiRemove(keys)
+        }
+        synchronized(diskIndexLock) {
+          diskIndex = null
+        }
+      }
+    }
+  }
+
   private fun songListMemKey(source: String, sortId: String, tagId: String): String = "$source|$sortId|$tagId"
   private fun detailMemKey(source: String, id: String): String = "$source|$id"
 

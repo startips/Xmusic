@@ -346,6 +346,7 @@ final class AppStateModel {
     // Runtime Logs state
     var logEntries: [LogEntry] = []
     var logFileSizeBytes: Int64 = 0
+    var sourcesBundleInfo: SourcesBundleInfo?
 
     // Comments Drawer state (two-tier BrowseCacheRepository cached)
     var commentsTab: CommentTabOption = .hot
@@ -451,10 +452,6 @@ final class AppStateModel {
         let db = appSupport.flatMap { try? XmusicStorageEngine(directoryURL: $0) }
         self.storage = db
         self.userApiRepo = UserApiRepository(storage: db, nativeSdk: self.sdkRegistry.nativeSdk)
-        let registryForHotUpdate = self.sdkRegistry
-        Task.detached(priority: .utility) {
-            _ = try? await registryForHotUpdate.checkAndApplyHotUpdate()
-        }
 
         let loadedSettings: AppSettings
         if let rawSettings = try? db?.getItem(SettingsCodec.keySetting) {
@@ -516,6 +513,68 @@ final class AppStateModel {
         }
         AppleHostHttpClient.setDiagnosticLogger { level, tag, message in
             logger.log(level: LogLevel.fromToken(level), category: .userApi, tag: tag, message: message)
+        }
+        let registryForHotUpdate = self.sdkRegistry
+        let browseCacheForHotUpdate = self.browseCache
+        let loggerForHotUpdate = logger
+        let initialSourcesInfo = registryForHotUpdate.currentSourcesInfo()
+        self.sourcesBundleInfo = initialSourcesInfo
+        Task.detached(priority: .utility) { [weak self] in
+            loggerForHotUpdate.log(
+                level: .info,
+                category: .sdk,
+                tag: "XmusicSDK",
+                message: "Loaded WASM sources v\(initialSourcesInfo.version) (builtin=\(initialSourcesInfo.isBuiltin), abi=\(initialSourcesInfo.abiVersion))",
+                alwaysRecord: true
+            )
+            do {
+                let outcome = try await registryForHotUpdate.checkAndApplyHotUpdate()
+                let updatedInfo = registryForHotUpdate.currentSourcesInfo()
+                await MainActor.run { [weak self] in
+                    self?.sourcesBundleInfo = updatedInfo
+                }
+                switch outcome.status {
+                case .updated:
+                    browseCacheForHotUpdate.clearAll()
+                    loggerForHotUpdate.log(
+                        level: .info,
+                        category: .sdk,
+                        tag: "XmusicSDK",
+                        message: "Hot-updated WASM sources -> v\(outcome.activeVersion) (\(outcome.message)); cleared browse cache",
+                        alwaysRecord: true
+                    )
+                case .rolledBack:
+                    browseCacheForHotUpdate.clearAll()
+                    loggerForHotUpdate.log(
+                        level: .warn,
+                        category: .sdk,
+                        tag: "XmusicSDK",
+                        message: "Rolled back WASM sources -> v\(outcome.activeVersion) (\(outcome.message)); cleared browse cache",
+                        alwaysRecord: true
+                    )
+                case .upToDate:
+                    loggerForHotUpdate.log(
+                        level: .info,
+                        category: .sdk,
+                        tag: "XmusicSDK",
+                        message: "WASM sources up to date (v\(outcome.activeVersion))"
+                    )
+                case .disabled:
+                    loggerForHotUpdate.log(
+                        level: .info,
+                        category: .sdk,
+                        tag: "XmusicSDK",
+                        message: "WASM hot-update disabled (\(outcome.message))"
+                    )
+                }
+            } catch {
+                loggerForHotUpdate.log(
+                    level: .warn,
+                    category: .sdk,
+                    tag: "XmusicSDK",
+                    message: "WASM hot-update check failed: \(error.localizedDescription)"
+                )
+            }
         }
         self.userApiRepo.onLog = { level, message in
             logger.log(level: LogLevel.fromToken(level), category: .userApi, tag: "UserApi", message: message)

@@ -211,6 +211,9 @@
   <string name="about_repo_main_desc">Android &amp; macOS clients and Cloud Sync server source code</string>
   <string name="about_repo_sdk_title">xmusic-sdk Core Runtime</string>
   <string name="about_repo_sdk_desc">Cross-platform Rust music source SDK (wasmi + QuickJS-NG)</string>
+  <string name="about_sdk_sources_line">Sources %1$s · %2$s</string>
+  <string name="about_sdk_sources_builtin">Built-in</string>
+  <string name="about_sdk_sources_hot_updated">Hot-updated</string>
   <string name="about_repo_issues_title">Feedback &amp; Issues</string>
   <string name="about_repo_issues_desc">Report bugs, suggest features, or browse release history</string>
   <string name="about_section_license">License &amp; Acknowledgments</string>

@@ -119,6 +119,7 @@ fun AboutSheet(
 
   val settings by AppGraph.settingsRepository.settings.collectAsStateWithLifecycle()
   val updateState by AppGraph.appUpdateRepository.state.collectAsStateWithLifecycle()
+  val sourcesInfo by AppGraph.sourcesBundleInfo.collectAsStateWithLifecycle()
   val logFileSizeBytes by AppGraph.appLogRepository.logFileSizeBytes.collectAsStateWithLifecycle()
   val logEntries by AppGraph.appLogRepository.entries.collectAsStateWithLifecycle()
   var disclaimerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -261,11 +262,20 @@ fun AboutSheet(
       }
 
       item(key = "repo_sdk") {
+        val sourcesBadge = sourcesInfo?.let { info ->
+          val ver = if (info.version.startsWith("v", ignoreCase = true)) info.version else "v${info.version}"
+          val origin = stringResource(
+            if (info.isBuiltin) R.string.about_sdk_sources_builtin else R.string.about_sdk_sources_hot_updated,
+          )
+          stringResource(R.string.about_sdk_sources_line, ver, origin)
+        }
         SegmentedCardItem(index = 1, count = 4, modifier = Modifier.fillMaxWidth()) {
           AboutLinkRow(
             icon = Icons.Rounded.Memory,
             title = stringResource(R.string.about_repo_sdk_title),
             subtitle = stringResource(R.string.about_repo_sdk_desc),
+            badge = sourcesBadge,
+            badgeTestTag = "about_sdk_sources_version",
             onClick = {
               haptics.perform(HapticType.TICK)
               openExternalUrl(context, URL_SDK_REPO)
@@ -552,6 +562,8 @@ private fun AboutLinkRow(
   subtitle: String?,
   onClick: () -> Unit,
   testTag: String,
+  badge: String? = null,
+  badgeTestTag: String? = null,
   trailingIcon: ImageVector = Icons.AutoMirrored.Rounded.OpenInNew,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -587,6 +599,20 @@ private fun AboutLinkRow(
           fontWeight = XmusicSecondaryWeight,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (!badge.isNullOrBlank()) {
+        Text(
+          text = badge,
+          color = scheme.primary,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.Medium,
+          style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier
+            .padding(top = 2.dp)
+            .let { if (badgeTestTag != null) it.testTag(badgeTestTag) else it },
         )
       }
     }
