@@ -523,10 +523,10 @@
         </Grid>
 
         <!-- Persistent full-bleed Immersive Now Playing Overlay (Collapsed when closed = zero idle GPU/layout) -->
-        <Grid x:Name="NowPlayingOverlay" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
+        <Grid x:Name="NowPlayingOverlay" Background="#FF0E1614" Visibility="Collapsed" IsHitTestVisible="False">
             <visuals:FluidBgView x:Name="FluidBg" />
 
-            <Grid Padding="48,42">
+            <Grid Padding="48,52,48,36">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="42*" />
                     <ColumnDefinition Width="58*" />
@@ -546,7 +546,7 @@
                         </Grid>
                     </Border>
 
-                    <StackPanel x:Name="NowPlayingMeta" Spacing="10" Opacity="0">
+                    <StackPanel x:Name="NowPlayingMeta" Spacing="10">
                         <StackPanel Spacing="3">
                             <TextBlock x:Name="NowPlayingTitle" Text="Not Playing" FontSize="20" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center" />
                             <TextBlock x:Name="NowPlayingArtist" Text="" FontSize="13.5" Foreground="#CCFFFFFF" TextTrimming="CharacterEllipsis" MaxLines="1" HorizontalAlignment="Center" />
@@ -574,7 +574,7 @@
                 </StackPanel>
 
                 <!-- Right column: Synchronized bilingual lyric stream + close button -->
-                <Grid Grid.Column="1" x:Name="NowPlayingLyrics" Opacity="0" Padding="24,0,0,0">
+                <Grid Grid.Column="1" x:Name="NowPlayingLyrics" Padding="24,0,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />

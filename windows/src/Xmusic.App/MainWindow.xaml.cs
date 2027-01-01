@@ -692,7 +692,7 @@ public sealed partial class MainWindow : Window
 
         if (_isNowPlayingOpen)
         {
-            FluidBg.SetBeatEnergy(bass);
+            FluidBg.AdvanceFrame(bass);
             NowPlayingProgressBar.UpdateState(p01, _isPlaying, true, _spectrumBuf, bass);
         }
         else
@@ -967,13 +967,27 @@ public sealed partial class MainWindow : Window
         _lastUiPhase = "ToggleNowPlaying";
         _isNowPlayingOpen = !_isNowPlayingOpen;
         int gen = ++_nowPlayingAnimGen;
+        Program.LogInfo("UI", $"NowPlaying toggled -> open={_isNowPlayingOpen}");
 
+        var overlayVisual = ElementCompositionPreview.GetElementVisual(NowPlayingOverlay);
         if (_isNowPlayingOpen)
         {
+            NowPlayingOverlay.Opacity = 1.0;
+            NowPlayingMeta.Opacity = 1.0;
+            NowPlayingLyrics.Opacity = 1.0;
+            overlayVisual.Opacity = 0f;
+            ElementCompositionPreview.GetElementVisual(NowPlayingMeta).Opacity = 0f;
+            ElementCompositionPreview.GetElementVisual(NowPlayingLyrics).Opacity = 0f;
+
             NowPlayingOverlay.Visibility = Visibility.Visible;
             NowPlayingOverlay.UpdateLayout();
             NpElapsedText.Text = FormatTime(_audio.PositionSeconds);
             NpDurationText.Text = FormatTime(_audio.DurationSeconds);
+            NowPlayingProgressBar.ForceRedraw();
+        }
+        else
+        {
+            DockProgressBar.ForceRedraw();
         }
 
         NowPlayingOverlay.IsHitTestVisible = _isNowPlayingOpen;
@@ -981,15 +995,26 @@ public sealed partial class MainWindow : Window
 
         Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: 220);
 
-        var dockOrigin = DockCoverButton.TransformToVisual(RootGrid).TransformPoint(new Point(0, 0));
-        var targetOrigin = NowPlayingCover.TransformToVisual(RootGrid).TransformPoint(new Point(0, 0));
-
-        float dockW = (float)Math.Max(1.0, DockCoverButton.ActualWidth);
-        float targetW = (float)Math.Max(1.0, NowPlayingCover.ActualWidth);
-        float collapsedScale = dockW / targetW;
-
-        float dx = (float)((dockOrigin.X + dockW * 0.5) - (targetOrigin.X + targetW * 0.5));
-        float dy = (float)((dockOrigin.Y + dockW * 0.5) - (targetOrigin.Y + targetW * 0.5));
+        float collapsedScale = 0.14f;
+        float dx = 0f;
+        float dy = 120f;
+        float targetW = (float)Math.Max(1.0, NowPlayingCover.ActualWidth > 1 ? NowPlayingCover.ActualWidth : NowPlayingCover.Width);
+        try
+        {
+            if (DockCoverButton.ActualWidth > 1 && NowPlayingCover.ActualWidth > 1)
+            {
+                var dockOrigin = DockCoverButton.TransformToVisual(RootGrid).TransformPoint(new Point(0, 0));
+                var targetOrigin = NowPlayingCover.TransformToVisual(RootGrid).TransformPoint(new Point(0, 0));
+                float dockW = (float)DockCoverButton.ActualWidth;
+                collapsedScale = Math.Clamp(dockW / targetW, 0.08f, 0.9f);
+                dx = (float)((dockOrigin.X + dockW * 0.5) - (targetOrigin.X + targetW * 0.5));
+                dy = (float)((dockOrigin.Y + dockW * 0.5) - (targetOrigin.Y + targetW * 0.5));
+            }
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("MainWindow.OnToggleNowPlayingClick.Transform", ex);
+        }
 
         ElementCompositionPreview.SetIsTranslationEnabled(NowPlayingCover, true);
         var coverVisual = ElementCompositionPreview.GetElementVisual(NowPlayingCover);

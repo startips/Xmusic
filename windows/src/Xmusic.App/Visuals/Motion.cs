@@ -102,10 +102,20 @@ public static class Motion
 
     public static void AnimateOpacity(UIElement element, float targetOpacity, int durationMs = 220, int delayMs = 0)
     {
+        // Keep XAML UIElement.Opacity at 1.0 so it never multiplies the Composition handout visual to 0.
+        if (element.Opacity < 1.0)
+        {
+            element.Opacity = 1.0;
+        }
         var visual = ElementCompositionPreview.GetElementVisual(element);
+        if (IsReduced)
+        {
+            visual.Opacity = targetOpacity;
+            return;
+        }
         var anim = visual.Compositor.CreateScalarKeyFrameAnimation();
-        anim.Duration = TimeSpan.FromMilliseconds(IsReduced ? Math.Min(durationMs, 160) : durationMs);
-        if (delayMs > 0 && !IsReduced) anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+        anim.Duration = TimeSpan.FromMilliseconds(durationMs);
+        if (delayMs > 0) anim.DelayTime = TimeSpan.FromMilliseconds(delayMs);
         anim.InsertKeyFrame(1f, targetOpacity, visual.Compositor.CreateLinearEasingFunction());
         visual.StartAnimation(nameof(Visual.Opacity), anim);
     }
