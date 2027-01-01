@@ -130,51 +130,59 @@ public sealed partial class FluidBgView : SwapChainPanel
         string hlslPath = Path.Combine(AppContext.BaseDirectory, "Visuals", "FluidBg.hlsl");
         if (!File.Exists(hlslPath)) return;
 
-        D3D11.D3D11CreateDevice(
-            null,
-            DriverType.Hardware,
-            DeviceCreationFlags.BgraSupport,
-            [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
-            out _device,
-            out _context
-        ).CheckError();
-
-        string source = File.ReadAllText(hlslPath);
-        var vsBytes = Compiler.Compile(source, "VSMain", hlslPath, "vs_5_0");
-        var psBytes = Compiler.Compile(source, "PSMain", hlslPath, "ps_5_0");
-        _vs = _device.CreateVertexShader(vsBytes.Span);
-        _ps = _device.CreatePixelShader(psBytes.Span);
-
-        _cbuffer = _device.CreateBuffer(
-            (uint)Marshal.SizeOf<FluidUniforms>(),
-            BindFlags.ConstantBuffer,
-            ResourceUsage.Dynamic,
-            CpuAccessFlags.Write
-        );
-
-        _width = Math.Max(1u, (uint)Math.Ceiling(ActualWidth * Math.Max(1.0, CompositionScaleX)));
-        _height = Math.Max(1u, (uint)Math.Ceiling(ActualHeight * Math.Max(1.0, CompositionScaleY)));
-
-        using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
-        using var adapter = dxgiDevice.GetAdapter();
-        using var factory = adapter.GetParent<IDXGIFactory2>();
-
-        var scDesc = new SwapChainDescription1
+        try
         {
-            Width = _width,
-            Height = _height,
-            Format = Format.B8G8R8A8_UNorm, // Non-sRGB matching macOS bgra8Unorm
-            Stereo = false,
-            SampleDescription = new SampleDescription(1, 0),
-            BufferUsage = Usage.RenderTargetOutput,
-            BufferCount = 2,
-            Scaling = Scaling.Stretch,
-            SwapEffect = SwapEffect.FlipSequential,
-            AlphaMode = AlphaMode.Ignore,
-        };
-        _swapChain = factory.CreateSwapChainForComposition(_device, scDesc);
-        AttachSwapChainNative(_swapChain.NativePointer);
-        CreateRenderTargetView();
+            D3D11.D3D11CreateDevice(
+                null,
+                DriverType.Hardware,
+                DeviceCreationFlags.BgraSupport,
+                [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
+                out _device,
+                out _context
+            ).CheckError();
+
+            string source = File.ReadAllText(hlslPath);
+            var vsBytes = Compiler.Compile(source, "VSMain", hlslPath, "vs_5_0");
+            var psBytes = Compiler.Compile(source, "PSMain", hlslPath, "ps_5_0");
+            _vs = _device.CreateVertexShader(vsBytes.Span);
+            _ps = _device.CreatePixelShader(psBytes.Span);
+
+            _cbuffer = _device.CreateBuffer(
+                (uint)Marshal.SizeOf<FluidUniforms>(),
+                BindFlags.ConstantBuffer,
+                ResourceUsage.Dynamic,
+                CpuAccessFlags.Write
+            );
+
+            _width = Math.Max(1u, (uint)Math.Ceiling(ActualWidth * Math.Max(1.0, CompositionScaleX)));
+            _height = Math.Max(1u, (uint)Math.Ceiling(ActualHeight * Math.Max(1.0, CompositionScaleY)));
+
+            using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgiDevice.GetAdapter();
+            using var factory = adapter.GetParent<IDXGIFactory2>();
+
+            var scDesc = new SwapChainDescription1
+            {
+                Width = _width,
+                Height = _height,
+                Format = Format.B8G8R8A8_UNorm, // Non-sRGB matching macOS bgra8Unorm
+                Stereo = false,
+                SampleDescription = new SampleDescription(1, 0),
+                BufferUsage = Usage.RenderTargetOutput,
+                BufferCount = 2,
+                Scaling = Scaling.Stretch,
+                SwapEffect = SwapEffect.FlipSequential,
+                AlphaMode = AlphaMode.Ignore,
+            };
+            _swapChain = factory.CreateSwapChainForComposition(_device, scDesc);
+            AttachSwapChainNative(_swapChain.NativePointer);
+            CreateRenderTargetView();
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("FluidBgView.EnsureDeviceResources", ex);
+            DisposeResources();
+        }
     }
 
     private unsafe void AttachSwapChainNative(nint swapChainPtr)

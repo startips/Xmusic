@@ -25,7 +25,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly MusicSdkService _sdk = new();
     private readonly WasapiAudioBackend _audio;
-    private readonly SmtcController _smtc = new();
+    private readonly SmtcController? _smtc;
     private readonly PlaybackQueuePlanner _planner = new();
     private readonly VelopackUpdateController _updater = new();
     private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
@@ -62,6 +62,8 @@ public sealed partial class MainWindow : Window
             "AudioCache"
         );
         _audio = new WasapiAudioBackend(cacheDir);
+        try { _smtc = new SmtcController(); }
+        catch (Exception ex) { Program.LogCrash("SmtcController.ctor", ex); }
 
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
@@ -94,10 +96,13 @@ public sealed partial class MainWindow : Window
         _audio.TrackEnded += () => DispatcherQueue.TryEnqueue(PlayNextAuto);
         _audio.PlaybackError += err => DispatcherQueue.TryEnqueue(() => ShowToast($"Playback error: {err}"));
 
-        _smtc.PlayRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Resume());
-        _smtc.PauseRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Pause());
-        _smtc.NextRequested += () => DispatcherQueue.TryEnqueue(() => PlayNextManual());
-        _smtc.PreviousRequested += () => DispatcherQueue.TryEnqueue(PlayPrevious);
+        if (_smtc is not null)
+        {
+            _smtc.PlayRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Resume());
+            _smtc.PauseRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Pause());
+            _smtc.NextRequested += () => DispatcherQueue.TryEnqueue(() => PlayNextManual());
+            _smtc.PreviousRequested += () => DispatcherQueue.TryEnqueue(PlayPrevious);
+        }
 
         _updater.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshUpdateUi);
         _tickTimer.Tick += OnProgressTick;
@@ -107,7 +112,7 @@ public sealed partial class MainWindow : Window
             _tickTimer.Stop();
             _updater.QueueInstallOnQuitIfReady();
             _audio.Dispose();
-            _smtc.Dispose();
+            _smtc?.Dispose();
             _sdk.Dispose();
         };
 
@@ -508,7 +513,7 @@ public sealed partial class MainWindow : Window
         DockCoverImage.Source = art;
         NowPlayingCoverImage.Source = art;
 
-        _smtc.UpdateMetadata(track);
+        _smtc?.UpdateMetadata(track);
 
         // Fetch lyrics concurrently
         _ = LoadLyricsForTrackAsync(track, cts.Token);
@@ -557,7 +562,7 @@ public sealed partial class MainWindow : Window
         string glyph = playing ? "\uE769" : "\uE768";
         PlayPauseIcon.Glyph = glyph;
         NpPlayPauseIcon.Glyph = glyph;
-        _smtc.UpdatePlaybackState(playing);
+        _smtc?.UpdatePlaybackState(playing);
         FluidBg.SetState(_isNowPlayingOpen, playing);
 
         if (playing) _tickTimer.Start();

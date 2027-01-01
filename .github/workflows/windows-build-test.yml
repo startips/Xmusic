@@ -44,7 +44,7 @@ jobs:
             -r win-x64 `
             -p:Platform=x64 `
             -p:PublishAot=true `
-            -p:WindowsAppSDKSelfContained=false `
+            -p:WindowsAppSDKSelfContained=true `
             -o windows/build/publish-x64
 
           $files = Get-ChildItem -Path windows/build/publish-x64 -Recurse -File

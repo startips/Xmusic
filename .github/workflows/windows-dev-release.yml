@@ -101,7 +101,7 @@ jobs:
         shell: pwsh
         run: windows/scripts/fetch_sdk.ps1
 
-      - name: Publish WinUI 3 Release (NativeAOT x64)
+      - name: Publish WinUI 3 Release (NativeAOT x64, Self-Contained WinAppSDK)
         shell: pwsh
         run: |
           dotnet publish windows/src/Xmusic.App/Xmusic.App.csproj `
@@ -109,10 +109,17 @@ jobs:
             -r win-x64 `
             -p:Platform=x64 `
             -p:PublishAot=true `
-            -p:WindowsAppSDKSelfContained=false `
+            -p:WindowsAppSDKSelfContained=true `
             -p:XmusicReleaseChannel=dev `
             -p:Version="${env:FULL_VERSION}" `
             -o windows/build/publish-x64
+
+          # Verify self-contained WinUI 3 runtime & PRI resources are present before packaging
+          foreach ($req in @("Xmusic.exe", "resources.pri", "Microsoft.UI.Xaml.dll", "Microsoft.Graphics.Canvas.dll", "xmusic_sdk_ffi.dll")) {
+            $p = Join-Path "windows/build/publish-x64" $req
+            if (-not (Test-Path $p)) { throw "Missing required unpackaged runtime asset: $req" }
+          }
+          Write-Host "Verified unpackaged self-contained WinUI 3 + Win2D + xmusic-sdk runtime payload."
 
       - name: Install Velopack CLI (vpk) & seed previous dev feed for delta packages
         env:
