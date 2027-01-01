@@ -57,4 +57,22 @@
   <data name="UpdateStatusUpToDate" xml:space="preserve">
     <value>已是最新版本</value>
   </data>
+  <data name="NavLeaderboards" xml:space="preserve">
+    <value>排行榜</value>
+  </data>
+  <data name="QueueUpNext" xml:space="preserve">
+    <value>待播清单</value>
+  </data>
+  <data name="ProgressEffectWave" xml:space="preserve">
+    <value>液态波浪</value>
+  </data>
+  <data name="ProgressEffectBars" xml:space="preserve">
+    <value>频谱胶囊</value>
+  </data>
+  <data name="ProgressEffectOff" xml:space="preserve">
+    <value>静态细条</value>
+  </data>
+  <data name="WasapiExclusive" xml:space="preserve">
+    <value>WASAPI 独占模式</value>
+  </data>
 </root>

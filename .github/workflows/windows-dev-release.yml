@@ -136,7 +136,7 @@ jobs:
           $ErrorActionPreference = $prevErrorAction
           $global:LASTEXITCODE = 0
 
-      - name: Package Velopack Setup.exe, Delta nupkg & Portable Zip
+      - name: Package Velopack Setup.exe & Delta nupkg
         shell: pwsh
         run: |
           windows/scripts/package_velopack.ps1 `
@@ -149,12 +149,10 @@ jobs:
 
           $exeMb = [Math]::Round((Get-Item windows/build/publish-x64/Xmusic.exe).Length / 1MB, 2)
           $setupMb = [Math]::Round((Get-Item "windows/build/dist/Xmusic-${env:TAG_NAME}-win-x64-Setup.exe").Length / 1MB, 2)
-          $zipMb = [Math]::Round((Get-Item "windows/build/dist/Xmusic-${env:TAG_NAME}-win-x64-portable.zip").Length / 1MB, 2)
-          Write-Host "Sizes: Xmusic.exe=${exeMb} MB | Setup.exe=${setupMb} MB | portable.zip=${zipMb} MB"
+          Write-Host "Sizes: Xmusic.exe=${exeMb} MB | Setup.exe=${setupMb} MB"
           "### Xmusic Windows ${env:TAG_NAME} NativeAOT Sizes" >> $env:GITHUB_STEP_SUMMARY
           "- **Xmusic.exe**: ${exeMb} MB" >> $env:GITHUB_STEP_SUMMARY
           "- **Setup.exe (Velopack)**: ${setupMb} MB" >> $env:GITHUB_STEP_SUMMARY
-          "- **portable.zip**: ${zipMb} MB" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Generate Release Notes
         shell: bash
@@ -195,8 +193,6 @@ jobs:
           files: |
             windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-Setup.exe
             windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-Setup.exe.sha256
-            windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-portable.zip
-            windows/build/dist/Xmusic-${{ env.TAG_NAME }}-win-x64-portable.zip.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

@@ -1,4 +1,5 @@
 using System.Net;
+using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
 using Xmusic.Core.Playback;
 using Xmusic.Core.Security;
@@ -103,5 +104,55 @@ public sealed class XmusicCoreTests
     {
         var mapped = IPAddress.Parse("::ffff:127.0.0.1");
         Assert.False(ScriptUrlValidator.ValidateIpAddress(mapped).IsAllowed);
+    }
+
+    [Fact]
+    public void LyricEngine_ParsesBilingualAndWordTimedLyrics()
+    {
+        var info = new LyricInfo(
+            Lyric: "[offset:100]\n[00:01.00]Hello world\n[00:05.00]Second line",
+            Tlyric: "[00:01.02]你好世界\n[00:05.00]第二行",
+            Lxlyric: "[00:01.00]<0,500>Hello <500,600>world"
+        );
+
+        var parsed = LyricEngine.Parse(info);
+        Assert.Equal(100, parsed.OffsetMs);
+        Assert.True(parsed.HasWordTiming);
+        Assert.Equal(2, parsed.Lines.Count);
+        Assert.Equal("你好世界", parsed.Lines[0].Translation);
+        Assert.Equal(2, parsed.Lines[0].SafeWords.Count);
+        Assert.Equal(-1, LyricEngine.ActiveLineIndex(parsed, 500));
+        Assert.Equal(0, LyricEngine.ActiveLineIndex(parsed, 1500));
+        Assert.Equal(1, LyricEngine.ActiveLineIndex(parsed, 5200));
+        Assert.InRange(LyricEngine.WordProgress(parsed.Lines[0].SafeWords[0], 1000, 100, 1150), 0.45, 0.55);
+    }
+
+    [Fact]
+    public void QueuePlanner_SupportsAllPlayModesAndUpNextInShuffle()
+    {
+        var tracks = Enumerable.Range(1, 5)
+            .Select(i => new MusicTrack($"wy_{i}", "wy", $"{i}", $"Song {i}", "Artist"))
+            .ToList();
+        var planner = new PlaybackQueuePlanner(seed: 42);
+        planner.SyncQueue(tracks, "wy_1");
+
+        Assert.Equal("wy_2", planner.AdvanceNextTrack(tracks, "wy_1", PlayMode.ListLoop, true)?.Id);
+        Assert.Equal("wy_1", planner.AdvanceNextTrack(tracks, "wy_5", PlayMode.ListLoop, true)?.Id);
+        Assert.Null(planner.AdvanceNextTrack(tracks, "wy_5", PlayMode.ListOrder, fromTrackEnd: true));
+        Assert.Equal("wy_3", planner.AdvanceNextTrack(tracks, "wy_3", PlayMode.SingleLoop, fromTrackEnd: true)?.Id);
+        Assert.Equal("wy_4", planner.AdvanceNextTrack(tracks, "wy_3", PlayMode.SingleLoop, fromTrackEnd: false)?.Id);
+
+        planner.InsertUpNext("wy_4", "wy_1", tracks);
+        Assert.Equal("wy_4", planner.PeekNextTrack(tracks, "wy_1", PlayMode.Random, true)?.Id);
+    }
+
+    [Fact]
+    public void QualityBadge_SelectsHighestTier()
+    {
+        var track = new MusicTrack(
+            "wy_1", "wy", "1", "Hi-Res Track", "Artist",
+            Qualities: [new QualityInfo("128k"), new QualityInfo("320k"), new QualityInfo("flac24bit")]
+        );
+        Assert.Equal("HR", track.BestQualityBadge?.Text);
     }
 }

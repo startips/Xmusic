@@ -57,4 +57,22 @@
   <data name="UpdateStatusUpToDate" xml:space="preserve">
     <value>You're up to date</value>
   </data>
+  <data name="NavLeaderboards" xml:space="preserve">
+    <value>Leaderboards</value>
+  </data>
+  <data name="QueueUpNext" xml:space="preserve">
+    <value>Up Next</value>
+  </data>
+  <data name="ProgressEffectWave" xml:space="preserve">
+    <value>Wave</value>
+  </data>
+  <data name="ProgressEffectBars" xml:space="preserve">
+    <value>Spectrum</value>
+  </data>
+  <data name="ProgressEffectOff" xml:space="preserve">
+    <value>Static</value>
+  </data>
+  <data name="WasapiExclusive" xml:space="preserve">
+    <value>WASAPI Exclusive Mode</value>
+  </data>
 </root>

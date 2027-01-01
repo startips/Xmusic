@@ -1,44 +1,122 @@
+using System.Collections.ObjectModel;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
+using Windows.System;
+using Windows.UI;
+using Xmusic.App.Models;
+using Xmusic.App.Playback;
 using Xmusic.App.Update;
 using Xmusic.App.Visuals;
+using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
+using Xmusic.Core.MusicSdk;
+using Xmusic.Core.Playback;
 
 namespace Xmusic.App;
 
 public sealed partial class MainWindow : Window
 {
+    private readonly MusicSdkService _sdk = new();
+    private readonly WasapiAudioBackend _audio;
+    private readonly SmtcController _smtc = new();
+    private readonly PlaybackQueuePlanner _planner = new();
     private readonly VelopackUpdateController _updater = new();
-    private bool _isPlaying = true;
+    private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private readonly float[] _spectrumBuf = new float[AudioSpectrumAnalyzer.BandCount];
+
+    private readonly ObservableCollection<TrackRowVm> _searchRows = [];
+    private readonly ObservableCollection<SongListCardVm> _songListCards = [];
+    private readonly ObservableCollection<TrackRowVm> _songListDetailRows = [];
+    private readonly ObservableCollection<LeaderboardRowVm> _leaderboardRows = [];
+    private readonly ObservableCollection<TrackRowVm> _leaderboardTrackRows = [];
+    private readonly ObservableCollection<TrackRowVm> _queueRows = [];
+    private readonly ObservableCollection<LyricLineVm> _lyricRows = [];
+
+    private List<MusicTrack> _queue = [];
+    private MusicTrack? _currentTrack;
+    private ParsedLyrics _parsedLyrics = ParsedLyrics.Empty;
+    private int _activeLyricIdx = -1;
+    private PlayMode _playMode = PlayMode.ListLoop;
+    private string _searchSource = "all";
+    private string _songListSource = "wy";
+    private string _leaderboardSource = "wy";
+    private bool _isPlaying;
     private bool _isNowPlayingOpen;
     private bool _isSyncingUpdateControls;
+    private CancellationTokenSource? _playCts;
+    private CancellationTokenSource? _toastCts;
+    private string? _loadedSourceName;
 
     public MainWindow()
     {
+        string cacheDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Xmusic",
+            "AudioCache"
+        );
+        _audio = new WasapiAudioBackend(cacheDir);
+
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         TrySetMicaBackdrop();
 
+        SearchResultsList.ItemsSource = _searchRows;
+        SongListsGrid.ItemsSource = _songListCards;
+        SongListDetailTracks.ItemsSource = _songListDetailRows;
+        LeaderboardList.ItemsSource = _leaderboardRows;
+        LeaderboardTracksList.ItemsSource = _leaderboardTrackRows;
+        QueueListView.ItemsSource = _queueRows;
+        LyricListView.ItemsSource = _lyricRows;
+
+        DockProgressBar.ScaleMultiplier = 1.0f;
+        NowPlayingProgressBar.ScaleMultiplier = 1.6f;
+        NowPlayingProgressBar.AccentColor = Color.FromArgb(255, 255, 255, 255);
+        DockProgressBar.SeekRequested += OnSeekProgress01;
+        NowPlayingProgressBar.SeekRequested += OnSeekProgress01;
+
         Motion.AttachBouncyPress(DockCoverButton, 0.90f);
         Motion.AttachBouncyPress(PlayPauseBtn, 0.86f);
-        Motion.AttachBouncyPress(OpenNowPlayingBtn, 0.92f);
-        Motion.AttachBouncyPress(ToggleMotionBtn, 0.92f);
+        Motion.AttachBouncyPress(NpPlayPauseBtn, 0.88f);
+        Motion.AttachBouncyPress(PrevBtn, 0.88f);
+        Motion.AttachBouncyPress(NextBtn, 0.88f);
         Motion.AttachBouncyPress(CloseNowPlayingBtn, 0.92f);
         Motion.AttachBouncyPress(UpdatePrimaryBtn, 0.92f);
         Motion.AttachBouncyPress(SidebarUpdatePill, 0.92f);
 
-        _updater.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshUpdateUi);
-        Closed += (_, _) => _updater.QueueInstallOnQuitIfReady();
+        _audio.PlaybackStateChanged += playing => DispatcherQueue.TryEnqueue(() => OnPlaybackStateChanged(playing));
+        _audio.TrackEnded += () => DispatcherQueue.TryEnqueue(PlayNextAuto);
+        _audio.PlaybackError += err => DispatcherQueue.TryEnqueue(() => ShowToast($"Playback error: {err}"));
 
-        ProbeNativeSdk();
+        _smtc.PlayRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Resume());
+        _smtc.PauseRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Pause());
+        _smtc.NextRequested += () => DispatcherQueue.TryEnqueue(() => PlayNextManual());
+        _smtc.PreviousRequested += () => DispatcherQueue.TryEnqueue(PlayPrevious);
+
+        _updater.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshUpdateUi);
+        _tickTimer.Tick += OnProgressTick;
+
+        Closed += (_, _) =>
+        {
+            _tickTimer.Stop();
+            _updater.QueueInstallOnQuitIfReady();
+            _audio.Dispose();
+            _smtc.Dispose();
+            _sdk.Dispose();
+        };
+
+        InitSdkStatus();
         RefreshMotionTelemetry();
+        RefreshEffectButtons();
         RefreshUpdateUi();
         _updater.StartBackgroundCheckIfNeeded();
+        _ = LoadSavedCustomSourceIfPresentAsync();
     }
 
     private void TrySetMicaBackdrop()
@@ -53,24 +131,586 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ProbeNativeSdk()
+    private void InitSdkStatus()
     {
-        string dllPath = Path.Combine(AppContext.BaseDirectory, "xmusic_sdk_ffi.dll");
-        if (File.Exists(dllPath) && NativeLibrary.TryLoad(dllPath, out nint handle))
+        if (_sdk.IsAvailable)
         {
-            NativeLibrary.Free(handle);
-            SdkStatusText.Text = "xmusic_sdk_ffi.dll: Loaded successfully (NativeAOT P/Invoke ready)";
+            SdkStatusText.Text = $"xmusic-sdk v{_sdk.CoreVersion} ready (wasmi + QuickJS-NG)";
         }
         else
         {
-            SdkStatusText.Text = "xmusic_sdk_ffi.dll: Not fetched yet (run windows/scripts/fetch_sdk.ps1)";
+            SdkStatusText.Text = $"xmusic-sdk unavailable: {_sdk.InitError ?? "DLL missing"}";
         }
+    }
+
+    // MARK: - Navigation
+
+    private void ShowPage(UIElement activePage)
+    {
+        SearchPage.Visibility = activePage == SearchPage ? Visibility.Visible : Visibility.Collapsed;
+        SongListsPage.Visibility = activePage == SongListsPage ? Visibility.Visible : Visibility.Collapsed;
+        LeaderboardsPage.Visibility = activePage == LeaderboardsPage ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = activePage == SettingsPage ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnNavSearchClick(object sender, RoutedEventArgs e) => ShowPage(SearchPage);
+
+    private async void OnNavSongListsClick(object sender, RoutedEventArgs e)
+    {
+        ShowPage(SongListsPage);
+        if (_songListCards.Count == 0)
+        {
+            await LoadSongListsAsync(_songListSource);
+        }
+    }
+
+    private async void OnNavLeaderboardsClick(object sender, RoutedEventArgs e)
+    {
+        ShowPage(LeaderboardsPage);
+        if (_leaderboardRows.Count == 0)
+        {
+            await LoadLeaderboardsAsync(_leaderboardSource);
+        }
+    }
+
+    private void OnNavSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (_isNowPlayingOpen) OnToggleNowPlayingClick(sender, e);
+        ShowPage(SettingsPage);
+    }
+
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            if (_isNowPlayingOpen)
+            {
+                OnToggleNowPlayingClick(this, new RoutedEventArgs());
+                e.Handled = true;
+            }
+            else if (QueueCard.Visibility == Visibility.Visible)
+            {
+                QueueCard.Visibility = Visibility.Collapsed;
+                e.Handled = true;
+            }
+        }
+        else if (e.Key == VirtualKey.Space && e.OriginalSource is not TextBox)
+        {
+            _audio.TogglePlayPause();
+            e.Handled = true;
+        }
+    }
+
+    // MARK: - Search
+
+    private void OnSearchBoxKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            _ = PerformSearchAsync();
+            e.Handled = true;
+        }
+    }
+
+    private void OnSearchSubmitClick(object sender, RoutedEventArgs e) => _ = PerformSearchAsync();
+
+    private void OnSearchSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string src)
+        {
+            _searchSource = src;
+            if (!string.IsNullOrWhiteSpace(SearchInputBox.Text))
+            {
+                _ = PerformSearchAsync();
+            }
+        }
+    }
+
+    private async Task PerformSearchAsync()
+    {
+        string kw = SearchInputBox.Text.Trim();
+        if (kw.Length == 0) return;
+
+        SearchSpinner.IsActive = true;
+        SearchSpinner.Visibility = Visibility.Visible;
+        SearchStatusBanner.Visibility = Visibility.Collapsed;
+
+        try
+        {
+            var result = await _sdk.SearchMusicAsync(_searchSource, kw, page: 1, limit: 35);
+            _searchRows.Clear();
+            for (int i = 0; i < result.List.Count; i++)
+            {
+                _searchRows.Add(new TrackRowVm(i + 1, result.List[i]));
+            }
+            SearchStatusBanner.Text = $"Found {result.List.Count} tracks ({_searchSource.ToUpperInvariant()})";
+            SearchStatusBanner.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            SearchStatusBanner.Text = $"Search failed: {ex.Message}";
+            SearchStatusBanner.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            SearchSpinner.IsActive = false;
+            SearchSpinner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnSearchTrackClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is TrackRowVm row)
+        {
+            SetQueueAndPlay(_searchRows.Select(r => r.Track).ToList(), row.Track);
+        }
+    }
+
+    // MARK: - Song Lists
+
+    private void OnSongListSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string src)
+        {
+            _songListSource = src;
+            _ = LoadSongListsAsync(src);
+        }
+    }
+
+    private async Task LoadSongListsAsync(string source)
+    {
+        SongListsSpinner.IsActive = true;
+        SongListsSpinner.Visibility = Visibility.Visible;
+        SongListBackBtn.Visibility = Visibility.Collapsed;
+        SongListDetailTracks.Visibility = Visibility.Collapsed;
+        SongListsGrid.Visibility = Visibility.Visible;
+        SongListsHeader.Text = $"Song Lists · {source.ToUpperInvariant()}";
+
+        try
+        {
+            var page = await _sdk.GetSongListsAsync(source, sortId: "hot", tagId: "", page: 1);
+            _songListCards.Clear();
+            foreach (var item in page.List)
+            {
+                _songListCards.Add(new SongListCardVm(item));
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Song lists failed: {ex.Message}");
+        }
+        finally
+        {
+            SongListsSpinner.IsActive = false;
+            SongListsSpinner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void OnSongListCardClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not SongListCardVm card) return;
+        SongListsSpinner.IsActive = true;
+        SongListsSpinner.Visibility = Visibility.Visible;
+        try
+        {
+            var detail = await _sdk.GetSongListDetailAsync(card.Item.Source, card.Item.Id, page: 1);
+            _songListDetailRows.Clear();
+            for (int i = 0; i < detail.Tracks.Count; i++)
+            {
+                _songListDetailRows.Add(new TrackRowVm(i + 1, detail.Tracks[i]));
+            }
+            SongListsHeader.Text = detail.Name;
+            SongListBackBtn.Visibility = Visibility.Visible;
+            SongListsGrid.Visibility = Visibility.Collapsed;
+            SongListDetailTracks.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Failed to open playlist: {ex.Message}");
+        }
+        finally
+        {
+            SongListsSpinner.IsActive = false;
+            SongListsSpinner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnSongListBackClick(object sender, RoutedEventArgs e)
+    {
+        SongListBackBtn.Visibility = Visibility.Collapsed;
+        SongListDetailTracks.Visibility = Visibility.Collapsed;
+        SongListsGrid.Visibility = Visibility.Visible;
+        SongListsHeader.Text = $"Song Lists · {_songListSource.ToUpperInvariant()}";
+    }
+
+    private void OnSongListDetailTrackClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is TrackRowVm row)
+        {
+            SetQueueAndPlay(_songListDetailRows.Select(r => r.Track).ToList(), row.Track);
+        }
+    }
+
+    // MARK: - Leaderboards
+
+    private void OnLeaderboardSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string src)
+        {
+            _leaderboardSource = src;
+            _ = LoadLeaderboardsAsync(src);
+        }
+    }
+
+    private async Task LoadLeaderboardsAsync(string source)
+    {
+        LeaderboardsSpinner.IsActive = true;
+        LeaderboardsSpinner.Visibility = Visibility.Visible;
+        try
+        {
+            var boards = await _sdk.GetLeaderboardsAsync(source);
+            _leaderboardRows.Clear();
+            foreach (var b in boards) _leaderboardRows.Add(new LeaderboardRowVm(b));
+            if (_leaderboardRows.Count > 0)
+            {
+                LeaderboardList.SelectedIndex = 0;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Leaderboards failed: {ex.Message}");
+        }
+        finally
+        {
+            LeaderboardsSpinner.IsActive = false;
+            LeaderboardsSpinner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void OnLeaderboardSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (LeaderboardList.SelectedItem is not LeaderboardRowVm vm) return;
+        LeaderboardsSpinner.IsActive = true;
+        LeaderboardsSpinner.Visibility = Visibility.Visible;
+        try
+        {
+            var detail = await _sdk.GetLeaderboardDetailAsync(vm.Item.Source, vm.Item.BangId, page: 1);
+            _leaderboardTrackRows.Clear();
+            for (int i = 0; i < detail.Tracks.Count; i++)
+            {
+                _leaderboardTrackRows.Add(new TrackRowVm(i + 1, detail.Tracks[i]));
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Board tracks failed: {ex.Message}");
+        }
+        finally
+        {
+            LeaderboardsSpinner.IsActive = false;
+            LeaderboardsSpinner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnLeaderboardTrackClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is TrackRowVm row)
+        {
+            SetQueueAndPlay(_leaderboardTrackRows.Select(r => r.Track).ToList(), row.Track);
+        }
+    }
+
+    // MARK: - Custom Source Import
+
+    private static string SavedSourceUrlPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Xmusic",
+        "custom_source_url.txt"
+    );
+
+    private async Task LoadSavedCustomSourceIfPresentAsync()
+    {
+        try
+        {
+            if (!File.Exists(SavedSourceUrlPath)) return;
+            string savedUrl = (await File.ReadAllTextAsync(SavedSourceUrlPath)).Trim();
+            if (string.IsNullOrWhiteSpace(savedUrl)) return;
+            CustomSourceUrlBox.Text = savedUrl;
+            _loadedSourceName = await _sdk.LoadCustomSourceFromUrlAsync(savedUrl);
+            CustomSourceStatusText.Text = $"Active custom source: {_loadedSourceName}";
+        }
+        catch (Exception ex)
+        {
+            CustomSourceStatusText.Text = $"Saved source load failed: {ex.Message}";
+        }
+    }
+
+    private async void OnLoadCustomSourceClick(object sender, RoutedEventArgs e)
+    {
+        string url = CustomSourceUrlBox.Text.Trim();
+        if (url.Length == 0) return;
+
+        LoadCustomSourceBtn.IsEnabled = false;
+        CustomSourceStatusText.Text = "Loading custom source script…";
+        try
+        {
+            _loadedSourceName = await _sdk.LoadCustomSourceFromUrlAsync(url);
+            string? dir = Path.GetDirectoryName(SavedSourceUrlPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            await File.WriteAllTextAsync(SavedSourceUrlPath, url);
+            CustomSourceStatusText.Text = $"Active custom source: {_loadedSourceName}";
+            ShowToast($"Loaded source: {_loadedSourceName}");
+        }
+        catch (Exception ex)
+        {
+            CustomSourceStatusText.Text = $"Load failed: {ex.Message}";
+        }
+        finally
+        {
+            LoadCustomSourceBtn.IsEnabled = true;
+        }
+    }
+
+    // MARK: - Playback & Queue
+
+    private void SetQueueAndPlay(List<MusicTrack> tracks, MusicTrack target)
+    {
+        _queue = tracks;
+        _planner.SyncQueue(_queue, target.Id);
+        _queueRows.Clear();
+        for (int i = 0; i < _queue.Count; i++)
+        {
+            _queueRows.Add(new TrackRowVm(i + 1, _queue[i]));
+        }
+        QueueCardTitle.Text = $"Up Next ({_queue.Count})";
+        _ = PlayTrackAsync(target);
+    }
+
+    private async Task PlayTrackAsync(MusicTrack track)
+    {
+        _playCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _playCts = cts;
+
+        _currentTrack = track;
+        _parsedLyrics = ParsedLyrics.Empty;
+        _activeLyricIdx = -1;
+        _lyricRows.Clear();
+
+        DockTrackTitle.Text = track.Name;
+        DockTrackSubtitle.Text = $"{track.Singer} · Resolving…";
+        NowPlayingTitle.Text = track.Name;
+        NowPlayingArtist.Text = track.Singer;
+
+        ImageSource? art = (!string.IsNullOrWhiteSpace(track.Img) && Uri.TryCreate(track.Img, UriKind.Absolute, out var uri))
+            ? new BitmapImage(uri)
+            : null;
+        DockCoverImage.Source = art;
+        NowPlayingCoverImage.Source = art;
+
+        _smtc.UpdateMetadata(track);
+
+        // Fetch lyrics concurrently
+        _ = LoadLyricsForTrackAsync(track, cts.Token);
+
+        try
+        {
+            var resolved = await _sdk.ResolveMusicUrlAsync(track, preferredQuality: "320k");
+            if (cts.IsCancellationRequested) return;
+            DockTrackSubtitle.Text = $"{track.Singer} · {resolved.Quality.ToUpperInvariant()}";
+            await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, cts.Token);
+        }
+        catch (Exception ex)
+        {
+            if (cts.IsCancellationRequested) return;
+            DockTrackSubtitle.Text = track.Singer;
+            ShowToast(string.IsNullOrEmpty(_loadedSourceName)
+                ? "Load a custom music source in Settings to play online tracks"
+                : $"Failed to resolve track: {ex.Message}");
+        }
+    }
+
+    private async Task LoadLyricsForTrackAsync(MusicTrack track, CancellationToken ct)
+    {
+        try
+        {
+            var info = await _sdk.GetLyricAsync(track);
+            if (ct.IsCancellationRequested) return;
+            var parsed = LyricEngine.Parse(info);
+            _parsedLyrics = parsed;
+            _activeLyricIdx = -1;
+            _lyricRows.Clear();
+            foreach (var line in parsed.Lines)
+            {
+                _lyricRows.Add(new LyricLineVm(line));
+            }
+        }
+        catch
+        {
+            // Keep empty lyrics cleanly
+        }
+    }
+
+    private void OnPlaybackStateChanged(bool playing)
+    {
+        _isPlaying = playing;
+        string glyph = playing ? "\uE769" : "\uE768";
+        PlayPauseIcon.Glyph = glyph;
+        NpPlayPauseIcon.Glyph = glyph;
+        _smtc.UpdatePlaybackState(playing);
+        FluidBg.SetState(_isNowPlayingOpen, playing);
+
+        if (playing) _tickTimer.Start();
+        else _tickTimer.Stop();
+
+        if (_isNowPlayingOpen)
+        {
+            Motion.AnimateScale(NowPlayingCover, playing ? 1.0f : Motion.Scale(0.94f), Motion.Breath);
+        }
+    }
+
+    private void OnProgressTick(object? sender, object e)
+    {
+        double pos = _audio.PositionSeconds;
+        double dur = _audio.DurationSeconds;
+        double p01 = dur > 0 ? Math.Clamp(pos / dur, 0.0, 1.0) : 0.0;
+
+        float bass = _audio.Spectrum.SampleBands(_spectrumBuf);
+        FluidBg.SetBeatEnergy(bass);
+        DockProgressBar.UpdateState(p01, _isPlaying, !_isNowPlayingOpen, _spectrumBuf, bass);
+        NowPlayingProgressBar.UpdateState(p01, _isPlaying, _isNowPlayingOpen, _spectrumBuf, bass);
+
+        string posStr = FormatTime(pos);
+        string durStr = FormatTime(dur);
+        DockTimeText.Text = $"{posStr} / {durStr}";
+        NpElapsedText.Text = posStr;
+        NpDurationText.Text = durStr;
+
+        if (_parsedLyrics.Lines.Count > 0)
+        {
+            int nextIdx = LyricEngine.ActiveLineIndex(_parsedLyrics, (int)(pos * 1000));
+            if (nextIdx != _activeLyricIdx)
+            {
+                if (_activeLyricIdx >= 0 && _activeLyricIdx < _lyricRows.Count)
+                {
+                    _lyricRows[_activeLyricIdx].IsActive = false;
+                }
+                _activeLyricIdx = nextIdx;
+                if (_activeLyricIdx >= 0 && _activeLyricIdx < _lyricRows.Count)
+                {
+                    var activeVm = _lyricRows[_activeLyricIdx];
+                    activeVm.IsActive = true;
+                    DockTrackSubtitle.Text = activeVm.Text;
+                    if (_isNowPlayingOpen)
+                    {
+                        LyricListView.ScrollIntoView(activeVm, ScrollIntoViewAlignment.Default);
+                    }
+                }
+            }
+        }
+    }
+
+    private void OnSeekProgress01(double p01)
+    {
+        double dur = _audio.DurationSeconds;
+        if (dur > 0)
+        {
+            _audio.Seek(p01 * dur);
+        }
+    }
+
+    private void OnLyricLineClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is LyricLineVm vm)
+        {
+            _audio.Seek(vm.Line.TimeMs / 1000.0);
+        }
+    }
+
+    private void OnTogglePlayClick(object sender, RoutedEventArgs e) => _audio.TogglePlayPause();
+    private void OnNextClick(object sender, RoutedEventArgs e) => PlayNextManual();
+    private void OnPrevClick(object sender, RoutedEventArgs e) => PlayPrevious();
+
+    private void PlayNextManual()
+    {
+        var next = _planner.AdvanceNextTrack(_queue, _currentTrack?.Id, _playMode, fromTrackEnd: false);
+        if (next is not null) _ = PlayTrackAsync(next);
+    }
+
+    private void PlayNextAuto()
+    {
+        var next = _planner.AdvanceNextTrack(_queue, _currentTrack?.Id, _playMode, fromTrackEnd: true);
+        if (next is not null) _ = PlayTrackAsync(next);
+    }
+
+    private void PlayPrevious()
+    {
+        var prev = _planner.PreviousTrack(_queue, _currentTrack?.Id, _playMode);
+        if (prev is not null) _ = PlayTrackAsync(prev);
+    }
+
+    private void OnCyclePlayModeClick(object sender, RoutedEventArgs e)
+    {
+        _playMode = PlaybackQueuePlanner.CyclePlayMode(_playMode);
+        PlayModeIcon.Glyph = _playMode switch
+        {
+            PlayMode.Random => "\uE8B1",
+            PlayMode.SingleLoop => "\uE8ED",
+            PlayMode.ListOrder => "\uE8FD",
+            _ => "\uE8EE",
+        };
+        ShowToast($"Play mode: {_playMode}");
+    }
+
+    private void OnVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        _audio.SetVolume((float)(e.NewValue / 100.0));
+    }
+
+    private void OnToggleQueueClick(object sender, RoutedEventArgs e)
+    {
+        QueueCard.Visibility = QueueCard.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnQueueTrackClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is TrackRowVm row)
+        {
+            _ = PlayTrackAsync(row.Track);
+        }
+    }
+
+    // MARK: - Audio / Visual Settings
+
+    private void OnWasapiExclusiveToggled(object sender, RoutedEventArgs e)
+    {
+        _audio.SetOutputConfiguration(deviceId: null, exclusiveMode: WasapiExclusiveToggle.IsOn);
+    }
+
+    private void OnSelectEffectWave(object sender, RoutedEventArgs e) => SetProgressEffect(ProgressEffect.Wave);
+    private void OnSelectEffectBars(object sender, RoutedEventArgs e) => SetProgressEffect(ProgressEffect.Bars);
+    private void OnSelectEffectOff(object sender, RoutedEventArgs e) => SetProgressEffect(ProgressEffect.Off);
+
+    private void SetProgressEffect(ProgressEffect effect)
+    {
+        DockProgressBar.Effect = effect;
+        NowPlayingProgressBar.Effect = effect;
+        RefreshEffectButtons();
+    }
+
+    private void RefreshEffectButtons()
+    {
+        var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+        var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+        EffectWaveBtn.Style = DockProgressBar.Effect == ProgressEffect.Wave ? accent : normal;
+        EffectBarsBtn.Style = DockProgressBar.Effect == ProgressEffect.Bars ? accent : normal;
+        EffectOffBtn.Style = DockProgressBar.Effect == ProgressEffect.Off ? accent : normal;
     }
 
     private void RefreshMotionTelemetry()
     {
         ToggleMotionBtn.Content = Motion.Style == InterfaceMotion.Lively ? "Motion: Lively" : "Motion: Calm";
-        MotionStatusText.Text = $"Motion Style: {Motion.Style} | System Reduce Motion: {Motion.IsReduced} | CoverOpen: {Motion.CoverOpen.PeriodSec * 1000:0}ms / ζ={Motion.CoverOpen.DampingRatio:0.00}";
+        MotionStatusText.Text = $"Motion: {Motion.Style} | System Reduce Motion: {Motion.IsReduced} | CoverOpen: {Motion.CoverOpen.PeriodSec * 1000:0}ms / ζ={Motion.CoverOpen.DampingRatio:0.00}";
     }
 
     private void OnToggleMotionClick(object sender, RoutedEventArgs e)
@@ -79,17 +719,7 @@ public sealed partial class MainWindow : Window
         RefreshMotionTelemetry();
     }
 
-    private void OnFocusUpdateCardClick(object sender, RoutedEventArgs e)
-    {
-        if (_isNowPlayingOpen)
-        {
-            OnToggleNowPlayingClick(sender, e);
-        }
-        if (!_updater.HasAvailableUpdate)
-        {
-            _ = _updater.CheckForUpdatesAsync(userInitiated: true);
-        }
-    }
+    // MARK: - Velopack Updates
 
     private async void OnUpdatePrimaryActionClick(object sender, RoutedEventArgs e)
     {
@@ -106,26 +736,17 @@ public sealed partial class MainWindow : Window
         await _updater.CheckForUpdatesAsync(userInitiated: true);
     }
 
-    private void OnSelectStableChannelClick(object sender, RoutedEventArgs e)
-    {
-        _updater.SetChannel(WindowsUpdateChannel.Stable, triggerSilentCheck: true);
-    }
-
-    private void OnSelectDevChannelClick(object sender, RoutedEventArgs e)
-    {
-        _updater.SetChannel(WindowsUpdateChannel.Dev, triggerSilentCheck: true);
-    }
+    private void OnSelectStableChannelClick(object sender, RoutedEventArgs e) => _updater.SetChannel(WindowsUpdateChannel.Stable, true);
+    private void OnSelectDevChannelClick(object sender, RoutedEventArgs e) => _updater.SetChannel(WindowsUpdateChannel.Dev, true);
 
     private void OnAutoCheckToggled(object sender, RoutedEventArgs e)
     {
-        if (_isSyncingUpdateControls) return;
-        _updater.SetAutoCheckEnabled(AutoCheckToggle.IsOn);
+        if (!_isSyncingUpdateControls) _updater.SetAutoCheckEnabled(AutoCheckToggle.IsOn);
     }
 
     private void OnAutoDownloadToggled(object sender, RoutedEventArgs e)
     {
-        if (_isSyncingUpdateControls) return;
-        _updater.SetAutoDownloadOnQuit(AutoDownloadToggle.IsOn);
+        if (!_isSyncingUpdateControls) _updater.SetAutoDownloadOnQuit(AutoDownloadToggle.IsOn);
     }
 
     private void RefreshUpdateUi()
@@ -139,20 +760,16 @@ public sealed partial class MainWindow : Window
             SidebarUpdatePill.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
             if (hasUpdate)
             {
-                SidebarUpdatePillText.Text = string.IsNullOrEmpty(_updater.AvailableVersion)
-                    ? "New"
-                    : $"v{_updater.AvailableVersion}";
+                SidebarUpdatePillText.Text = string.IsNullOrEmpty(_updater.AvailableVersion) ? "New" : $"v{_updater.AvailableVersion}";
             }
 
             string channelLabel = _updater.CurrentChannel == WindowsUpdateChannel.Dev ? "Dev Preview" : "Stable";
-            string checkedText = _updater.LastCheckedAt is { } ts
-                ? $" · Checked {ts.ToLocalTime():HH:mm}"
-                : string.Empty;
+            string checkedText = _updater.LastCheckedAt is { } ts ? $" · Checked {ts.ToLocalTime():HH:mm}" : string.Empty;
             UpdateVersionSubtitle.Text = $"v{_updater.CurrentVersion} ({channelLabel}){checkedText}";
 
             if (!_updater.IsInstalled)
             {
-                UpdateStatusTitle.Text = "Portable / Local Build (install Setup.exe to enable auto-updates)";
+                UpdateStatusTitle.Text = "Local Build (install Setup.exe to enable auto-updates)";
                 UpdatePrimaryBtn.Content = "Check for Updates";
                 UpdatePrimaryBtn.IsEnabled = false;
             }
@@ -194,10 +811,10 @@ public sealed partial class MainWindow : Window
             UpdateErrorText.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
             UpdateErrorText.Text = _updater.LastErrorMessage ?? string.Empty;
 
-            var accentStyle = Application.Current.Resources["AccentButtonStyle"] as Style;
-            var defaultStyle = Application.Current.Resources["DefaultButtonStyle"] as Style;
-            ChannelStableBtn.Style = _updater.CurrentChannel == WindowsUpdateChannel.Stable ? accentStyle : defaultStyle;
-            ChannelDevBtn.Style = _updater.CurrentChannel == WindowsUpdateChannel.Dev ? accentStyle : defaultStyle;
+            var accent = Application.Current.Resources["AccentButtonStyle"] as Style;
+            var normal = Application.Current.Resources["DefaultButtonStyle"] as Style;
+            ChannelStableBtn.Style = _updater.CurrentChannel == WindowsUpdateChannel.Stable ? accent : normal;
+            ChannelDevBtn.Style = _updater.CurrentChannel == WindowsUpdateChannel.Dev ? accent : normal;
 
             AutoCheckToggle.IsOn = _updater.AutoCheckEnabled;
             AutoCheckToggle.IsEnabled = _updater.IsInstalled;
@@ -210,16 +827,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnTogglePlayClick(object sender, RoutedEventArgs e)
-    {
-        _isPlaying = !_isPlaying;
-        PlayPauseIcon.Glyph = _isPlaying ? "\uE769" : "\uE768";
-        FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
-        if (_isNowPlayingOpen)
-        {
-            Motion.AnimateScale(NowPlayingCover, _isPlaying ? 1.0f : Motion.Scale(0.94f), Motion.Breath);
-        }
-    }
+    // MARK: - Immersive Now Playing Cover Flight Transition
 
     private void OnToggleNowPlayingClick(object sender, RoutedEventArgs e)
     {
@@ -227,10 +835,8 @@ public sealed partial class MainWindow : Window
         NowPlayingOverlay.IsHitTestVisible = _isNowPlayingOpen;
         FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
 
-        // Background fades opacity only (never transform/resize SwapChainPanel)
         Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: 220);
 
-        // Compute dock artwork -> Now Playing artwork delta on the compositor thread
         var dockOrigin = DockCoverButton.TransformToVisual(RootGrid).TransformPoint(new Point(0, 0));
         var targetOrigin = NowPlayingCover.TransformToVisual(RootGrid).TransformPoint(new Point(0, 0));
 
@@ -247,7 +853,6 @@ public sealed partial class MainWindow : Window
 
         if (_isNowPlayingOpen)
         {
-            // Snap starting point to dock cover, then fly to resting slot with CoverOpen spring
             if (!Motion.IsReduced)
             {
                 coverVisual.Scale = new Vector3(collapsedScale, collapsedScale, 1f);
@@ -256,13 +861,11 @@ public sealed partial class MainWindow : Window
             Motion.AnimateScale(NowPlayingCover, _isPlaying ? 1f : Motion.Scale(0.94f), Motion.CoverOpen);
             Motion.AnimateTranslation(NowPlayingCover, Vector3.Zero, Motion.CoverOpen);
 
-            // Stagger content blocks in behind the cover (70ms + order * 30ms)
             AnimateContentBlock(NowPlayingMeta, show: true, order: 0);
             AnimateContentBlock(NowPlayingLyrics, show: true, order: 1);
         }
         else
         {
-            // Exit text quickly (120ms) before cover lands back in dock
             AnimateContentBlock(NowPlayingMeta, show: false, order: 0);
             AnimateContentBlock(NowPlayingLyrics, show: false, order: 1);
 
@@ -290,5 +893,31 @@ public sealed partial class MainWindow : Window
             Motion.AnimateOpacity(block, 0f, durationMs: 120);
             Motion.AnimateTranslation(block, new Vector3(0f, 18f, 0f), Motion.CoverClose);
         }
+    }
+
+    private async void ShowToast(string message)
+    {
+        _toastCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _toastCts = cts;
+
+        ToastText.Text = message;
+        ToastBanner.Visibility = Visibility.Visible;
+        Motion.AnimateOpacity(ToastBanner, 1f, durationMs: 160);
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2.6), cts.Token);
+            Motion.AnimateOpacity(ToastBanner, 0f, durationMs: 180);
+            await Task.Delay(200, cts.Token);
+            ToastBanner.Visibility = Visibility.Collapsed;
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    private static string FormatTime(double sec)
+    {
+        if (!double.IsFinite(sec) || sec <= 0) return "00:00";
+        var ts = TimeSpan.FromSeconds(sec);
+        return ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"mm\:ss");
     }
 }

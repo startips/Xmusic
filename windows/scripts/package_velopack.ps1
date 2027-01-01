@@ -38,13 +38,7 @@ if (-not (Test-Path $SetupSrc)) {
 $SetupDest = Join-Path $DistOutDir "Xmusic-$TagName-win-x64-Setup.exe"
 Copy-Item -Path $SetupSrc -Destination $SetupDest -Force
 
-$PortableDest = Join-Path $DistOutDir "Xmusic-$TagName-win-x64-portable.zip"
-if (Test-Path $PortableDest) { Remove-Item $PortableDest -Force }
-Compress-Archive -Path (Join-Path $PublishDir "*") -DestinationPath $PortableDest -CompressionLevel Optimal
-
-foreach ($artifact in @($SetupDest, $PortableDest)) {
-    $hash = (Get-FileHash -Path $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
-    $name = Split-Path -Leaf $artifact
-    "$hash  $name" | Out-File -FilePath "$artifact.sha256" -Encoding ascii -NoNewline
-    Write-Host "==> SHA256: $hash  $name"
-}
+$hash = (Get-FileHash -Path $SetupDest -Algorithm SHA256).Hash.ToLowerInvariant()
+$name = Split-Path -Leaf $SetupDest
+"$hash  $name" | Out-File -FilePath "$SetupDest.sha256" -Encoding ascii -NoNewline
+Write-Host "==> SHA256: $hash  $name"

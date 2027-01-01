@@ -41,6 +41,7 @@ public sealed partial class FluidBgView : SwapChainPanel
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private bool _isVisible;
     private bool _isPlaying = true;
+    private float _beatEnergy;
     private bool _renderingHooked;
     private uint _width;
     private uint _height;
@@ -61,6 +62,12 @@ public sealed partial class FluidBgView : SwapChainPanel
         {
             RenderFrame();
         }
+    }
+
+    public void SetBeatEnergy(float bassEnergy)
+    {
+        float clamped = Math.Clamp(bassEnergy, 0f, 1f);
+        _beatEnergy += (clamped - _beatEnergy) * (clamped > _beatEnergy ? 0.35f : 0.12f);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -225,13 +232,14 @@ public sealed partial class FluidBgView : SwapChainPanel
         float w = _width;
         float h = _height;
         float minDim = MathF.Min(w, h);
+        float pulse = 1f + _beatEnergy * 0.18f;
 
         var uniforms = new FluidUniforms
         {
             ResolutionAndTime = new Vector4(w, h, t, 0f),
             BaseColor = new Vector4(0.055f, 0.085f, 0.075f, 1f),
-            Orb0 = new Vector4(w * (0.28f + 0.14f * MathF.Sin(t * 0.23f)), h * (0.30f + 0.12f * MathF.Cos(t * 0.19f)), minDim * 0.78f, 0.92f),
-            Orb1 = new Vector4(w * (0.74f + 0.12f * MathF.Cos(t * 0.21f)), h * (0.34f + 0.14f * MathF.Sin(t * 0.17f)), minDim * 0.72f, 0.85f),
+            Orb0 = new Vector4(w * (0.28f + 0.14f * MathF.Sin(t * 0.23f)), h * (0.30f + 0.12f * MathF.Cos(t * 0.19f)), minDim * 0.78f * pulse, 0.92f),
+            Orb1 = new Vector4(w * (0.74f + 0.12f * MathF.Cos(t * 0.21f)), h * (0.34f + 0.14f * MathF.Sin(t * 0.17f)), minDim * 0.72f * pulse, 0.85f),
             Orb2 = new Vector4(w * (0.36f + 0.15f * MathF.Sin(t * 0.15f + 1.8f)), h * (0.74f + 0.10f * MathF.Cos(t * 0.22f)), minDim * 0.76f, 0.80f),
             Orb3 = new Vector4(w * (0.72f + 0.11f * MathF.Cos(t * 0.18f + 0.9f)), h * (0.72f + 0.12f * MathF.Sin(t * 0.20f)), minDim * 0.68f, 0.78f),
             // Xmusic Emerald Mint brand fluid palette

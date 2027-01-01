@@ -1,0 +1,241 @@
+using uniffi.xmusic_sdk_ffi;
+using Xmusic.Core.Models;
+
+namespace Xmusic.Core.MusicSdk;
+
+/// <summary>
+/// Thread-safe singleton bridge over startips/xmusic-sdk (xmusic_sdk_ffi.dll) providing
+/// cross-platform search, song lists, leaderboards, lyrics, and QuickJS-NG custom source resolution.
+/// </summary>
+public sealed class MusicSdkService : IDisposable
+{
+    private readonly object _initLock = new();
+    private NativeXmusicSdk? _sdk;
+    private string? _initError;
+
+    public string CoreVersion { get; private set; } = "unknown";
+    public bool IsAvailable => EnsureSdk() is not null;
+    public string? InitError => _initError;
+
+    private readonly string _cacheDir;
+
+    public MusicSdkService(string? cacheDirectory = null)
+    {
+        _cacheDir = cacheDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Xmusic",
+            "SdkCache"
+        );
+    }
+
+    private NativeXmusicSdk? EnsureSdk()
+    {
+        if (_sdk is not null) return _sdk;
+        lock (_initLock)
+        {
+            if (_sdk is not null) return _sdk;
+            if (_initError is not null) return null;
+            try
+            {
+                Directory.CreateDirectory(_cacheDir);
+                CoreVersion = XmusicSdkFfiMethods.SdkCoreVersion();
+                var http = new WindowsHostHttpClient();
+                var cfg = new NativeSdkConfig(
+                    cacheDir: _cacheDir,
+                    hotUpdatePublicKeyB64: null,
+                    hotUpdateManifestUrl: null
+                );
+                _sdk = new NativeXmusicSdk(http, cfg);
+                return _sdk;
+            }
+            catch (Exception ex)
+            {
+                _initError = ex.Message;
+                return null;
+            }
+        }
+    }
+
+    public Task<SearchMusicResult> SearchMusicAsync(string source, string keyword, int page = 1, int limit = 30) =>
+        Task.Run(() =>
+        {
+            var sdk = RequireSdk();
+            var raw = string.Equals(source, "all", StringComparison.OrdinalIgnoreCase)
+                ? sdk.SearchAggregated(keyword, page, limit)
+                : sdk.SearchMusic(source, keyword, page, limit);
+            return new SearchMusicResult(
+                List: raw.list.Select(FromNativeTrack).ToList(),
+                Total: raw.total,
+                Page: raw.page,
+                Limit: raw.limit,
+                AllPage: raw.allPage
+            );
+        });
+
+    public Task<IReadOnlyList<string>> GetHotSearchAsync(string source = "wy") =>
+        Task.Run<IReadOnlyList<string>>(() => RequireSdk().GetHotSearch(source));
+
+    public Task<(IReadOnlyList<SongListTag> HotTags, IReadOnlyList<SongListTagGroup> Groups)> GetSongListTagsAsync(string source) =>
+        Task.Run<(IReadOnlyList<SongListTag>, IReadOnlyList<SongListTagGroup>)>(() =>
+        {
+            var res = RequireSdk().GetSongListTags(source);
+            var hot = res.hotTags.Select(t => new SongListTag(t.id, t.name, t.parentId, t.parentName, t.source)).ToList();
+            var groups = res.tags.Select(g => new SongListTagGroup(
+                g.name,
+                g.list.Select(t => new SongListTag(t.id, t.name, t.parentId, t.parentName, t.source)).ToList()
+            )).ToList();
+            return (hot, groups);
+        });
+
+    public Task<SongListPageResult> GetSongListsAsync(string source, string sortId = "hot", string tagId = "", int page = 1) =>
+        Task.Run(() =>
+        {
+            var res = RequireSdk().GetSongLists(source, sortId, tagId, page);
+            var items = res.list.Select(x => new SongListItem(
+                Id: x.id,
+                Name: x.name,
+                Author: x.author,
+                Img: x.img ?? string.Empty,
+                PlayCount: x.playCount ?? string.Empty,
+                Total: x.total.ToString(),
+                Source: x.source,
+                Description: x.desc ?? string.Empty
+            )).ToList();
+            return new SongListPageResult(items, res.total, res.page, res.limit, res.source);
+        });
+
+    public Task<SongListDetailResult> GetSongListDetailAsync(string source, string id, int page = 1) =>
+        Task.Run(() =>
+        {
+            var res = RequireSdk().GetSongListDetail(source, id, page);
+            return new SongListDetailResult(
+                Id: id,
+                Name: res.info.name,
+                Img: res.info.img ?? string.Empty,
+                Description: res.info.desc ?? string.Empty,
+                Author: res.info.author,
+                PlayCount: res.info.playCount ?? string.Empty,
+                Tracks: res.list.Select(FromNativeTrack).ToList(),
+                Total: res.total,
+                Page: res.page,
+                Limit: res.limit,
+                Source: res.source
+            );
+        });
+
+    public Task<IReadOnlyList<LeaderboardItem>> GetLeaderboardsAsync(string source) =>
+        Task.Run<IReadOnlyList<LeaderboardItem>>(() =>
+            RequireSdk().GetLeaderboards(source)
+                .Select(b => new LeaderboardItem(b.id, b.name, b.bangId, b.source))
+                .ToList());
+
+    public Task<LeaderboardDetailResult> GetLeaderboardDetailAsync(string source, string bangId, int page = 1) =>
+        Task.Run(() =>
+        {
+            var res = RequireSdk().GetLeaderboardDetail(source, bangId, page);
+            return new LeaderboardDetailResult(
+                Tracks: res.list.Select(FromNativeTrack).ToList(),
+                Total: res.total,
+                Page: res.page,
+                Limit: res.limit,
+                Source: res.source
+            );
+        });
+
+    public Task<LyricInfo> GetLyricAsync(MusicTrack track) =>
+        Task.Run(() =>
+        {
+            var res = RequireSdk().GetLyric(track.Source, ToNativeTrack(track));
+            return new LyricInfo(res.lyric, res.tlyric, res.rlyric, res.lxlyric);
+        });
+
+    public Task<string?> GetPicUrlAsync(MusicTrack track) =>
+        Task.Run(() => RequireSdk().GetPicUrl(track.Source, ToNativeTrack(track)));
+
+    public Task<string> LoadCustomSourceFromUrlAsync(string scriptUrl, ulong timeoutMs = 15_000) =>
+        Task.Run(async () =>
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            string script = await http.GetStringAsync(scriptUrl).ConfigureAwait(false);
+            return LoadCustomSourceScript(script, timeoutMs);
+        });
+
+    public string LoadCustomSourceScript(string script, ulong timeoutMs = 15_000)
+    {
+        var sdk = RequireSdk();
+        var meta = XmusicSdkFfiMethods.ParseUserApiScriptHeader(script);
+        string name = string.IsNullOrWhiteSpace(meta?.name) ? "Custom Source" : meta.name;
+        string id = $"win_api_{Math.Abs(name.GetHashCode()):X}";
+        var info = new NativeUserApiScriptInfo(
+            id: id,
+            name: name,
+            description: meta?.description ?? string.Empty,
+            version: meta?.version ?? string.Empty,
+            author: meta?.author ?? string.Empty,
+            homepage: meta?.homepage ?? string.Empty,
+            script: script
+        );
+        sdk.UserApiLoadScriptById(info, timeoutMs, setActive: true);
+        return name;
+    }
+
+    public Task<ResolvedMusicUrl> ResolveMusicUrlAsync(MusicTrack track, string preferredQuality = "320k", bool forceRefresh = false) =>
+        Task.Run(() =>
+        {
+            var res = RequireSdk().UserApiResolveMusicUrl(ToNativeTrack(track), preferredQuality, forceRefresh);
+            return new ResolvedMusicUrl(res.url, res.actualQuality, track.Source);
+        });
+
+    private NativeXmusicSdk RequireSdk()
+    {
+        return EnsureSdk() ?? throw new InvalidOperationException(_initError ?? "xmusic_sdk_ffi.dll is unavailable");
+    }
+
+    private static MusicTrack FromNativeTrack(NativeMusicTrack n) => new(
+        Id: n.id,
+        Source: n.source,
+        SongId: n.songId,
+        Name: n.name,
+        Singer: n.singer,
+        AlbumName: n.albumName,
+        AlbumId: n.albumId,
+        Interval: n.interval,
+        DurationSec: n.durationSec,
+        Img: n.img,
+        Qualities: n.qualities.Select(q => new QualityInfo(q.qualityType, q.size, q.hash)).ToList(),
+        Hash: n.hash,
+        StrMediaMid: n.strMediaMid,
+        CopyrightId: n.copyrightId
+    );
+
+    private static NativeMusicTrack ToNativeTrack(MusicTrack t) => new(
+        id: t.Id,
+        source: t.Source,
+        songId: t.SongId,
+        name: t.Name,
+        singer: t.Singer,
+        albumName: t.AlbumName,
+        albumId: t.AlbumId,
+        interval: t.Interval,
+        durationSec: t.DurationSec,
+        img: t.Img,
+        qualities: t.SafeQualities.Select(q => new NativeQualityInfo(q.Type, q.Size, q.Hash)).ToList(),
+        hash: t.Hash,
+        strMediaMid: t.StrMediaMid,
+        albumMid: null,
+        txSongId: null,
+        copyrightId: t.CopyrightId,
+        lrcUrl: null,
+        mrcUrl: null,
+        trcUrl: null
+    );
+
+    public void Dispose()
+    {
+        lock (_initLock)
+        {
+            _sdk?.Dispose();
+            _sdk = null;
+        }
+    }
+}

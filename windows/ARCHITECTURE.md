@@ -109,7 +109,7 @@ flowchart TD
   - Android 流水线（`build-test.yml`、`dev-release.yml`、`release.yml`）已配置 `paths-ignore` 排除 `windows/**` 与 `.github/workflows/windows-*.yml`；
   - Windows 流水线仅监听 `windows/**` 或 `windows-v*` Tag，运行于 `windows-latest`，所有 Release 设置 `make_latest: false`（不影响 Android `releases/latest`）：
     1. **[windows-build-test.yml](../.github/workflows/windows-build-test.yml)**（PR `dev` 命中 `windows/**` 或手动触发）：执行 `check_l10n.py` → `dotnet test` → `fetch_sdk.ps1` → NativeAOT x64 发布验证；
-    2. **[windows-dev-release.yml](../.github/workflows/windows-dev-release.yml)**（推送 `dev` 命中 `windows/**` 或手动触发）：自动递增 `windows-v<major>.<minor>.<patch+1>-dev.<N>`，打包 Velopack `Setup.exe` + 便携版 Zip，经共享并发组 `windows-feed` 更新 `releases.win-x64-dev.json` 与增量 `.nupkg`；
+    2. **[windows-dev-release.yml](../.github/workflows/windows-dev-release.yml)**（推送 `dev` 命中 `windows/**` 或手动触发）：自动递增 `windows-v<major>.<minor>.<patch+1>-dev.<N>`，打包发布 Velopack `Setup.exe`（含 `.sha256`），经共享并发组 `windows-feed` 更新 `releases.win-x64-dev.json` 与增量 `.nupkg`；
     3. **[windows-release.yml](../.github/workflows/windows-release.yml)**（推送非 dev Tag `windows-v*` 或手动触发）：打包正式版并更新 `releases.win-x64-stable.json` 与增量 `.nupkg`。
 
 ---
@@ -118,8 +118,8 @@ flowchart TD
 
 | 阶段 | 核心交付范围 | 当前状态 |
 | :--- | :--- | :---: |
-| **M0：骨架、技术验证与自动更新闭环** | `windows/` 文档与工程骨架、`Xmusic.Core`（模型/设置/主题/DSP/FFT/SSRF 校验 + xUnit 单测）、WinUI 3 原型（Composition 弹簧系统、`FluidBg.hlsl` + D3D11、封面飞入沉浸页过渡、中英双语校验）、Velopack 双通道红点自动更新与三套 CI 流水线 | 已落盘待 CI 首验 |
-| **M1：核心播放与发现** | WASAPI 共享/独占后端 + MediaFoundation 流式解码 + `AudioStreamCache` + SMTC + 主窗口三区骨架 + 悬浮播控岛 + Win2D 波浪进度条 + 搜索/歌单广场/排行榜 + 沉浸逐字双语歌词 | 待启动 |
+| **M0：骨架、技术验证与自动更新闭环** | `windows/` 文档与工程骨架、`Xmusic.Core`（模型/设置/主题/DSP/FFT/SSRF 校验 + xUnit 单测）、WinUI 3 原型（Composition 弹簧系统、`FluidBg.hlsl` + D3D11、封面飞入沉浸页过渡、中英双语校验）、Velopack 双通道红点自动更新（CDN 代理 + GitHub 回退）与三套 CI 流水线 | 已完成 |
+| **M1：核心播放与发现** | 完整接入 `xmusic_sdk_ffi.dll`（UniFFI C# 绑定 + Fail-Closed SSRF `WindowsHostHttpClient`）+ WASAPI 共享/独占后端 + MediaFoundation 流式解码 + `AudioStreamCache` + SMTC + Win2D 波浪/频谱进度条 + 聚合搜索/歌单广场/排行榜/悬浮队列 + 沉浸双栏同步双语歌词 + 自定义源 URL 导入 | 已落地待 CI 验证 |
 | **M2：曲库、同步与多源** | SQLite WAL 存储 + 6 模块双向云同步 + DPAPI Token + 多自定义源并发切源池 + 本地音乐扫描/拖拽 + 私人电台 + 听歌足迹 + 评论抽屉 | 待启动 |
 | **M3：桌面灵魂与微交互** | Win32 分层穿透桌面悬浮歌词 + Mini Player + 系统托盘 + 全局热键 + `Ctrl+K` 命令面板 + `LikeBurst` / `JellyPill` / `EntranceGate` / `RollingNumber` | 待启动 |
 | **M4：打包、Velopack 热更与精调** | Velopack 双通道红点自动更新 + `windows-dev-release.yml` / `windows-release.yml` + 体积裁剪与后台零空转压测 | 待启动 |
