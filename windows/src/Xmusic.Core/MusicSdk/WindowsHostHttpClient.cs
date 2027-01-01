@@ -30,21 +30,32 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
         {
             handler.ConnectCallback = async (ctx, ct) =>
             {
-                var ips = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct).ConfigureAwait(false);
+                string host = ctx.DnsEndPoint.Host;
+                bool isLiteralIp = IPAddress.TryParse(host.Trim('[', ']'), out _);
+                bool allowTunFakeIp = !isLiteralIp;
+
+                var ips = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
                 if (ips.Length == 0)
                 {
-                    throw new NativeSdkException.Network($"DNS resolved no addresses for {ctx.DnsEndPoint.Host}");
+                    throw new NativeSdkException.Network($"DNS resolved no addresses for {host}");
                 }
                 foreach (var ip in ips)
                 {
-                    var check = ScriptUrlValidator.ValidateIpAddress(ip);
+                    var check = ScriptUrlValidator.ValidateIpAddress(ip, allowTunFakeIp);
                     if (!check.IsAllowed)
                     {
                         throw new NativeSdkException.SsrfBlocked(check.Reason ?? "Blocked IP");
                     }
                 }
 
-                Socket? lastSocket = null;
+                // Prefer IPv4 before IPv6 so broken/blackholed IPv6 TUN routes never stall playback
+                Array.Sort(ips, static (a, b) =>
+                {
+                    int rankA = a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1;
+                    int rankB = b.AddressFamily == AddressFamily.InterNetwork ? 0 : 1;
+                    return rankA.CompareTo(rankB);
+                });
+
                 Exception? lastError = null;
                 foreach (var ip in ips)
                 {
@@ -54,17 +65,29 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
                     };
                     try
                     {
-                        await socket.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), ct).ConfigureAwait(false);
+                        if (ips.Length > 1)
+                        {
+                            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            attemptCts.CancelAfter(TimeSpan.FromSeconds(8));
+                            await socket.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), attemptCts.Token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await socket.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), ct).ConfigureAwait(false);
+                        }
                         return new NetworkStream(socket, ownsSocket: true);
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
                         lastError = ex;
-                        lastSocket = socket;
                         socket.Dispose();
                     }
+                    catch
+                    {
+                        socket.Dispose();
+                        throw;
+                    }
                 }
-                _ = lastSocket;
                 throw new NativeSdkException.Network(lastError?.Message ?? "TCP connect failed");
             };
         }
@@ -100,7 +123,6 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
         uint timeoutMs = request.timeoutMs is > 0 and <= 120_000 ? request.timeoutMs : 20_000;
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs));
 
-        var client = request.enforceSsrf ? PublicSsrfClient : DirectClient;
         string currentUrl = request.url;
         var currentMethod = MapMethod(request.method);
         byte[]? currentBody = request.body;
@@ -125,6 +147,13 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
             {
                 throw new NativeSdkException.InvalidInput($"Disallowed scheme: {uri.Scheme}");
             }
+
+            // When Windows routes this URL through a configured local system proxy (e.g. 127.0.0.1:7897),
+            // SocketsHttpHandler passes the proxy endpoint to ConnectCallback. Static SSRF checks above
+            // have already validated the target URL (and every redirect), so bypass ConnectCallback like
+            // AndroidHostHttpClient's isDirectConnection guard.
+            bool usesSystemProxy = request.enforceSsrf && IsRoutedThroughSystemProxy(uri);
+            var client = (request.enforceSsrf && !usesSystemProxy) ? PublicSsrfClient : DirectClient;
 
             using var msg = new HttpRequestMessage(currentMethod, uri);
             string? contentType = null;
@@ -214,6 +243,21 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
             ms.Write(buffer, 0, read);
         }
         return ms.ToArray();
+    }
+
+    private static bool IsRoutedThroughSystemProxy(Uri uri)
+    {
+        try
+        {
+            var proxy = HttpClient.DefaultProxy;
+            if (proxy is null || proxy.IsBypassed(uri)) return false;
+            var proxyUri = proxy.GetProxy(uri);
+            return proxyUri is not null && !Uri.Equals(proxyUri, uri);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static HttpMethod MapMethod(NativeHttpMethod m) => m switch

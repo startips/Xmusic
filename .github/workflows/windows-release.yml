@@ -87,7 +87,7 @@ jobs:
             -p:Version="${env:RELEASE_VERSION}" `
             -o windows/build/publish-x64
 
-          foreach ($req in @("Xmusic.exe", "resources.pri", "Microsoft.UI.Xaml.dll", "Microsoft.Graphics.Canvas.dll", "xmusic_sdk_ffi.dll")) {
+          foreach ($req in @("Xmusic.exe", "resources.pri", "Assets/Xmusic.ico", "Assets/XmusicLogo.png", "Microsoft.UI.Xaml.dll", "Microsoft.Graphics.Canvas.dll", "xmusic_sdk_ffi.dll")) {
             $p = Join-Path "windows/build/publish-x64" $req
             if (-not (Test-Path $p)) { throw "Missing required unpackaged runtime asset: $req" }
           }

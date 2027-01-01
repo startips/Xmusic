@@ -155,7 +155,13 @@ public sealed class MusicSdkService : IDisposable
     public Task<string> LoadCustomSourceFromUrlAsync(string scriptUrl, ulong timeoutMs = 15_000) =>
         Task.Run(async () =>
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            using var handler = new SocketsHttpHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.All,
+                ConnectTimeout = TimeSpan.FromSeconds(15),
+            };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Xmusic/0.1");
             string script = await http.GetStringAsync(scriptUrl).ConfigureAwait(false);
             return LoadCustomSourceScript(script, timeoutMs);
         });

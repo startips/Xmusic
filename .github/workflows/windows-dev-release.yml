@@ -117,7 +117,7 @@ jobs:
           # Verify self-contained WinUI 3 runtime, compiled XBF, and PRI resources are present before packaging
           Write-Host "==> Key runtime files in windows/build/publish-x64:"
           Get-ChildItem -Path windows/build/publish-x64 -Include *.exe,*.pri,*.xbf,*.manifest,Microsoft.UI.Xaml.dll,Microsoft.Graphics.Canvas.dll,xmusic_sdk_ffi.dll -Recurse | ForEach-Object { Write-Host "  $($_.FullName)" }
-          foreach ($req in @("Xmusic.exe", "resources.pri", "App.xbf", "MainWindow.xbf", "Microsoft.UI.Xaml.dll", "Microsoft.Graphics.Canvas.dll", "xmusic_sdk_ffi.dll")) {
+          foreach ($req in @("Xmusic.exe", "resources.pri", "App.xbf", "MainWindow.xbf", "Assets/Xmusic.ico", "Assets/XmusicLogo.png", "Microsoft.UI.Xaml.dll", "Microsoft.Graphics.Canvas.dll", "xmusic_sdk_ffi.dll")) {
             $p = Join-Path "windows/build/publish-x64" $req
             if (-not (Test-Path $p)) { throw "Missing required unpackaged runtime asset: $req" }
           }

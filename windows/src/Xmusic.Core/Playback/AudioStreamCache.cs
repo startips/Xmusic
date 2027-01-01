@@ -11,13 +11,17 @@ namespace Xmusic.Core.Playback;
 /// </summary>
 public sealed class AudioStreamCache
 {
+    private const int MaxRedirects = 5;
+
     private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
     {
+        AllowAutoRedirect = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        ConnectTimeout = TimeSpan.FromSeconds(20),
         AutomaticDecompression = DecompressionMethods.None,
     })
     {
-        Timeout = TimeSpan.FromSeconds(45),
+        Timeout = Timeout.InfiniteTimeSpan,
     };
 
     private static readonly HashSet<HttpStatusCode> FastFailStatuses =
@@ -91,36 +95,100 @@ public sealed class AudioStreamCache
 
     private async Task<string> DownloadInternalAsync(string cacheKey, string url, CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Xmusic/0.1");
-
-        using var resp = await SharedHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (FastFailStatuses.Contains(resp.StatusCode))
-        {
-            throw new HttpRequestException($"Audio stream rejected with HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
-        }
-        resp.EnsureSuccessStatusCode();
-
-        string ext = GuessExtension(url, resp.Content.Headers.ContentType?.MediaType);
-        string finalPath = Path.Combine(_cacheDir, cacheKey + ext);
-        string tempPath = Path.Combine(_cacheDir, cacheKey + ".part." + Guid.NewGuid().ToString("N")[..8]);
-
+        string currentUrl = url;
+        HttpResponseMessage? resp = null;
         try
         {
-            await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            for (int hop = 0; hop <= MaxRedirects; hop++)
             {
-                await netStream.CopyToAsync(fs, ct).ConfigureAwait(false);
+                if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri)
+                    || (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new HttpRequestException($"Unsupported audio stream URL: {currentUrl}");
+                }
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+                req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Xmusic/0.1");
+
+                using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                headersCts.CancelAfter(TimeSpan.FromSeconds(25));
+
+                resp = await SharedHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headersCts.Token).ConfigureAwait(false);
+                int code = (int)resp.StatusCode;
+                if (code is 301 or 302 or 303 or 307 or 308 && resp.Headers.Location is { } loc)
+                {
+                    if (hop == MaxRedirects)
+                    {
+                        throw new HttpRequestException("Too many redirects while fetching audio stream");
+                    }
+                    var nextUri = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
+                    currentUrl = nextUri.AbsoluteUri;
+                    resp.Dispose();
+                    resp = null;
+                    continue;
+                }
+                break;
             }
 
-            File.Move(tempPath, finalPath, overwrite: true);
-            EvictIfNeeded();
-            return finalPath;
+            if (resp is null)
+            {
+                throw new HttpRequestException("Failed to obtain audio stream response");
+            }
+
+            if (FastFailStatuses.Contains(resp.StatusCode))
+            {
+                throw new HttpRequestException($"Audio stream rejected with HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
+            }
+            resp.EnsureSuccessStatusCode();
+
+            string? mime = resp.Content.Headers.ContentType?.MediaType;
+            if (!string.IsNullOrWhiteSpace(mime)
+                && (mime.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
+                    || mime.Contains("json", StringComparison.OrdinalIgnoreCase)
+                    || mime.Contains("xml", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new HttpRequestException($"Audio CDN returned non-audio content ({mime})");
+            }
+
+            string ext = GuessExtension(currentUrl, mime);
+            string finalPath = Path.Combine(_cacheDir, cacheKey + ext);
+            string tempPath = Path.Combine(_cacheDir, cacheKey + ".part." + Guid.NewGuid().ToString("N")[..8]);
+
+            try
+            {
+                long written = 0;
+                await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+                await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                {
+                    byte[] buffer = new byte[65536];
+                    while (true)
+                    {
+                        int read = await netStream.ReadAsync(buffer, ct).ConfigureAwait(false);
+                        if (read == 0) break;
+                        await fs.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                        written += read;
+                    }
+                }
+
+                if (written < 1024)
+                {
+                    throw new HttpRequestException($"Audio stream response too small ({written} bytes)");
+                }
+
+                File.Move(tempPath, finalPath, overwrite: true);
+                EvictIfNeeded();
+                return finalPath;
+            }
+            catch
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                throw;
+            }
         }
-        catch
+        finally
         {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-            throw;
+            resp?.Dispose();
         }
     }
 

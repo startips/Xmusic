@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
+        TrySetWindowIconAndLogo();
         TrySetMicaBackdrop();
 
         SearchResultsList.ItemsSource = _searchRows;
@@ -94,7 +95,11 @@ public sealed partial class MainWindow : Window
 
         _audio.PlaybackStateChanged += playing => DispatcherQueue.TryEnqueue(() => OnPlaybackStateChanged(playing));
         _audio.TrackEnded += () => DispatcherQueue.TryEnqueue(PlayNextAuto);
-        _audio.PlaybackError += err => DispatcherQueue.TryEnqueue(() => ShowToast($"Playback error: {err}"));
+        _audio.PlaybackError += err => DispatcherQueue.TryEnqueue(() =>
+        {
+            Program.LogCrash("PlaybackError", new InvalidOperationException(err));
+            ShowToast($"Playback error: {err}", durationSec: 4.5);
+        });
 
         if (_smtc is not null)
         {
@@ -122,6 +127,28 @@ public sealed partial class MainWindow : Window
         RefreshUpdateUi();
         _updater.StartBackgroundCheckIfNeeded();
         _ = LoadSavedCustomSourceIfPresentAsync();
+    }
+
+    private void TrySetWindowIconAndLogo()
+    {
+        try
+        {
+            string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Xmusic.ico");
+            if (File.Exists(icoPath))
+            {
+                AppWindow?.SetIcon(icoPath);
+            }
+
+            string pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "XmusicLogo.png");
+            if (File.Exists(pngPath))
+            {
+                SidebarLogoImage.Source = new BitmapImage(new Uri(pngPath));
+            }
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("MainWindow.TrySetWindowIconAndLogo", ex);
+        }
     }
 
     private void TrySetMicaBackdrop()
@@ -528,10 +555,11 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             if (cts.IsCancellationRequested) return;
+            Program.LogCrash("PlayTrackAsync", ex);
             DockTrackSubtitle.Text = track.Singer;
             ShowToast(string.IsNullOrEmpty(_loadedSourceName)
                 ? "Load a custom music source in Settings to play online tracks"
-                : $"Failed to resolve track: {ex.Message}");
+                : $"Failed to resolve track: {ex.Message}", durationSec: 4.5);
         }
     }
 
@@ -900,7 +928,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void ShowToast(string message)
+    private async void ShowToast(string message, double durationSec = 2.6)
     {
         _toastCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -911,7 +939,7 @@ public sealed partial class MainWindow : Window
         Motion.AnimateOpacity(ToastBanner, 1f, durationMs: 160);
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(2.6), cts.Token);
+            await Task.Delay(TimeSpan.FromSeconds(durationSec), cts.Token);
             Motion.AnimateOpacity(ToastBanner, 0f, durationMs: 180);
             await Task.Delay(200, cts.Token);
             ToastBanner.Visibility = Visibility.Collapsed;

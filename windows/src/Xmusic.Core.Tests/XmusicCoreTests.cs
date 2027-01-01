@@ -89,6 +89,7 @@ public sealed class XmusicCoreTests
     [InlineData("http://100.64.0.1/cgnat", false)]
     [InlineData("http://169.254.169.254/latest/meta-data", false)]
     [InlineData("http://192.168.1.1/admin", false)]
+    [InlineData("http://198.18.0.1/fakeip-literal", false)]
     [InlineData("http://[fc00::1]/ula", false)]
     [InlineData("http://[fe80::1%25eth0]/zone", false)]
     [InlineData("http://printer.local/status", false)]
@@ -104,6 +105,27 @@ public sealed class XmusicCoreTests
     {
         var mapped = IPAddress.Parse("::ffff:127.0.0.1");
         Assert.False(ScriptUrlValidator.ValidateIpAddress(mapped).IsAllowed);
+    }
+
+    [Fact]
+    public void ScriptUrlValidator_AllowsDnsResolvedTunFakeIp_WhileBlockingLiteralsAndOtherUla()
+    {
+        var fakeV4 = IPAddress.Parse("198.18.0.42");
+        Assert.False(ScriptUrlValidator.ValidateIpAddress(fakeV4, allowTunFakeIp: false).IsAllowed);
+        Assert.True(ScriptUrlValidator.ValidateIpAddress(fakeV4, allowTunFakeIp: true).IsAllowed);
+
+        var fakeV6Clash = IPAddress.Parse("fc00::42");
+        Assert.False(ScriptUrlValidator.ValidateIpAddress(fakeV6Clash, allowTunFakeIp: false).IsAllowed);
+        Assert.True(ScriptUrlValidator.ValidateIpAddress(fakeV6Clash, allowTunFakeIp: true).IsAllowed);
+
+        var fakeV6Legacy = IPAddress.Parse("fdfe:dcba:9876::1");
+        Assert.False(ScriptUrlValidator.ValidateIpAddress(fakeV6Legacy, allowTunFakeIp: false).IsAllowed);
+        Assert.True(ScriptUrlValidator.ValidateIpAddress(fakeV6Legacy, allowTunFakeIp: true).IsAllowed);
+
+        // Non-Fake-IP ULA and loopback must remain blocked even when allowTunFakeIp is true
+        Assert.False(ScriptUrlValidator.ValidateIpAddress(IPAddress.Parse("fd12:3456:789a::1"), allowTunFakeIp: true).IsAllowed);
+        Assert.False(ScriptUrlValidator.ValidateIpAddress(IPAddress.Parse("127.0.0.1"), allowTunFakeIp: true).IsAllowed);
+        Assert.False(ScriptUrlValidator.ValidateIpAddress(IPAddress.Parse("64:ff9b::10.0.0.1"), allowTunFakeIp: true).IsAllowed);
     }
 
     [Fact]
