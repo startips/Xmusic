@@ -3,6 +3,8 @@ using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
 using Xmusic.Core.Playback;
 using Xmusic.Core.Security;
+using Xmusic.Core.Storage;
+using Xmusic.Core.Sync;
 using Xmusic.Core.Theme;
 using Xunit;
 
@@ -176,5 +178,72 @@ public sealed class XmusicCoreTests
             Qualities: [new QualityInfo("128k"), new QualityInfo("320k"), new QualityInfo("flac24bit")]
         );
         Assert.Equal("HR", track.BestQualityBadge?.Text);
+    }
+
+    [Fact]
+    public void StorageEngine_RoundTripsInlineAndOverflowBlobs_AndPlaylists()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "xmusic_win_test_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            using var storage = new XmusicStorageEngine(tempDir);
+            storage.SetItem("small", "hello-xmusic");
+            Assert.Equal("hello-xmusic", storage.GetItem("small"));
+
+            // > 262,144 chars triggers file blob overflow into xmusic_kv_blobs/
+            string huge = new string('X', XmusicStorageEngine.InlineMaxChars + 512);
+            storage.SetItem("huge_key", huge);
+            Assert.Equal(huge, storage.GetItem("huge_key"));
+            Assert.NotEmpty(Directory.GetFiles(Path.Combine(tempDir, XmusicStorageEngine.BlobDirectoryName)));
+
+            var repo = new PlaylistRepository(storage);
+            var t1 = new MusicTrack("wy_100", "wy", "100", "Yellow", "Coldplay", "Parachutes");
+            var t2 = new MusicTrack("tx_200", "tx", "200", "Viva La Vida", "Coldplay");
+
+            Assert.True(repo.ToggleFavorite(t1));
+            Assert.True(repo.IsFavorite("wy_100"));
+            repo.RecordRecentPlay(t1);
+            repo.RecordRecentPlay(t2);
+            Assert.Equal("tx_200", repo.GetTracks(PlaylistRepository.ListIdDefault)[0].Id);
+
+            var custom = repo.CreateUserPlaylist("Road Trip", [t1, t2]);
+            Assert.Equal(2, repo.GetTrackCount(custom.Id));
+            Assert.True(repo.RenameUserPlaylist(custom.Id, "Night Drive"));
+            Assert.Equal("Night Drive", repo.GetUserPlaylists()[0].Name);
+
+            // Export + import backup round-trip
+            var stats = new ListeningStatsRepository(storage);
+            stats.OnPlaybackTick(t1, 16_000);
+            Assert.Equal(1, stats.GetSnapshot().TotalPlays);
+
+            string backupJson = BackupCodec.ExportAllBackupJson(storage, repo, stats, new AppSettings { ThemeSeedId = "ocean" });
+            Assert.Contains("xmusic_all_v1", backupJson);
+            Assert.Contains("Night Drive", backupJson);
+
+            string restoreDir = Path.Combine(tempDir, "restore");
+            using var storage2 = new XmusicStorageEngine(restoreDir);
+            var repo2 = new PlaylistRepository(storage2);
+            var stats2 = new ListeningStatsRepository(storage2);
+            var (plCount, settingsRestored) = BackupCodec.ImportBackupJson(backupJson, storage2, repo2, stats2);
+            Assert.True(plCount >= 3);
+            Assert.True(settingsRestored);
+            Assert.True(repo2.IsFavorite("wy_100"));
+            Assert.Equal(1, stats2.GetSnapshot().TotalPlays);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void SyncClient_EnforcesHttpsForPublicServers_AllowsLanHttp()
+    {
+        Assert.Equal("https://sync.example.com", XmusicSyncClient.NormalizeServerUrl("sync.example.com/"));
+        Assert.Equal("http://192.168.1.50:8787", XmusicSyncClient.NormalizeServerUrl("http://192.168.1.50:8787/"));
+        Assert.Equal("http://localhost:8787", XmusicSyncClient.NormalizeServerUrl("http://localhost:8787"));
+        Assert.Throws<ArgumentException>(() => XmusicSyncClient.NormalizeServerUrl("http://sync.example.com"));
+        Assert.Equal("wss://sync.example.com/api/v1/ws", XmusicSyncClient.ToWebSocketUrl("https://sync.example.com"));
+        Assert.Equal("ws://192.168.1.50:8787/api/v1/ws", XmusicSyncClient.ToWebSocketUrl("http://192.168.1.50:8787"));
     }
 }

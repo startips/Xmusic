@@ -17,13 +17,20 @@ public sealed partial class FluidBgView : Grid
 {
     private static readonly Color BaseColor = Color.FromArgb(255, 14, 22, 19);
 
-    private static readonly (byte R, byte G, byte B, byte A)[] OrbColors =
+    private readonly (byte R, byte G, byte B, byte A)[] _orbColors =
     [
-        (76, 176, 125, 175),  // Emerald Mint
+        (76, 176, 125, 175),  // Primary Accent Orb
         (41, 112, 143, 160),  // Deep Teal
         (28, 79, 71, 178),    // Forest Slate
-        (107, 184, 148, 122), // Soft Jade Highlight
+        (107, 184, 148, 122), // Soft Highlight
     ];
+
+    public void SetAccentColor(byte r, byte g, byte b)
+    {
+        _orbColors[0] = (r, g, b, 175);
+        _orbColors[3] = ((byte)Math.Min(255, r + 30), (byte)Math.Min(255, g + 16), (byte)Math.Min(255, b + 20), 125);
+        if (_isVisible) RequestRedraw();
+    }
 
     private readonly CanvasControl _canvas = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -115,7 +122,7 @@ public sealed partial class FluidBgView : Grid
 
             foreach (var orb in orbs)
             {
-                var (r, g, b, a) = OrbColors[orb.ColorIdx];
+                var (r, g, b, a) = _orbColors[orb.ColorIdx];
                 CanvasGradientStop[] stops =
                 [
                     new CanvasGradientStop { Position = 0.0f, Color = Color.FromArgb(a, r, g, b) },

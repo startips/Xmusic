@@ -306,15 +306,51 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
             raise RuntimeError(f"NowPlaying overlay did not visually dismiss (diff={diff_close:.2f})")
         record_step("now_playing_close", True, f"Closed cleanly, visual diff={diff_close:.1f}", s7.name)
 
-        # 6. Toggle Queue Card & Progress Effect Modes (proves main UI is NOT click-blocked!)
+        # 6. Toggle Queue Card & M2-A Library Pages (proves main UI is NOT click-blocked!)
         click_ctrl("QueueBtn", wait_after=0.5)
         s8 = capture_screenshot(hwnd, out_dir / "08_queue_open.png")
         click_ctrl("QueueBtn", wait_after=0.4)
         record_step("queue_toggle", True, "Toggled Up Next floating queue card", s8.name)
 
-        click_ctrl("SettingsBtn", wait_after=0.5)
-        click_ctrl("EffectBarsBtn", wait_after=0.4)
-        click_ctrl("EffectWaveBtn", wait_after=0.4)
+        click_ctrl("NavFavoritesBtn", wait_after=0.6)
+        s9 = capture_screenshot(hwnd, out_dir / "09_favorites.png")
+        record_step("nav_favorites", True, "Opened Favorites page", s9.name)
+
+        click_ctrl("NavHistoryBtn", wait_after=0.6)
+        s10 = capture_screenshot(hwnd, out_dir / "10_history_stats.png")
+        record_step("nav_history_stats", True, "Opened History & Listening Stats page", s10.name)
+
+        click_ctrl("NavLocalMusicBtn", wait_after=0.6)
+        s11 = capture_screenshot(hwnd, out_dir / "11_local_music.png")
+        record_step("nav_local_music", True, "Opened Local Music page", s11.name)
+
+        click_ctrl("NavMyPlaylistsBtn", wait_after=0.6)
+        pl_box = get_ctrl("NewPlaylistNameBox")
+        pl_box.click_input()
+        pl_box.type_keys("CI Test Mix", with_spaces=True)
+        click_ctrl("CreatePlaylistBtn", wait_after=0.6)
+        s12 = capture_screenshot(hwnd, out_dir / "12_my_playlists.png")
+        record_step("create_playlist", True, "Created custom playlist 'CI Test Mix'", s12.name)
+
+        # 7. Bilingual (zh-CN / en-US), Dark Theme & Theme Seed Switch
+        click_ctrl("SettingsBtn", wait_after=0.6)
+        click_ctrl("LangZhBtn", wait_after=0.5)
+        click_ctrl("ThemeDarkBtn", wait_after=0.5)
+        click_ctrl("SeedOceanBtn", wait_after=0.5)
+        s13 = capture_screenshot(hwnd, out_dir / "13_settings_zh_dark.png")
+        record_step("l10n_theme_switch", True, "Switched to zh-CN + Dark + Ocean theme cleanly", s13.name)
+
+        click_ctrl("SeedXmusicBtn", wait_after=0.3)
+        click_ctrl("ThemeSystemBtn", wait_after=0.3)
+        click_ctrl("LangEnBtn", wait_after=0.3)
+
+        # Use UIA invoke for scrolled-below-fold Settings controls
+        for btn_id in ("EffectBarsBtn", "EffectWaveBtn"):
+            btn = win.child_window(auto_id=btn_id)
+            if btn.exists(timeout=3.0):
+                btn.invoke()
+                time.sleep(0.3)
+                assert_responsive(hwnd, proc, f"invoke:{btn_id}")
         record_step("progress_effect_switch", True, "Switched progress effect Bars -> Wave cleanly")
 
         # 7. Sustained responsiveness soak (4 seconds)

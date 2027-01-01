@@ -130,9 +130,11 @@ public sealed partial class MainWindow : Window
             _audio.Dispose();
             _smtc?.Dispose();
             _sdk.Dispose();
+            DisposeM2AResources();
         };
 
         InitSdkStatus();
+        InitializeM2AStorageAndState();
         RefreshMotionTelemetry();
         RefreshEffectButtons();
         RefreshUpdateUi();
@@ -288,6 +290,8 @@ public sealed partial class MainWindow : Window
         SearchPage.Visibility = activePage == SearchPage ? Visibility.Visible : Visibility.Collapsed;
         SongListsPage.Visibility = activePage == SongListsPage ? Visibility.Visible : Visibility.Collapsed;
         LeaderboardsPage.Visibility = activePage == LeaderboardsPage ? Visibility.Visible : Visibility.Collapsed;
+        LibraryPage.Visibility = activePage == LibraryPage ? Visibility.Visible : Visibility.Collapsed;
+        HistoryStatsPage.Visibility = activePage == HistoryStatsPage ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = activePage == SettingsPage ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -638,6 +642,10 @@ public sealed partial class MainWindow : Window
         _lyricRows.Clear();
         _lastUiPhase = $"PlayTrack:{track.Source}";
         Program.LogInfo("Play", $"Requesting track '{track.Name}' ({track.Source}/{track.Id})");
+        _playlists?.RecordRecentPlay(track);
+        _stats?.OnTrackSessionStarted(track.Id);
+        _lastStatsTickMs = Environment.TickCount64;
+        RefreshFavoriteButtonState();
 
         DockTrackTitle.Text = track.Name;
         DockTrackSubtitle.Text = $"{track.Singer} · Resolving…";
@@ -650,7 +658,15 @@ public sealed partial class MainWindow : Window
         DockCoverImage.Source = art;
         NowPlayingCoverImage.Source = art;
 
-        _smtc?.UpdateMetadata(track);
+        try { _smtc?.UpdateMetadata(track); } catch { }
+
+        // Local audio file playback bypasses online SDK URL resolution
+        if (!string.IsNullOrWhiteSpace(track.LocalPath) && File.Exists(track.LocalPath))
+        {
+            DockTrackSubtitle.Text = $"{track.Singer} · LOCAL";
+            _audio.PlayLocalFile(track.LocalPath);
+            return;
+        }
 
         // Fetch lyrics concurrently
         _ = LoadLyricsForTrackAsync(track, cts.Token);
@@ -728,6 +744,14 @@ public sealed partial class MainWindow : Window
     {
         _lastUiPhase = "ProgressTick";
         Volatile.Write(ref _lastUiHeartbeatMs, Environment.TickCount64);
+
+        if (_isPlaying && _currentTrack is not null)
+        {
+            long nowMs = Environment.TickCount64;
+            long deltaMs = _lastStatsTickMs > 0 ? Math.Clamp(nowMs - _lastStatsTickMs, 0, 500) : 33;
+            _lastStatsTickMs = nowMs;
+            _stats?.OnPlaybackTick(_currentTrack, deltaMs);
+        }
 
         double pos = _audio.PositionSeconds;
         double dur = _audio.DurationSeconds;
@@ -829,13 +853,9 @@ public sealed partial class MainWindow : Window
     private void OnCyclePlayModeClick(object sender, RoutedEventArgs e)
     {
         _playMode = PlaybackQueuePlanner.CyclePlayMode(_playMode);
-        PlayModeIcon.Glyph = _playMode switch
-        {
-            PlayMode.Random => "\uE8B1",
-            PlayMode.SingleLoop => "\uE8ED",
-            PlayMode.ListOrder => "\uE8FD",
-            _ => "\uE8EE",
-        };
+        UpdatePlayModeIcon();
+        _settings = _settings with { WinPlayMode = _playMode };
+        SaveAppSettings(markSyncDirty: false);
         ShowToast($"Play mode: {_playMode}");
     }
 
@@ -861,7 +881,10 @@ public sealed partial class MainWindow : Window
 
     private void OnWasapiExclusiveToggled(object sender, RoutedEventArgs e)
     {
+        if (_isSyncingSettingsControls) return;
         _audio.SetOutputConfiguration(deviceId: null, exclusiveMode: WasapiExclusiveToggle.IsOn);
+        _settings = _settings with { WinWasapiExclusive = WasapiExclusiveToggle.IsOn };
+        SaveAppSettings(markSyncDirty: false);
     }
 
     private void OnSelectEffectWave(object sender, RoutedEventArgs e) => SetProgressEffect(ProgressEffect.Wave);
@@ -875,6 +898,11 @@ public sealed partial class MainWindow : Window
         DockProgressBar.ForceRedraw();
         NowPlayingProgressBar.ForceRedraw();
         RefreshEffectButtons();
+        if (!_isSyncingSettingsControls)
+        {
+            _settings = _settings with { WinProgressEffect = effect };
+            SaveAppSettings(markSyncDirty: false);
+        }
     }
 
     private void RefreshEffectButtons()
@@ -894,8 +922,11 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleMotionClick(object sender, RoutedEventArgs e)
     {
-        Motion.Apply(Motion.Style == InterfaceMotion.Lively ? InterfaceMotion.Calm : InterfaceMotion.Lively);
+        var next = Motion.Style == InterfaceMotion.Lively ? InterfaceMotion.Calm : InterfaceMotion.Lively;
+        Motion.Apply(next);
         RefreshMotionTelemetry();
+        _settings = _settings with { WinInterfaceMotion = next };
+        SaveAppSettings(markSyncDirty: false);
     }
 
     // MARK: - Velopack Updates

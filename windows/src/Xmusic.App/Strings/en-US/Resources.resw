@@ -12,67 +12,37 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="AppName" xml:space="preserve">
-    <value>Xmusic</value>
-  </data>
-  <data name="NavSearch" xml:space="preserve">
-    <value>Search</value>
-  </data>
-  <data name="NavPlaylists" xml:space="preserve">
-    <value>Playlists</value>
-  </data>
-  <data name="NavPrivateRadio" xml:space="preserve">
-    <value>Private Radio</value>
-  </data>
-  <data name="NavSettings" xml:space="preserve">
-    <value>Settings</value>
-  </data>
-  <data name="MotionLively" xml:space="preserve">
-    <value>Lively</value>
-  </data>
-  <data name="MotionCalm" xml:space="preserve">
-    <value>Calm</value>
-  </data>
-  <data name="UpdateCheck" xml:space="preserve">
-    <value>Check for Updates</value>
-  </data>
-  <data name="UpdateChannelStable" xml:space="preserve">
-    <value>Stable</value>
-  </data>
-  <data name="UpdateChannelDev" xml:space="preserve">
-    <value>Dev Preview</value>
-  </data>
-  <data name="UpdateNow" xml:space="preserve">
-    <value>Update Now</value>
-  </data>
-  <data name="UpdateRestartToApply" xml:space="preserve">
-    <value>Restart to Update</value>
-  </data>
-  <data name="UpdateAutoCheck" xml:space="preserve">
-    <value>Automatically check for updates</value>
-  </data>
-  <data name="UpdateAutoDownloadOnQuit" xml:space="preserve">
-    <value>Download in background and install on quit</value>
-  </data>
-  <data name="UpdateStatusUpToDate" xml:space="preserve">
-    <value>You're up to date</value>
-  </data>
-  <data name="NavLeaderboards" xml:space="preserve">
-    <value>Leaderboards</value>
-  </data>
-  <data name="QueueUpNext" xml:space="preserve">
-    <value>Up Next</value>
-  </data>
-  <data name="ProgressEffectWave" xml:space="preserve">
-    <value>Wave</value>
-  </data>
-  <data name="ProgressEffectBars" xml:space="preserve">
-    <value>Spectrum</value>
-  </data>
-  <data name="ProgressEffectOff" xml:space="preserve">
-    <value>Static</value>
-  </data>
-  <data name="WasapiExclusive" xml:space="preserve">
-    <value>WASAPI Exclusive Mode</value>
-  </data>
+  <data name="AppName" xml:space="preserve"><value>Xmusic</value></data>
+  <data name="NavSearch" xml:space="preserve"><value>Search</value></data>
+  <data name="NavPlaylists" xml:space="preserve"><value>Song Lists</value></data>
+  <data name="NavLeaderboards" xml:space="preserve"><value>Leaderboards</value></data>
+  <data name="NavPrivateRadio" xml:space="preserve"><value>Private Radio</value></data>
+  <data name="NavFavorites" xml:space="preserve"><value>Favorites</value></data>
+  <data name="NavHistory" xml:space="preserve"><value>History &amp; Stats</value></data>
+  <data name="NavLocalMusic" xml:space="preserve"><value>Local Music</value></data>
+  <data name="NavMyPlaylists" xml:space="preserve"><value>My Playlists</value></data>
+  <data name="NavSettings" xml:space="preserve"><value>Settings</value></data>
+  <data name="SectionDiscover" xml:space="preserve"><value>DISCOVER</value></data>
+  <data name="SectionLibrary" xml:space="preserve"><value>LIBRARY</value></data>
+  <data name="MotionLively" xml:space="preserve"><value>Lively</value></data>
+  <data name="MotionCalm" xml:space="preserve"><value>Calm</value></data>
+  <data name="UpdateCheck" xml:space="preserve"><value>Check for Updates</value></data>
+  <data name="UpdateChannelStable" xml:space="preserve"><value>Stable</value></data>
+  <data name="UpdateChannelDev" xml:space="preserve"><value>Dev Preview</value></data>
+  <data name="UpdateNow" xml:space="preserve"><value>Update Now</value></data>
+  <data name="UpdateRestartToApply" xml:space="preserve"><value>Restart to Update</value></data>
+  <data name="UpdateAutoCheck" xml:space="preserve"><value>Automatically check for updates</value></data>
+  <data name="UpdateAutoDownloadOnQuit" xml:space="preserve"><value>Download in background and install on quit</value></data>
+  <data name="UpdateStatusUpToDate" xml:space="preserve"><value>You're up to date</value></data>
+  <data name="QueueUpNext" xml:space="preserve"><value>Up Next</value></data>
+  <data name="ProgressEffectWave" xml:space="preserve"><value>Wave</value></data>
+  <data name="ProgressEffectBars" xml:space="preserve"><value>Spectrum</value></data>
+  <data name="ProgressEffectOff" xml:space="preserve"><value>Static</value></data>
+  <data name="WasapiExclusive" xml:space="preserve"><value>WASAPI Exclusive Mode</value></data>
+  <data name="AppearanceTitle" xml:space="preserve"><value>Appearance &amp; Language</value></data>
+  <data name="EqTitle" xml:space="preserve"><value>Equalizer &amp; Audio DSP</value></data>
+  <data name="CloudSyncTitle" xml:space="preserve"><value>Cloud Sync &amp; Backup</value></data>
+  <data name="CustomSourceTitle" xml:space="preserve"><value>Custom Music Sources (QuickJS-NG)</value></data>
+  <data name="CreatePlaylist" xml:space="preserve"><value>New Playlist</value></data>
+  <data name="ScanLocalFolder" xml:space="preserve"><value>Add Folder</value></data>
 </root>

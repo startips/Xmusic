@@ -12,67 +12,37 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="AppName" xml:space="preserve">
-    <value>Xmusic</value>
-  </data>
-  <data name="NavSearch" xml:space="preserve">
-    <value>搜索</value>
-  </data>
-  <data name="NavPlaylists" xml:space="preserve">
-    <value>歌单广场</value>
-  </data>
-  <data name="NavPrivateRadio" xml:space="preserve">
-    <value>私人电台</value>
-  </data>
-  <data name="NavSettings" xml:space="preserve">
-    <value>设置</value>
-  </data>
-  <data name="MotionLively" xml:space="preserve">
-    <value>灵动</value>
-  </data>
-  <data name="MotionCalm" xml:space="preserve">
-    <value>克制</value>
-  </data>
-  <data name="UpdateCheck" xml:space="preserve">
-    <value>检查更新</value>
-  </data>
-  <data name="UpdateChannelStable" xml:space="preserve">
-    <value>稳定版</value>
-  </data>
-  <data name="UpdateChannelDev" xml:space="preserve">
-    <value>开发版</value>
-  </data>
-  <data name="UpdateNow" xml:space="preserve">
-    <value>立即更新</value>
-  </data>
-  <data name="UpdateRestartToApply" xml:space="preserve">
-    <value>重启并更新</value>
-  </data>
-  <data name="UpdateAutoCheck" xml:space="preserve">
-    <value>自动检查更新</value>
-  </data>
-  <data name="UpdateAutoDownloadOnQuit" xml:space="preserve">
-    <value>后台自动下载并在退出应用时安装</value>
-  </data>
-  <data name="UpdateStatusUpToDate" xml:space="preserve">
-    <value>已是最新版本</value>
-  </data>
-  <data name="NavLeaderboards" xml:space="preserve">
-    <value>排行榜</value>
-  </data>
-  <data name="QueueUpNext" xml:space="preserve">
-    <value>待播清单</value>
-  </data>
-  <data name="ProgressEffectWave" xml:space="preserve">
-    <value>液态波浪</value>
-  </data>
-  <data name="ProgressEffectBars" xml:space="preserve">
-    <value>频谱胶囊</value>
-  </data>
-  <data name="ProgressEffectOff" xml:space="preserve">
-    <value>静态细条</value>
-  </data>
-  <data name="WasapiExclusive" xml:space="preserve">
-    <value>WASAPI 独占模式</value>
-  </data>
+  <data name="AppName" xml:space="preserve"><value>Xmusic</value></data>
+  <data name="NavSearch" xml:space="preserve"><value>搜索</value></data>
+  <data name="NavPlaylists" xml:space="preserve"><value>歌单广场</value></data>
+  <data name="NavLeaderboards" xml:space="preserve"><value>排行榜</value></data>
+  <data name="NavPrivateRadio" xml:space="preserve"><value>私人电台</value></data>
+  <data name="NavFavorites" xml:space="preserve"><value>我喜欢的音乐</value></data>
+  <data name="NavHistory" xml:space="preserve"><value>听歌足迹</value></data>
+  <data name="NavLocalMusic" xml:space="preserve"><value>本地音乐</value></data>
+  <data name="NavMyPlaylists" xml:space="preserve"><value>自建歌单</value></data>
+  <data name="NavSettings" xml:space="preserve"><value>设置</value></data>
+  <data name="SectionDiscover" xml:space="preserve"><value>发现音乐</value></data>
+  <data name="SectionLibrary" xml:space="preserve"><value>我的曲库</value></data>
+  <data name="MotionLively" xml:space="preserve"><value>灵动</value></data>
+  <data name="MotionCalm" xml:space="preserve"><value>克制</value></data>
+  <data name="UpdateCheck" xml:space="preserve"><value>检查更新</value></data>
+  <data name="UpdateChannelStable" xml:space="preserve"><value>稳定版</value></data>
+  <data name="UpdateChannelDev" xml:space="preserve"><value>开发版</value></data>
+  <data name="UpdateNow" xml:space="preserve"><value>立即更新</value></data>
+  <data name="UpdateRestartToApply" xml:space="preserve"><value>重启并更新</value></data>
+  <data name="UpdateAutoCheck" xml:space="preserve"><value>自动检查更新</value></data>
+  <data name="UpdateAutoDownloadOnQuit" xml:space="preserve"><value>后台自动下载并在退出应用时安装</value></data>
+  <data name="UpdateStatusUpToDate" xml:space="preserve"><value>已是最新版本</value></data>
+  <data name="QueueUpNext" xml:space="preserve"><value>待播清单</value></data>
+  <data name="ProgressEffectWave" xml:space="preserve"><value>液态波浪</value></data>
+  <data name="ProgressEffectBars" xml:space="preserve"><value>频谱胶囊</value></data>
+  <data name="ProgressEffectOff" xml:space="preserve"><value>静态细条</value></data>
+  <data name="WasapiExclusive" xml:space="preserve"><value>WASAPI 独占模式</value></data>
+  <data name="AppearanceTitle" xml:space="preserve"><value>外观与语言</value></data>
+  <data name="EqTitle" xml:space="preserve"><value>均衡器与音效 DSP</value></data>
+  <data name="CloudSyncTitle" xml:space="preserve"><value>云同步与备份</value></data>
+  <data name="CustomSourceTitle" xml:space="preserve"><value>自定义音源（QuickJS-NG）</value></data>
+  <data name="CreatePlaylist" xml:space="preserve"><value>新建歌单</value></data>
+  <data name="ScanLocalFolder" xml:space="preserve"><value>添加本地目录</value></data>
 </root>

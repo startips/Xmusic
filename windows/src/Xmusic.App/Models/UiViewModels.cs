@@ -58,6 +58,32 @@ public sealed class LeaderboardRowVm
     public LeaderboardRowVm(LeaderboardItem item) => Item = item;
 }
 
+public sealed class UserPlaylistRowVm
+{
+    public string Id { get; }
+    public string Name { get; }
+    public string CountText { get; }
+    public UserPlaylistRowVm(string id, string name, int count)
+    {
+        Id = id;
+        Name = name;
+        CountText = count.ToString();
+    }
+}
+
+public sealed class ArtistStatRowVm
+{
+    public string RankText { get; }
+    public string Singer { get; }
+    public string DetailText { get; }
+    public ArtistStatRowVm(int rank, string singer, int plays, long seconds)
+    {
+        RankText = rank.ToString();
+        Singer = singer;
+        DetailText = $"{plays} plays · {Math.Max(1, seconds / 60)} min";
+    }
+}
+
 public sealed class LyricLineVm : INotifyPropertyChanged
 {
     private static readonly SolidColorBrush ActiveBrush = new(Color.FromArgb(255, 255, 255, 255));
