@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
 
     private readonly ObservableCollection<TrackRowVm> _searchRows = [];
     private readonly ObservableCollection<SongListCardVm> _searchSongListCards = [];
+    private readonly ObservableCollection<SearchTipVm> _searchTipRows = [];
     private readonly ObservableCollection<SongListCardVm> _songListCards = [];
     private readonly ObservableCollection<TrackRowVm> _songListDetailRows = [];
     private readonly ObservableCollection<LeaderboardRowVm> _leaderboardRows = [];
@@ -50,6 +51,9 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<LyricLineVm> _lyricRows = [];
 
     private readonly Dictionary<string, (IReadOnlyList<SongListTag> Hot, IReadOnlyList<SongListTagGroup> Groups)> _songListTagsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IReadOnlyList<string>> _hotSearchCache = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _searchTipsCts;
+    private bool _suppressSearchTips;
 
     private sealed record PreparedNextTrack(string TrackId, string PreferredQuality, string ResolvedQuality, string Url);
     private readonly Dictionary<string, ParsedLyrics> _lyricMemoryCache = new(StringComparer.Ordinal);
@@ -110,7 +114,7 @@ public sealed partial class MainWindow : Window
         _navIdleStyle ??= RootGrid.Resources.TryGetValue("SidebarNavBtnStyle", out var i) ? i as Style : null;
         if (_navActiveStyle is null || _navIdleStyle is null) return;
 
-        Button activeBtn = NavSearchBtn;
+        Button? activeBtn = NavSearchBtn;
         if (activePage == SongListsPage) activeBtn = NavSongListsBtn;
         else if (activePage == LeaderboardsPage) activeBtn = NavLeaderboardsBtn;
         else if (activePage == PrivateRadioPage) activeBtn = NavPrivateRadioBtn;
@@ -121,7 +125,7 @@ public sealed partial class MainWindow : Window
             activeBtn = _activeLibraryMode switch
             {
                 "local" => NavLocalMusicBtn,
-                "playlists" => NavMyPlaylistsBtn,
+                "playlists" => null, // Active state lives on the selected playlist in SidebarPlaylistsPanel
                 _ => NavFavoritesBtn,
             };
         }
@@ -129,12 +133,13 @@ public sealed partial class MainWindow : Window
         Button[] allNav =
         [
             NavSearchBtn, NavSongListsBtn, NavLeaderboardsBtn, NavPrivateRadioBtn,
-            NavFavoritesBtn, NavHistoryBtn, NavLocalMusicBtn, NavMyPlaylistsBtn, SettingsBtn,
+            NavFavoritesBtn, NavHistoryBtn, NavLocalMusicBtn, SettingsBtn,
         ];
         foreach (var btn in allNav)
         {
             btn.Style = btn == activeBtn ? _navActiveStyle : _navIdleStyle;
         }
+        RefreshSidebarPlaylists();
     }
 
     public MainWindow()
@@ -169,12 +174,20 @@ public sealed partial class MainWindow : Window
 
         SearchResultsList.ItemsSource = _searchRows;
         SearchSongListsGrid.ItemsSource = _searchSongListCards;
+        SearchTipsList.ItemsSource = _searchTipRows;
         SongListsGrid.ItemsSource = _songListCards;
         SongListDetailTracks.ItemsSource = _songListDetailRows;
         LeaderboardList.ItemsSource = _leaderboardRows;
         LeaderboardTracksList.ItemsSource = _leaderboardTrackRows;
         QueueListView.ItemsSource = _queueRows;
         LyricListView.ItemsSource = _lyricRows;
+
+        // Scrollbar-free horizontal wheel + left-button drag scrolling on all chip strips
+        HorizontalDragScrollHelper.Attach(SearchSourceScroll);
+        HorizontalDragScrollHelper.Attach(SongListHeaderScroll);
+        HorizontalDragScrollHelper.Attach(SongListHotTagsScroll);
+        HorizontalDragScrollHelper.Attach(LeaderboardHeaderScroll);
+        HorizontalDragScrollHelper.Attach(StatsArtistsScroll);
 
         DockProgressBar.ScaleMultiplier = 1.0f;
         NowPlayingProgressBar.ScaleMultiplier = 1.45f;
@@ -268,11 +281,11 @@ public sealed partial class MainWindow : Window
         RefreshSettingsTabStyles();
         RefreshMotionTelemetry();
         RefreshEffectButtons();
-        RefreshTitleBarAudioBadge();
         RefreshUpdateUi();
         StartUiStallWatchdog();
         _updater.StartBackgroundCheckIfNeeded();
         _ = RunSourceOperationAsync(LoadSavedCustomSourceIfPresentAsync);
+        _ = LoadHotSearchForCurrentSourceAsync();
         _syncClient?.StartIfPaired();
         Program.LogInfo("App", $"MainWindow initialized (v{_updater.CurrentVersion}, sdk={_sdk.CoreVersion})");
     }
@@ -341,7 +354,6 @@ public sealed partial class MainWindow : Window
             if (File.Exists(pngPath))
             {
                 var logoBmp = new BitmapImage(new Uri(pngPath));
-                SidebarLogoImage.Source = logoBmp;
                 AboutLogoImage.Source = logoBmp;
             }
         }
@@ -354,25 +366,12 @@ public sealed partial class MainWindow : Window
     private void ApplyThemeAwareProgressColors()
     {
         bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
-        var seed = XmusicThemeSeeds.Find(_settings.ThemeSeedId);
-        var accent = _settings.DynamicCoverColor && _activeCoverPalette is { } cp
-            ? cp.Accent
-            : new RgbByte(seed.R, seed.G, seed.B);
+        var accent = CoverPaletteCalculator.AdjustForThemeReadability(_effectiveAccentRgb, isLight);
         DockProgressBar.TrackColor = isLight
             ? Color.FromArgb(46, 0, 0, 0)
             : Color.FromArgb(56, 255, 255, 255);
-        DockProgressBar.AccentColor = isLight
-            ? Color.FromArgb(255, (byte)(accent.R * 0.84), (byte)(accent.G * 0.84), (byte)(accent.B * 0.84))
-            : Color.FromArgb(255, accent.R, accent.G, accent.B);
+        DockProgressBar.AccentColor = Color.FromArgb(255, accent.R, accent.G, accent.B);
         DockProgressBar.ForceRedraw();
-    }
-
-    private void RefreshTitleBarAudioBadge()
-    {
-        string mode = _settings.WinWasapiExclusive ? "WASAPI EXCLUSIVE" : "WASAPI · 64-BIT DSP";
-        TitleBarAudioBadgeText.Text = string.IsNullOrWhiteSpace(_loadedSourceName)
-            ? mode
-            : $"{mode} · {_loadedSourceName}";
     }
 
     internal TrackRowVm CreateTrackRowVm(int index, MusicTrack track) =>
@@ -525,9 +524,19 @@ public sealed partial class MainWindow : Window
         }
         if (e.Key == VirtualKey.Escape)
         {
-            if (CommandPaletteOverlay.Visibility == Visibility.Visible)
+            if (PlaylistActionOverlay.Visibility == Visibility.Visible)
+            {
+                ClosePlaylistModal();
+                e.Handled = true;
+            }
+            else if (CommandPaletteOverlay.Visibility == Visibility.Visible)
             {
                 CloseCommandPalette();
+                e.Handled = true;
+            }
+            else if (SearchTipsCard.Visibility == Visibility.Visible)
+            {
+                HideSearchTips();
                 e.Handled = true;
             }
             else if (_isNowPlayingOpen)
@@ -553,25 +562,327 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // MARK: - Search (Songs + Song Lists)
+    // MARK: - Search (Songs + Song Lists + Live Suggestions + Per-Platform Hot Search + History)
+
+    private void HideSearchTips()
+    {
+        try { _searchTipsCts?.Cancel(); } catch { }
+        SearchTipsCard.Visibility = Visibility.Collapsed;
+        SearchTipsList.SelectedIndex = -1;
+    }
+
+    private void OnSearchInputTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressSearchTips) return;
+        string kw = SearchInputBox.Text.Trim();
+        if (kw.Length == 0)
+        {
+            HideSearchTips();
+            _searchRows.Clear();
+            _searchSongListCards.Clear();
+            _lastSearchCount = -1;
+            SearchStatusBanner.Visibility = Visibility.Collapsed;
+            UpdateSearchPlaceholderAndVisibility();
+            return;
+        }
+        _ = FetchSearchTipsDebouncedAsync(kw);
+    }
+
+    private void OnSearchInputGotFocus(object sender, RoutedEventArgs e)
+    {
+        string kw = SearchInputBox.Text.Trim();
+        if (kw.Length > 0 && _searchTipRows.Count > 0 && SearchResultsList.Visibility != Visibility.Visible)
+        {
+            SearchTipsCard.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void OnSearchInputLostFocus(object sender, RoutedEventArgs e)
+    {
+        await Task.Delay(160);
+        if (SearchInputBox.FocusState == FocusState.Unfocused && SearchTipsList.FocusState == FocusState.Unfocused)
+        {
+            SearchTipsCard.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async Task FetchSearchTipsDebouncedAsync(string keyword)
+    {
+        try { _searchTipsCts?.Cancel(); } catch { }
+        try { _searchTipsCts?.Dispose(); } catch { }
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _searchTipsCts = cts;
+        var ct = cts.Token;
+
+        try
+        {
+            await Task.Delay(180, ct);
+            if (ct.IsCancellationRequested) return;
+            var tips = await _sdk.GetSearchTipsAsync(_searchSource, keyword);
+            if (ct.IsCancellationRequested) return;
+            if (!string.Equals(SearchInputBox.Text.Trim(), keyword, StringComparison.Ordinal)) return;
+
+            _searchTipRows.Clear();
+            foreach (string t in tips)
+            {
+                _searchTipRows.Add(new SearchTipVm(t));
+            }
+            SearchTipsList.SelectedIndex = -1;
+            SearchTipsCard.Visibility = _searchTipRows.Count > 0 && SearchInputBox.FocusState != FocusState.Unfocused
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                SearchTipsCard.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void OnSearchTipItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is SearchTipVm tip)
+        {
+            SubmitKeywordSearch(tip.Text);
+        }
+    }
+
+    private void SubmitKeywordSearch(string keyword)
+    {
+        string clean = keyword.Trim();
+        if (clean.Length == 0) return;
+        _suppressSearchTips = true;
+        try
+        {
+            SearchInputBox.Text = clean;
+            SearchInputBox.SelectionStart = clean.Length;
+        }
+        finally
+        {
+            _suppressSearchTips = false;
+        }
+        HideSearchTips();
+        _ = PerformSearchAsync();
+    }
 
     private void OnSearchBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Key == VirtualKey.Down && SearchTipsCard.Visibility == Visibility.Visible && _searchTipRows.Count > 0)
+        {
+            int next = SearchTipsList.SelectedIndex < _searchTipRows.Count - 1 ? SearchTipsList.SelectedIndex + 1 : 0;
+            SearchTipsList.SelectedIndex = next;
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == VirtualKey.Up && SearchTipsCard.Visibility == Visibility.Visible && _searchTipRows.Count > 0)
+        {
+            int prev = SearchTipsList.SelectedIndex > 0 ? SearchTipsList.SelectedIndex - 1 : _searchTipRows.Count - 1;
+            SearchTipsList.SelectedIndex = prev;
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == VirtualKey.Escape && SearchTipsCard.Visibility == Visibility.Visible)
+        {
+            HideSearchTips();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == VirtualKey.Enter)
         {
-            _ = PerformSearchAsync();
+            if (SearchTipsCard.Visibility == Visibility.Visible && SearchTipsList.SelectedItem is SearchTipVm selectedTip)
+            {
+                SubmitKeywordSearch(selectedTip.Text);
+            }
+            else
+            {
+                HideSearchTips();
+                _ = PerformSearchAsync();
+            }
             e.Handled = true;
         }
     }
 
-    private void OnSearchSubmitClick(object sender, RoutedEventArgs e) => _ = PerformSearchAsync();
-
-    private void OnQuickSearchChipClick(object sender, RoutedEventArgs e)
+    private void OnSearchSubmitClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string kw && !string.IsNullOrWhiteSpace(kw))
+        HideSearchTips();
+        _ = PerformSearchAsync();
+    }
+
+    private void OnClearSearchHistoryClick(object sender, RoutedEventArgs e)
+    {
+        _searchHistory?.Clear();
+        RefreshSearchHistoryUi();
+    }
+
+    private void RefreshSearchHistoryUi()
+    {
+        if (SearchHistorySection is null || SearchHistoryRowsPanel is null) return;
+        var items = _searchHistory?.GetHistory() ?? Array.Empty<string>();
+        SearchHistorySection.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchHistoryRowsPanel.Children.Clear();
+        if (items.Count == 0) return;
+
+        var normal = ResolveDefaultButtonStyle();
+        for (int i = 0; i < items.Count; i += 6)
         {
-            SearchInputBox.Text = kw;
-            _ = PerformSearchAsync();
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            foreach (string kw in items.Skip(i).Take(6))
+            {
+                string captured = kw;
+                var btn = new Button
+                {
+                    Content = captured,
+                    Style = normal,
+                    Padding = new Thickness(12, 5, 12, 5),
+                    FontSize = 12,
+                };
+                btn.Click += (_, _) => SubmitKeywordSearch(captured);
+                row.Children.Add(btn);
+            }
+            SearchHistoryRowsPanel.Children.Add(row);
+        }
+    }
+
+    private string EffectiveHotSearchSource =>
+        string.Equals(_searchSource, "all", StringComparison.OrdinalIgnoreCase) ? "wy" : _searchSource;
+
+    private void UpdateHotSearchHeaderText()
+    {
+        if (HotSearchHeader is null) return;
+        string plat = PlatformSources.DisplayName(EffectiveHotSearchSource, AppStrings.IsChinese);
+        HotSearchHeader.Text = AppStrings.T($"Hot Searches · {plat}", $"热门搜索 · {plat}");
+    }
+
+    private void OnRefreshHotSearchClick(object sender, RoutedEventArgs e)
+    {
+        _hotSearchCache.Remove(EffectiveHotSearchSource);
+        _ = LoadHotSearchForCurrentSourceAsync(forceRefresh: true);
+    }
+
+    private async Task LoadHotSearchForCurrentSourceAsync(bool forceRefresh = false)
+    {
+        string source = EffectiveHotSearchSource;
+        UpdateHotSearchHeaderText();
+        if (!forceRefresh && _hotSearchCache.TryGetValue(source, out var cached) && cached.Count > 0)
+        {
+            RenderHotSearchGrid(cached);
+            return;
+        }
+
+        HotSearchSpinner.IsActive = true;
+        HotSearchSpinner.Visibility = Visibility.Visible;
+        try
+        {
+            var words = await _sdk.GetHotSearchAsync(source);
+            var clean = words
+                .Select(w => w?.Trim() ?? string.Empty)
+                .Where(w => w.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(20)
+                .ToList();
+            if (clean.Count > 0)
+            {
+                _hotSearchCache[source] = clean;
+            }
+            if (string.Equals(EffectiveHotSearchSource, source, StringComparison.OrdinalIgnoreCase))
+            {
+                RenderHotSearchGrid(clean.Count > 0 ? clean : FallbackHotKeywords);
+            }
+        }
+        catch
+        {
+            if (string.Equals(EffectiveHotSearchSource, source, StringComparison.OrdinalIgnoreCase))
+            {
+                RenderHotSearchGrid(FallbackHotKeywords);
+            }
+        }
+        finally
+        {
+            HotSearchSpinner.IsActive = false;
+            HotSearchSpinner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private static readonly IReadOnlyList<string> FallbackHotKeywords =
+    [
+        "周杰伦", "林俊杰", "陈奕迅", "邓紫棋", "薛之谦",
+        "Coldplay", "Taylor Swift", "YOASOBI", "陶喆", "毛不易",
+    ];
+
+    private void RenderHotSearchGrid(IReadOnlyList<string> words)
+    {
+        if (HotSearchGrid is null) return;
+        HotSearchGrid.Children.Clear();
+        HotSearchGrid.RowDefinitions.Clear();
+
+        int count = Math.Min(20, words.Count);
+        int rows = (count + 1) / 2;
+        for (int r = 0; r < rows; r++)
+        {
+            HotSearchGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        var ghostStyle = RootGrid.Resources.TryGetValue("GhostIconBtnStyle", out var gs) ? gs as Style : null;
+        var accentBrush = ResolveThemeBrush("AccentFillColorDefaultBrush");
+
+        for (int i = 0; i < count; i++)
+        {
+            string kw = words[i];
+            int rank = i + 1;
+            var contentGrid = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 6, 8, 6) };
+            contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var rankText = new TextBlock
+            {
+                Text = rank.ToString(),
+                FontSize = 12.5,
+                FontWeight = rank <= 3 ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold,
+                Opacity = rank <= 3 ? 1.0 : 0.48,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            if (rank <= 3 && accentBrush is not null)
+            {
+                rankText.Foreground = accentBrush;
+            }
+            Grid.SetColumn(rankText, 0);
+            contentGrid.Children.Add(rankText);
+
+            var kwText = new TextBlock
+            {
+                Text = kw,
+                FontSize = 13,
+                FontWeight = rank <= 3 ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(kwText, 1);
+            contentGrid.Children.Add(kwText);
+
+            var btn = new Button
+            {
+                Content = contentGrid,
+                Style = ghostStyle,
+                CornerRadius = new CornerRadius(10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            };
+            if (i == 0)
+            {
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(btn, "HotSearchFirstItemBtn");
+            }
+            btn.Click += (_, _) => SubmitKeywordSearch(kw);
+
+            Grid.SetRow(btn, i / 2);
+            Grid.SetColumn(btn, i % 2);
+            HotSearchGrid.Children.Add(btn);
         }
     }
 
@@ -595,6 +906,7 @@ public sealed partial class MainWindow : Window
         {
             _searchSource = src;
             RefreshSearchPillStyles();
+            _ = LoadHotSearchForCurrentSourceAsync();
             if (!string.IsNullOrWhiteSpace(SearchInputBox.Text))
             {
                 _ = PerformSearchAsync();
@@ -646,6 +958,8 @@ public sealed partial class MainWindow : Window
         string kw = SearchInputBox.Text.Trim();
         if (kw.Length == 0) return;
 
+        HideSearchTips();
+        _searchHistory?.Add(kw);
         SearchSpinner.IsActive = true;
         SearchSpinner.Visibility = Visibility.Visible;
         SearchStatusBanner.Visibility = Visibility.Collapsed;
@@ -1000,8 +1314,8 @@ public sealed partial class MainWindow : Window
     private void OnSaveOnlineSongListToLibraryClick(object sender, RoutedEventArgs e)
     {
         if (_playlists is null || _activeSongListDetail is not { } detail || detail.Tracks.Count == 0) return;
-        var created = _playlists.CreateUserPlaylist(detail.Name, detail.Tracks);
-        ShowToast(AppStrings.T($"Saved playlist '{created.Name}' ({detail.Tracks.Count} tracks)", $"已收藏到自建歌单「{created.Name}」（{detail.Tracks.Count} 首）"));
+        var created = _playlists.CreateUserPlaylist(detail.Name, detail.Tracks, detail.Source, detail.Id);
+        ShowToast(AppStrings.T($"Saved to My Playlists: '{created.Name}' ({detail.Tracks.Count} tracks)", $"已收藏到我的歌单「{created.Name}」（{detail.Tracks.Count} 首）"));
     }
 
     private void OnSongListDetailTrackClick(object sender, ItemClickEventArgs e)
@@ -1161,7 +1475,6 @@ public sealed partial class MainWindow : Window
         _loadedSourceName = source.Name;
         CustomSourceUrlBox.Text = source.SourceUrl;
         CustomSourceStatusText.Text = AppStrings.T($"Active custom source: {source.Name}", $"当前自定义音源：{source.Name}");
-        RefreshTitleBarAudioBadge();
         SaveActiveSourcePreference();
     }
 
@@ -1200,9 +1513,6 @@ public sealed partial class MainWindow : Window
         RefreshFavoriteButtonState();
         SyncAllTrackRowStates();
         if (fav) Motion.AnimateLikeBurst(fe);
-        ShowToast(fav
-            ? AppStrings.T($"Favorited: {track.Name}", $"已喜欢：{track.Name}")
-            : AppStrings.T($"Removed from Favorites: {track.Name}", $"已取消喜欢：{track.Name}"));
     }
 
     private void OnTrackRowPlayNextClick(object sender, RoutedEventArgs e)
@@ -1247,7 +1557,7 @@ public sealed partial class MainWindow : Window
             items[2].Text = isFav
                 ? AppStrings.T("Remove from Favorites", "取消喜欢")
                 : AppStrings.T("Add to Favorites", "加入我喜欢的音乐");
-            items[3].Text = AppStrings.T("Add to My Playlist", "添加到自建歌单");
+            items[3].Text = AppStrings.T("Add to My Playlist", "添加到我的歌单");
             items[4].Text = AppStrings.T("View Track Comments", "查看歌曲评论");
         }
     }
@@ -1278,12 +1588,9 @@ public sealed partial class MainWindow : Window
     private void OnTrackMenuFavoriteClick(object sender, RoutedEventArgs e)
     {
         if (_playlists is null || sender is not MenuFlyoutItem item || item.Tag is not MusicTrack track) return;
-        bool fav = _playlists.ToggleFavorite(track);
+        _playlists.ToggleFavorite(track);
         RefreshFavoriteButtonState();
         SyncAllTrackRowStates();
-        ShowToast(fav
-            ? AppStrings.T($"Favorited: {track.Name}", $"已喜欢：{track.Name}")
-            : AppStrings.T("Removed from Favorites", "已取消喜欢"));
     }
 
     private void OnTrackMenuAddToPlaylistClick(object sender, RoutedEventArgs e)
@@ -1482,6 +1789,7 @@ public sealed partial class MainWindow : Window
             DockCoverImage.Source = art;
             NowPlayingCoverImage.Source = art;
             SyncMiniPlayerState();
+            RefreshRadioChannelUi();
             UpdateDesktopLyricsCurrentLine();
             try { _smtc?.UpdateMetadata(track); } catch { }
 
@@ -1569,6 +1877,7 @@ public sealed partial class MainWindow : Window
         DockCoverImage.Source = art;
         NowPlayingCoverImage.Source = art;
         SyncMiniPlayerState();
+        RefreshRadioChannelUi();
         UpdateDesktopLyricsCurrentLine();
         PersistPlaybackRecovery();
 
@@ -1692,7 +2001,7 @@ public sealed partial class MainWindow : Window
         if (!_settings.DynamicCoverColor || string.IsNullOrWhiteSpace(track.Img))
         {
             _activeCoverPalette = null;
-            ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback));
+            ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback), overrideAccent: fallback);
             return;
         }
 
@@ -1703,7 +2012,7 @@ public sealed partial class MainWindow : Window
             if (string.IsNullOrEmpty(cachedFile))
             {
                 _activeCoverPalette = null;
-                ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback));
+                ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback), overrideAccent: fallback);
                 return;
             }
 
@@ -1728,23 +2037,26 @@ public sealed partial class MainWindow : Window
             if (!ct.IsCancellationRequested)
             {
                 _activeCoverPalette = null;
-                ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback));
+                ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback), overrideAccent: fallback);
             }
         }
     }
 
-    private void ApplyCoverOrSeedAtmosphere(FluidOrbPalette palette)
+    private void ApplyCoverOrSeedAtmosphere(FluidOrbPalette palette, RgbByte? overrideAccent = null)
     {
+        var accentRgb = overrideAccent ?? palette.Accent;
         FluidBg?.SetPalette(palette);
+        ApplyEffectiveAccentColor(accentRgb);
         if (AmbientGlowTopStop is null || AmbientGlowBottomStop is null || DockProgressBar is null) return;
         bool lightTheme = RootGrid.ActualTheme == ElementTheme.Light;
+        var readable = CoverPaletteCalculator.AdjustForThemeReadability(accentRgb, lightTheme);
         AmbientGlowTopStop.Color = Color.FromArgb(
-            lightTheme ? (byte)0x20 : (byte)0x2C,
-            palette.Accent.R,
-            palette.Accent.G,
-            palette.Accent.B
+            lightTheme ? (byte)0x20 : (byte)0x2E,
+            readable.R,
+            readable.G,
+            readable.B
         );
-        AmbientGlowBottomStop.Color = Color.FromArgb(0, palette.Accent.R, palette.Accent.G, palette.Accent.B);
+        AmbientGlowBottomStop.Color = Color.FromArgb(0, readable.R, readable.G, readable.B);
         ApplyThemeAwareProgressColors();
     }
 
@@ -1933,26 +2245,6 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private void OnToggleLyricTranslationClick(object sender, RoutedEventArgs e)
-    {
-        bool next = !_settings.ShowLyricTranslation;
-        _settings = _settings with { ShowLyricTranslation = next };
-        foreach (var row in _lyricRows) row.SetShowTranslation(next);
-        RefreshLyricTranslationButtonState();
-        UpdateDesktopLyricsCurrentLine();
-        SaveAppSettings();
-    }
-
-    private void RefreshLyricTranslationButtonState()
-    {
-        NpTranslationBtn.Background = new SolidColorBrush(
-            _settings.ShowLyricTranslation
-                ? Color.FromArgb(0x46, 255, 255, 255)
-                : Color.FromArgb(0x18, 255, 255, 255)
-        );
-        NpTranslationBtn.Opacity = _settings.ShowLyricTranslation ? 1.0 : 0.62;
-    }
-
     private void OnSeekProgress01(double p01)
     {
         if (_audio.HasLoadedMedia)
@@ -2015,14 +2307,6 @@ public sealed partial class MainWindow : Window
         _settings = _settings with { WinPlayMode = _playMode };
         SaveAppSettings(markSyncDirty: false);
         if (_isPlaying) ScheduleNextTrackPrefetch();
-        string modeLabel = _playMode switch
-        {
-            PlayMode.SingleLoop => AppStrings.T("Single Loop", "单曲循环"),
-            PlayMode.Random => AppStrings.T("Shuffle", "随机播放"),
-            PlayMode.ListOrder => AppStrings.T("Sequential", "顺序播放"),
-            _ => AppStrings.T("List Loop", "列表循环"),
-        };
-        ShowToast(AppStrings.T($"Play mode: {modeLabel}", $"播放模式：{modeLabel}"));
     }
 
     private void ApplyVolumePercent(double rawPercent, bool persist)
@@ -2034,19 +2318,15 @@ public sealed partial class MainWindow : Window
         {
             _audio.SetVolume((float)(clamped / 100.0));
             if (VolumeSlider is not null && Math.Abs(VolumeSlider.Value - clamped) > 0.1) VolumeSlider.Value = clamped;
-            if (NpVolumeSlider is not null && Math.Abs(NpVolumeSlider.Value - clamped) > 0.1) NpVolumeSlider.Value = clamped;
 
             string pctText = $"{(int)clamped}%";
             if (VolumePercentText is not null) VolumePercentText.Text = pctText;
-            if (NpVolumePercentText is not null) NpVolumePercentText.Text = pctText;
 
             string glyph = clamped <= 0.5
                 ? "\uE74F"
                 : (clamped < 35 ? "\uE993" : (clamped < 70 ? "\uE994" : "\uE995"));
             if (DockVolumeIcon is not null) DockVolumeIcon.Glyph = glyph;
             if (DockMuteIcon is not null) DockMuteIcon.Glyph = glyph;
-            if (NpVolumeIcon is not null) NpVolumeIcon.Glyph = glyph;
-            if (NpMuteIcon is not null) NpMuteIcon.Glyph = glyph;
         }
         finally
         {
@@ -2068,12 +2348,6 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
-    {
-        if (_isSyncingVolume) return;
-        ApplyVolumePercent(e.NewValue, persist: true);
-    }
-
-    private void OnNpVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         if (_isSyncingVolume) return;
         ApplyVolumePercent(e.NewValue, persist: true);
@@ -2101,7 +2375,6 @@ public sealed partial class MainWindow : Window
         if (_isSyncingSettingsControls) return;
         _audio.SetOutputConfiguration(deviceId: null, exclusiveMode: WasapiExclusiveToggle.IsOn);
         _settings = _settings with { WinWasapiExclusive = WasapiExclusiveToggle.IsOn };
-        RefreshTitleBarAudioBadge();
         SaveAppSettings(markSyncDirty: false);
     }
 
@@ -2311,7 +2584,7 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
         FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
 
-        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: _isNowPlayingOpen ? 115 : 95);
+        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: _isNowPlayingOpen ? 130 : 110);
 
         float collapsedScale = 0.14f;
         float dx = 0f;
@@ -2337,16 +2610,18 @@ public sealed partial class MainWindow : Window
         ElementCompositionPreview.SetIsTranslationEnabled(NowPlayingCover, true);
         var coverVisual = ElementCompositionPreview.GetElementVisual(NowPlayingCover);
         coverVisual.CenterPoint = new Vector3(targetW * 0.5f, targetW * 0.5f, 0f);
+        float openTargetScale = _isPlaying ? 1f : Motion.Scale(0.95f);
 
         if (_isNowPlayingOpen)
         {
-            if (!Motion.IsReduced)
-            {
-                coverVisual.Scale = new Vector3(collapsedScale, collapsedScale, 1f);
-                coverVisual.Properties.InsertVector3("Translation", new Vector3(dx, dy, 0f));
-            }
-            Motion.AnimateScale(NowPlayingCover, _isPlaying ? 1f : Motion.Scale(0.94f), Motion.CoverOpen);
-            Motion.AnimateTranslation(NowPlayingCover, Vector3.Zero, Motion.CoverOpen);
+            Motion.AnimateCoverFlight(
+                NowPlayingCover,
+                fromScale: collapsedScale,
+                toScale: openTargetScale,
+                fromOffset: new Vector3(dx, dy, 0f),
+                toOffset: Vector3.Zero,
+                durationMs: Motion.CoverOpenDurationMs
+            );
 
             AnimateContentBlock(NowPlayingMeta, show: true, order: 0);
             AnimateContentBlock(NowPlayingLyrics, show: true, order: 1);
@@ -2360,10 +2635,17 @@ public sealed partial class MainWindow : Window
             AnimateContentBlock(NowPlayingMeta, show: false, order: 0);
             AnimateContentBlock(NowPlayingLyrics, show: false, order: 1);
 
-            Motion.AnimateScale(NowPlayingCover, collapsedScale, Motion.CoverClose);
-            Motion.AnimateTranslation(NowPlayingCover, new Vector3(dx, dy, 0f), Motion.CoverClose);
+            int closeMs = Motion.CoverCloseDurationMs;
+            Motion.AnimateCoverFlight(
+                NowPlayingCover,
+                fromScale: openTargetScale,
+                toScale: collapsedScale,
+                fromOffset: Vector3.Zero,
+                toOffset: new Vector3(dx, dy, 0f),
+                durationMs: closeMs
+            );
 
-            await Task.Delay(165);
+            await Task.Delay(Math.Max(90, closeMs + 15));
             if (gen == _nowPlayingAnimGen && !_isNowPlayingOpen)
             {
                 NowPlayingOverlay.Visibility = Visibility.Collapsed;
@@ -2380,16 +2662,16 @@ public sealed partial class MainWindow : Window
         {
             if (!Motion.IsReduced)
             {
-                visual.Properties.InsertVector3("Translation", new Vector3(0f, 12f, 0f));
+                visual.Properties.InsertVector3("Translation", new Vector3(0f, 8f, 0f));
             }
-            int delayMs = 15 + order * 15;
-            Motion.AnimateOpacity(block, 1f, durationMs: 115, delayMs: delayMs);
+            int delayMs = order * 12;
+            Motion.AnimateOpacity(block, 1f, durationMs: 110, delayMs: delayMs);
             Motion.AnimateTranslation(block, Vector3.Zero, Motion.ContentIn, TimeSpan.FromMilliseconds(delayMs));
         }
         else
         {
-            Motion.AnimateOpacity(block, 0f, durationMs: 80);
-            Motion.AnimateTranslation(block, new Vector3(0f, 10f, 0f), Motion.CoverClose);
+            Motion.AnimateOpacity(block, 0f, durationMs: 70);
+            Motion.AnimateTranslation(block, new Vector3(0f, 8f, 0f), Motion.CoverClose);
         }
     }
 

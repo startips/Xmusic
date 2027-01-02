@@ -162,6 +162,34 @@ public static class CoverPaletteCalculator
         return HsvToRgbByte(h, newS, newV);
     }
 
+    /// <summary>
+    /// Calibrates a raw cover or theme accent color for WCAG-friendly foreground readability
+    /// on Light or Dark surfaces, preserving hue while bounding luminance and saturation.
+    /// </summary>
+    public static RgbByte AdjustForThemeReadability(RgbByte color, bool isLightTheme)
+    {
+        RgbToHsv(color.R / 255.0, color.G / 255.0, color.B / 255.0, out double h, out double s, out double v);
+        if (s < 0.10)
+        {
+            return isLightTheme ? new RgbByte(0x2B, 0x34, 0x40) : new RgbByte(0xC8, 0xD2, 0xDF);
+        }
+
+        if (isLightTheme)
+        {
+            double maxVal = (h >= 42.0 && h <= 188.0) ? 0.56 : 0.66;
+            double minVal = 0.36;
+            double nextS = Math.Clamp(Math.Max(0.50, s), 0.50, 0.90);
+            double nextV = Math.Clamp(v * 0.82, minVal, maxVal);
+            return HsvToRgbByte(h, nextS, nextV);
+        }
+        else
+        {
+            double nextS = Math.Clamp(Math.Max(0.44, s), 0.44, 0.84);
+            double nextV = Math.Clamp(Math.Max(0.76, v), 0.76, 0.94);
+            return HsvToRgbByte(h, nextS, nextV);
+        }
+    }
+
     private static double WrapHue(double deg)
     {
         double m = deg % 360.0;

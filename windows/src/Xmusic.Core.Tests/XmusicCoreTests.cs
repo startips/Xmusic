@@ -492,4 +492,72 @@ public sealed class XmusicCoreTests
             try { Directory.Delete(tmp, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void SearchHistoryRepository_DeduplicatesCapsAndPersists()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "xmusic_search_hist_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            int events = 0;
+            using (var storage = new XmusicStorageEngine(tmp))
+            {
+                var repo = new SearchHistoryRepository(storage);
+                repo.HistoryChanged += () => events++;
+
+                for (int i = 1; i <= 25; i++)
+                {
+                    repo.Add($"Query {i}");
+                }
+                repo.Add("query 10"); // case-insensitive promotion to front
+
+                var list = repo.GetHistory();
+                Assert.Equal(SearchHistoryRepository.MaxEntries, list.Count);
+                Assert.Equal("query 10", list[0]);
+                Assert.Equal("Query 25", list[1]);
+                Assert.True(events >= 26);
+            }
+
+            using (var storage2 = new XmusicStorageEngine(tmp))
+            {
+                var reloaded = new SearchHistoryRepository(storage2);
+                Assert.Equal(SearchHistoryRepository.MaxEntries, reloaded.GetHistory().Count);
+                Assert.Equal("query 10", reloaded.GetHistory()[0]);
+                reloaded.Clear();
+                Assert.Empty(reloaded.GetHistory());
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ParsePlaylistImportInput_DetectsAllFivePlatformsAndPlainIds()
+    {
+        Assert.Equal(("wy", "3778678"), MusicSdkService.ParsePlaylistImportInput("https://music.163.com/#/playlist?id=3778678"));
+        Assert.Equal(("tx", "9012345678"), MusicSdkService.ParsePlaylistImportInput("分享歌单 https://y.qq.com/n/ryqq/playlist/9012345678 快来听"));
+        Assert.Equal(("kw", "3214567890"), MusicSdkService.ParsePlaylistImportInput("https://www.kuwo.cn/playlist_detail/3214567890"));
+        Assert.Equal(("kg", "gcid_3zabc123_0"), MusicSdkService.ParsePlaylistImportInput("https://www.kugou.com/share/abc?global_collection_id=gcid_3zabc123_0"));
+        Assert.Equal(("kg", "gcid_bare999"), MusicSdkService.ParsePlaylistImportInput("gcid_bare999"));
+        Assert.Equal(("mg", "205123456"), MusicSdkService.ParsePlaylistImportInput("https://music.migu.cn/v3/music/playlist/205123456"));
+        Assert.Equal(("tx", "556677"), MusicSdkService.ParsePlaylistImportInput("tx:556677"));
+        Assert.Equal(("kw", "88990011"), MusicSdkService.ParsePlaylistImportInput("88990011", defaultSource: "kw"));
+        Assert.Null(MusicSdkService.ParsePlaylistImportInput("not a playlist"));
+    }
+
+    [Fact]
+    public void CoverPaletteCalculator_AdjustForThemeReadability_EnforcesContrastBounds()
+    {
+        // Bright yellow must darken cleanly on Light theme so text/icons stay legible
+        var brightYellow = new RgbByte(255, 245, 90);
+        var lightAdj = CoverPaletteCalculator.AdjustForThemeReadability(brightYellow, isLightTheme: true);
+        Assert.True(Math.Max(lightAdj.R, Math.Max(lightAdj.G, lightAdj.B)) <= 155);
+
+        // Deep dark purple must brighten cleanly on Dark theme so menus remain vivid
+        var deepPurple = new RgbByte(52, 22, 96);
+        var darkAdj = CoverPaletteCalculator.AdjustForThemeReadability(deepPurple, isLightTheme: false);
+        Assert.True(Math.Max(darkAdj.R, Math.Max(darkAdj.G, darkAdj.B)) >= 190);
+    }
 }

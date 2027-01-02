@@ -267,6 +267,11 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s1 = capture_screenshot(hwnd, out_dir / "01_launch_search.png")
         record_step("launch", True, f"hwnd=0x{hwnd:x}, rect={rect}", s1.name)
 
+        # Verify removed title-bar clutter is absent (Ctrl+K button & WASAPI badge)
+        for removed_id in ("OpenCommandPaletteBtn", "TitleBarAudioBadgeText", "NavMyPlaylistsBtn"):
+            if win.child_window(auto_id=removed_id).exists(timeout=0.3):
+                raise RuntimeError(f"Removed element '{removed_id}' should no longer exist in UI")
+
         # 1. Navigate Song Lists (verify category tags + Hot/New sort)
         click_ctrl("NavSongListsBtn", wait_after=1.8)
         s2 = capture_screenshot(hwnd, out_dir / "02_song_lists.png")
@@ -287,11 +292,14 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s3 = capture_screenshot(hwnd, out_dir / "03_leaderboards.png")
         record_step("nav_leaderboards", True, "Navigated to Leaderboards", s3.name)
 
-        # 3. Navigate Settings segmented tabs (General -> Audio & EQ -> Sources & Sync -> Updates & About)
+        # 3. Navigate Settings segmented tabs (General -> Audio & EQ -> Shortcuts -> Sources & Sync -> Updates & About)
         click_ctrl("SettingsBtn", wait_after=0.8)
         s4a = capture_screenshot(hwnd, out_dir / "04_settings_general.png")
         click_ctrl("SettingsTabDspBtn", wait_after=0.6)
         s4b = capture_screenshot(hwnd, out_dir / "04b_settings_dsp_eq.png")
+        click_ctrl("SettingsTabShortcutsBtn", wait_after=0.6)
+        get_ctrl("GlobalHotkeysToggle")
+        s4s = capture_screenshot(hwnd, out_dir / "04s_settings_shortcuts.png")
         click_ctrl("SettingsTabSourcesBtn", wait_after=0.6)
         sdk_ctrl = get_ctrl("SdkStatusText")
         sdk_text = sdk_ctrl.window_text()
@@ -301,7 +309,7 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         click_ctrl("SettingsTabAboutBtn", wait_after=0.5)
         s4d = capture_screenshot(hwnd, out_dir / "04d_settings_about.png")
         click_ctrl("SettingsTabGeneralBtn", wait_after=0.4)
-        record_step("nav_settings_sdk", True, f"Verified all 4 Settings tabs; SDK status='{sdk_text}'", s4.name)
+        record_step("nav_settings_sdk", True, f"Verified all 5 Settings tabs (incl. Shortcuts); SDK status='{sdk_text}'", s4s.name)
 
         # 4. Return to Search & run live query
         click_ctrl("NavSearchBtn", wait_after=0.6)
@@ -380,26 +388,32 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s11 = capture_screenshot(hwnd, out_dir / "11_local_music.png")
         record_step("nav_local_music", True, "Opened Local Music page", s11.name)
 
-        click_ctrl("NavMyPlaylistsBtn", wait_after=0.6)
-        pl_box = get_ctrl("NewPlaylistNameBox")
+        # Create playlist via macOS-style Sidebar MY PLAYLISTS '+' menu -> Modal -> opens directly in right stage
+        click_ctrl("SidebarAddPlaylistBtn", wait_after=0.5)
+        click_ctrl("SidebarMenuNewPlaylistItem", wait_after=0.5)
+        pl_box = get_ctrl("PlaylistModalInputBox")
         pl_box.click_input()
         pl_box.type_keys("CI Test Mix", with_spaces=True)
-        click_ctrl("CreatePlaylistBtn", wait_after=0.6)
+        click_ctrl("PlaylistModalSubmitBtn", wait_after=0.6)
+        get_ctrl("SidebarFirstPlaylistBtn")
         s12 = capture_screenshot(hwnd, out_dir / "12_my_playlists.png")
-        record_step("create_playlist", True, "Created custom playlist 'CI Test Mix'", s12.name)
+        record_step("create_playlist", True, "Created playlist 'CI Test Mix' in Sidebar MY PLAYLISTS", s12.name)
 
-        # 6B. M2-B: Private Radio & Comments Drawer
-        click_ctrl("NavPrivateRadioBtn", wait_after=2.5)
+        # 6B. M2-B: Private Radio (channel cards) & Comments Drawer
+        click_ctrl("NavPrivateRadioBtn", wait_after=0.8)
+        get_ctrl("RadioChannelRoamBtn")
+        click_ctrl("RadioGenreMandopopBtn", wait_after=1.5)
         s14 = capture_screenshot(hwnd, out_dir / "14_private_radio.png")
-        record_step("nav_private_radio", True, "Opened Private Radio and generated personalized batch", s14.name)
+        record_step("nav_private_radio", True, "Opened Private Radio channel cards & tuned Mandopop channel", s14.name)
 
         click_ctrl("DockCommentsBtn", wait_after=0.6)
         s15 = capture_screenshot(hwnd, out_dir / "15_comments_drawer.png")
         click_ctrl("CloseCommentsBtn", wait_after=0.4)
         record_step("comments_drawer", True, "Opened and dismissed Comments drawer cleanly", s15.name)
 
-        # 6C. M3: Command Palette (Ctrl+K), Desktop Lyrics Window & Mini Player
-        click_ctrl("OpenCommandPaletteBtn", wait_after=0.6)
+        # 6C. M3: Command Palette via Ctrl+K shortcut (button removed from header), Desktop Lyrics & Mini Player
+        win.type_keys("^k")
+        time.sleep(0.5)
         cmd_box = get_ctrl("CommandPaletteInput")
         cmd_box.click_input()
         cmd_box.type_keys("radio", with_spaces=False)
@@ -407,7 +421,7 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s16 = capture_screenshot(hwnd, out_dir / "16_command_palette.png")
         cmd_box.type_keys("{ESC}")
         time.sleep(0.3)
-        record_step("command_palette", True, "Opened, filtered, and dismissed Ctrl+K Command Palette", s16.name)
+        record_step("command_palette", True, "Opened via Ctrl+K, filtered, and dismissed Command Palette", s16.name)
 
         # Desktop Lyrics now lives inside Settings -> General & UI
         click_ctrl("SettingsBtn", wait_after=0.5)

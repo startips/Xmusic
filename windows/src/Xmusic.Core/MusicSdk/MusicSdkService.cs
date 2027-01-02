@@ -120,7 +120,114 @@ public sealed class MusicSdkService : IDisposable
         });
 
     public Task<IReadOnlyList<string>> GetHotSearchAsync(string source = "wy") =>
-        Task.Run<IReadOnlyList<string>>(() => RequireSdk().GetHotSearch(source));
+        Task.Run<IReadOnlyList<string>>(() =>
+        {
+            string normalized = string.Equals(source, "all", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(source)
+                ? "wy"
+                : source.Trim().ToLowerInvariant();
+            return RequireSdk().GetHotSearch(normalized);
+        });
+
+    public Task<IReadOnlyList<string>> GetSearchTipsAsync(string source, string keyword)
+    {
+        string clean = keyword?.Trim() ?? string.Empty;
+        if (clean.Length == 0)
+        {
+            return Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+        }
+
+        return Task.Run<IReadOnlyList<string>>(() =>
+        {
+            var sdk = RequireSdk();
+            List<string> raw = string.IsNullOrWhiteSpace(source)
+                || string.Equals(source, "all", StringComparison.OrdinalIgnoreCase)
+                ? sdk.GetSearchTips(clean)
+                : sdk.GetSearchTipsForSource(source.Trim().ToLowerInvariant(), clean);
+
+            var result = new List<string>(Math.Min(10, raw.Count));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string tip in raw)
+            {
+                string t = tip?.Trim() ?? string.Empty;
+                if (t.Length > 0 && seen.Add(t))
+                {
+                    result.Add(t);
+                    if (result.Count >= 10) break;
+                }
+            }
+            return result;
+        });
+    }
+
+    /// <summary>
+    /// Parses a playlist URL, `source:id`, or raw playlist ID across supported platforms
+    /// (wy, tx, kw, kg, mg) for one-click online playlist import.
+    /// </summary>
+    public static (string Source, string ListId)? ParsePlaylistImportInput(string? rawInput, string defaultSource = "wy")
+    {
+        if (string.IsNullOrWhiteSpace(rawInput)) return null;
+        string text = rawInput.Trim();
+        string fallback = PlatformSources.AllPlatforms.Contains(defaultSource, StringComparer.OrdinalIgnoreCase)
+            ? defaultSource.ToLowerInvariant()
+            : "wy";
+
+        // Explicit "source:id" shorthand (e.g. "wy:3778678", "kg:gcid_3z...")
+        var prefixMatch = System.Text.RegularExpressions.Regex.Match(
+            text,
+            @"^(wy|tx|kw|kg|mg)\s*[:：/]\s*([A-Za-z0-9_\-]+)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (prefixMatch.Success)
+        {
+            return (prefixMatch.Groups[1].Value.ToLowerInvariant(), prefixMatch.Groups[2].Value);
+        }
+
+        // Bare Kugou global_collection_id
+        if (text.StartsWith("gcid_", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("kg", text);
+        }
+
+        // Extract URL if user pasted share text containing a URL
+        var urlMatch = System.Text.RegularExpressions.Regex.Match(text, @"https?://[^\s""'<>]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        string candidate = urlMatch.Success ? urlMatch.Value : text;
+        string lower = candidate.ToLowerInvariant();
+
+        if (lower.Contains("163.com") || lower.Contains("163cn"))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(candidate, @"(?:[?&]id=|/playlist/)(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return ("wy", m.Groups[1].Value);
+        }
+        if (lower.Contains("qq.com"))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(candidate, @"(?:/playlist/|/details/|[?&](?:id|tid)=)(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return ("tx", m.Groups[1].Value);
+        }
+        if (lower.Contains("kuwo.cn"))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(candidate, @"(?:playlist_detail/|[?&]pid=)(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return ("kw", m.Groups[1].Value);
+        }
+        if (lower.Contains("kugou.com"))
+        {
+            var gcid = System.Text.RegularExpressions.Regex.Match(candidate, @"(gcid_[A-Za-z0-9_]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (gcid.Success) return ("kg", gcid.Groups[1].Value);
+            var m = System.Text.RegularExpressions.Regex.Match(candidate, @"(?:special/single/|[?&](?:specialid|global_collection_id)=)([A-Za-z0-9_]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return ("kg", m.Groups[1].Value);
+        }
+        if (lower.Contains("migu.cn"))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(candidate, @"(?:/playlist/|[?&]id=)(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return ("mg", m.Groups[1].Value);
+        }
+
+        // Plain numeric ID
+        if (System.Text.RegularExpressions.Regex.IsMatch(text, @"^\d{4,20}$"))
+        {
+            return (fallback, text);
+        }
+
+        return null;
+    }
 
     public Task<(IReadOnlyList<SongListTag> HotTags, IReadOnlyList<SongListTagGroup> Groups)> GetSongListTagsAsync(string source) =>
         Task.Run<(IReadOnlyList<SongListTag>, IReadOnlyList<SongListTagGroup>)>(() =>

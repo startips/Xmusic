@@ -22,15 +22,22 @@ public sealed partial class MainWindow
     private XmusicStorageEngine? _storage;
     private PlaylistRepository? _playlists;
     private ListeningStatsRepository? _stats;
+    private SearchHistoryRepository? _searchHistory;
     private XmusicSyncClient? _syncClient;
     private AppSettings _settings = new();
     private AppSettings _settingsBaseline = new();
     private string _activeLibraryListId = PlaylistRepository.ListIdLove;
     private string _activeLibraryMode = "favorites"; // "favorites" | "local" | "playlists"
-    private string _activeSettingsTab = "general"; // "general" | "dsp" | "sources" | "about"
+    private string _activeSettingsTab = "general"; // "general" | "dsp" | "shortcuts" | "sources" | "about"
     private string _activeStatsTab = "overview"; // "overview" | "recent"
     private int _statsTrendDays = 7; // 7 | 30
     private string? _selectedStatsArtist;
+    private string _sidebarPlaylistFilter = string.Empty;
+    private string _libraryTrackFilter = string.Empty;
+    private string _playlistModalMode = "create"; // "create" | "rename" | "import"
+    private string? _playlistModalTargetId;
+    private string _importPlaylistSource = "wy";
+    private RgbByte _effectiveAccentRgb = new(0x4D, 0xAF, 0x7C);
     private bool _isSyncingSettingsControls;
     private long _lastStatsTickMs;
     private string _lastTopArtistsSig = string.Empty;
@@ -38,14 +45,12 @@ public sealed partial class MainWindow
     private string _lastRecentTracksSig = string.Empty;
 
     private readonly ObservableCollection<TrackRowVm> _libraryRows = [];
-    private readonly ObservableCollection<UserPlaylistRowVm> _userPlaylistRows = [];
     private readonly ObservableCollection<StatsTopTrackRowVm> _statsTopTrackRows = [];
     private readonly ObservableCollection<StatsRecentRowVm> _statsRecentRows = [];
 
     private void InitializeM2AStorageAndState()
     {
         LibraryTracksList.ItemsSource = _libraryRows;
-        UserPlaylistsList.ItemsSource = _userPlaylistRows;
         StatsTopTracksList.ItemsSource = _statsTopTrackRows;
         StatsRecentList.ItemsSource = _statsRecentRows;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(SyncSourcesToggle, SyncSourcesLabel);
@@ -55,6 +60,7 @@ public sealed partial class MainWindow
             _storage = new XmusicStorageEngine(Program.AppDataDir);
             _playlists = new PlaylistRepository(_storage);
             _stats = new ListeningStatsRepository(_storage);
+            _searchHistory = new SearchHistoryRepository(_storage);
             _userApiPool = new UserApiPoolRepository(_storage);
 
             string? rawSettings = _storage.GetItem(SettingsCodec.KeySetting);
@@ -84,10 +90,12 @@ public sealed partial class MainWindow
 
             _playlists.PlaylistsChanged += () => dispatcher.TryEnqueue(() =>
             {
+                RefreshSidebarPlaylists();
                 RefreshLibraryView();
                 RefreshFavoriteButtonState();
             });
             _stats.StatsChanged += () => dispatcher.TryEnqueue(() => RefreshHistoryStatsView(force: false));
+            _searchHistory.HistoryChanged += () => dispatcher.TryEnqueue(RefreshSearchHistoryUi);
             _userApiPool.LocalSourcesMutated += () => _syncClient.MarkModuleDirty(SyncModules.UserApis);
             _syncClient.StateChanged += snap => dispatcher.TryEnqueue(() => RefreshSyncUi(snap));
 
@@ -146,12 +154,11 @@ public sealed partial class MainWindow
             ApplyVolumePercent(_settings.WinVolumePercent, persist: false);
             _audio.SetCacheMaxSizeMb(_settings.CacheMaxSizeMb);
             DynamicCoverColorToggle.IsOn = _settings.DynamicCoverColor;
-            RefreshLyricTranslationButtonState();
+            LyricTranslationToggle.IsOn = _settings.ShowLyricTranslation;
             AutoFailoverToggle.IsOn = _settings.AutoSwitchApiSource;
             SyncSourcesToggle.IsOn = _syncClient?.IsModuleEnabled(SyncModules.UserApis) == true;
             WasapiExclusiveToggle.IsOn = _settings.WinWasapiExclusive;
             _audio.SetOutputConfiguration(_settings.WinOutputDeviceId, _settings.WinWasapiExclusive);
-            RefreshTitleBarAudioBadge();
 
             DockProgressBar.Effect = _settings.WinProgressEffect;
             NowPlayingProgressBar.Effect = _settings.WinProgressEffect;
@@ -175,7 +182,9 @@ public sealed partial class MainWindow
 
             RefreshThemeAndLanguageButtons();
             RefreshFavoriteButtonState();
+            RefreshSidebarPlaylists();
             RefreshLibraryView();
+            RefreshSearchHistoryUi();
             RefreshHistoryStatsView(force: HistoryStatsPage.Visibility == Visibility.Visible);
         }
         finally
@@ -211,13 +220,25 @@ public sealed partial class MainWindow
     {
         SettingsSectionGeneral.Visibility = _activeSettingsTab == "general" ? Visibility.Visible : Visibility.Collapsed;
         SettingsSectionDsp.Visibility = _activeSettingsTab == "dsp" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsSectionShortcuts.Visibility = _activeSettingsTab == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         SettingsSectionSources.Visibility = _activeSettingsTab == "sources" ? Visibility.Visible : Visibility.Collapsed;
         SettingsSectionAbout.Visibility = _activeSettingsTab == "about" ? Visibility.Visible : Visibility.Collapsed;
 
         SetPillActive(SettingsTabGeneralBtn, _activeSettingsTab == "general");
         SetPillActive(SettingsTabDspBtn, _activeSettingsTab == "dsp");
+        SetPillActive(SettingsTabShortcutsBtn, _activeSettingsTab == "shortcuts");
         SetPillActive(SettingsTabSourcesBtn, _activeSettingsTab == "sources");
         SetPillActive(SettingsTabAboutBtn, _activeSettingsTab == "about");
+    }
+
+    private void OnLyricTranslationToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingSettingsControls) return;
+        bool next = LyricTranslationToggle.IsOn;
+        _settings = _settings with { ShowLyricTranslation = next };
+        foreach (var row in _lyricRows) row.SetShowTranslation(next);
+        UpdateDesktopLyricsCurrentLine();
+        SaveAppSettings();
     }
 
     private void OnDynamicCoverColorToggled(object sender, RoutedEventArgs e)
@@ -235,15 +256,18 @@ public sealed partial class MainWindow
         }
     }
 
-    // MARK: - Library & History Navigation
+    // MARK: - Library, Sidebar My Playlists & History Navigation
 
     private void OnNavFavoritesClick(object sender, RoutedEventArgs e)
     {
         Visuals.Motion.AnimateJellyPill(NavFavoritesBtn);
         _activeLibraryMode = "favorites";
         _activeLibraryListId = PlaylistRepository.ListIdLove;
+        _libraryTrackFilter = string.Empty;
+        LibraryFilterBox.Text = string.Empty;
         ShowPage(LibraryPage);
         RefreshLibraryView();
+        RefreshSidebarPlaylists();
     }
 
     private void OnNavLocalMusicClick(object sender, RoutedEventArgs e)
@@ -251,21 +275,35 @@ public sealed partial class MainWindow
         Visuals.Motion.AnimateJellyPill(NavLocalMusicBtn);
         _activeLibraryMode = "local";
         _activeLibraryListId = PlaylistRepository.ListIdLocal;
+        _libraryTrackFilter = string.Empty;
+        LibraryFilterBox.Text = string.Empty;
         ShowPage(LibraryPage);
         RefreshLibraryView();
+        RefreshSidebarPlaylists();
     }
 
-    private void OnNavMyPlaylistsClick(object sender, RoutedEventArgs e)
+    private void OpenFirstOrCreatePlaylist()
     {
-        Visuals.Motion.AnimateJellyPill(NavMyPlaylistsBtn);
-        _activeLibraryMode = "playlists";
         var lists = _playlists?.GetUserPlaylists() ?? Array.Empty<UserPlaylistInfo>();
-        if (lists.Count > 0 && !lists.Any(p => p.Id == _activeLibraryListId))
+        if (lists.Count > 0)
         {
-            _activeLibraryListId = lists[0].Id;
+            OpenUserPlaylistInStage(lists[0].Id);
         }
+        else
+        {
+            OpenPlaylistModal("create");
+        }
+    }
+
+    private void OpenUserPlaylistInStage(string playlistId)
+    {
+        _activeLibraryMode = "playlists";
+        _activeLibraryListId = playlistId;
+        _libraryTrackFilter = string.Empty;
+        LibraryFilterBox.Text = string.Empty;
         ShowPage(LibraryPage);
         RefreshLibraryView();
+        RefreshSidebarPlaylists();
     }
 
     private void OnNavHistoryClick(object sender, RoutedEventArgs e)
@@ -273,6 +311,154 @@ public sealed partial class MainWindow
         Visuals.Motion.AnimateJellyPill(NavHistoryBtn);
         ShowPage(HistoryStatsPage);
         RefreshHistoryStatsView(force: true);
+    }
+
+    private void OnSidebarPlaylistSearchToggleClick(object sender, RoutedEventArgs e)
+    {
+        bool show = SidebarPlaylistSearchBox.Visibility != Visibility.Visible;
+        SidebarPlaylistSearchBox.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            SidebarPlaylistSearchBox.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            SidebarPlaylistSearchBox.Text = string.Empty;
+            _sidebarPlaylistFilter = string.Empty;
+            RefreshSidebarPlaylists();
+        }
+    }
+
+    private void OnSidebarPlaylistSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        _sidebarPlaylistFilter = SidebarPlaylistSearchBox.Text.Trim();
+        RefreshSidebarPlaylists();
+    }
+
+    private void RefreshSidebarPlaylists()
+    {
+        if (_playlists is null || SidebarPlaylistsPanel is null) return;
+
+        var allLists = _playlists.GetUserPlaylists();
+        var filtered = string.IsNullOrWhiteSpace(_sidebarPlaylistFilter)
+            ? allLists
+            : allLists.Where(p => p.Name.Contains(_sidebarPlaylistFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        _navActiveStyle ??= RootGrid.Resources.TryGetValue("SidebarNavActiveBtnStyle", out var a) ? a as Style : null;
+        _navIdleStyle ??= RootGrid.Resources.TryGetValue("SidebarNavBtnStyle", out var i) ? i as Style : null;
+        bool inPlaylistsPage = LibraryPage.Visibility == Visibility.Visible && _activeLibraryMode == "playlists";
+
+        SidebarPlaylistsPanel.Children.Clear();
+        SidebarPlaylistsEmptyText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SidebarPlaylistsEmptyText.Text = allLists.Count == 0
+            ? AppStrings.T("Click + to create or import", "点击 + 新建或导入歌单")
+            : AppStrings.T("No matching playlists", "无匹配歌单");
+
+        int rowIdx = 0;
+        foreach (var pl in filtered)
+        {
+            var captured = pl;
+            bool isActive = inPlaylistsPage && string.Equals(_activeLibraryListId, captured.Id, StringComparison.Ordinal);
+            var plTracks = _playlists.GetTracks(captured.Id);
+            string? coverUrl = plTracks.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Img))?.Img;
+
+            var thumbGrid = new Grid();
+            thumbGrid.Children.Add(new FontIcon
+            {
+                Glyph = "\uE93C",
+                FontSize = 11,
+                Opacity = 0.62,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            if (!string.IsNullOrWhiteSpace(coverUrl) && Uri.TryCreate(coverUrl, UriKind.Absolute, out var coverUri))
+            {
+                thumbGrid.Children.Add(new Image
+                {
+                    Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(coverUri) { DecodePixelWidth = 48 },
+                    Stretch = Stretch.UniformToFill,
+                });
+            }
+
+            var thumbBorder = new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(5),
+                Background = ResolveThemeBrush("CoverPlaceholderBrush"),
+                Child = thumbGrid,
+            };
+
+            var rowGrid = new Grid { ColumnSpacing = 9 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Grid.SetColumn(thumbBorder, 0);
+            rowGrid.Children.Add(thumbBorder);
+
+            var nameBlock = new TextBlock
+            {
+                Text = captured.Name,
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
+            };
+            Grid.SetColumn(nameBlock, 1);
+            rowGrid.Children.Add(nameBlock);
+
+            var countBlock = new TextBlock
+            {
+                Text = plTracks.Count.ToString(),
+                FontSize = 11,
+                Opacity = 0.50,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(countBlock, 2);
+            rowGrid.Children.Add(countBlock);
+
+            var flyout = new MenuFlyout();
+            var renameItem = new MenuFlyoutItem { Text = AppStrings.T("Rename Playlist", "重命名歌单") };
+            renameItem.Click += (_, _) => OpenPlaylistModal("rename", captured.Id, captured.Name);
+            flyout.Items.Add(renameItem);
+            if (!string.IsNullOrWhiteSpace(captured.Source) && !string.IsNullOrWhiteSpace(captured.SourceListId))
+            {
+                var refreshItem = new MenuFlyoutItem { Text = AppStrings.T("Refresh Online Tracks", "刷新在线歌单") };
+                refreshItem.Click += async (_, _) => await RefreshOnlinePlaylistByIdAsync(captured.Id);
+                flyout.Items.Add(refreshItem);
+            }
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var deleteItem = new MenuFlyoutItem { Text = AppStrings.T("Delete Playlist", "删除歌单") };
+            deleteItem.Click += (_, _) => DeleteUserPlaylistById(captured.Id);
+            flyout.Items.Add(deleteItem);
+
+            var btn = new Button
+            {
+                Content = rowGrid,
+                Height = 36,
+                Padding = new Thickness(10, 0, 10, 0),
+                Style = isActive ? _navActiveStyle : _navIdleStyle,
+                ContextFlyout = flyout,
+            };
+            if (rowIdx == 0)
+            {
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(btn, "SidebarFirstPlaylistBtn");
+            }
+            rowIdx++;
+            btn.Click += (_, _) =>
+            {
+                Visuals.Motion.AnimateJellyPill(btn);
+                OpenUserPlaylistInStage(captured.Id);
+            };
+            SidebarPlaylistsPanel.Children.Add(btn);
+        }
+    }
+
+    private void OnLibraryFilterTextChanged(object sender, TextChangedEventArgs e)
+    {
+        _libraryTrackFilter = LibraryFilterBox.Text.Trim();
+        RefreshLibraryView();
     }
 
     private void RefreshLibraryView()
@@ -283,48 +469,292 @@ public sealed partial class MainWindow
         bool isLocalMode = _activeLibraryMode == "local";
 
         LibraryLocalBar.Visibility = isLocalMode ? Visibility.Visible : Visibility.Collapsed;
-        LibraryCreatePlaylistBar.Visibility = isPlaylistsMode ? Visibility.Visible : Visibility.Collapsed;
-        LibraryPlaylistsCol.Width = isPlaylistsMode ? new GridLength(GetLibraryPlaylistsColumnWidth()) : new GridLength(0);
 
+        UserPlaylistInfo? selectedPlaylist = null;
         if (isPlaylistsMode)
         {
             var lists = _playlists.GetUserPlaylists();
-            _userPlaylistRows.Clear();
-            foreach (var pl in lists)
+            selectedPlaylist = lists.FirstOrDefault(p => p.Id == _activeLibraryListId) ?? lists.FirstOrDefault();
+            if (selectedPlaylist is not null)
             {
-                _userPlaylistRows.Add(new UserPlaylistRowVm(pl.Id, pl.Name, _playlists.GetTrackCount(pl.Id)));
-            }
-            var selected = lists.FirstOrDefault(p => p.Id == _activeLibraryListId) ?? lists.FirstOrDefault();
-            if (selected is not null)
-            {
-                _activeLibraryListId = selected.Id;
-                LibraryPageTitle.Text = selected.Name;
+                _activeLibraryListId = selectedPlaylist.Id;
+                LibraryPageTitle.Text = selectedPlaylist.Name;
+                RenamePlaylistBtn.Visibility = Visibility.Visible;
                 DeletePlaylistBtn.Visibility = Visibility.Visible;
+                bool isOnlineLinked = !string.IsNullOrWhiteSpace(selectedPlaylist.Source) && !string.IsNullOrWhiteSpace(selectedPlaylist.SourceListId);
+                LibraryRefreshOnlineBtn.Visibility = isOnlineLinked ? Visibility.Visible : Visibility.Collapsed;
+                LibrarySourceBadge.Visibility = isOnlineLinked ? Visibility.Visible : Visibility.Collapsed;
+                if (isOnlineLinked)
+                {
+                    LibrarySourceBadgeText.Text = PlatformSources.DisplayName(selectedPlaylist.Source!, AppStrings.IsChinese);
+                }
+                LibraryHeroFallbackIcon.Glyph = "\uE93C";
             }
             else
             {
-                LibraryPageTitle.Text = AppStrings.T("My Playlists", "自建歌单");
+                LibraryPageTitle.Text = AppStrings.T("My Playlists", "我的歌单");
+                RenamePlaylistBtn.Visibility = Visibility.Collapsed;
                 DeletePlaylistBtn.Visibility = Visibility.Collapsed;
+                LibraryRefreshOnlineBtn.Visibility = Visibility.Collapsed;
+                LibrarySourceBadge.Visibility = Visibility.Collapsed;
+                LibraryHeroFallbackIcon.Glyph = "\uE93C";
             }
         }
         else
         {
+            RenamePlaylistBtn.Visibility = Visibility.Collapsed;
             DeletePlaylistBtn.Visibility = Visibility.Collapsed;
+            LibraryRefreshOnlineBtn.Visibility = Visibility.Collapsed;
+            LibrarySourceBadge.Visibility = Visibility.Collapsed;
+            LibraryHeroFallbackIcon.Glyph = isLocalMode ? "\uE8B7" : "\uEB52";
             LibraryPageTitle.Text = isLocalMode
                 ? AppStrings.T("Local Music", "本地音乐")
                 : AppStrings.T("Favorites", "我喜欢的音乐");
         }
 
-        var tracks = (isPlaylistsMode && _playlists.GetUserPlaylists().Count == 0)
+        var allTracks = (isPlaylistsMode && selectedPlaylist is null)
             ? Array.Empty<MusicTrack>()
             : _playlists.GetTracks(_activeLibraryListId);
 
-        _libraryRows.Clear();
-        for (int i = 0; i < tracks.Count; i++)
+        string? heroCoverUrl = allTracks.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Img))?.Img;
+        LibraryHeroCoverImage.Source = (!string.IsNullOrWhiteSpace(heroCoverUrl) && Uri.TryCreate(heroCoverUrl, UriKind.Absolute, out var heroUri))
+            ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(heroUri) { DecodePixelWidth = 220 }
+            : null;
+
+        IEnumerable<MusicTrack> visibleTracks = allTracks;
+        if (!string.IsNullOrWhiteSpace(_libraryTrackFilter))
         {
-            _libraryRows.Add(CreateTrackRowVm(i + 1, tracks[i]));
+            string q = _libraryTrackFilter;
+            visibleTracks = allTracks.Where(t =>
+                t.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || t.Singer.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || t.AlbumName.Contains(q, StringComparison.OrdinalIgnoreCase));
         }
-        LibraryPageSubtitle.Text = AppStrings.T($"{tracks.Count} tracks", $"共 {tracks.Count} 首歌曲");
+
+        var list = visibleTracks.ToList();
+        _libraryRows.Clear();
+        for (int i = 0; i < list.Count; i++)
+        {
+            _libraryRows.Add(CreateTrackRowVm(i + 1, list[i]));
+        }
+        LibraryPageSubtitle.Text = string.IsNullOrWhiteSpace(_libraryTrackFilter)
+            ? AppStrings.T($"{allTracks.Count} tracks", $"共 {allTracks.Count} 首歌曲")
+            : AppStrings.T($"{list.Count} of {allTracks.Count} tracks", $"筛选出 {list.Count} / 共 {allTracks.Count} 首歌曲");
+    }
+
+    // MARK: - Create / Rename / Import Online Playlist Modal
+
+    private void OnOpenCreatePlaylistModalClick(object sender, RoutedEventArgs e) =>
+        OpenPlaylistModal("create");
+
+    private void OnOpenImportPlaylistModalClick(object sender, RoutedEventArgs e) =>
+        OpenPlaylistModal("import");
+
+    private void OnOpenRenamePlaylistModalClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlists is null || _activeLibraryMode != "playlists") return;
+        var current = _playlists.GetUserPlaylists().FirstOrDefault(p => p.Id == _activeLibraryListId);
+        if (current is not null)
+        {
+            OpenPlaylistModal("rename", current.Id, current.Name);
+        }
+    }
+
+    private void OpenPlaylistModal(string mode, string? targetId = null, string? initialText = null)
+    {
+        _playlistModalMode = mode;
+        _playlistModalTargetId = targetId;
+        PlaylistModalSpinner.IsActive = false;
+        PlaylistModalSpinner.Visibility = Visibility.Collapsed;
+        PlaylistModalSubmitBtn.IsEnabled = true;
+
+        bool isImport = mode == "import";
+        PlaylistModalSourceRow.Visibility = isImport ? Visibility.Visible : Visibility.Collapsed;
+        PlaylistModalHintText.Visibility = isImport ? Visibility.Visible : Visibility.Collapsed;
+        RefreshImportPlaylistSourcePills();
+
+        if (mode == "create")
+        {
+            PlaylistModalTitle.Text = AppStrings.T("New Playlist", "新建歌单");
+            PlaylistModalInputBox.PlaceholderText = AppStrings.T("Enter playlist name…", "输入新歌单名称…");
+            PlaylistModalSubmitBtn.Content = AppStrings.T("Create", "创建");
+        }
+        else if (mode == "rename")
+        {
+            PlaylistModalTitle.Text = AppStrings.T("Rename Playlist", "重命名歌单");
+            PlaylistModalInputBox.PlaceholderText = AppStrings.T("Enter new name…", "输入新名称…");
+            PlaylistModalSubmitBtn.Content = AppStrings.T("Save", "保存");
+        }
+        else
+        {
+            PlaylistModalTitle.Text = AppStrings.T("Import Online Playlist", "导入在线歌单");
+            PlaylistModalInputBox.PlaceholderText = AppStrings.T("Paste playlist URL, share link, or ID…", "粘贴歌单链接、分享文案或歌单 ID…");
+            PlaylistModalHintText.Text = AppStrings.T(
+                "Supports WY / TX / KW / KG / MG share links, URLs, or numeric playlist IDs.",
+                "支持小芸 / 小秋 / 小蜗 / 小枸 / 小蜜 歌单链接、分享文本或纯数字 ID。"
+            );
+            PlaylistModalSubmitBtn.Content = AppStrings.T("Import", "导入");
+        }
+
+        PlaylistModalInputBox.Text = initialText ?? string.Empty;
+        PlaylistActionOverlay.Visibility = Visibility.Visible;
+        PlaylistModalInputBox.Focus(FocusState.Programmatic);
+        Visuals.Motion.AnimateEntranceGate(PlaylistActionCard);
+    }
+
+    private void ClosePlaylistModal()
+    {
+        PlaylistActionOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnPlaylistModalCancelClick(object sender, RoutedEventArgs e) => ClosePlaylistModal();
+
+    private void OnImportPlaylistSourceClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string src)
+        {
+            _importPlaylistSource = src;
+            RefreshImportPlaylistSourcePills();
+        }
+    }
+
+    private void RefreshImportPlaylistSourcePills()
+    {
+        SetPillActive(ImportSrcWyBtn, _importPlaylistSource == "wy");
+        SetPillActive(ImportSrcKwBtn, _importPlaylistSource == "kw");
+        SetPillActive(ImportSrcTxBtn, _importPlaylistSource == "tx");
+        SetPillActive(ImportSrcKgBtn, _importPlaylistSource == "kg");
+        SetPillActive(ImportSrcMgBtn, _importPlaylistSource == "mg");
+    }
+
+    private void OnPlaylistModalInputKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            _ = SubmitPlaylistModalAsync();
+            e.Handled = true;
+        }
+        else if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            ClosePlaylistModal();
+            e.Handled = true;
+        }
+    }
+
+    private async void OnPlaylistModalSubmitClick(object sender, RoutedEventArgs e) =>
+        await SubmitPlaylistModalAsync();
+
+    private async Task SubmitPlaylistModalAsync()
+    {
+        if (_playlists is null) return;
+        string raw = PlaylistModalInputBox.Text.Trim();
+
+        if (_playlistModalMode == "create")
+        {
+            string name = raw.Length > 0 ? raw : AppStrings.T("New Playlist", "新建歌单");
+            var created = _playlists.CreateUserPlaylist(name);
+            ClosePlaylistModal();
+            OpenUserPlaylistInStage(created.Id);
+            ShowToast(AppStrings.T($"Created playlist: {created.Name}", $"已创建歌单：{created.Name}"));
+            return;
+        }
+
+        if (_playlistModalMode == "rename")
+        {
+            if (raw.Length == 0 || string.IsNullOrEmpty(_playlistModalTargetId)) return;
+            _playlists.RenameUserPlaylist(_playlistModalTargetId, raw);
+            ClosePlaylistModal();
+            RefreshSidebarPlaylists();
+            RefreshLibraryView();
+            return;
+        }
+
+        // Import online playlist
+        var parsed = MusicSdkService.ParsePlaylistImportInput(raw, _importPlaylistSource);
+        if (parsed is null)
+        {
+            ShowToast(AppStrings.T("Invalid playlist link or ID", "无法识别歌单链接或 ID"));
+            return;
+        }
+
+        PlaylistModalSpinner.IsActive = true;
+        PlaylistModalSpinner.Visibility = Visibility.Visible;
+        PlaylistModalSubmitBtn.IsEnabled = false;
+        try
+        {
+            var detail = await _sdk.GetSongListDetailAsync(parsed.Value.Source, parsed.Value.ListId, page: 1);
+            string name = string.IsNullOrWhiteSpace(detail.Name)
+                ? AppStrings.T($"Imported Playlist ({parsed.Value.ListId})", $"导入歌单 ({parsed.Value.ListId})")
+                : detail.Name.Trim();
+            var created = _playlists.CreateUserPlaylist(name, detail.Tracks, detail.Source, parsed.Value.ListId);
+            ClosePlaylistModal();
+            OpenUserPlaylistInStage(created.Id);
+            ShowToast(AppStrings.T($"Imported '{created.Name}' ({detail.Tracks.Count} tracks)", $"已导入歌单「{created.Name}」（{detail.Tracks.Count} 首）"));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(AppStrings.T($"Import failed: {ex.Message}", $"导入歌单失败：{ex.Message}"), durationSec: 4.2);
+        }
+        finally
+        {
+            PlaylistModalSpinner.IsActive = false;
+            PlaylistModalSpinner.Visibility = Visibility.Collapsed;
+            PlaylistModalSubmitBtn.IsEnabled = true;
+        }
+    }
+
+    private async void OnRefreshOnlinePlaylistClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeLibraryMode == "playlists")
+        {
+            await RefreshOnlinePlaylistByIdAsync(_activeLibraryListId);
+        }
+    }
+
+    private async Task RefreshOnlinePlaylistByIdAsync(string listId)
+    {
+        if (_playlists is null) return;
+        var pl = _playlists.GetUserPlaylists().FirstOrDefault(p => p.Id == listId);
+        if (pl is null || string.IsNullOrWhiteSpace(pl.Source) || string.IsNullOrWhiteSpace(pl.SourceListId)) return;
+
+        try
+        {
+            var detail = await _sdk.GetSongListDetailAsync(pl.Source, pl.SourceListId, page: 1);
+            if (detail.Tracks.Count > 0)
+            {
+                _playlists.ReplaceUserPlaylistTracks(pl.Id, detail.Tracks);
+                ShowToast(AppStrings.T($"Refreshed '{pl.Name}' ({detail.Tracks.Count} tracks)", $"已刷新歌单「{pl.Name}」（{detail.Tracks.Count} 首）"));
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowToast(AppStrings.T($"Refresh failed: {ex.Message}", $"刷新歌单失败：{ex.Message}"));
+        }
+    }
+
+    private void DeleteUserPlaylistById(string listId)
+    {
+        if (_playlists is null) return;
+        if (_playlists.DeleteUserPlaylist(listId))
+        {
+            if (_activeLibraryMode == "playlists" && _activeLibraryListId == listId)
+            {
+                var next = _playlists.GetUserPlaylists().FirstOrDefault();
+                if (next is not null)
+                {
+                    _activeLibraryListId = next.Id;
+                }
+                else
+                {
+                    _activeLibraryMode = "favorites";
+                    _activeLibraryListId = PlaylistRepository.ListIdLove;
+                    UpdateActiveSidebarNav(LibraryPage);
+                }
+            }
+            RefreshSidebarPlaylists();
+            RefreshLibraryView();
+            ShowToast(AppStrings.T("Playlist deleted", "已删除歌单"));
+        }
     }
 
     private static void SetTextIfChanged(TextBlock tb, string value)
@@ -471,11 +901,9 @@ public sealed partial class MainWindow
             $"Peak day: {StatsFormatHelper.FormatDuration(peakSec)}",
             $"单日峰值：{StatsFormatHelper.FormatDuration(peakSec)}"
         ));
-        var seed = XmusicThemeSeeds.Find(_settings.ThemeSeedId);
         bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
-        var accent = isLight
-            ? Color.FromArgb(255, (byte)(seed.R * 0.84), (byte)(seed.G * 0.84), (byte)(seed.B * 0.84))
-            : Color.FromArgb(255, seed.R, seed.G, seed.B);
+        var accentRgb = CoverPaletteCalculator.AdjustForThemeReadability(_effectiveAccentRgb, isLight);
+        var accent = Color.FromArgb(255, accentRgb.R, accentRgb.G, accentRgb.B);
         StatsTrendChart.UpdateTrend(trendPoints, accent, isLight);
 
         // 3. 4-Period Active Hours Distribution (Morning / Afternoon / Evening / Late Night)
@@ -593,35 +1021,11 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnCreatePlaylistClick(object sender, RoutedEventArgs e)
-    {
-        if (_playlists is null) return;
-        string name = NewPlaylistNameBox.Text.Trim();
-        if (name.Length == 0) name = AppStrings.T("New Playlist", "新建歌单");
-        var created = _playlists.CreateUserPlaylist(name, _currentTrack is not null ? [_currentTrack] : null);
-        NewPlaylistNameBox.Text = string.Empty;
-        _activeLibraryListId = created.Id;
-        RefreshLibraryView();
-        ShowToast(AppStrings.T($"Created playlist: {created.Name}", $"已创建歌单：{created.Name}"));
-    }
-
-    private void OnUserPlaylistSelected(object sender, SelectionChangedEventArgs e)
-    {
-        if (UserPlaylistsList.SelectedItem is UserPlaylistRowVm vm && _activeLibraryListId != vm.Id)
-        {
-            _activeLibraryListId = vm.Id;
-            RefreshLibraryView();
-        }
-    }
-
     private void OnDeleteSelectedPlaylistClick(object sender, RoutedEventArgs e)
     {
-        if (_playlists is null || _activeLibraryMode != "playlists") return;
-        if (_playlists.DeleteUserPlaylist(_activeLibraryListId))
+        if (_activeLibraryMode == "playlists")
         {
-            _activeLibraryListId = _playlists.GetUserPlaylists().FirstOrDefault()?.Id ?? PlaylistRepository.ListIdLove;
-            RefreshLibraryView();
-            ShowToast(AppStrings.T("Playlist deleted", "已删除歌单"));
+            DeleteUserPlaylistById(_activeLibraryListId);
         }
     }
 
@@ -688,9 +1092,6 @@ public sealed partial class MainWindow
         {
             Visuals.Motion.AnimateLikeBurst(DockFavoriteBtn);
         }
-        ShowToast(fav
-            ? AppStrings.T($"Added to Favorites: {_currentTrack.Name}", $"已加入我喜欢的音乐：{_currentTrack.Name}")
-            : AppStrings.T("Removed from Favorites", "已取消收藏"));
     }
 
     private void RefreshFavoriteButtonState()
@@ -751,24 +1152,42 @@ public sealed partial class MainWindow
             _settings = _settings with { ThemeSeedId = seedId };
             ApplyThemeSeed(seedId);
             SaveAppSettings();
-            var seed = XmusicThemeSeeds.Find(seedId);
-            ShowToast(AppStrings.T($"Theme color: {seed.NameEn}", $"已切换主题色：{seed.NameZh}"));
         }
     }
 
-    private void ApplyThemeSeed(string seedId)
+    private SolidColorBrush? ResolveThemeBrush(string key)
     {
-        var seed = XmusicThemeSeeds.Find(seedId);
-        var color = Color.FromArgb(255, seed.R, seed.G, seed.B);
-        var hoverLight = Color.FromArgb(255, (byte)Math.Min(255, seed.R + 18), (byte)Math.Min(255, seed.G + 18), (byte)Math.Min(255, seed.B + 18));
-        var darkColor = Color.FromArgb(255, (byte)(seed.R * 0.85), (byte)(seed.G * 0.85), (byte)(seed.B * 0.85));
-        var pressColor = Color.FromArgb(255, (byte)(seed.R * 0.72), (byte)(seed.G * 0.72), (byte)(seed.B * 0.72));
-        var navPillLight = Color.FromArgb(0x22, seed.R, seed.G, seed.B);
-        var navPillDark = Color.FromArgb(0x2E, seed.R, seed.G, seed.B);
-        var coverLight = Color.FromArgb(0x1E, seed.R, seed.G, seed.B);
-        var coverDark = Color.FromArgb(0x24, seed.R, seed.G, seed.B);
-        var badgeLight = Color.FromArgb(0x22, seed.R, seed.G, seed.B);
-        var badgeDark = Color.FromArgb(0x28, seed.R, seed.G, seed.B);
+        if (Application.Current.Resources is not ResourceDictionary res) return null;
+        string dictKey = RootGrid.ActualTheme == ElementTheme.Light ? "Light" : "Default";
+        if (res.ThemeDictionaries.TryGetValue(dictKey, out var obj)
+            && obj is ResourceDictionary dict
+            && dict.TryGetValue(key, out var val)
+            && val is SolidColorBrush sb)
+        {
+            return sb;
+        }
+        return null;
+    }
+
+    private void ApplyEffectiveAccentColor(RgbByte rawAccent)
+    {
+        _effectiveAccentRgb = rawAccent;
+        var lightRgb = CoverPaletteCalculator.AdjustForThemeReadability(rawAccent, isLightTheme: true);
+        var darkRgb = CoverPaletteCalculator.AdjustForThemeReadability(rawAccent, isLightTheme: false);
+
+        var lightPrimary = Color.FromArgb(255, lightRgb.R, lightRgb.G, lightRgb.B);
+        var lightSecondary = Color.FromArgb(255, (byte)Math.Min(255, lightRgb.R + 18), (byte)Math.Min(255, lightRgb.G + 18), (byte)Math.Min(255, lightRgb.B + 18));
+        var lightTertiary = Color.FromArgb(255, (byte)(lightRgb.R * 0.84), (byte)(lightRgb.G * 0.84), (byte)(lightRgb.B * 0.84));
+        var navPillLight = Color.FromArgb(0x22, lightRgb.R, lightRgb.G, lightRgb.B);
+        var coverLight = Color.FromArgb(0x1E, lightRgb.R, lightRgb.G, lightRgb.B);
+        var badgeLight = Color.FromArgb(0x22, lightRgb.R, lightRgb.G, lightRgb.B);
+
+        var darkPrimary = Color.FromArgb(255, darkRgb.R, darkRgb.G, darkRgb.B);
+        var darkSecondary = Color.FromArgb(255, (byte)Math.Min(255, darkRgb.R + 20), (byte)Math.Min(255, darkRgb.G + 20), (byte)Math.Min(255, darkRgb.B + 20));
+        var darkTertiary = Color.FromArgb(255, (byte)(darkRgb.R * 0.82), (byte)(darkRgb.G * 0.82), (byte)(darkRgb.B * 0.82));
+        var navPillDark = Color.FromArgb(0x2E, darkRgb.R, darkRgb.G, darkRgb.B);
+        var coverDark = Color.FromArgb(0x24, darkRgb.R, darkRgb.G, darkRgb.B);
+        var badgeDark = Color.FromArgb(0x28, darkRgb.R, darkRgb.G, darkRgb.B);
 
         static void SetBrushColor(ResourceDictionary d, string key, Color c)
         {
@@ -812,13 +1231,28 @@ public sealed partial class MainWindow
 
             if (res.ThemeDictionaries.TryGetValue("Light", out var lightObj) && lightObj is ResourceDictionary lightDict)
             {
-                UpdateDict(lightDict, darkColor, color, pressColor, navPillLight, coverLight, badgeLight);
+                UpdateDict(lightDict, lightPrimary, lightSecondary, lightTertiary, navPillLight, coverLight, badgeLight);
             }
             if (res.ThemeDictionaries.TryGetValue("Default", out var darkObj) && darkObj is ResourceDictionary darkDict)
             {
-                UpdateDict(darkDict, color, hoverLight, darkColor, navPillDark, coverDark, badgeDark);
+                UpdateDict(darkDict, darkPrimary, darkSecondary, darkTertiary, navPillDark, coverDark, badgeDark);
             }
         }
+
+        PushDspParametersToAudio();
+        if (HistoryStatsPage.Visibility == Visibility.Visible)
+        {
+            RefreshHistoryStatsView(force: true);
+        }
+        if (PrivateRadioPage.Visibility == Visibility.Visible)
+        {
+            RefreshRadioChannelUi();
+        }
+    }
+
+    private void ApplyThemeSeed(string seedId)
+    {
+        var seed = XmusicThemeSeeds.Find(seedId);
 
         // Highlight active theme seed swatch ring in Settings
         (Button Btn, string Id)[] swatches =
@@ -845,13 +1279,8 @@ public sealed partial class MainWindow
         }
         else
         {
-            ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(new RgbByte(seed.R, seed.G, seed.B)));
-        }
-
-        PushDspParametersToAudio();
-        if (HistoryStatsPage.Visibility == Visibility.Visible)
-        {
-            RefreshHistoryStatsView(force: true);
+            var seedRgb = new RgbByte(seed.R, seed.G, seed.B);
+            ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(seedRgb), overrideAccent: seedRgb);
         }
     }
 
@@ -871,6 +1300,7 @@ public sealed partial class MainWindow
         // Sidebar & navigation
         SectionDiscoverLabel.Text = AppStrings.T("DISCOVER", "发现音乐");
         SectionLibraryLabel.Text = AppStrings.T("LIBRARY", "我的曲库");
+        SectionPlaylistsLabel.Text = AppStrings.T("MY PLAYLISTS", "我的歌单");
         NavSearchLabel.Text = AppStrings.T("Search", "搜索");
         NavSongListsLabel.Text = AppStrings.T("Song Lists", "歌单广场");
         NavLeaderboardsLabel.Text = AppStrings.T("Leaderboards", "排行榜");
@@ -878,10 +1308,12 @@ public sealed partial class MainWindow
         NavFavoritesLabel.Text = AppStrings.T("Favorites", "我喜欢的音乐");
         NavHistoryLabel.Text = AppStrings.T("History & Stats", "听歌足迹");
         NavLocalMusicLabel.Text = AppStrings.T("Local Music", "本地音乐");
-        NavMyPlaylistsLabel.Text = AppStrings.T("My Playlists", "自建歌单");
         NavSettingsLabel.Text = AppStrings.T("Settings", "设置");
+        SidebarMenuNewPlaylistItem.Text = AppStrings.T("New Playlist", "新建歌单");
+        SidebarMenuImportPlaylistItem.Text = AppStrings.T("Import Online Playlist", "导入在线歌单");
+        SidebarPlaylistSearchBox.PlaceholderText = AppStrings.T("Filter playlists…", "搜索我的歌单…");
 
-        // Search page (Songs + Song Lists + 6 platform labels + Quick Discover + Table Headers)
+        // Search page (Songs + Song Lists + 6 platform labels + History & Hot Search + Table Headers)
         SearchSubmitBtn.Content = AppStrings.T("Search", "搜索");
         SearchTypeSongsBtn.Content = AppStrings.T("Songs", "单曲");
         SearchTypeListsBtn.Content = AppStrings.T("Song Lists", "歌单");
@@ -891,18 +1323,9 @@ public sealed partial class MainWindow
         SearchSrcTxBtn.Content = PlatformSources.DisplayName("tx", zh);
         SearchSrcKgBtn.Content = PlatformSources.DisplayName("kg", zh);
         SearchSrcMgBtn.Content = PlatformSources.DisplayName("mg", zh);
-        DiscoverWelcomeTitle.Text = AppStrings.T("Discover Music", "发现好音乐");
-        DiscoverWelcomeSubtitle.Text = AppStrings.T(
-            "Search across five platforms or explore curated playlists, charts, and personalized radio.",
-            "跨五平台搜索海量曲库，或探索精选歌单、实时榜单与私人电台。"
-        );
-        QuickCardSongListsTitle.Text = AppStrings.T("Song Lists", "歌单广场");
-        QuickCardSongListsDesc.Text = AppStrings.T("Browse trending tags & curated mixes", "按流派分类浏览热门与精选歌单");
-        QuickCardBoardsTitle.Text = AppStrings.T("Leaderboards", "排行榜");
-        QuickCardBoardsDesc.Text = AppStrings.T("Daily top charts across platforms", "同步各大平台每日热歌与新歌榜");
-        QuickCardRadioTitle.Text = AppStrings.T("Private Radio", "私人电台");
-        QuickCardRadioDesc.Text = AppStrings.T("Personalized on-device taste station", "基于本地听歌画像为你专属推荐");
-        QuickSearchHeader.Text = AppStrings.T("Popular Searches", "热门搜索");
+        SearchHistoryHeader.Text = AppStrings.T("Recent Searches", "搜索历史");
+        SearchHistoryClearBtn.Content = AppStrings.T("Clear", "清空");
+        UpdateHotSearchHeaderText();
         SearchColTitleLabel.Text = AppStrings.T("Title", "歌曲");
         SearchColArtistLabel.Text = AppStrings.T("Artist", "歌手");
         SearchColAlbumLabel.Text = AppStrings.T("Album", "专辑");
@@ -913,7 +1336,7 @@ public sealed partial class MainWindow
         // Song Lists page
         SongListBackBtn.Content = AppStrings.T("← Back", "← 返回");
         SongListPlayAllBtn.Content = AppStrings.T("Play All", "播放全部");
-        SongListImportLocalBtn.Content = AppStrings.T("Save as Playlist", "收藏到自建歌单");
+        SongListImportLocalBtn.Content = AppStrings.T("Save to My Playlists", "收藏到我的歌单");
         SlSrcWyBtn.Content = zh ? "小芸" : "WY";
         SlSrcKwBtn.Content = zh ? "小蜗" : "KW";
         SlSrcTxBtn.Content = zh ? "小秋" : "TX";
@@ -941,24 +1364,30 @@ public sealed partial class MainWindow
         LbSrcKgBtn.Content = zh ? "小枸" : "KG";
         LbSrcMgBtn.Content = zh ? "小蜜" : "MG";
 
-        // Private Radio page
+        // Private Radio page (Channel Cards)
         RadioPageTitle.Text = AppStrings.T("Private Radio", "私人电台");
-        if (_radioRows.Count == 0)
-        {
-            RadioPageSubtitle.Text = AppStrings.T("Personalized on-device radio tuned to your taste", "基于本地口味画像为你生成的专属电台");
-        }
-        else
-        {
-            RadioPageSubtitle.Text = AppStrings.T($"{_radioRows.Count} personalized recommendations ready", $"已为你生成 {_radioRows.Count} 首私人电台推荐");
-        }
-        RadioRefreshBtn.Content = AppStrings.T("Refresh Radio", "换一批");
+        RadioPageSubtitle.Text = AppStrings.T(
+            "Pick a channel and let Xmusic curate an endless stream tuned to your taste.",
+            "选择任意电台频道，由本地口味画像为你持续推送合拍好歌。"
+        );
+        RadioRefreshBtn.Content = AppStrings.T("Start / Next Batch", "开始收听 / 换一批");
         RadioDislikeBtn.Content = AppStrings.T("Dislike & Skip", "不喜欢并切歌");
-        RadioGenreMandopopBtn.Content = AppStrings.T("Mandopop", "华语流行");
-        RadioGenreWesternBtn.Content = AppStrings.T("Western", "欧美流行");
-        RadioGenreRockBtn.Content = AppStrings.T("Rock", "摇滚");
-        RadioGenreFolkBtn.Content = AppStrings.T("Folk", "民谣");
-        RadioGenreAcgBtn.Content = "ACG";
-        RadioGenreChillBtn.Content = AppStrings.T("Chill", "轻音乐");
+        RadioChannelsHeader.Text = AppStrings.T("Channels", "精选频道");
+        RadioChRoamTitle.Text = AppStrings.T("Personalized Roam", "私人漫游");
+        RadioChRoamDesc.Text = AppStrings.T("Adapts to your favorite artists, recent plays, and dislike rules on-device.", "结合你的红心收藏、听歌足迹与本地屏蔽规则，越听越懂你。");
+        RadioChMandopopTitle.Text = AppStrings.T("Mandopop", "华语流行");
+        RadioChMandopopDesc.Text = AppStrings.T("Timeless Chinese ballads, urban pop hits, and expressive vocals.", "精选经典华语金曲、流行热单与细腻抒情人声。");
+        RadioChWesternTitle.Text = AppStrings.T("Western Pop", "欧美流行");
+        RadioChWesternDesc.Text = AppStrings.T("Chart-topping pop, R&B grooves, and synth-wave classics.", "潮流欧美热单、丝滑 R&B 律动与复古合成器流行。");
+        RadioChRockTitle.Text = AppStrings.T("Rock & Indie", "摇滚与独立");
+        RadioChRockDesc.Text = AppStrings.T("Electric guitars, driving drums, and live-house energy.", "炽热电吉他、澎湃鼓点与 Livehouse 现场律动。");
+        RadioChFolkTitle.Text = AppStrings.T("Acoustic Folk", "民谣与原声");
+        RadioChFolkDesc.Text = AppStrings.T("Warm acoustic strings and intimate storytelling lyrics.", "温暖木吉他弹唱与娓娓道来的城市故事。");
+        RadioChAcgTitle.Text = AppStrings.T("ACG & Anime", "ACG 动漫");
+        RadioChAcgDesc.Text = AppStrings.T("Anime themes, J-Pop melodies, and iconic game soundtracks.", "燃系动画主题曲、日系流行旋律与经典游戏原声。");
+        RadioChChillTitle.Text = AppStrings.T("Chill & Focus", "轻音乐与专注");
+        RadioChChillDesc.Text = AppStrings.T("Ambient piano, lo-fi beats, and serene instrumental scores.", "舒缓钢琴、Lo-Fi 节奏与沉浸式纯音乐氛围。");
+        RefreshRadioChannelUi();
 
         // Comments & Queue drawers
         CommentsHotBtn.Content = AppStrings.T("Hot", "最热");
@@ -973,13 +1402,21 @@ public sealed partial class MainWindow
         }
         RefreshQueueCardTitle();
 
-        // Library & History pages
+        // Library, Playlist Modal & History pages
         LibraryPlayAllBtn.Content = AppStrings.T("Play All", "播放全部");
+        LibraryRefreshOnlineBtn.Content = AppStrings.T("Refresh Online", "刷新在线歌单");
+        RenamePlaylistBtn.Content = AppStrings.T("Rename", "重命名");
         DeletePlaylistBtn.Content = AppStrings.T("Delete Playlist", "删除歌单");
-        CreatePlaylistBtn.Content = AppStrings.T("Create Playlist", "新建歌单");
+        LibraryFilterBox.PlaceholderText = AppStrings.T("Filter tracks by title, artist, or album…", "在当前歌单内搜索歌曲、歌手或专辑…");
         ScanLocalFolderBtn.Content = AppStrings.T("Scan Folder", "扫描目录");
         LocalFolderPathBox.PlaceholderText = AppStrings.T("Paste local music folder path or drag & drop audio files anywhere…", "粘贴本地音乐文件夹路径，或直接拖入音频文件…");
-        NewPlaylistNameBox.PlaceholderText = AppStrings.T("New playlist name…", "输入新建歌单名称…");
+        PlaylistModalSourceLabel.Text = AppStrings.T("Platform (auto-detected from URL)", "来源平台（粘贴链接时自动识别）");
+        ImportSrcWyBtn.Content = zh ? "小芸" : "WY";
+        ImportSrcKwBtn.Content = zh ? "小蜗" : "KW";
+        ImportSrcTxBtn.Content = zh ? "小秋" : "TX";
+        ImportSrcKgBtn.Content = zh ? "小枸" : "KG";
+        ImportSrcMgBtn.Content = zh ? "小蜜" : "MG";
+        PlaylistModalCancelBtn.Content = AppStrings.T("Cancel", "取消");
         HistoryStatsTitle.Text = AppStrings.T("History & Listening Stats", "听歌足迹与统计");
         StatsTabOverviewBtn.Content = AppStrings.T("Overview", "数据总览");
         StatsTabRecentBtn.Content = AppStrings.T("Recent Plays", "最近播放");
@@ -1003,16 +1440,17 @@ public sealed partial class MainWindow
         RecentPlayedHeader.Text = AppStrings.T("Recently Played", "最近播放记录");
         StatsRecentEmptyText.Text = AppStrings.T("No recent plays recorded yet.", "暂无最近播放记录。");
 
-        // Settings page & Segmented Tabs
+        // Settings page & 5 Segmented Tabs (including Shortcuts)
         SettingsPageTitle.Text = AppStrings.T("Settings", "设置");
         SettingsTabGeneralBtn.Content = AppStrings.T("General & UI", "外观与桌面");
         SettingsTabDspBtn.Content = AppStrings.T("Audio & EQ", "音频与均衡器");
+        SettingsTabShortcutsBtn.Content = AppStrings.T("Shortcuts", "快捷键");
         SettingsTabSourcesBtn.Content = AppStrings.T("Sources & Sync", "音源与云同步");
         SettingsTabAboutLabel.Text = AppStrings.T("Updates & About", "更新与关于");
         AppearanceCardTitle.Text = AppStrings.T("Appearance & Language", "外观与语言");
         DynamicCoverColorRowLabel.Text = AppStrings.T(
-            "Adapt fluid glow & Now Playing palette to album cover",
-            "随当前播放专辑封面动态提取流光与氛围配色"
+            "Adapt menu accents, controls & fluid glow to album cover",
+            "随专辑封面动态切换菜单文字、按钮与全局氛围配色"
         );
         LanguageRowLabel.Text = AppStrings.T("Language", "界面语言");
         ThemeModeRowLabel.Text = AppStrings.T("Theme Mode", "主题模式");
@@ -1053,11 +1491,24 @@ public sealed partial class MainWindow
         ImportBackupBtn.Content = AppStrings.T("Import Latest Backup", "导入最新备份");
         if (_syncClient is not null) RefreshSyncUi(_syncClient.Snapshot);
 
-        DesktopIntegrationTitle.Text = AppStrings.T("Desktop Integration & Hotkeys", "桌面集成与全局热键");
+        DesktopIntegrationTitle.Text = AppStrings.T("Lyrics & Desktop Integration", "歌词与桌面集成");
+        LyricTranslationRowLabel.Text = AppStrings.T("Show translated lyrics when available", "显示双语歌词翻译（如有）");
         DesktopLyricsRowLabel.Text = AppStrings.T("Desktop Floating Lyrics (Always-on-top)", "桌面悬浮歌词（始终置顶）");
         DesktopLyricsLockRowLabel.Text = AppStrings.T("Lock Desktop Lyrics (Click-through)", "锁定桌面歌词（鼠标穿透）");
         MinimizeToTrayRowLabel.Text = AppStrings.T("Minimize to System Tray when closing window", "关闭窗口时最小化到系统托盘");
-        GlobalHotkeysRowLabel.Text = AppStrings.T("Global Hotkeys (Ctrl+Alt+Space / ← / → / L)", "全局媒体快捷键 (Ctrl+Alt+Space / ← / → / L)");
+
+        // Dedicated Shortcuts Settings Tab
+        GlobalShortcutsCardTitle.Text = AppStrings.T("Global Media Hotkeys", "全局媒体热键");
+        GlobalHotkeysRowLabel.Text = AppStrings.T("Enable system-wide global hotkeys (active even in background)", "启用系统级全局快捷键（后台运行时生效）");
+        ShortcutGlobalPlayLabel.Text = AppStrings.T("Play / Pause", "播放 / 暂停");
+        ShortcutGlobalPrevLabel.Text = AppStrings.T("Previous Track", "上一首");
+        ShortcutGlobalNextLabel.Text = AppStrings.T("Next Track", "下一首");
+        ShortcutGlobalLyricsLabel.Text = AppStrings.T("Toggle Desktop Floating Lyrics", "开关桌面悬浮歌词");
+        AppShortcutsCardTitle.Text = AppStrings.T("In-App Shortcuts", "应用内快捷键");
+        ShortcutCmdPaletteLabel.Text = AppStrings.T("Quick Command & Page Jump", "全局命令面板与快速跳转");
+        ShortcutSpacePlayLabel.Text = AppStrings.T("Play / Pause Current Track", "播放 / 暂停当前歌曲");
+        ShortcutEscLabel.Text = AppStrings.T("Collapse Now Playing / Close Drawer", "收起全屏播放页 / 关闭弹窗");
+        ShortcutSearchNavLabel.Text = AppStrings.T("Select Search Suggestion", "选择搜索联想词");
 
         AudioMotionCardTitle.Text = AppStrings.T("Visual Effects & Motion", "视觉特效与界面动效");
         WasapiExclusiveRowLabel.Text = AppStrings.T("WASAPI Exclusive Mode (Bit-perfect Hi-Fi)", "WASAPI 独占模式（源码直出 Hi-Fi）");
@@ -1081,6 +1532,7 @@ public sealed partial class MainWindow
         ToggleSwitch[] toggles =
         [
             DynamicCoverColorToggle,
+            LyricTranslationToggle,
             AutoFailoverToggle,
             SyncSourcesToggle,
             EqEnabledToggle,
@@ -1111,6 +1563,7 @@ public sealed partial class MainWindow
         CommandPaletteInput.PlaceholderText = AppStrings.T("Type a command or jump to page… (Esc to close)", "输入命令或快速跳转页面…（按 Esc 关闭）");
         _desktopLyrics?.RefreshLocalization();
 
+        RefreshSidebarPlaylists();
         RefreshLibraryView();
         if (HistoryStatsPage.Visibility == Visibility.Visible)
         {
@@ -1157,7 +1610,6 @@ public sealed partial class MainWindow
             _isSyncingSettingsControls = false;
         }
         CommitEqFromUi(presetId);
-        ShowToast(AppStrings.T($"EQ Preset: {preset.NameEn}", $"已应用音效预设：{preset.NameZh}"));
     }
 
     private void CommitEqFromUi(string? presetId = null)
@@ -1211,11 +1663,9 @@ public sealed partial class MainWindow
         SetPillActive(EqPresetRockBtn, _settings.EqPreset == "rock");
         SetPillActive(EqPresetClassicalBtn, _settings.EqPreset == "classical");
 
-        var seed = XmusicThemeSeeds.Find(_settings.ThemeSeedId);
         bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
-        var accent = isLight
-            ? Color.FromArgb(255, (byte)(seed.R * 0.84), (byte)(seed.G * 0.84), (byte)(seed.B * 0.84))
-            : Color.FromArgb(255, seed.R, seed.G, seed.B);
+        var accentRgb = CoverPaletteCalculator.AdjustForThemeReadability(_effectiveAccentRgb, isLight);
+        var accent = Color.FromArgb(255, accentRgb.R, accentRgb.G, accentRgb.B);
         EqCurveView?.UpdateCurve(dspParams, accent, isLight);
     }
 

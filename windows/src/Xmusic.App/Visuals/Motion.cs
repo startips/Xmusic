@@ -42,17 +42,61 @@ public static class Motion
 
     public static void Apply(InterfaceMotion next) => Style = next;
 
-    public static SpringSpec Press => Pick((0.20, 0.72f), (0.16, 0.88f));
-    public static SpringSpec Pop => Pick((0.24, 0.76f), (0.18, 0.90f));
-    public static SpringSpec Hover => Pick((0.20, 0.76f), (0.16, 0.88f));
-    public static SpringSpec Glide => Pick((0.24, 0.80f), (0.20, 0.90f));
-    public static SpringSpec Row => new(0.18, 0.86f);
-    public static SpringSpec Breath => Pick((0.30, 0.78f), (0.24, 0.90f));
-    public static SpringSpec Lyric => Pick((0.26, 0.80f), (0.22, 0.92f));
-    public static SpringSpec CoverOpen => Pick((0.15, 0.92f), (0.12, 0.98f));
-    public static SpringSpec CoverClose => Pick((0.13, 0.95f), (0.10, 0.98f));
-    public static SpringSpec ContentIn => Pick((0.15, 0.92f), (0.12, 0.96f));
-    public static SpringSpec PageGate => new(0.16, 0.94f);
+    public static SpringSpec Press => Pick((0.11, 0.80f), (0.09, 0.90f));
+    public static SpringSpec Pop => Pick((0.13, 0.82f), (0.10, 0.92f));
+    public static SpringSpec Hover => Pick((0.11, 0.82f), (0.09, 0.90f));
+    public static SpringSpec Glide => Pick((0.13, 0.85f), (0.10, 0.92f));
+    public static SpringSpec Row => new(0.11, 0.88f);
+    public static SpringSpec Breath => Pick((0.17, 0.84f), (0.13, 0.92f));
+    public static SpringSpec Lyric => Pick((0.14, 0.86f), (0.11, 0.92f));
+    public static SpringSpec CoverOpen => Pick((0.10, 0.94f), (0.08, 0.98f));
+    public static SpringSpec CoverClose => Pick((0.09, 0.96f), (0.07, 0.98f));
+    public static SpringSpec ContentIn => Pick((0.10, 0.92f), (0.08, 0.96f));
+    public static SpringSpec PageGate => new(0.10, 0.94f);
+
+    public static int CoverOpenDurationMs => IsReduced ? 0 : (Style == InterfaceMotion.Lively ? 175 : 125);
+    public static int CoverCloseDurationMs => IsReduced ? 0 : (Style == InterfaceMotion.Lively ? 135 : 95);
+
+    /// <summary>
+    /// Fast cubic-bezier flight for NowPlaying cover open/close so artwork arrives in lockstep
+    /// with the overlay fade instead of trailing with an asymptotic spring tail.
+    /// </summary>
+    public static void AnimateCoverFlight(
+        UIElement element,
+        float fromScale,
+        float toScale,
+        Vector3 fromOffset,
+        Vector3 toOffset,
+        int durationMs)
+    {
+        ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        EnsureCenterPoint(element, visual);
+
+        var targetScale = new Vector3(toScale, toScale, 1f);
+        if (IsReduced || durationMs <= 0)
+        {
+            visual.Scale = targetScale;
+            visual.Properties.InsertVector3("Translation", toOffset);
+            return;
+        }
+
+        var compositor = visual.Compositor;
+        var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+        var dur = TimeSpan.FromMilliseconds(durationMs);
+
+        var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+        scaleAnim.Duration = dur;
+        scaleAnim.InsertKeyFrame(0f, new Vector3(fromScale, fromScale, 1f));
+        scaleAnim.InsertKeyFrame(1f, targetScale, easeOut);
+        visual.StartAnimation(nameof(Visual.Scale), scaleAnim);
+
+        var transAnim = compositor.CreateVector3KeyFrameAnimation();
+        transAnim.Duration = dur;
+        transAnim.InsertKeyFrame(0f, fromOffset);
+        transAnim.InsertKeyFrame(1f, toOffset, easeOut);
+        visual.StartAnimation("Translation", transAnim);
+    }
 
     private static SpringSpec Pick((double, float) lively, (double, float) calm)
     {
@@ -133,7 +177,7 @@ public static class Motion
                 var visual = ElementCompositionPreview.GetElementVisual(el);
                 EnsureCenterPoint(el, visual);
                 var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
-                anim.Duration = TimeSpan.FromMilliseconds(80);
+                anim.Duration = TimeSpan.FromMilliseconds(50);
                 float sc = Scale(pressedScale);
                 anim.InsertKeyFrame(1f, new Vector3(sc, sc, 1f));
                 visual.StartAnimation(nameof(Visual.Scale), anim);
@@ -162,7 +206,7 @@ public static class Motion
         var visual = ElementCompositionPreview.GetElementVisual(element);
         EnsureCenterPoint(element, visual);
         var anim = visual.Compositor.CreateVector3KeyFrameAnimation();
-        anim.Duration = TimeSpan.FromMilliseconds(170);
+        anim.Duration = TimeSpan.FromMilliseconds(115);
         anim.InsertKeyFrame(0.0f, new Vector3(1.00f, 1.00f, 1f));
         anim.InsertKeyFrame(0.35f, new Vector3(Scale(1.035f), Scale(0.96f), 1f));
         anim.InsertKeyFrame(0.70f, new Vector3(Scale(0.992f), Scale(1.015f), 1f));
@@ -185,14 +229,14 @@ public static class Motion
         }
         if (Style == InterfaceMotion.Calm)
         {
-            visual.Opacity = 0.45f;
+            visual.Opacity = 0.55f;
             visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            AnimateOpacity(page, 1f, durationMs: 80);
+            AnimateOpacity(page, 1f, durationMs: 60);
             return;
         }
-        visual.Opacity = 0.25f;
-        visual.Properties.InsertVector3("Translation", new Vector3(0f, 6f, 0f));
-        AnimateOpacity(page, 1f, durationMs: 110);
+        visual.Opacity = 0.35f;
+        visual.Properties.InsertVector3("Translation", new Vector3(0f, 4f, 0f));
+        AnimateOpacity(page, 1f, durationMs: 75);
         AnimateTranslation(page, Vector3.Zero, PageGate);
     }
 
@@ -207,7 +251,7 @@ public static class Motion
         EnsureCenterPoint(anchor, visual);
 
         var heartAnim = visual.Compositor.CreateVector3KeyFrameAnimation();
-        heartAnim.Duration = TimeSpan.FromMilliseconds(360);
+        heartAnim.Duration = TimeSpan.FromMilliseconds(230);
         heartAnim.InsertKeyFrame(0.0f, new Vector3(1.0f, 1.0f, 1f));
         heartAnim.InsertKeyFrame(0.28f, new Vector3(0.78f, 0.78f, 1f));
         heartAnim.InsertKeyFrame(0.62f, new Vector3(Scale(1.26f), Scale(1.26f), 1f));
@@ -233,11 +277,11 @@ public static class Motion
                 dot.Offset = new Vector3(-2f, -2f, 0f);
 
                 var move = compositor.CreateVector3KeyFrameAnimation();
-                move.Duration = TimeSpan.FromMilliseconds(360);
+                move.Duration = TimeSpan.FromMilliseconds(230);
                 move.InsertKeyFrame(1f, new Vector3(MathF.Cos(angle) * dist - 2f, MathF.Sin(angle) * dist - 2f, 0f));
 
                 var fade = compositor.CreateScalarKeyFrameAnimation();
-                fade.Duration = TimeSpan.FromMilliseconds(360);
+                fade.Duration = TimeSpan.FromMilliseconds(230);
                 fade.InsertKeyFrame(0f, 1f);
                 fade.InsertKeyFrame(0.65f, 0.9f);
                 fade.InsertKeyFrame(1f, 0f);

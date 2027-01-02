@@ -20,17 +20,15 @@ public sealed partial class MainWindow
     private bool _sourceOperationBusy;
     private TasteProfileStore? _tasteProfile;
     private PrivateRadioEngine? _radioEngine;
-    private string? _activeRadioGenre;
+    private string _activeRadioGenre = string.Empty; // "" = personalized roam
     private bool _commentsHotMode = true;
 
     private readonly ObservableCollection<CustomSourceRowVm> _customSourceRows = [];
-    private readonly ObservableCollection<RadioTrackRowVm> _radioRows = [];
     private readonly ObservableCollection<CommentRowVm> _commentRows = [];
 
     private void InitializeM2BFeatures()
     {
         CustomSourcesList.ItemsSource = _customSourceRows;
-        RadioTracksList.ItemsSource = _radioRows;
         CommentsListView.ItemsSource = _commentRows;
 
         if (_storage is null || _playlists is null || _stats is null) return;
@@ -44,6 +42,7 @@ public sealed partial class MainWindow
         _radioEngine = new PrivateRadioEngine(_tasteProfile, _playlists, _stats);
 
         RefreshCustomSourcesUi();
+        RefreshRadioChannelUi();
     }
 
     private async Task RunSourceOperationAsync(Func<Task> action)
@@ -107,7 +106,6 @@ public sealed partial class MainWindow
         if (_lifetimeCts.IsCancellationRequested) return;
         var active = sources.FirstOrDefault(s => s.Id == _sdk.ActiveCustomSourceId);
         _loadedSourceName = active?.Name;
-        RefreshTitleBarAudioBadge();
         if (CustomSourceUrlBox.FocusState == FocusState.Unfocused) CustomSourceUrlBox.Text = active?.SourceUrl ?? "";
         bool activeUpdateFailed = active is not null && _failedSources.Contains(active.Id);
         CustomSourceStatusText.Text = active is null
@@ -218,78 +216,127 @@ public sealed partial class MainWindow
         });
     }
 
-    // MARK: - Private Radio
+    // MARK: - Private Radio (Channel-Card Station Mode)
 
-    private async void OnNavPrivateRadioClick(object sender, RoutedEventArgs e)
+    private (string BadgeEn, string BadgeZh, string TitleEn, string TitleZh, string DescEn, string DescZh) GetRadioChannelMeta(string genreId) =>
+        genreId switch
+        {
+            "mandopop" => ("CHANNEL · MANDOPOP", "频道 · 华语流行", "Mandopop", "华语流行", "Timeless Chinese ballads, urban pop hits, and expressive vocals.", "精选经典华语金曲、流行热单与细腻抒情人声。"),
+            "western" => ("CHANNEL · WESTERN", "频道 · 欧美流行", "Western Pop", "欧美流行", "Chart-topping pop, R&B grooves, and synth-wave classics.", "潮流欧美热单、丝滑 R&B 律动与复古合成器流行。"),
+            "rock" => ("CHANNEL · ROCK", "频道 · 摇滚独立", "Rock & Indie", "摇滚与独立", "Electric guitars, driving drums, and live-house energy.", "炽热电吉他、澎湃鼓点与 Livehouse 现场律动。"),
+            "folk" => ("CHANNEL · FOLK", "频道 · 民谣原声", "Acoustic Folk", "民谣与原声", "Warm acoustic strings and intimate storytelling lyrics.", "温暖木吉他弹唱与娓娓道来的城市故事。"),
+            "acg" => ("CHANNEL · ACG", "频道 · ACG 动漫", "ACG & Anime", "ACG 动漫", "Anime themes, J-Pop melodies, and iconic game soundtracks.", "燃系动画主题曲、日系流行旋律与经典游戏原声。"),
+            "light" => ("CHANNEL · CHILL", "频道 · 轻音乐专注", "Chill & Focus", "轻音乐与专注", "Ambient piano, lo-fi beats, and serene instrumental scores.", "舒缓钢琴、Lo-Fi 节奏与沉浸式纯音乐氛围。"),
+            _ => ("ON AIR · PERSONALIZED", "专属 · 私人漫游", "Personalized Roam", "私人漫游", "Blends your favorites, listening footprint, and fresh discoveries into a seamless flow.", "融合你的红心收藏、听歌足迹与本地口味画像，为你持续发现合拍好歌。"),
+        };
+
+    private void OnNavPrivateRadioClick(object sender, RoutedEventArgs e)
     {
         Visuals.Motion.AnimateJellyPill(NavPrivateRadioBtn);
         ShowPage(PrivateRadioPage);
-        RefreshRadioGenrePillStyles();
-        if (_radioRows.Count == 0)
-        {
-            await RefreshPrivateRadioAsync(_activeRadioGenre);
-        }
+        RefreshRadioChannelUi();
     }
 
     private async void OnRadioRefreshClick(object sender, RoutedEventArgs e) =>
-        await RefreshPrivateRadioAsync(_activeRadioGenre);
+        await StartRadioChannelAsync(_activeRadioGenre, autoPlay: true);
 
-    private async void OnRadioGenreClick(object sender, RoutedEventArgs e)
+    private async void OnRadioChannelClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is string genreId)
+        if (sender is Button btn)
         {
+            string genreId = btn.Tag as string ?? string.Empty;
             _activeRadioGenre = genreId;
-            RefreshRadioGenrePillStyles();
-            _tasteProfile?.SetSeedGenres([genreId]);
-            await RefreshPrivateRadioAsync(genreId);
+            if (!string.IsNullOrEmpty(genreId))
+            {
+                _tasteProfile?.SetSeedGenres([genreId]);
+            }
+            RefreshRadioChannelUi();
+            await StartRadioChannelAsync(genreId, autoPlay: true);
         }
     }
 
-    private void RefreshRadioGenrePillStyles()
+    private void RefreshRadioChannelUi()
     {
-        SetPillActive(RadioGenreMandopopBtn, _activeRadioGenre == "mandopop");
-        SetPillActive(RadioGenreWesternBtn, _activeRadioGenre == "western");
-        SetPillActive(RadioGenreRockBtn, _activeRadioGenre == "rock");
-        SetPillActive(RadioGenreFolkBtn, _activeRadioGenre == "folk");
-        SetPillActive(RadioGenreAcgBtn, _activeRadioGenre == "acg");
-        SetPillActive(RadioGenreChillBtn, _activeRadioGenre == "light");
+        var meta = GetRadioChannelMeta(_activeRadioGenre);
+        RadioHeroBadgeText.Text = AppStrings.T(meta.BadgeEn, meta.BadgeZh);
+        RadioActiveChannelTitle.Text = AppStrings.T(meta.TitleEn, meta.TitleZh);
+        RadioActiveChannelDesc.Text = AppStrings.T(meta.DescEn, meta.DescZh);
+
+        if (_currentTrack is not null)
+        {
+            RadioNowTrackText.Text = AppStrings.T(
+                $"Now Playing: {_currentTrack.Name} — {_currentTrack.Singer}",
+                $"正在播放：{_currentTrack.Name} — {_currentTrack.Singer}"
+            );
+            RadioHeroCoverImage.Source = DockCoverImage.Source;
+        }
+        else
+        {
+            RadioNowTrackText.Text = AppStrings.T(
+                "Click Start Radio or pick any channel below",
+                "点击开始收听，或直接选择下方电台频道"
+            );
+        }
+
+        var activeBrush = ResolveThemeBrush("NavActivePillBrush");
+        var idleBrush = ResolveThemeBrush("GlassCardSurfaceBrush");
+        var activeBorder = ResolveThemeBrush("AccentFillColorDefaultBrush");
+        var idleBorder = ResolveThemeBrush("GlassCardBorderBrush");
+
+        (Button Btn, string Id)[] cards =
+        [
+            (RadioChannelRoamBtn, ""),
+            (RadioGenreMandopopBtn, "mandopop"),
+            (RadioGenreWesternBtn, "western"),
+            (RadioGenreRockBtn, "rock"),
+            (RadioGenreFolkBtn, "folk"),
+            (RadioGenreAcgBtn, "acg"),
+            (RadioGenreChillBtn, "light"),
+        ];
+        foreach (var (card, id) in cards)
+        {
+            if (card is null) continue;
+            bool isSelected = string.Equals(_activeRadioGenre, id, StringComparison.OrdinalIgnoreCase);
+            if (activeBrush is not null && idleBrush is not null)
+            {
+                card.Background = isSelected ? activeBrush : idleBrush;
+            }
+            if (activeBorder is not null && idleBorder is not null)
+            {
+                card.BorderBrush = isSelected ? activeBorder : idleBorder;
+            }
+        }
     }
 
-    private async Task RefreshPrivateRadioAsync(string? genreId)
+    private async Task StartRadioChannelAsync(string genreId, bool autoPlay)
     {
         if (_radioEngine is null) return;
         RadioSpinner.IsActive = true;
         RadioSpinner.Visibility = Visibility.Visible;
         try
         {
-            var batch = await _radioEngine.GenerateBatchAsync(_sdk, genreId, targetCount: 24);
-            _radioRows.Clear();
-            for (int i = 0; i < batch.Count; i++)
+            string? seed = string.IsNullOrWhiteSpace(genreId) ? null : genreId;
+            var batch = await _radioEngine.GenerateBatchAsync(_sdk, seed, targetCount: 24);
+            if (batch.Count == 0)
             {
-                var c = batch[i];
-                _radioRows.Add(new RadioTrackRowVm(i + 1, c.Track, AppStrings.IsChinese ? c.ReasonZh : c.ReasonEn));
+                RadioNowTrackText.Text = AppStrings.T("No recommendations available right now", "当前频道暂无可用推荐，请稍后重试");
+                return;
             }
-            RadioPageSubtitle.Text = AppStrings.T(
-                $"{batch.Count} personalized recommendations ready",
-                $"已为你生成 {batch.Count} 首私人电台推荐"
-            );
+            var tracks = batch.Select(c => c.Track).ToList();
+            if (autoPlay)
+            {
+                SetQueueAndPlay(tracks, tracks[0]);
+            }
+            RefreshRadioChannelUi();
         }
         catch (Exception ex)
         {
-            ShowToast(AppStrings.T($"Radio refresh failed: {ex.Message}", $"私人电台刷新失败：{ex.Message}"));
+            ShowToast(AppStrings.T($"Radio failed: {ex.Message}", $"私人电台加载失败：{ex.Message}"));
         }
         finally
         {
             RadioSpinner.IsActive = false;
             RadioSpinner.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private void OnRadioTrackClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is RadioTrackRowVm row)
-        {
-            SetQueueAndPlay(_radioRows.Select(r => r.Track).ToList(), row.Track);
         }
     }
 

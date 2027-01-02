@@ -317,6 +317,12 @@ public sealed class CommandPaletteItemVm
     }
 }
 
+public sealed class SearchTipVm
+{
+    public string Text { get; }
+    public SearchTipVm(string text) => Text = text;
+}
+
 /// <summary>
 /// Spatial distance-faded lyric line ViewModel with zero-allocation static brush tiers
 /// and smooth word-timed (<c>Lxlyric</c>) karaoke progress bar support.

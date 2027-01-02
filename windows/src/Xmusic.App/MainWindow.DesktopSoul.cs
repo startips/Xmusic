@@ -284,14 +284,6 @@ public sealed partial class MainWindow
         }
     }
 
-    private double GetLibraryPlaylistsColumnWidth()
-    {
-        double w = RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : MinDipWidth;
-        if (w < 940) return 184;
-        if (w > 1340) return 244;
-        return 212;
-    }
-
     private void ApplyResponsiveLayout(double width, double height)
     {
         if (width <= 0 || height <= 0 || _isMiniPlayer) return;
@@ -302,10 +294,6 @@ public sealed partial class MainWindow
         double sidebarW = compact ? 196 : (wide ? 236 : 216);
         SidebarCol.Width = new GridLength(sidebarW);
         LeaderboardSidebarCol.Width = new GridLength(compact ? 176 : (wide ? 236 : 204));
-        if (_activeLibraryMode == "playlists")
-        {
-            LibraryPlaylistsCol.Width = new GridLength(GetLibraryPlaylistsColumnWidth());
-        }
 
         // Compute symmetrical horizontal centering padding instead of MaxWidth on ScrollViewer child
         // (avoids WinUI 3 ScrollContentPresenter horizontal offset shift when ViewportWidth > MaxWidth).
@@ -315,6 +303,7 @@ public sealed partial class MainWindow
         double statsSidePad = Math.Max(basePad, Math.Floor((stageW - 940) * 0.5));
         SettingsContentPanel.Padding = new Thickness(settingsSidePad, 18, settingsSidePad, 122);
         HistoryStatsContentPanel.Padding = new Thickness(statsSidePad, 18, statsSidePad, 122);
+        SearchTipsCard.Width = Math.Clamp(stageW - 148, 300, 560);
         if (width < 900)
         {
             StatsTrendCol.Width = new GridLength(1, GridUnitType.Star);
@@ -529,8 +518,6 @@ public sealed partial class MainWindow
 
     // MARK: - Ctrl+K Command Palette
 
-    private void OnOpenCommandPaletteClick(object sender, RoutedEventArgs e) => OpenCommandPalette();
-
     private void OpenCommandPalette()
     {
         CommandPaletteOverlay.Visibility = Visibility.Visible;
@@ -584,7 +571,7 @@ public sealed partial class MainWindow
             new("nav_favorites",    AppStrings.T("Go to Favorites", "前往我喜欢的音乐"), ""),
             new("nav_history",      AppStrings.T("Go to History & Stats", "前往听歌足迹"), ""),
             new("nav_local",        AppStrings.T("Go to Local Music", "前往本地音乐"), ""),
-            new("nav_playlists",    AppStrings.T("Go to My Playlists", "前往自建歌单"), ""),
+            new("nav_playlists",    AppStrings.T("Go to My Playlists", "前往我的歌单"), ""),
             new("nav_settings",     AppStrings.T("Open Settings", "打开设置"), ""),
             new("play_pause",       AppStrings.T("Play / Pause", "播放 / 暂停"), "Space"),
             new("next_track",       AppStrings.T("Next Track", "下一首"), "Ctrl+Alt+→"),
@@ -618,7 +605,7 @@ public sealed partial class MainWindow
             case "nav_favorites": OnNavFavoritesClick(this, new RoutedEventArgs()); break;
             case "nav_history": OnNavHistoryClick(this, new RoutedEventArgs()); break;
             case "nav_local": OnNavLocalMusicClick(this, new RoutedEventArgs()); break;
-            case "nav_playlists": OnNavMyPlaylistsClick(this, new RoutedEventArgs()); break;
+            case "nav_playlists": OpenFirstOrCreatePlaylist(); break;
             case "nav_settings": OnNavSettingsClick(this, new RoutedEventArgs()); break;
             case "play_pause": ToggleOrResumePlayback(); break;
             case "next_track": PlayNextManual(); break;
