@@ -523,6 +523,7 @@ private struct MainSidebarView: View {
     @State private var isUpdateBadgeHovered = false
     @State private var isPlaylistSearchExpanded = false
     @State private var playlistSearchQuery = ""
+    @State private var sidebarScrollHeight: CGFloat = 0
     @FocusState private var isPlaylistSearchFocused: Bool
     @State private var playlistDrag: PlaylistDrag? = nil
     @Namespace private var hoverNS
@@ -540,6 +541,10 @@ private struct MainSidebarView: View {
             ? app.userPlaylists.filter { app.matchesUserPlaylist($0, query: playlistSearchQuery) }
             : app.userPlaylists
         let displayedPlaylists = playlistDrag?.playlists ?? filteredPlaylists
+        let unfilteredPlaylistsHeight = CGFloat(app.userPlaylists.count) * (Self.playlistRowPitch + 3)
+        let playlistListMinHeight: CGFloat = isPlaylistSearchExpanded
+            ? min(unfilteredPlaylistsHeight, max(0, sidebarScrollHeight - 70))
+            : 0
 
         VStack(spacing: 0) {
         ScrollView(.vertical, showsIndicators: false) {
@@ -686,6 +691,11 @@ private struct MainSidebarView: View {
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 12))
                                 .focused($isPlaylistSearchFocused)
+                                .onSubmit {
+                                    if let first = displayedPlaylists.first {
+                                        app.selectedSidebar = .userPlaylist(first.id)
+                                    }
+                                }
                                 .onKeyPress(.escape) {
                                     withAnimation(Motion.pop) {
                                         playlistSearchQuery = ""
@@ -715,15 +725,15 @@ private struct MainSidebarView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
-                    if isPlaylistFiltering && displayedPlaylists.isEmpty {
-                        Text("playlist.search.empty")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                    }
-
                     VStack(alignment: .leading, spacing: 3) {
+                        if isPlaylistFiltering && displayedPlaylists.isEmpty {
+                            Text("playlist.search.empty")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                        }
+
                         ForEach(Array(displayedPlaylists.enumerated()), id: \.element.id) { index, list in
                             let sel = SidebarSelection.userPlaylist(list.id)
                             let selected = currentSelection == sel
@@ -830,6 +840,7 @@ private struct MainSidebarView: View {
                             }
                         }
                     }
+                    .frame(minHeight: playlistListMinHeight, alignment: .top)
                     .coordinateSpace(name: "myPlaylistsList")
                 }
             }
@@ -839,6 +850,11 @@ private struct MainSidebarView: View {
             .frame(minWidth: 212, alignment: .leading)
             // Keep the selection spring inside the sidebar when the detail content changes.
             .animation(Motion.glide, value: currentSelection)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+            if abs(h - sidebarScrollHeight) > 1 {
+                sidebarScrollHeight = h
+            }
         }
         .ignoresSafeArea(edges: .top)
         .clipped()
