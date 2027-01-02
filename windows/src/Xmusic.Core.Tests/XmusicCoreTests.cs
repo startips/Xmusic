@@ -329,4 +329,78 @@ public sealed class XmusicCoreTests
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void CoverPaletteCalculator_ExtractsDominantHueAndFiltersMuddyPixels()
+    {
+        var fallback = new RgbByte(0x4D, 0xAF, 0x7C);
+        // 16×16 BGRA buffer: half near-black noise, 35% vivid crimson red, 15% deep cobalt blue
+        byte[] bgra = new byte[16 * 16 * 4];
+        for (int i = 0; i < 256; i++)
+        {
+            int o = i * 4;
+            if (i < 128)
+            {
+                // Near-black background (filtered out of hue histogram)
+                bgra[o] = 12; bgra[o + 1] = 12; bgra[o + 2] = 14; bgra[o + 3] = 255;
+            }
+            else if (i < 216)
+            {
+                // Vivid warm crimson (B=68, G=52, R=226)
+                bgra[o] = 68; bgra[o + 1] = 52; bgra[o + 2] = 226; bgra[o + 3] = 255;
+            }
+            else
+            {
+                // Secondary cobalt blue (B=218, G=112, R=48)
+                bgra[o] = 218; bgra[o + 1] = 112; bgra[o + 2] = 48; bgra[o + 3] = 255;
+            }
+        }
+
+        var palette = CoverPaletteCalculator.FromBgraPixels(bgra, fallback);
+        // Primary accent and Orb0 must reflect the dominant crimson red rather than the emerald fallback
+        Assert.True(palette.Accent.R > palette.Accent.G + 60 && palette.Accent.R > palette.Accent.B + 40);
+        Assert.True(palette.Orb0.R > palette.Orb0.G + 50);
+        // Secondary Orb1 must pick up the cobalt blue bucket
+        Assert.True(palette.Orb1.B > palette.Orb1.R + 40);
+        // Base remains dark atmospheric canvas (< 48 per channel)
+        Assert.True(palette.Base.R < 48 && palette.Base.G < 48 && palette.Base.B < 52);
+
+        // Monochrome gray cover falls back cleanly to the active theme seed
+        byte[] gray = new byte[64 * 4];
+        for (int i = 0; i < 64; i++)
+        {
+            int o = i * 4;
+            gray[o] = gray[o + 1] = gray[o + 2] = 128;
+            gray[o + 3] = 255;
+        }
+        var fallbackPalette = CoverPaletteCalculator.FromBgraPixels(gray, new RgbByte(0x3B, 0x82, 0xCE));
+        Assert.True(fallbackPalette.Accent.B > fallbackPalette.Accent.R + 40);
+    }
+
+    [Fact]
+    public void EqResponseCalculator_ReflectsPeakingGainsBassShelfAndBypass()
+    {
+        Span<float> curve = stackalloc float[64];
+        EqResponseCalculator.SampleResponseDb(DspParameters.Flat, curve);
+        foreach (float db in curve) Assert.Equal(0f, db);
+
+        // Enable +8 dB at 60 Hz + 85 Hz bass boost, -6 dB at 3.6 kHz
+        var boosted = new DspParameters(
+            Enabled: true,
+            Band0Mb: 800,
+            Band1Mb: 0,
+            Band2Mb: 0,
+            Band3Mb: -600,
+            Band4Mb: 300,
+            BassBoostPermille: 500,
+            LoudnessGainMb: 0,
+            VolumeNorm: false
+        );
+        EqResponseCalculator.SampleResponseDb(boosted, curve, minHz: 24.0, maxHz: 18_000.0);
+
+        // Low-frequency end (~50-80 Hz, around index 8..12) must show strong positive gain (> +8 dB)
+        Assert.True(curve[10] > 8.0f, $"Expected bass boost > 8 dB, got {curve[10]}");
+        // Upper-mid presence dip (~3.6 kHz, around index 48) must be negative (< -3.5 dB)
+        Assert.True(curve[48] < -3.5f, $"Expected 3.6 kHz cut < -3.5 dB, got {curve[48]}");
+    }
 }

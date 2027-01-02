@@ -19,6 +19,7 @@ using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
 using Xmusic.Core.MusicSdk;
 using Xmusic.Core.Playback;
+using Xmusic.Core.Theme;
 
 namespace Xmusic.App;
 
@@ -62,12 +63,15 @@ public sealed partial class MainWindow : Window
     private string _songListTagId = string.Empty;
     private string _songListTagName = string.Empty;
     private bool _songListOpenedFromSearch;
+    private SongListDetailResult? _activeSongListDetail;
     private string _leaderboardSource = "wy";
     private int _lastSearchCount = -1;
     private string _lastSearchModeLabel = "songs";
     private bool _isPlaying;
     private bool _isNowPlayingOpen;
     private bool _isSyncingUpdateControls;
+    private bool _isSyncingVolume;
+    private FluidOrbPalette? _activeCoverPalette;
     private CancellationTokenSource? _toastCts;
     private string? _loadedSourceName;
     private Style? _accentButtonStyle;
@@ -135,6 +139,7 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
+        try { SetTitleBar(TitleBarDragRegion); } catch { }
         TrySetWindowIconAndLogo();
         TrySetMicaBackdrop();
 
@@ -167,6 +172,10 @@ public sealed partial class MainWindow : Window
         Motion.AttachBouncyPress(PrevBtn, 0.88f);
         Motion.AttachBouncyPress(NextBtn, 0.88f);
         Motion.AttachBouncyPress(CloseNowPlayingBtn, 0.92f);
+        Motion.AttachBouncyPress(NpPlayModeBtn, 0.90f);
+        Motion.AttachBouncyPress(NpFavoriteBtn, 0.90f);
+        Motion.AttachBouncyPress(SongListPlayAllBtn, 0.92f);
+        Motion.AttachBouncyPress(LeaderboardPlayAllBtn, 0.92f);
         Motion.AttachBouncyPress(UpdatePrimaryBtn, 0.92f);
         Motion.AttachBouncyPress(SidebarUpdatePill, 0.92f);
 
@@ -227,8 +236,10 @@ public sealed partial class MainWindow : Window
         RefreshSearchPillStyles();
         RefreshSongListPillStyles();
         RefreshLeaderboardPillStyles();
+        RefreshSettingsTabStyles();
         RefreshMotionTelemetry();
         RefreshEffectButtons();
+        RefreshTitleBarAudioBadge();
         RefreshUpdateUi();
         StartUiStallWatchdog();
         _updater.StartBackgroundCheckIfNeeded();
@@ -300,7 +311,9 @@ public sealed partial class MainWindow : Window
             string pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "XmusicLogo.png");
             if (File.Exists(pngPath))
             {
-                SidebarLogoImage.Source = new BitmapImage(new Uri(pngPath));
+                var logoBmp = new BitmapImage(new Uri(pngPath));
+                SidebarLogoImage.Source = logoBmp;
+                AboutLogoImage.Source = logoBmp;
             }
         }
         catch (Exception ex)
@@ -312,13 +325,53 @@ public sealed partial class MainWindow : Window
     private void ApplyThemeAwareProgressColors()
     {
         bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
+        var seed = XmusicThemeSeeds.Find(_settings.ThemeSeedId);
+        var accent = _settings.DynamicCoverColor && _activeCoverPalette is { } cp
+            ? cp.Accent
+            : new RgbByte(seed.R, seed.G, seed.B);
         DockProgressBar.TrackColor = isLight
             ? Color.FromArgb(46, 0, 0, 0)
             : Color.FromArgb(56, 255, 255, 255);
         DockProgressBar.AccentColor = isLight
-            ? Color.FromArgb(255, 0x3E, 0x9C, 0x6B)
-            : Color.FromArgb(255, 0x4D, 0xAF, 0x7C);
+            ? Color.FromArgb(255, (byte)(accent.R * 0.84), (byte)(accent.G * 0.84), (byte)(accent.B * 0.84))
+            : Color.FromArgb(255, accent.R, accent.G, accent.B);
         DockProgressBar.ForceRedraw();
+    }
+
+    private void RefreshTitleBarAudioBadge()
+    {
+        string mode = _settings.WinWasapiExclusive ? "WASAPI EXCLUSIVE" : "WASAPI · 64-BIT DSP";
+        TitleBarAudioBadgeText.Text = string.IsNullOrWhiteSpace(_loadedSourceName)
+            ? mode
+            : $"{mode} · {_loadedSourceName}";
+    }
+
+    internal TrackRowVm CreateTrackRowVm(int index, MusicTrack track) =>
+        new(
+            index,
+            track,
+            isCurrent: _currentTrack is not null && string.Equals(_currentTrack.Id, track.Id, StringComparison.Ordinal),
+            isFavorite: _playlists?.IsFavorite(track.Id) == true
+        );
+
+    private void SyncAllTrackRowStates()
+    {
+        string? curId = _currentTrack?.Id;
+        void UpdateCollection(ObservableCollection<TrackRowVm> rows)
+        {
+            foreach (var r in rows)
+            {
+                r.IsCurrent = curId is not null && string.Equals(r.Track.Id, curId, StringComparison.Ordinal);
+                r.IsFavorite = _playlists?.IsFavorite(r.Track.Id) == true;
+            }
+        }
+
+        UpdateCollection(_searchRows);
+        UpdateCollection(_songListDetailRows);
+        UpdateCollection(_leaderboardTrackRows);
+        UpdateCollection(_libraryRows);
+        UpdateCollection(_historyRecentRows);
+        UpdateCollection(_queueRows);
     }
 
     private void UpdateTitleBarCaptionColors(bool darkOverlay)
@@ -371,6 +424,10 @@ public sealed partial class MainWindow : Window
             SdkStatusText.Text = AppStrings.T(
                 $"xmusic-sdk v{_sdk.CoreVersion} ready (wasmi + QuickJS-NG)",
                 $"xmusic-sdk v{_sdk.CoreVersion} 已就绪（wasmi + QuickJS-NG）"
+            );
+            AboutArchSubtitleText.Text = AppStrings.T(
+                $"WinUI 3 NativeAOT · WASAPI 64-bit DSP · xmusic-sdk v{_sdk.CoreVersion}",
+                $"WinUI 3 原生 AOT · WASAPI 64-bit 音效引擎 · xmusic-sdk v{_sdk.CoreVersion}"
             );
         }
         else
@@ -585,7 +642,7 @@ public sealed partial class MainWindow : Window
                 _searchRows.Clear();
                 for (int i = 0; i < result.List.Count; i++)
                 {
-                    _searchRows.Add(new TrackRowVm(i + 1, result.List[i]));
+                    _searchRows.Add(CreateTrackRowVm(i + 1, result.List[i]));
                 }
                 _lastSearchCount = result.List.Count;
                 _lastSearchModeLabel = "songs";
@@ -799,9 +856,12 @@ public sealed partial class MainWindow : Window
         SongListsSpinner.IsActive = true;
         SongListsSpinner.Visibility = Visibility.Visible;
         SongListBackBtn.Visibility = Visibility.Collapsed;
+        SongListFilterPillsPanel.Visibility = Visibility.Visible;
         SongListTagsBar.Visibility = Visibility.Visible;
+        SongListDetailHeroCard.Visibility = Visibility.Collapsed;
         SongListDetailTracks.Visibility = Visibility.Collapsed;
         SongListsGrid.Visibility = Visibility.Visible;
+        _activeSongListDetail = null;
         _songListOpenedFromSearch = false;
         UpdateSongListsHeaderText();
 
@@ -844,15 +904,33 @@ public sealed partial class MainWindow : Window
         try
         {
             var detail = await _sdk.GetSongListDetailAsync(item.Source, item.Id, page: 1);
+            _activeSongListDetail = detail;
             _songListDetailRows.Clear();
             for (int i = 0; i < detail.Tracks.Count; i++)
             {
-                _songListDetailRows.Add(new TrackRowVm(i + 1, detail.Tracks[i]));
+                _songListDetailRows.Add(CreateTrackRowVm(i + 1, detail.Tracks[i]));
             }
-            SongListsHeader.Text = detail.Name;
+            string plat = PlatformSources.DisplayName(detail.Source, AppStrings.IsChinese);
+            string author = string.IsNullOrWhiteSpace(detail.Author) ? plat : detail.Author.Trim();
+            string plays = string.IsNullOrWhiteSpace(detail.PlayCount) ? string.Empty : $" · ▶ {detail.PlayCount}";
+            string countLabel = AppStrings.T($"{detail.Tracks.Count} tracks", $"{detail.Tracks.Count} 首歌曲");
+
+            SongListsHeader.Text = AppStrings.T("Playlist Detail", "歌单详情");
+            SongListHeroTitleText.Text = detail.Name;
+            SongListHeroMetaText.Text = $"{plat} · {author}{plays} · {countLabel}";
+            SongListHeroDescText.Text = string.IsNullOrWhiteSpace(detail.Description)
+                ? AppStrings.T("Curated music selection across platforms.", "精选跨平台高品质歌单。")
+                : detail.Description.Trim();
+            string heroImg = !string.IsNullOrWhiteSpace(detail.Img) ? detail.Img : item.Img;
+            SongListHeroCoverImage.Source = (!string.IsNullOrWhiteSpace(heroImg) && Uri.TryCreate(heroImg, UriKind.Absolute, out var heroUri))
+                ? new BitmapImage(heroUri)
+                : null;
+
             SongListBackBtn.Visibility = Visibility.Visible;
+            SongListFilterPillsPanel.Visibility = Visibility.Collapsed;
             SongListTagsBar.Visibility = Visibility.Collapsed;
             SongListsGrid.Visibility = Visibility.Collapsed;
+            SongListDetailHeroCard.Visibility = Visibility.Visible;
             SongListDetailTracks.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
@@ -870,8 +948,11 @@ public sealed partial class MainWindow : Window
     {
         bool goBackToSearch = _songListOpenedFromSearch;
         _songListOpenedFromSearch = false;
+        _activeSongListDetail = null;
         SongListBackBtn.Visibility = Visibility.Collapsed;
+        SongListFilterPillsPanel.Visibility = Visibility.Visible;
         SongListTagsBar.Visibility = Visibility.Visible;
+        SongListDetailHeroCard.Visibility = Visibility.Collapsed;
         SongListDetailTracks.Visibility = Visibility.Collapsed;
         SongListsGrid.Visibility = Visibility.Visible;
         UpdateSongListsHeaderText();
@@ -879,6 +960,20 @@ public sealed partial class MainWindow : Window
         {
             ShowPage(SearchPage);
         }
+    }
+
+    private void OnSongListPlayAllClick(object sender, RoutedEventArgs e)
+    {
+        if (_songListDetailRows.Count == 0) return;
+        var tracks = _songListDetailRows.Select(r => r.Track).ToList();
+        SetQueueAndPlay(tracks, tracks[0]);
+    }
+
+    private void OnSaveOnlineSongListToLibraryClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlists is null || _activeSongListDetail is not { } detail || detail.Tracks.Count == 0) return;
+        var created = _playlists.CreateUserPlaylist(detail.Name, detail.Tracks);
+        ShowToast(AppStrings.T($"Saved playlist '{created.Name}' ({detail.Tracks.Count} tracks)", $"已收藏到自建歌单「{created.Name}」（{detail.Tracks.Count} 首）"));
     }
 
     private void OnSongListDetailTrackClick(object sender, ItemClickEventArgs e)
@@ -939,6 +1034,7 @@ public sealed partial class MainWindow : Window
     private async void OnLeaderboardSelected(object sender, SelectionChangedEventArgs e)
     {
         if (LeaderboardList.SelectedItem is not LeaderboardRowVm vm) return;
+        LeaderboardActiveTitleText.Text = vm.Name;
         LeaderboardsSpinner.IsActive = true;
         LeaderboardsSpinner.Visibility = Visibility.Visible;
         try
@@ -947,8 +1043,13 @@ public sealed partial class MainWindow : Window
             _leaderboardTrackRows.Clear();
             for (int i = 0; i < detail.Tracks.Count; i++)
             {
-                _leaderboardTrackRows.Add(new TrackRowVm(i + 1, detail.Tracks[i]));
+                _leaderboardTrackRows.Add(CreateTrackRowVm(i + 1, detail.Tracks[i]));
             }
+            string plat = PlatformSources.DisplayName(vm.Item.Source, AppStrings.IsChinese);
+            LeaderboardActiveCountText.Text = AppStrings.T(
+                $"{plat} · {detail.Tracks.Count} tracks",
+                $"{plat} · 共 {detail.Tracks.Count} 首热歌"
+            );
         }
         catch (Exception ex)
         {
@@ -959,6 +1060,13 @@ public sealed partial class MainWindow : Window
             LeaderboardsSpinner.IsActive = false;
             LeaderboardsSpinner.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void OnLeaderboardPlayAllClick(object sender, RoutedEventArgs e)
+    {
+        if (_leaderboardTrackRows.Count == 0) return;
+        var tracks = _leaderboardTrackRows.Select(r => r.Track).ToList();
+        SetQueueAndPlay(tracks, tracks[0]);
     }
 
     private void OnLeaderboardTrackClick(object sender, ItemClickEventArgs e)
@@ -1025,6 +1133,7 @@ public sealed partial class MainWindow : Window
         _loadedSourceName = source.Name;
         CustomSourceUrlBox.Text = source.SourceUrl;
         CustomSourceStatusText.Text = AppStrings.T($"Active custom source: {source.Name}", $"当前自定义音源：{source.Name}");
+        RefreshTitleBarAudioBadge();
         SaveActiveSourcePreference();
     }
 
@@ -1040,13 +1149,143 @@ public sealed partial class MainWindow : Window
     {
         _queue = tracks;
         _planner.SyncQueue(_queue, target.Id);
+        RebuildQueueRows();
+        _ = PlayTrackAsync(target);
+    }
+
+    private void RebuildQueueRows()
+    {
         _queueRows.Clear();
         for (int i = 0; i < _queue.Count; i++)
         {
-            _queueRows.Add(new TrackRowVm(i + 1, _queue[i]));
+            _queueRows.Add(CreateTrackRowVm(i + 1, _queue[i]));
         }
         RefreshQueueCardTitle();
-        _ = PlayTrackAsync(target);
+    }
+
+    // MARK: - Desktop Row Inline Quick Actions & Right-Click Context Menu
+
+    private void OnTrackRowFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlists is null || sender is not FrameworkElement fe || fe.Tag is not MusicTrack track) return;
+        bool fav = _playlists.ToggleFavorite(track);
+        RefreshFavoriteButtonState();
+        SyncAllTrackRowStates();
+        if (fav) Motion.AnimateLikeBurst(fe);
+        ShowToast(fav
+            ? AppStrings.T($"Favorited: {track.Name}", $"已喜欢：{track.Name}")
+            : AppStrings.T($"Removed from Favorites: {track.Name}", $"已取消喜欢：{track.Name}"));
+    }
+
+    private void OnTrackRowPlayNextClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is MusicTrack track)
+        {
+            EnqueuePlayNext(track);
+        }
+    }
+
+    private void EnqueuePlayNext(MusicTrack track)
+    {
+        if (_currentTrack is null || _queue.Count == 0)
+        {
+            SetQueueAndPlay([track], track);
+            return;
+        }
+        if (!_queue.Any(t => string.Equals(t.Id, track.Id, StringComparison.Ordinal)))
+        {
+            int curIdx = _queue.FindIndex(t => string.Equals(t.Id, _currentTrack.Id, StringComparison.Ordinal));
+            int insertIdx = curIdx >= 0 ? curIdx + 1 : _queue.Count;
+            _queue.Insert(insertIdx, track);
+        }
+        _planner.InsertUpNext(track.Id, _currentTrack.Id, _queue);
+        RebuildQueueRows();
+        ShowToast(AppStrings.T($"Playing next: {track.Name}", $"已加入下一首播放：{track.Name}"));
+    }
+
+    private void OnTrackContextMenuOpening(object sender, object e)
+    {
+        if (sender is not MenuFlyout flyout) return;
+        MusicTrack? track = flyout.Items.OfType<MenuFlyoutItem>().FirstOrDefault()?.Tag as MusicTrack;
+        bool isFav = track is not null && (_playlists?.IsFavorite(track.Id) == true);
+
+        var items = flyout.Items.OfType<MenuFlyoutItem>().ToList();
+        if (items.Count >= 5)
+        {
+            items[0].Text = AppStrings.T("Play Now", "立即播放");
+            items[1].Text = AppStrings.T("Play Next", "下一首播放");
+            items[2].Text = isFav
+                ? AppStrings.T("Remove from Favorites", "取消喜欢")
+                : AppStrings.T("Add to Favorites", "加入我喜欢的音乐");
+            items[3].Text = AppStrings.T("Add to My Playlist", "添加到自建歌单");
+            items[4].Text = AppStrings.T("View Track Comments", "查看歌曲评论");
+        }
+    }
+
+    private void OnTrackMenuPlayNowClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem item && item.Tag is MusicTrack track)
+        {
+            if (!_queue.Any(t => string.Equals(t.Id, track.Id, StringComparison.Ordinal)))
+            {
+                SetQueueAndPlay([track, .. _queue], track);
+            }
+            else
+            {
+                _ = PlayTrackAsync(track);
+            }
+        }
+    }
+
+    private void OnTrackMenuPlayNextClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem item && item.Tag is MusicTrack track)
+        {
+            EnqueuePlayNext(track);
+        }
+    }
+
+    private void OnTrackMenuFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlists is null || sender is not MenuFlyoutItem item || item.Tag is not MusicTrack track) return;
+        bool fav = _playlists.ToggleFavorite(track);
+        RefreshFavoriteButtonState();
+        SyncAllTrackRowStates();
+        ShowToast(fav
+            ? AppStrings.T($"Favorited: {track.Name}", $"已喜欢：{track.Name}")
+            : AppStrings.T("Removed from Favorites", "已取消喜欢"));
+    }
+
+    private void OnTrackMenuAddToPlaylistClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlists is null || sender is not MenuFlyoutItem item || item.Tag is not MusicTrack track) return;
+        var lists = _playlists.GetUserPlaylists();
+        UserPlaylistInfo target = lists.FirstOrDefault(p => p.Id == _activeLibraryListId)
+            ?? lists.FirstOrDefault()
+            ?? _playlists.CreateUserPlaylist(AppStrings.T("My Picks", "我的精选"));
+        int added = _playlists.AddTracks(target.Id, [track]);
+        ShowToast(added > 0
+            ? AppStrings.T($"Added '{track.Name}' to '{target.Name}'", $"已将「{track.Name}」加入歌单「{target.Name}」")
+            : AppStrings.T($"Already in '{target.Name}'", $"「{target.Name}」中已存在该歌曲"));
+    }
+
+    private async void OnTrackMenuCommentsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem item || item.Tag is not MusicTrack track) return;
+        if (_currentTrack?.Id != track.Id)
+        {
+            if (!_queue.Any(t => string.Equals(t.Id, track.Id, StringComparison.Ordinal)))
+            {
+                SetQueueAndPlay([track, .. _queue], track);
+            }
+            else
+            {
+                _ = PlayTrackAsync(track);
+            }
+        }
+        QueueCard.Visibility = Visibility.Collapsed;
+        CommentsCard.Visibility = Visibility.Visible;
+        await LoadCommentsForCurrentTrackAsync(_commentsHotMode);
     }
 
     private void RefreshQueueCardTitle()
@@ -1069,11 +1308,16 @@ public sealed partial class MainWindow : Window
         _lastUiPhase = $"PlayTrack:{track.Source}";
         Program.LogInfo("Play", $"Requesting track '{track.Name}' ({track.Source}/{track.Id})");
         RefreshFavoriteButtonState();
+        SyncAllTrackRowStates();
 
         DockTrackTitle.Text = track.Name;
         DockTrackSubtitle.Text = AppStrings.T($"{track.Singer} · Resolving…", $"{track.Singer} · 解析音源中…");
         NowPlayingTitle.Text = track.Name;
-        NowPlayingArtist.Text = track.Singer;
+        NowPlayingArtist.Text = string.IsNullOrWhiteSpace(track.AlbumName)
+            ? track.Singer
+            : $"{track.Singer} · {track.AlbumName}";
+        UpdateTrackQualityBadges(track, resolvedQuality: null);
+        _ = UpdateDynamicCoverPaletteAsync(track, request);
 
         ImageSource? art = (!string.IsNullOrWhiteSpace(track.Img) && Uri.TryCreate(track.Img, UriKind.Absolute, out var uri))
             ? new BitmapImage(uri)
@@ -1095,7 +1339,8 @@ public sealed partial class MainWindow : Window
         // Local audio file playback bypasses online SDK URL resolution
         if (!string.IsNullOrWhiteSpace(track.LocalPath) && File.Exists(track.LocalPath))
         {
-            DockTrackSubtitle.Text = AppStrings.T($"{track.Singer} · LOCAL", $"{track.Singer} · 本地");
+            DockTrackSubtitle.Text = AppStrings.T($"{track.Singer} · LOCAL", $"{track.Singer} · 本地音频");
+            UpdateTrackQualityBadges(track, resolvedQuality: Path.GetExtension(track.LocalPath).TrimStart('.'));
             _audio.PlayLocalFile(track.LocalPath, request);
             return;
         }
@@ -1110,6 +1355,7 @@ public sealed partial class MainWindow : Window
                 : await _sdk.ResolveMusicUrlAsync(track, preferredQuality: _settings.PlayQuality);
             if (request.IsCancellationRequested) return;
             DockTrackSubtitle.Text = $"{track.Singer} · {resolved.Quality.ToUpperInvariant()}";
+            UpdateTrackQualityBadges(track, resolved.Quality);
             await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, request);
         }
         catch (Exception ex)
@@ -1123,6 +1369,110 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void UpdateTrackQualityBadges(MusicTrack track, string? resolvedQuality)
+    {
+        string qRaw = (resolvedQuality ?? track.BestQualityBadge?.Text ?? string.Empty).Trim().ToLowerInvariant();
+        string shortBadge = qRaw switch
+        {
+            "flac24bit" or "hr" => "HR",
+            "flac" or "wav" or "alac" or "sq" => "SQ",
+            "320k" or "hq" => "HQ",
+            "128k" => "SD",
+            _ => track.BestQualityBadge?.Text ?? (qRaw.Length > 0 ? qRaw.ToUpperInvariant() : string.Empty),
+        };
+
+        if (!string.IsNullOrEmpty(shortBadge))
+        {
+            DockQualityBadgeText.Text = shortBadge;
+            DockQualityBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DockQualityBadge.Visibility = Visibility.Collapsed;
+        }
+
+        string plat = PlatformSources.DisplayName(track.Source, AppStrings.IsChinese).ToUpperInvariant();
+        string longQuality = qRaw switch
+        {
+            "flac24bit" or "hr" => "HI-RES 24-BIT FLAC",
+            "flac" or "sq" => "LOSSLESS FLAC",
+            "wav" => "LOSSLESS WAV",
+            "320k" or "hq" => "320 KBPS HQ",
+            "128k" => "128 KBPS",
+            _ => string.IsNullOrEmpty(shortBadge) ? "XMUSIC AUDIO" : shortBadge,
+        };
+        NpQualityPillText.Text = $"{plat} · {longQuality}";
+    }
+
+    private static string ArtworkCacheDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Xmusic",
+        "ArtworkCache"
+    );
+
+    private async Task UpdateDynamicCoverPaletteAsync(MusicTrack track, CancellationToken ct)
+    {
+        var seed = XmusicThemeSeeds.Find(_settings.ThemeSeedId);
+        var fallback = new RgbByte(seed.R, seed.G, seed.B);
+
+        if (!_settings.DynamicCoverColor || string.IsNullOrWhiteSpace(track.Img))
+        {
+            _activeCoverPalette = null;
+            ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback));
+            return;
+        }
+
+        try
+        {
+            string? cachedFile = await CoverPaletteCalculator.FetchCachedCoverFileAsync(track.Img, ArtworkCacheDir, ct);
+            if (ct.IsCancellationRequested) return;
+            if (string.IsNullOrEmpty(cachedFile))
+            {
+                _activeCoverPalette = null;
+                ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback));
+                return;
+            }
+
+            var device = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
+            using var bitmap = await Microsoft.Graphics.Canvas.CanvasBitmap.LoadAsync(device, cachedFile);
+            if (ct.IsCancellationRequested) return;
+
+            using var rt = new Microsoft.Graphics.Canvas.CanvasRenderTarget(device, 32, 32, 96f);
+            using (var ds = rt.CreateDrawingSession())
+            {
+                ds.DrawImage(bitmap, new Rect(0, 0, 32, 32));
+            }
+            byte[] pixels = rt.GetPixelBytes();
+            var extracted = CoverPaletteCalculator.FromBgraPixels(pixels, fallback);
+            if (ct.IsCancellationRequested) return;
+
+            _activeCoverPalette = extracted;
+            ApplyCoverOrSeedAtmosphere(extracted);
+        }
+        catch
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _activeCoverPalette = null;
+                ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(fallback));
+            }
+        }
+    }
+
+    private void ApplyCoverOrSeedAtmosphere(FluidOrbPalette palette)
+    {
+        FluidBg.SetPalette(palette);
+        bool lightTheme = RootGrid.ActualTheme == ElementTheme.Light;
+        AmbientGlowTopStop.Color = Color.FromArgb(
+            lightTheme ? (byte)0x20 : (byte)0x2C,
+            palette.Accent.R,
+            palette.Accent.G,
+            palette.Accent.B
+        );
+        AmbientGlowBottomStop.Color = Color.FromArgb(0, palette.Accent.R, palette.Accent.G, palette.Accent.B);
+        ApplyThemeAwareProgressColors();
+    }
+
     private async Task LoadLyricsForTrackAsync(MusicTrack track, CancellationToken ct)
     {
         try
@@ -1133,9 +1483,11 @@ public sealed partial class MainWindow : Window
             _parsedLyrics = parsed;
             _activeLyricIdx = -1;
             _lyricRows.Clear();
-            foreach (var line in parsed.Lines)
+            for (int i = 0; i < parsed.Lines.Count; i++)
             {
-                _lyricRows.Add(new LyricLineVm(line));
+                var vm = new LyricLineVm(parsed.Lines[i], _settings.ShowLyricTranslation);
+                vm.SetDistanceTier(Math.Min(4, i + 1));
+                _lyricRows.Add(vm);
             }
         }
         catch
@@ -1227,28 +1579,90 @@ public sealed partial class MainWindow : Window
 
         if (_parsedLyrics.Lines.Count > 0)
         {
-            int nextIdx = LyricEngine.ActiveLineIndex(_parsedLyrics, (int)(pos * 1000));
+            int posMs = (int)(pos * 1000);
+            int nextIdx = LyricEngine.ActiveLineIndex(_parsedLyrics, posMs);
             if (nextIdx != _activeLyricIdx)
             {
-                if (_activeLyricIdx >= 0 && _activeLyricIdx < _lyricRows.Count)
-                {
-                    _lyricRows[_activeLyricIdx].IsActive = false;
-                }
                 _activeLyricIdx = nextIdx;
+                for (int i = 0; i < _lyricRows.Count; i++)
+                {
+                    int dist = nextIdx < 0 ? Math.Min(4, i + 1) : Math.Abs(i - nextIdx);
+                    _lyricRows[i].SetDistanceTier(dist);
+                }
+
                 if (_activeLyricIdx >= 0 && _activeLyricIdx < _lyricRows.Count)
                 {
                     var activeVm = _lyricRows[_activeLyricIdx];
-                    activeVm.IsActive = true;
                     DockTrackSubtitle.Text = activeVm.Text;
                     UpdateDesktopLyricsCurrentLine();
                     if (_isNowPlayingOpen)
                     {
-                        LyricListView.ScrollIntoView(activeVm, ScrollIntoViewAlignment.Default);
+                        CenterLyricLineInViewport(_activeLyricIdx);
                     }
                 }
             }
+
+            if (_isNowPlayingOpen && _activeLyricIdx >= 0 && _activeLyricIdx < _lyricRows.Count)
+            {
+                _lyricRows[_activeLyricIdx].UpdateWordProgress(posMs, _parsedLyrics.OffsetMs);
+            }
         }
         _lastUiPhase = "Idle";
+    }
+
+    private void CenterLyricLineInViewport(int activeIndex)
+    {
+        if (activeIndex < 0 || activeIndex >= _lyricRows.Count) return;
+        try
+        {
+            if (FindDescendantScrollViewer(LyricListView) is { } sv && sv.ViewportHeight > 80)
+            {
+                if (LyricListView.ContainerFromIndex(activeIndex) is UIElement container)
+                {
+                    var pt = container.TransformToVisual(LyricListView).TransformPoint(new Point(0, 0));
+                    double targetOffset = Math.Max(0.0, sv.VerticalOffset + pt.Y - sv.ViewportHeight * 0.38);
+                    sv.ChangeView(null, targetOffset, null, disableAnimation: Motion.IsReduced);
+                    return;
+                }
+            }
+            LyricListView.ScrollIntoView(_lyricRows[activeIndex], ScrollIntoViewAlignment.Default);
+        }
+        catch
+        {
+            try { LyricListView.ScrollIntoView(_lyricRows[activeIndex], ScrollIntoViewAlignment.Default); } catch { }
+        }
+    }
+
+    private static ScrollViewer? FindDescendantScrollViewer(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer sv) return sv;
+            if (FindDescendantScrollViewer(child) is { } nested) return nested;
+        }
+        return null;
+    }
+
+    private void OnToggleLyricTranslationClick(object sender, RoutedEventArgs e)
+    {
+        bool next = !_settings.ShowLyricTranslation;
+        _settings = _settings with { ShowLyricTranslation = next };
+        foreach (var row in _lyricRows) row.SetShowTranslation(next);
+        RefreshLyricTranslationButtonState();
+        UpdateDesktopLyricsCurrentLine();
+        SaveAppSettings();
+    }
+
+    private void RefreshLyricTranslationButtonState()
+    {
+        NpTranslationBtn.Background = new SolidColorBrush(
+            _settings.ShowLyricTranslation
+                ? Color.FromArgb(0x46, 255, 255, 255)
+                : Color.FromArgb(0x18, 255, 255, 255)
+        );
+        NpTranslationBtn.Opacity = _settings.ShowLyricTranslation ? 1.0 : 0.62;
     }
 
     private void OnSeekProgress01(double p01)
@@ -1308,7 +1722,26 @@ public sealed partial class MainWindow : Window
 
     private void OnVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
-        _audio.SetVolume((float)(e.NewValue / 100.0));
+        if (_isSyncingVolume) return;
+        _isSyncingVolume = true;
+        try
+        {
+            _audio.SetVolume((float)(e.NewValue / 100.0));
+            if (NpVolumeSlider is not null) NpVolumeSlider.Value = e.NewValue;
+        }
+        finally { _isSyncingVolume = false; }
+    }
+
+    private void OnNpVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_isSyncingVolume) return;
+        _isSyncingVolume = true;
+        try
+        {
+            _audio.SetVolume((float)(e.NewValue / 100.0));
+            if (VolumeSlider is not null) VolumeSlider.Value = e.NewValue;
+        }
+        finally { _isSyncingVolume = false; }
     }
 
     private void OnToggleQueueClick(object sender, RoutedEventArgs e)
@@ -1333,6 +1766,7 @@ public sealed partial class MainWindow : Window
         if (_isSyncingSettingsControls) return;
         _audio.SetOutputConfiguration(deviceId: null, exclusiveMode: WasapiExclusiveToggle.IsOn);
         _settings = _settings with { WinWasapiExclusive = WasapiExclusiveToggle.IsOn };
+        RefreshTitleBarAudioBadge();
         SaveAppSettings(markSyncDirty: false);
     }
 
@@ -1420,6 +1854,7 @@ public sealed partial class MainWindow : Window
         {
             bool hasUpdate = _updater.HasAvailableUpdate;
             SettingsUpdateDot.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
+            SettingsTabAboutDot.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
             UpdateCardDot.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
             SidebarUpdatePill.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
             if (hasUpdate)
@@ -1582,7 +2017,7 @@ public sealed partial class MainWindow : Window
             AnimateContentBlock(NowPlayingLyrics, show: true, order: 1);
             if (_activeLyricIdx >= 0 && _activeLyricIdx < _lyricRows.Count)
             {
-                LyricListView.ScrollIntoView(_lyricRows[_activeLyricIdx], ScrollIntoViewAlignment.Default);
+                CenterLyricLineInViewport(_activeLyricIdx);
             }
         }
         else

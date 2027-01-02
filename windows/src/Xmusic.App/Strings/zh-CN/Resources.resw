@@ -45,6 +45,12 @@
   <data name="SyncSources" xml:space="preserve"><value>与受信任的设备同步自定义音源脚本和订阅链接</value></data>
   <data name="CustomSourceTitle" xml:space="preserve"><value>自定义音源（QuickJS-NG）</value></data>
   <data name="ActivateCustomSource" xml:space="preserve"><value>设为主音源</value></data>
+  <data name="SettingsTabGeneral" xml:space="preserve"><value>外观与桌面</value></data>
+  <data name="SettingsTabDsp" xml:space="preserve"><value>音频与均衡器</value></data>
+  <data name="SettingsTabSources" xml:space="preserve"><value>音源与云同步</value></data>
+  <data name="SettingsTabAbout" xml:space="preserve"><value>更新与关于</value></data>
+  <data name="DynamicCoverColor" xml:space="preserve"><value>随当前播放专辑封面动态提取流光与氛围配色</value></data>
+  <data name="SaveOnlinePlaylist" xml:space="preserve"><value>收藏到自建歌单</value></data>
   <data name="CreatePlaylist" xml:space="preserve"><value>新建歌单</value></data>
   <data name="ScanLocalFolder" xml:space="preserve"><value>添加本地目录</value></data>
   <data name="SearchTypeSongs" xml:space="preserve"><value>单曲</value></data>

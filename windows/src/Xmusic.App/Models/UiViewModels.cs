@@ -1,22 +1,30 @@
 using System.ComponentModel;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI;
+using Windows.UI.Text;
 using Xmusic.App.Localization;
 using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
 
 namespace Xmusic.App.Models;
 
-public sealed class TrackRowVm
+public sealed class TrackRowVm : INotifyPropertyChanged
 {
+    private static readonly SolidColorBrush FavActiveBrush = new(Color.FromArgb(255, 0xE5, 0x48, 0x4D));
+    private static readonly SolidColorBrush FavIdleBrush = new(Color.FromArgb(145, 160, 170, 165));
+
+    private bool _isCurrent;
+    private bool _isFavorite;
+
     public int Index { get; }
     public string IndexText => Index.ToString();
     public MusicTrack Track { get; }
     public string Name => Track.Name;
     public string Singer => Track.Singer;
-    public string AlbumName => Track.AlbumName;
+    public string AlbumName => string.IsNullOrWhiteSpace(Track.AlbumName) ? "—" : Track.AlbumName;
     public string Interval => Track.Interval;
     public string SourceBadge => Track.Source.ToLowerInvariant() switch
     {
@@ -32,15 +40,54 @@ public sealed class TrackRowVm
     public Visibility QualityBadgeVisibility => string.IsNullOrEmpty(QualityBadgeText) ? Visibility.Collapsed : Visibility.Visible;
     public ImageSource? CoverImage { get; }
 
-    public TrackRowVm(int index, MusicTrack track)
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        set
+        {
+            if (_isCurrent == value) return;
+            _isCurrent = value;
+            Notify(nameof(IsCurrent));
+            Notify(nameof(IndexVisibility));
+            Notify(nameof(PlayingGlyphVisibility));
+            Notify(nameof(TitleFontWeight));
+        }
+    }
+
+    public bool IsFavorite
+    {
+        get => _isFavorite;
+        set
+        {
+            if (_isFavorite == value) return;
+            _isFavorite = value;
+            Notify(nameof(IsFavorite));
+            Notify(nameof(FavoriteGlyph));
+            Notify(nameof(FavoriteBrush));
+        }
+    }
+
+    public Visibility IndexVisibility => _isCurrent ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility PlayingGlyphVisibility => _isCurrent ? Visibility.Visible : Visibility.Collapsed;
+    public FontWeight TitleFontWeight => _isCurrent ? FontWeights.SemiBold : FontWeights.Medium;
+    public string FavoriteGlyph => _isFavorite ? "\uEB52" : "\uEB51";
+    public Brush FavoriteBrush => _isFavorite ? FavActiveBrush : FavIdleBrush;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public TrackRowVm(int index, MusicTrack track, bool isCurrent = false, bool isFavorite = false)
     {
         Index = index;
         Track = track;
+        _isCurrent = isCurrent;
+        _isFavorite = isFavorite;
         if (!string.IsNullOrWhiteSpace(track.Img) && Uri.TryCreate(track.Img, UriKind.Absolute, out var uri))
         {
-            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 64 };
+            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 72 };
         }
     }
+
+    private void Notify(string prop) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
 }
 
 public sealed class SongListCardVm
@@ -59,7 +106,7 @@ public sealed class SongListCardVm
         Item = item;
         if (!string.IsNullOrWhiteSpace(item.Img) && Uri.TryCreate(item.Img, UriKind.Absolute, out var uri))
         {
-            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 220 };
+            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 240 };
         }
     }
 }
@@ -134,7 +181,7 @@ public sealed class RadioTrackRowVm
         ReasonText = reasonText;
         if (!string.IsNullOrWhiteSpace(track.Img) && Uri.TryCreate(track.Img, UriKind.Absolute, out var uri))
         {
-            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 64 };
+            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 72 };
         }
     }
 }
@@ -166,39 +213,114 @@ public sealed class CommandPaletteItemVm
     }
 }
 
+/// <summary>
+/// Spatial distance-faded lyric line ViewModel with zero-allocation static brush tiers
+/// and smooth word-timed (<c>Lxlyric</c>) karaoke progress bar support.
+/// </summary>
 public sealed class LyricLineVm : INotifyPropertyChanged
 {
-    private static readonly SolidColorBrush ActiveBrush = new(Color.FromArgb(255, 255, 255, 255));
-    private static readonly SolidColorBrush InactiveBrush = new(Color.FromArgb(110, 255, 255, 255));
-    private static readonly SolidColorBrush SubActiveBrush = new(Color.FromArgb(190, 255, 255, 255));
-    private static readonly SolidColorBrush SubInactiveBrush = new(Color.FromArgb(80, 255, 255, 255));
+    // Pre-allocated distance tiers (0 = active, 1..4 = progressively receding edge fade)
+    private static readonly SolidColorBrush[] MainBrushes =
+    [
+        new(Color.FromArgb(255, 255, 255, 255)),
+        new(Color.FromArgb(156, 255, 255, 255)),
+        new(Color.FromArgb(106, 255, 255, 255)),
+        new(Color.FromArgb(68,  255, 255, 255)),
+        new(Color.FromArgb(36,  255, 255, 255)),
+    ];
 
-    private bool _isActive;
+    private static readonly SolidColorBrush[] SubBrushes =
+    [
+        new(Color.FromArgb(205, 255, 255, 255)),
+        new(Color.FromArgb(116, 255, 255, 255)),
+        new(Color.FromArgb(78,  255, 255, 255)),
+        new(Color.FromArgb(50,  255, 255, 255)),
+        new(Color.FromArgb(26,  255, 255, 255)),
+    ];
+
+    private static readonly double[] MainSizes = [26.0, 19.5, 18.5, 18.0, 17.5];
+
+    private int _distanceTier = 2;
+    private bool _showTranslation = true;
+    private double _karaokeProgress01;
 
     public ParsedLyricLine Line { get; }
     public string Text => Line.Text;
     public string Translation => Line.Translation ?? string.Empty;
-    public Visibility TranslationVisibility => string.IsNullOrWhiteSpace(Line.Translation) ? Visibility.Collapsed : Visibility.Visible;
+    public bool HasWords => Line.SafeWords.Count > 0;
+
+    public Visibility TranslationVisibility =>
+        _showTranslation && !string.IsNullOrWhiteSpace(Line.Translation)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
     public bool IsActive
     {
-        get => _isActive;
-        set
-        {
-            if (_isActive == value) return;
-            _isActive = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsActive)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MainFontSize)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MainForeground)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SubForeground)));
-        }
+        get => _distanceTier == 0;
+        set => SetDistanceTier(value ? 0 : 2);
     }
 
-    public double MainFontSize => _isActive ? 26 : 19;
-    public Brush MainForeground => _isActive ? ActiveBrush : InactiveBrush;
-    public Brush SubForeground => _isActive ? SubActiveBrush : SubInactiveBrush;
+    public double MainFontSize => MainSizes[_distanceTier];
+    public FontWeight MainWeight => _distanceTier == 0 ? FontWeights.Bold : FontWeights.SemiBold;
+    public Brush MainForeground => MainBrushes[_distanceTier];
+    public Brush SubForeground => SubBrushes[_distanceTier];
+    public Visibility ActiveAccentVisibility => _distanceTier == 0 ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility KaraokeBarVisibility => _distanceTier == 0 && HasWords ? Visibility.Visible : Visibility.Collapsed;
+    public double KaraokeBarWidth => Math.Round(180.0 * Math.Clamp(_karaokeProgress01, 0.0, 1.0), 1);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public LyricLineVm(ParsedLyricLine line) => Line = line;
+    public LyricLineVm(ParsedLyricLine line, bool showTranslation = true)
+    {
+        Line = line;
+        _showTranslation = showTranslation;
+    }
+
+    public void SetShowTranslation(bool show)
+    {
+        if (_showTranslation == show) return;
+        _showTranslation = show;
+        Notify(nameof(TranslationVisibility));
+    }
+
+    public void SetDistanceTier(int distance)
+    {
+        int clamped = Math.Clamp(distance, 0, 4);
+        if (_distanceTier == clamped) return;
+        bool wasActive = _distanceTier == 0;
+        _distanceTier = clamped;
+        if (clamped != 0) _karaokeProgress01 = 0;
+
+        if (wasActive != (clamped == 0))
+        {
+            Notify(nameof(IsActive));
+            Notify(nameof(MainWeight));
+            Notify(nameof(ActiveAccentVisibility));
+            Notify(nameof(KaraokeBarVisibility));
+            Notify(nameof(KaraokeBarWidth));
+        }
+        Notify(nameof(MainFontSize));
+        Notify(nameof(MainForeground));
+        Notify(nameof(SubForeground));
+    }
+
+    public void UpdateWordProgress(int currentTimeMs, int offsetMs)
+    {
+        if (_distanceTier != 0 || !HasWords) return;
+        var words = Line.SafeWords;
+        int count = words.Count;
+        double completed = 0.0;
+        for (int i = 0; i < count; i++)
+        {
+            completed += LyricEngine.WordProgress(words[i], Line.TimeMs, offsetMs, currentTimeMs);
+        }
+        double next01 = count > 0 ? Math.Clamp(completed / count, 0.0, 1.0) : 0.0;
+        if (Math.Abs(next01 - _karaokeProgress01) >= 0.015)
+        {
+            _karaokeProgress01 = next01;
+            Notify(nameof(KaraokeBarWidth));
+        }
+    }
+
+    private void Notify(string prop) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
 }

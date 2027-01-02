@@ -107,6 +107,7 @@ public sealed partial class MainWindow
         if (_lifetimeCts.IsCancellationRequested) return;
         var active = sources.FirstOrDefault(s => s.Id == _sdk.ActiveCustomSourceId);
         _loadedSourceName = active?.Name;
+        RefreshTitleBarAudioBadge();
         if (CustomSourceUrlBox.FocusState == FocusState.Unfocused) CustomSourceUrlBox.Text = active?.SourceUrl ?? "";
         bool activeUpdateFailed = active is not null && _failedSources.Contains(active.Id);
         CustomSourceStatusText.Text = active is null

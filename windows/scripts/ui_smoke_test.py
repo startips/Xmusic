@@ -291,14 +291,21 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s3 = capture_screenshot(hwnd, out_dir / "03_leaderboards.png")
         record_step("nav_leaderboards", True, "Navigated to Leaderboards", s3.name)
 
-        # 3. Navigate Settings & verify xmusic-sdk initialized
-        click_ctrl("SettingsBtn", wait_after=1.0)
+        # 3. Navigate Settings segmented tabs (General -> Audio & EQ -> Sources & Sync -> Updates & About)
+        click_ctrl("SettingsBtn", wait_after=0.8)
+        s4a = capture_screenshot(hwnd, out_dir / "04_settings_general.png")
+        click_ctrl("SettingsTabDspBtn", wait_after=0.6)
+        s4b = capture_screenshot(hwnd, out_dir / "04b_settings_dsp_eq.png")
+        click_ctrl("SettingsTabSourcesBtn", wait_after=0.6)
         sdk_ctrl = get_ctrl("SdkStatusText")
         sdk_text = sdk_ctrl.window_text()
         if "xmusic-sdk v" not in sdk_text.lower() or "unavailable" in sdk_text.lower():
             raise RuntimeError(f"xmusic-sdk failed to initialize in Settings: '{sdk_text}'")
-        s4 = capture_screenshot(hwnd, out_dir / "04_settings.png")
-        record_step("nav_settings_sdk", True, f"SDK status='{sdk_text}'", s4.name)
+        s4 = capture_screenshot(hwnd, out_dir / "04c_settings_sources.png")
+        click_ctrl("SettingsTabAboutBtn", wait_after=0.5)
+        s4d = capture_screenshot(hwnd, out_dir / "04d_settings_about.png")
+        click_ctrl("SettingsTabGeneralBtn", wait_after=0.4)
+        record_step("nav_settings_sdk", True, f"Verified all 4 Settings tabs; SDK status='{sdk_text}'", s4.name)
 
         # 4. Return to Search & run live query
         click_ctrl("NavSearchBtn", wait_after=0.6)

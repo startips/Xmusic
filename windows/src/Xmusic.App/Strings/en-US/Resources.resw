@@ -45,6 +45,12 @@
   <data name="SyncSources" xml:space="preserve"><value>Sync custom source scripts and subscription URLs with trusted devices</value></data>
   <data name="CustomSourceTitle" xml:space="preserve"><value>Custom Music Sources (QuickJS-NG)</value></data>
   <data name="ActivateCustomSource" xml:space="preserve"><value>Set as Active</value></data>
+  <data name="SettingsTabGeneral" xml:space="preserve"><value>General &amp; UI</value></data>
+  <data name="SettingsTabDsp" xml:space="preserve"><value>Audio &amp; EQ</value></data>
+  <data name="SettingsTabSources" xml:space="preserve"><value>Sources &amp; Sync</value></data>
+  <data name="SettingsTabAbout" xml:space="preserve"><value>Updates &amp; About</value></data>
+  <data name="DynamicCoverColor" xml:space="preserve"><value>Adapt fluid glow &amp; Now Playing palette to album cover</value></data>
+  <data name="SaveOnlinePlaylist" xml:space="preserve"><value>Save as Playlist</value></data>
   <data name="CreatePlaylist" xml:space="preserve"><value>New Playlist</value></data>
   <data name="ScanLocalFolder" xml:space="preserve"><value>Add Folder</value></data>
   <data name="SearchTypeSongs" xml:space="preserve"><value>Songs</value></data>

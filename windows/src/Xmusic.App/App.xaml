@@ -9,6 +9,10 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
+            <!-- Typography Families aligned with DESIGN.md optical clarity -->
+            <FontFamily x:Key="XmusicBodyFont">Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
+            <FontFamily x:Key="XmusicDisplayFont">Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI</FontFamily>
+
             <!-- Xmusic Emerald Mint brand accent palette (aligned with Android & macOS) -->
             <Color x:Key="SystemAccentColor">#FF4DAF7C</Color>
             <Color x:Key="SystemAccentColorLight1">#FF5FBC8B</Color>
@@ -33,19 +37,28 @@
                     <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF3FB57A" />
                     <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF248554" />
 
-                    <!-- Liquid Glass Light Surface Tokens -->
-                    <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#52F4F6F7" />
-                    <SolidColorBrush x:Key="CanvasSurfaceBrush" Color="#E4FFFFFF" />
-                    <SolidColorBrush x:Key="GlassCardSurfaceBrush" Color="#CCFFFFFF" />
+                    <!-- True Layered Mica + In-App Frosted Acrylic Tokens (Light) -->
+                    <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#00000000" />
+                    <SolidColorBrush x:Key="CanvasSurfaceBrush" Color="#B6FFFFFF" />
+                    <SolidColorBrush x:Key="CanvasStageBorderBrush" Color="#18000000" />
+                    <SolidColorBrush x:Key="GlassCardSurfaceBrush" Color="#B4FFFFFF" />
                     <SolidColorBrush x:Key="GlassCardBorderBrush" Color="#14000000" />
-                    <SolidColorBrush x:Key="DockGlassBrush" Color="#F0FFFFFF" />
-                    <SolidColorBrush x:Key="DockBorderBrush" Color="#1A000000" />
-                    <SolidColorBrush x:Key="ChipFillBrush" Color="#0C000000" />
-                    <SolidColorBrush x:Key="ChipHoverBrush" Color="#16000000" />
-                    <SolidColorBrush x:Key="ChipPressedBrush" Color="#20000000" />
-                    <SolidColorBrush x:Key="NavActivePillBrush" Color="#1D2E9E66" />
-                    <SolidColorBrush x:Key="SubtleDividerBrush" Color="#12000000" />
-                    <SolidColorBrush x:Key="RowBadgeBgBrush" Color="#0F000000" />
+                    <AcrylicBrush
+                        x:Key="DockGlassBrush"
+                        TintColor="#FFF9FBFA"
+                        TintOpacity="0.68"
+                        TintLuminosityOpacity="0.86"
+                        FallbackColor="#F4F8FAF9" />
+                    <SolidColorBrush x:Key="DockBorderBrush" Color="#20000000" />
+                    <SolidColorBrush x:Key="ChipFillBrush" Color="#0E000000" />
+                    <SolidColorBrush x:Key="ChipHoverBrush" Color="#18000000" />
+                    <SolidColorBrush x:Key="ChipPressedBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="NavActivePillBrush" Color="#222E9E66" />
+                    <SolidColorBrush x:Key="SidebarIdleIconBrush" Color="#A61D2522" />
+                    <SolidColorBrush x:Key="CoverPlaceholderBrush" Color="#1E2E9E66" />
+                    <SolidColorBrush x:Key="BadgeAccentBgBrush" Color="#222E9E66" />
+                    <SolidColorBrush x:Key="SubtleDividerBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="RowBadgeBgBrush" Color="#11000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF45B87F" />
@@ -61,19 +74,28 @@
                     <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF58C790" />
                     <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#FF369E6A" />
 
-                    <!-- Liquid Glass Dark Surface Tokens -->
-                    <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#3C101413" />
-                    <SolidColorBrush x:Key="CanvasSurfaceBrush" Color="#A6141917" />
-                    <SolidColorBrush x:Key="GlassCardSurfaceBrush" Color="#12FFFFFF" />
-                    <SolidColorBrush x:Key="GlassCardBorderBrush" Color="#18FFFFFF" />
-                    <SolidColorBrush x:Key="DockGlassBrush" Color="#E61A201E" />
-                    <SolidColorBrush x:Key="DockBorderBrush" Color="#24FFFFFF" />
-                    <SolidColorBrush x:Key="ChipFillBrush" Color="#12FFFFFF" />
-                    <SolidColorBrush x:Key="ChipHoverBrush" Color="#1EFFFFFF" />
-                    <SolidColorBrush x:Key="ChipPressedBrush" Color="#28FFFFFF" />
-                    <SolidColorBrush x:Key="NavActivePillBrush" Color="#2A45B87F" />
-                    <SolidColorBrush x:Key="SubtleDividerBrush" Color="#14FFFFFF" />
-                    <SolidColorBrush x:Key="RowBadgeBgBrush" Color="#18FFFFFF" />
+                    <!-- True Layered Mica + In-App Frosted Acrylic Tokens (Dark) -->
+                    <SolidColorBrush x:Key="SidebarSurfaceBrush" Color="#00000000" />
+                    <SolidColorBrush x:Key="CanvasSurfaceBrush" Color="#74161D1B" />
+                    <SolidColorBrush x:Key="CanvasStageBorderBrush" Color="#1CFFFFFF" />
+                    <SolidColorBrush x:Key="GlassCardSurfaceBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="GlassCardBorderBrush" Color="#1AFFFFFF" />
+                    <AcrylicBrush
+                        x:Key="DockGlassBrush"
+                        TintColor="#FF161D1B"
+                        TintOpacity="0.66"
+                        TintLuminosityOpacity="0.82"
+                        FallbackColor="#EC18201E" />
+                    <SolidColorBrush x:Key="DockBorderBrush" Color="#28FFFFFF" />
+                    <SolidColorBrush x:Key="ChipFillBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="ChipHoverBrush" Color="#22FFFFFF" />
+                    <SolidColorBrush x:Key="ChipPressedBrush" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="NavActivePillBrush" Color="#2E45B87F" />
+                    <SolidColorBrush x:Key="SidebarIdleIconBrush" Color="#A6E4ECE8" />
+                    <SolidColorBrush x:Key="CoverPlaceholderBrush" Color="#2445B87F" />
+                    <SolidColorBrush x:Key="BadgeAccentBgBrush" Color="#2845B87F" />
+                    <SolidColorBrush x:Key="SubtleDividerBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="RowBadgeBgBrush" Color="#1AFFFFFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

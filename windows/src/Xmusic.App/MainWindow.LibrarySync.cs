@@ -27,6 +27,7 @@ public sealed partial class MainWindow
     private AppSettings _settingsBaseline = new();
     private string _activeLibraryListId = PlaylistRepository.ListIdLove;
     private string _activeLibraryMode = "favorites"; // "favorites" | "local" | "playlists"
+    private string _activeSettingsTab = "general"; // "general" | "dsp" | "sources" | "about"
     private bool _isSyncingSettingsControls;
     private long _lastStatsTickMs;
     private string _lastTopArtistsSig = string.Empty;
@@ -137,10 +138,13 @@ public sealed partial class MainWindow
             // Audio & Motion preferences
             _playMode = _settings.WinPlayMode;
             UpdatePlayModeIcon();
+            DynamicCoverColorToggle.IsOn = _settings.DynamicCoverColor;
+            RefreshLyricTranslationButtonState();
             AutoFailoverToggle.IsOn = _settings.AutoSwitchApiSource;
             SyncSourcesToggle.IsOn = _syncClient?.IsModuleEnabled(SyncModules.UserApis) == true;
             WasapiExclusiveToggle.IsOn = _settings.WinWasapiExclusive;
             _audio.SetOutputConfiguration(_settings.WinOutputDeviceId, _settings.WinWasapiExclusive);
+            RefreshTitleBarAudioBadge();
 
             DockProgressBar.Effect = _settings.WinProgressEffect;
             NowPlayingProgressBar.Effect = _settings.WinProgressEffect;
@@ -175,13 +179,53 @@ public sealed partial class MainWindow
 
     private void UpdatePlayModeIcon()
     {
-        PlayModeIcon.Glyph = _playMode switch
+        string glyph = _playMode switch
         {
             PlayMode.Random => "\uE8B1",
             PlayMode.SingleLoop => "\uE8ED",
             PlayMode.ListOrder => "\uE8FD",
             _ => "\uE8EE",
         };
+        PlayModeIcon.Glyph = glyph;
+        if (NpPlayModeIcon is not null) NpPlayModeIcon.Glyph = glyph;
+    }
+
+    private void OnSettingsTabClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tabId)
+        {
+            _activeSettingsTab = tabId;
+            Visuals.Motion.AnimateJellyPill(btn);
+            RefreshSettingsTabStyles();
+        }
+    }
+
+    private void RefreshSettingsTabStyles()
+    {
+        SettingsSectionGeneral.Visibility = _activeSettingsTab == "general" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsSectionDsp.Visibility = _activeSettingsTab == "dsp" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsSectionSources.Visibility = _activeSettingsTab == "sources" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsSectionAbout.Visibility = _activeSettingsTab == "about" ? Visibility.Visible : Visibility.Collapsed;
+
+        SetPillActive(SettingsTabGeneralBtn, _activeSettingsTab == "general");
+        SetPillActive(SettingsTabDspBtn, _activeSettingsTab == "dsp");
+        SetPillActive(SettingsTabSourcesBtn, _activeSettingsTab == "sources");
+        SetPillActive(SettingsTabAboutBtn, _activeSettingsTab == "about");
+    }
+
+    private void OnDynamicCoverColorToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingSettingsControls) return;
+        _settings = _settings with { DynamicCoverColor = DynamicCoverColorToggle.IsOn };
+        SaveAppSettings();
+        if (_currentTrack is not null)
+        {
+            _ = UpdateDynamicCoverPaletteAsync(_currentTrack, _lifetimeCts.Token);
+        }
+        else
+        {
+            ApplyThemeSeed(_settings.ThemeSeedId);
+        }
     }
 
     // MARK: - Library & History Navigation
@@ -271,7 +315,7 @@ public sealed partial class MainWindow
         _libraryRows.Clear();
         for (int i = 0; i < tracks.Count; i++)
         {
-            _libraryRows.Add(new TrackRowVm(i + 1, tracks[i]));
+            _libraryRows.Add(CreateTrackRowVm(i + 1, tracks[i]));
         }
         LibraryPageSubtitle.Text = AppStrings.T($"{tracks.Count} tracks", $"共 {tracks.Count} 首歌曲");
     }
@@ -316,7 +360,7 @@ public sealed partial class MainWindow
             _historyRecentRows.Clear();
             for (int i = 0; i < recent.Count; i++)
             {
-                _historyRecentRows.Add(new TrackRowVm(i + 1, recent[i]));
+                _historyRecentRows.Add(CreateTrackRowVm(i + 1, recent[i]));
             }
         }
     }
@@ -434,6 +478,7 @@ public sealed partial class MainWindow
         }
         bool fav = _playlists.ToggleFavorite(_currentTrack);
         RefreshFavoriteButtonState();
+        SyncAllTrackRowStates();
         if (fav)
         {
             Visuals.Motion.AnimateLikeBurst(DockFavoriteBtn);
@@ -513,12 +558,21 @@ public sealed partial class MainWindow
         var darkColor = Color.FromArgb(255, (byte)(seed.R * 0.85), (byte)(seed.G * 0.85), (byte)(seed.B * 0.85));
         var brush = new SolidColorBrush(color);
         var darkBrush = new SolidColorBrush(darkColor);
-        var navPillLight = new SolidColorBrush(Color.FromArgb(0x1D, seed.R, seed.G, seed.B));
-        var navPillDark = new SolidColorBrush(Color.FromArgb(0x2A, seed.R, seed.G, seed.B));
+        var navPillLight = new SolidColorBrush(Color.FromArgb(0x22, seed.R, seed.G, seed.B));
+        var navPillDark = new SolidColorBrush(Color.FromArgb(0x2E, seed.R, seed.G, seed.B));
+        var coverLight = new SolidColorBrush(Color.FromArgb(0x1E, seed.R, seed.G, seed.B));
+        var coverDark = new SolidColorBrush(Color.FromArgb(0x24, seed.R, seed.G, seed.B));
+        var badgeLight = new SolidColorBrush(Color.FromArgb(0x22, seed.R, seed.G, seed.B));
+        var badgeDark = new SolidColorBrush(Color.FromArgb(0x28, seed.R, seed.G, seed.B));
 
         if (Application.Current.Resources is ResourceDictionary res)
         {
-            void UpdateDict(ResourceDictionary d, SolidColorBrush primary, SolidColorBrush navPill)
+            void UpdateDict(
+                ResourceDictionary d,
+                SolidColorBrush primary,
+                SolidColorBrush navPill,
+                SolidColorBrush coverBg,
+                SolidColorBrush badgeBg)
             {
                 d["AccentFillColorDefaultBrush"] = primary;
                 d["AccentFillColorSecondaryBrush"] = brush;
@@ -526,26 +580,37 @@ public sealed partial class MainWindow
                 d["SliderThumbBackground"] = primary;
                 d["ToggleSwitchFillOn"] = primary;
                 d["NavActivePillBrush"] = navPill;
+                d["CoverPlaceholderBrush"] = coverBg;
+                d["BadgeAccentBgBrush"] = badgeBg;
             }
             bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
-            UpdateDict(res, isLight ? darkBrush : brush, isLight ? navPillLight : navPillDark);
+            UpdateDict(
+                res,
+                isLight ? darkBrush : brush,
+                isLight ? navPillLight : navPillDark,
+                isLight ? coverLight : coverDark,
+                isLight ? badgeLight : badgeDark
+            );
             if (res.ThemeDictionaries.TryGetValue("Light", out var lightObj) && lightObj is ResourceDictionary lightDict)
             {
-                UpdateDict(lightDict, darkBrush, navPillLight);
+                UpdateDict(lightDict, darkBrush, navPillLight, coverLight, badgeLight);
             }
             if (res.ThemeDictionaries.TryGetValue("Default", out var darkObj) && darkObj is ResourceDictionary darkDict)
             {
-                UpdateDict(darkDict, brush, navPillDark);
+                UpdateDict(darkDict, brush, navPillDark, coverDark, badgeDark);
             }
         }
 
-        // Breathe subtle Ambient Top Glow with active brand seed
-        bool lightTheme = RootGrid.ActualTheme == ElementTheme.Light;
-        AmbientGlowTopStop.Color = Color.FromArgb(lightTheme ? (byte)0x1D : (byte)0x26, seed.R, seed.G, seed.B);
+        if (_settings.DynamicCoverColor && _activeCoverPalette is { } cp)
+        {
+            ApplyCoverOrSeedAtmosphere(cp);
+        }
+        else
+        {
+            ApplyCoverOrSeedAtmosphere(CoverPaletteCalculator.FromSeed(new RgbByte(seed.R, seed.G, seed.B)));
+        }
 
-        DockProgressBar.AccentColor = color;
-        DockProgressBar.ForceRedraw();
-        FluidBg.SetAccentColor(seed.R, seed.G, seed.B);
+        PushDspParametersToAudio();
     }
 
     private void RefreshThemeAndLanguageButtons()
@@ -605,6 +670,8 @@ public sealed partial class MainWindow
 
         // Song Lists page
         SongListBackBtn.Content = AppStrings.T("← Back", "← 返回");
+        SongListPlayAllBtn.Content = AppStrings.T("Play All", "播放全部");
+        SongListImportLocalBtn.Content = AppStrings.T("Save as Playlist", "收藏到自建歌单");
         SlSrcWyBtn.Content = zh ? "小芸" : "WY";
         SlSrcKwBtn.Content = zh ? "小蜗" : "KW";
         SlSrcTxBtn.Content = zh ? "小秋" : "TX";
@@ -621,6 +688,11 @@ public sealed partial class MainWindow
 
         // Leaderboards page
         LeaderboardsPageTitle.Text = AppStrings.T("Leaderboards", "排行榜");
+        LeaderboardPlayAllBtn.Content = AppStrings.T("Play All", "播放榜单");
+        if (_leaderboardRows.Count == 0)
+        {
+            LeaderboardActiveTitleText.Text = AppStrings.T("Top Chart", "精选榜单");
+        }
         LbSrcWyBtn.Content = zh ? "小芸" : "WY";
         LbSrcKwBtn.Content = zh ? "小蜗" : "KW";
         LbSrcTxBtn.Content = zh ? "小秋" : "TX";
@@ -674,9 +746,17 @@ public sealed partial class MainWindow
         TopArtistsHeader.Text = AppStrings.T("Top Artists", "最常听歌手");
         RecentPlayedHeader.Text = AppStrings.T("Recently Played", "最近播放");
 
-        // Settings page
+        // Settings page & Segmented Tabs
         SettingsPageTitle.Text = AppStrings.T("Settings", "设置");
+        SettingsTabGeneralBtn.Content = AppStrings.T("General & UI", "外观与桌面");
+        SettingsTabDspBtn.Content = AppStrings.T("Audio & EQ", "音频与均衡器");
+        SettingsTabSourcesBtn.Content = AppStrings.T("Sources & Sync", "音源与云同步");
+        SettingsTabAboutLabel.Text = AppStrings.T("Updates & About", "更新与关于");
         AppearanceCardTitle.Text = AppStrings.T("Appearance & Language", "外观与语言");
+        DynamicCoverColorRowLabel.Text = AppStrings.T(
+            "Adapt fluid glow & Now Playing palette to album cover",
+            "随当前播放专辑封面动态提取流光与氛围配色"
+        );
         LanguageRowLabel.Text = AppStrings.T("Language", "界面语言");
         ThemeModeRowLabel.Text = AppStrings.T("Theme Mode", "主题模式");
         ThemeSeedRowLabel.Text = AppStrings.T("Brand Theme Color", "品牌主题色");
@@ -722,7 +802,7 @@ public sealed partial class MainWindow
         MinimizeToTrayRowLabel.Text = AppStrings.T("Minimize to System Tray when closing window", "关闭窗口时最小化到系统托盘");
         GlobalHotkeysRowLabel.Text = AppStrings.T("Global Hotkeys (Ctrl+Alt+Space / ← / → / L)", "全局媒体快捷键 (Ctrl+Alt+Space / ← / → / L)");
 
-        AudioMotionCardTitle.Text = AppStrings.T("Audio & Motion", "音频与动效");
+        AudioMotionCardTitle.Text = AppStrings.T("Visual Effects & Motion", "视觉特效与界面动效");
         WasapiExclusiveRowLabel.Text = AppStrings.T("WASAPI Exclusive Mode (Bit-perfect Hi-Fi)", "WASAPI 独占模式（源码直出 Hi-Fi）");
         ProgressEffectRowLabel.Text = AppStrings.T("Progress Bar Effect", "进度条动效");
         InterfaceMotionRowLabel.Text = AppStrings.T("Interface Motion", "界面动效风格");
@@ -743,6 +823,7 @@ public sealed partial class MainWindow
         string offText = AppStrings.T("Off", "关");
         ToggleSwitch[] toggles =
         [
+            DynamicCoverColorToggle,
             AutoFailoverToggle,
             SyncSourcesToggle,
             EqEnabledToggle,
@@ -769,7 +850,7 @@ public sealed partial class MainWindow
             NowPlayingTitle.Text = AppStrings.T("Not Playing", "未在播放");
         }
         SyncMiniPlayerState();
-        CloseNowPlayingBtn.Content = AppStrings.T("Close (Esc)", "收起 (Esc)");
+        ToolTipService.SetToolTip(CloseNowPlayingBtn, AppStrings.T("Collapse Now Playing (Esc)", "收起播放页 (Esc)"));
         CommandPaletteInput.PlaceholderText = AppStrings.T("Type a command or jump to page… (Esc to close)", "输入命令或快速跳转页面…（按 Esc 关闭）");
         _desktopLyrics?.RefreshLocalization();
 
@@ -848,10 +929,37 @@ public sealed partial class MainWindow
     private void PushDspParametersToAudio()
     {
         int[] b = _settings.EqBands.Length == 5 ? _settings.EqBands : [0, 0, 0, 0, 0];
-        _audio.UpdateDsp(new DspParameters(
+        var dspParams = new DspParameters(
             _settings.EqEnabled, b[0], b[1], b[2], b[3], b[4],
             _settings.BassBoost, _settings.LoudnessGain, _settings.VolumeNorm
-        ));
+        );
+        _audio.UpdateDsp(dspParams);
+
+        static string FormatBandDb(int centiDb)
+        {
+            double db = centiDb / 100.0;
+            return Math.Abs(db) < 0.05 ? "0.0 dB" : $"{db:+0.0;-0.0;0.0} dB";
+        }
+
+        EqBand0ValText.Text = FormatBandDb(b[0]);
+        EqBand1ValText.Text = FormatBandDb(b[1]);
+        EqBand2ValText.Text = FormatBandDb(b[2]);
+        EqBand3ValText.Text = FormatBandDb(b[3]);
+        EqBand4ValText.Text = FormatBandDb(b[4]);
+
+        SetPillActive(EqPresetFlatBtn, _settings.EqPreset == "flat");
+        SetPillActive(EqPresetBassBtn, _settings.EqPreset == "bass");
+        SetPillActive(EqPresetVocalBtn, _settings.EqPreset == "vocal");
+        SetPillActive(EqPresetEdmBtn, _settings.EqPreset == "electronic");
+        SetPillActive(EqPresetRockBtn, _settings.EqPreset == "rock");
+        SetPillActive(EqPresetClassicalBtn, _settings.EqPreset == "classical");
+
+        var seed = XmusicThemeSeeds.Find(_settings.ThemeSeedId);
+        bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
+        var accent = isLight
+            ? Color.FromArgb(255, (byte)(seed.R * 0.84), (byte)(seed.G * 0.84), (byte)(seed.B * 0.84))
+            : Color.FromArgb(255, seed.R, seed.G, seed.B);
+        EqCurveView.UpdateCurve(dspParams, accent, isLight);
     }
 
     // MARK: - 6-Module Cloud Sync & Full Backup

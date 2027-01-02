@@ -254,7 +254,7 @@ public sealed partial class MainWindow
         bool compact = width < 920;
         bool wide = width > 1440;
 
-        SidebarCol.Width = new GridLength(compact ? 184 : (wide ? 244 : 220));
+        SidebarCol.Width = new GridLength(compact ? 188 : (wide ? 244 : 224));
         LeaderboardSidebarCol.Width = new GridLength(compact ? 168 : (wide ? 240 : 210));
         StatsArtistsCol.Width = new GridLength(compact ? 176 : (wide ? 260 : 230));
         if (_activeLibraryMode == "playlists")
@@ -263,22 +263,22 @@ public sealed partial class MainWindow
         }
 
         DockTimeText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        VolumeSlider.Width = compact ? 58 : (wide ? 90 : 74);
-        FloatingDock.MaxWidth = compact ? 760 : (wide ? 980 : 860);
+        VolumeSlider.Width = compact ? 56 : (wide ? 86 : 72);
+        FloatingDock.MaxWidth = compact ? 780 : (wide ? 1040 : 940);
         FloatingDock.Margin = compact
             ? new Thickness(14, 0, 14, 12)
             : (wide ? new Thickness(28, 0, 28, 16) : new Thickness(24, 0, 24, 14));
 
-        QueueCard.Width = compact ? Math.Clamp(width - 210, 260, 320) : (wide ? 380 : 340);
+        QueueCard.Width = compact ? Math.Clamp(width - 210, 260, 320) : (wide ? 384 : 344);
         CommentsCard.Width = compact ? Math.Clamp(width - 210, 260, 340) : (wide ? 420 : 380);
 
         NowPlayingContentGrid.Padding = compact
-            ? new Thickness(28, 44, 28, 28)
-            : (wide ? new Thickness(64, 56, 64, 40) : new Thickness(48, 52, 48, 36));
-        double coverSize = Math.Clamp(Math.Min(height * 0.42, width * 0.28), 180, 360);
+            ? new Thickness(28, 8, 28, 24)
+            : (wide ? new Thickness(64, 16, 64, 38) : new Thickness(48, 12, 48, 32));
+        double coverSize = Math.Clamp(Math.Min((height - 52) * 0.44, width * 0.27), 170, 346);
         NowPlayingCover.Width = coverSize;
         NowPlayingCover.Height = coverSize;
-        NowPlayingLeftCol.Width = Math.Clamp(coverSize + 24, 240, 384);
+        NowPlayingLeftCol.Width = Math.Clamp(coverSize + 28, 248, 392);
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
