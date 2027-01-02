@@ -183,48 +183,55 @@ private struct DesktopLyricsOverlayView: View {
 
         VStack(spacing: 4) {
             if isHovered && !locked {
-                HStack(spacing: 12) {
+                HStack(spacing: 4) {
                     Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.65))
-                    Button { app.playPreviousTrack() } label: {
+                        .padding(.horizontal, 4)
+                    DesktopLyricToolbarButton {
+                        app.playPreviousTrack()
+                    } label: {
                         Image(systemName: "backward.fill")
                     }
-                    Button { app.togglePlayPause() } label: {
+                    DesktopLyricToolbarButton {
+                        app.togglePlayPause()
+                    } label: {
                         Image(systemName: app.playback.isPlaying ? "pause.fill" : "play.fill")
                     }
-                    Button { app.playNextTrack() } label: {
+                    DesktopLyricToolbarButton {
+                        app.playNextTrack()
+                    } label: {
                         Image(systemName: "forward.fill")
                     }
-                    Divider().frame(height: 12)
-                    Button {
+                    Divider().frame(height: 12).padding(.horizontal, 2)
+                    DesktopLyricToolbarButton {
                         app.adjustDesktopLyricFontSize(delta: -2)
                     } label: {
                         Text("A-").font(.system(size: 11, weight: .semibold))
                     }
-                    Button {
+                    DesktopLyricToolbarButton {
                         app.adjustDesktopLyricFontSize(delta: 2)
                     } label: {
                         Text("A+").font(.system(size: 11, weight: .semibold))
                     }
-                    Divider().frame(height: 12)
-                    Button {
+                    Divider().frame(height: 12).padding(.horizontal, 2)
+                    DesktopLyricToolbarButton {
                         app.toggleDesktopLyricsLock()
                     } label: {
                         Image(systemName: "lock.fill")
                     }
                     .help(String(localized: "desktop_lyrics.lock"))
 
-                    Button {
+                    DesktopLyricToolbarButton {
                         app.toggleDesktopLyrics()
                     } label: {
                         Image(systemName: "xmark")
                     }
                 }
-                .buttonStyle(BouncyButtonStyle())
                 .font(.system(size: 11.5))
                 .foregroundStyle(.white.opacity(0.94))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
                 .softGlass(.immersive, in: Capsule(style: .continuous))
             }
 
@@ -279,5 +286,29 @@ private struct DesktopLyricsOverlayView: View {
                 .onChanged { _ in onDragChanged() }
                 .onEnded { _ in onDragEnded() }
         )
+    }
+}
+
+private struct DesktopLyricToolbarButton<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .frame(minWidth: 24, minHeight: 22)
+                .padding(.horizontal, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(isHovered ? 0.20 : 0.0))
+                )
+                .scaleEffect(isHovered ? Motion.scale(1.08) : 1.0)
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(BouncyButtonStyle())
+        .onHover { isHovered = $0 }
+        .animation(Motion.hover, value: isHovered)
     }
 }

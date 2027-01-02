@@ -490,12 +490,15 @@ struct SettingsView: View {
                                     }
                                     .controlSize(.small)
                                 }
-                                Button(role: .destructive) {
+                                HoverCapsuleIconButton(
+                                    systemImage: "trash",
+                                    fontSize: 12,
+                                    size: 24,
+                                    foreground: .secondary,
+                                    hoverForeground: .red
+                                ) {
                                     app.deleteCustomEqProfile(id: profile.id)
-                                } label: {
-                                    Image(systemName: "trash")
                                 }
-                                .buttonStyle(.plain)
                                 .help(Text("eq.delete_profile"))
                             }
                         }
@@ -631,29 +634,33 @@ struct SettingsView: View {
                             }
                             Spacer()
                             if orderedApis.count > 1 {
-                                HStack(spacing: 4) {
-                                    Button {
+                                HStack(spacing: 2) {
+                                    HoverCapsuleIconButton(
+                                        systemImage: "chevron.up",
+                                        fontSize: 11,
+                                        size: 24,
+                                        foreground: .secondary,
+                                        hoverForeground: .primary
+                                    ) {
                                         var ids = orderedApis.map(\.id)
                                         let moved = ids.remove(at: idx)
                                         ids.insert(moved, at: max(0, idx - 1))
                                         app.reorderSources(ids)
-                                    } label: {
-                                        Image(systemName: "chevron.up")
-                                            .font(.system(size: 11, weight: .medium))
                                     }
-                                    .buttonStyle(.plain)
                                     .disabled(idx == 0)
 
-                                    Button {
+                                    HoverCapsuleIconButton(
+                                        systemImage: "chevron.down",
+                                        fontSize: 11,
+                                        size: 24,
+                                        foreground: .secondary,
+                                        hoverForeground: .primary
+                                    ) {
                                         var ids = orderedApis.map(\.id)
                                         let moved = ids.remove(at: idx)
                                         ids.insert(moved, at: min(ids.count, idx + 1))
                                         app.reorderSources(ids)
-                                    } label: {
-                                        Image(systemName: "chevron.down")
-                                            .font(.system(size: 11, weight: .medium))
                                     }
-                                    .buttonStyle(.plain)
                                     .disabled(idx == orderedApis.count - 1)
                                 }
                             }
@@ -662,13 +669,15 @@ struct SettingsView: View {
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(app.effectiveAccentColor)
                             } else {
-                                Button {
+                                HoverCapsuleIconButton(
+                                    systemImage: isFallbackOff ? "slash.circle" : "arrow.left.arrow.right.circle.fill",
+                                    fontSize: 13,
+                                    size: 24,
+                                    foreground: isFallbackOff ? Color.secondary : app.effectiveAccentColor,
+                                    hoverForeground: isFallbackOff ? Color.primary : app.effectiveAccentColor
+                                ) {
                                     app.setSourceFallbackEnabled(api.id, enabled: isFallbackOff)
-                                } label: {
-                                    Image(systemName: isFallbackOff ? "slash.circle" : "arrow.left.arrow.right.circle.fill")
-                                        .foregroundStyle(isFallbackOff ? Color.secondary : app.effectiveAccentColor)
                                 }
-                                .buttonStyle(.plain)
                                 .help(Text("settings.sources.toggle_fallback_help"))
 
                                 Button("settings.sources.activate") {
@@ -676,12 +685,15 @@ struct SettingsView: View {
                                 }
                                 .controlSize(.small)
                             }
-                            Button(role: .destructive) {
+                            HoverCapsuleIconButton(
+                                systemImage: "trash",
+                                fontSize: 12,
+                                size: 24,
+                                foreground: .secondary,
+                                hoverForeground: .red
+                            ) {
                                 app.removeSource(api.id)
-                            } label: {
-                                Image(systemName: "trash")
                             }
-                            .buttonStyle(.plain)
                         }
                         .padding(.vertical, 6)
                     }

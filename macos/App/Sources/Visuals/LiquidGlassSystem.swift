@@ -537,13 +537,15 @@ struct HoverCapsuleIconButton: View {
 
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let activeHover = isHovered && isEnabled
         let baseFill = hoverFillOpacity ?? (colorScheme == .dark ? 0.11 : 0.07)
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: fontSize, weight: fontWeight))
-                .foregroundStyle(isHovered ? (hoverForeground ?? foreground) : foreground)
+                .foregroundStyle(activeHover ? (hoverForeground ?? foreground) : foreground)
                 .contentTransition(Motion.symbolSwap)
                 .animation(Motion.pop, value: systemImage)
                 .symbolEffect(.bounce.up, options: .speed(1.2), value: Motion.isReduced ? 0 : bounceTrigger)
@@ -551,14 +553,15 @@ struct HoverCapsuleIconButton: View {
                 .frame(width: size, height: size)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? baseFill : 0.0))
+                        .fill(Color.primary.opacity(activeHover ? baseFill : 0.0))
                 )
-                .scaleEffect(isHovered ? Motion.scale(1.08) : 1.0)
+                .scaleEffect(activeHover ? Motion.scale(1.08) : 1.0)
+                .opacity(isEnabled ? 1.0 : 0.36)
                 .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(BouncyButtonStyle())
         .onHover { isHovered = $0 }
-        .animation(Motion.hover, value: isHovered)
+        .animation(Motion.hover, value: activeHover)
     }
 }
 

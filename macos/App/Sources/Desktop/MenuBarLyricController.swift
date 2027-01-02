@@ -194,19 +194,26 @@ private struct MenuBarPopoverView: View {
                 Spacer()
             }
 
-            HStack(spacing: 16) {
+            HStack(spacing: 8) {
                 Spacer()
-                Button { app.cyclePlayMode() } label: {
-                    Image(systemName: app.playback.playMode.symbolName)
-                        .font(.system(size: 12))
-                        .foregroundStyle(app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor)
+                HoverCapsuleIconButton(
+                    systemImage: app.playback.playMode.symbolName,
+                    fontSize: 12,
+                    size: 28,
+                    foreground: app.playback.playMode == .listLoop ? Color.secondary : app.effectiveAccentColor,
+                    hoverForeground: app.playback.playMode == .listLoop ? Color.primary : app.effectiveAccentColor
+                ) {
+                    app.cyclePlayMode()
                 }
-                .buttonStyle(BouncyButtonStyle())
 
-                Button { app.playPreviousTrack() } label: {
-                    Image(systemName: "backward.fill")
+                HoverCapsuleIconButton(
+                    systemImage: "backward.fill",
+                    fontSize: 13,
+                    size: 28,
+                    foreground: .primary
+                ) {
+                    app.playPreviousTrack()
                 }
-                .buttonStyle(BouncyButtonStyle())
 
                 Button { app.togglePlayPause() } label: {
                     ZStack {
@@ -221,24 +228,27 @@ private struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(BouncyButtonStyle())
 
-                Button { app.playNextTrack() } label: {
-                    Image(systemName: "forward.fill")
+                HoverCapsuleIconButton(
+                    systemImage: "forward.fill",
+                    fontSize: 13,
+                    size: 28,
+                    foreground: .primary
+                ) {
+                    app.playNextTrack()
                 }
-                .buttonStyle(BouncyButtonStyle())
 
-                Button {
+                HoverCapsuleIconButton(
+                    systemImage: app.playback.isCurrentLiked ? "heart.fill" : "heart",
+                    fontSize: 13,
+                    size: 28,
+                    foreground: app.playback.isCurrentLiked ? Color.red : Color.secondary,
+                    hoverForeground: app.playback.isCurrentLiked ? Color.red : Color.primary,
+                    likeState: LikeState(trackId: app.playback.currentTrack?.id, isLiked: app.playback.isCurrentLiked)
+                ) {
                     if let cur = app.playback.currentTrack {
                         app.toggleFavorite(cur)
                     }
-                } label: {
-                    Image(systemName: app.playback.isCurrentLiked ? "heart.fill" : "heart")
-                        .foregroundStyle(app.playback.isCurrentLiked ? Color.red : Color.secondary)
-                        .likeBurst(
-                            LikeState(trackId: app.playback.currentTrack?.id, isLiked: app.playback.isCurrentLiked),
-                            radius: 16
-                        )
                 }
-                .buttonStyle(BouncyButtonStyle())
                 Spacer()
             }
 

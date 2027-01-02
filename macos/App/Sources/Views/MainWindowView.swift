@@ -535,7 +535,6 @@ private struct MainSidebarView: View {
         let currentSelection = app.selectedSidebar ?? .search
         let activeHover: SidebarSelection? = (hoverOcclusion.isOverModal || playlistDrag != nil) ? nil : hoveredSelection
         let searchPlaylistsHovered = isSearchPlaylistsHovered && !hoverOcclusion.isOverModal && playlistDrag == nil
-        let addPlaylistHovered = isAddPlaylistHovered && !hoverOcclusion.isOverModal && playlistDrag == nil
         let isPlaylistFiltering = !playlistSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let filteredPlaylists: [UserPlaylistInfo] = isPlaylistFiltering
             ? app.userPlaylists.filter { app.matchesUserPlaylist($0, query: playlistSearchQuery) }
@@ -654,40 +653,27 @@ private struct MainSidebarView: View {
                             .help(String(localized: "playlist.search.tooltip"))
                         }
 
-                        Menu {
-                            Button {
-                                onOpenNewPlaylist()
-                            } label: {
-                                Label("playlist.create.title", systemImage: "plus.rectangle.on.folder")
-                            }
-                            Button {
-                                onOpenImportUrl()
-                            } label: {
-                                Label("playlist.import_url.action", systemImage: "link")
-                            }
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(addPlaylistHovered ? accent : .secondary)
-                                .rotationEffect(.degrees(addPlaylistHovered ? Motion.degrees(90) : 0))
-                                .scaleEffect(addPlaylistHovered ? Motion.scale(1.10) : 1.0)
-                                .frame(width: 22, height: 22)
-                                .background(
-                                    Circle()
-                                        .fill(
-                                            Color.primary.opacity(
-                                                addPlaylistHovered ? (colorScheme == .dark ? 0.11 : 0.07) : 0.0
-                                            )
-                                        )
-                                )
-                                .contentShape(Circle())
-                                .animation(Motion.hover, value: addPlaylistHovered)
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .onHover { isAddPlaylistHovered = $0 }
-                        .help(String(localized: "playlist.create.title"))
+                        NativeIconMenuButton(
+                            systemImage: "plus",
+                            fontSize: 11,
+                            isHovered: $isAddPlaylistHovered,
+                            isHoverSuppressed: hoverOcclusion.isOverModal || playlistDrag != nil,
+                            accentColor: accent,
+                            rotateOnHoverDegrees: 90,
+                            helpText: String(localized: "playlist.create.title"),
+                            items: [
+                                .init(
+                                    title: String(localized: "playlist.create.title"),
+                                    systemImage: "plus.rectangle.on.folder",
+                                    action: onOpenNewPlaylist
+                                ),
+                                .init(
+                                    title: String(localized: "playlist.import_url.action"),
+                                    systemImage: "link",
+                                    action: onOpenImportUrl
+                                ),
+                            ]
+                        )
                         .padding(.trailing, 4)
                     }
 
@@ -2231,5 +2217,126 @@ private struct QueueCardRowView: View {
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover(perform: onHoverChanged)
         .onTapGesture(count: 2) { onPlay() }
+    }
+}
+
+/// Pure SwiftUI icon button that preserves full hover capsule / rotation / scale animations
+/// while presenting a native macOS `NSMenu` anchored directly below the button.
+/// (SwiftUI `.menuStyle(.borderlessButton)` delegates rendering to `NSPopUpButton`, which strips
+/// custom label backgrounds and hover transforms.)
+private struct NativeIconMenuButton: View {
+    struct ActionItem {
+        let title: String
+        let systemImage: String
+        let action: () -> Void
+    }
+
+    let systemImage: String
+    var fontSize: CGFloat = 11
+    var size: CGFloat = 22
+    @Binding var isHovered: Bool
+    var isHoverSuppressed: Bool = false
+    let accentColor: Color
+    var rotateOnHoverDegrees: Double = 0
+    var helpText: String = ""
+    let items: [ActionItem]
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isMenuOpen = false
+    @State private var anchorBox = AnchorBox()
+
+    private final class AnchorBox {
+        weak var view: NSView?
+        var activeProxy: MenuActionProxy?
+    }
+
+    private final class MenuActionProxy: NSObject {
+        private let handlers: [() -> Void]
+
+        init(handlers: [() -> Void]) {
+            self.handlers = handlers
+        }
+
+        @objc func invoke(_ sender: NSMenuItem) {
+            let idx = sender.tag
+            guard idx >= 0, idx < handlers.count else { return }
+            handlers[idx]()
+        }
+    }
+
+    var body: some View {
+        let effectiveHover = (isHovered && !isHoverSuppressed) || isMenuOpen
+        Button {
+            presentMenu()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: fontSize, weight: .semibold))
+                .foregroundStyle(effectiveHover ? accentColor : .secondary)
+                .rotationEffect(.degrees(effectiveHover ? Motion.degrees(rotateOnHoverDegrees) : 0))
+                .scaleEffect(effectiveHover ? Motion.scale(1.10) : 1.0)
+                .frame(width: size, height: size)
+                .background(
+                    Circle()
+                        .fill(
+                            isMenuOpen
+                                ? accentColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                                : Color.primary.opacity(
+                                    effectiveHover ? (colorScheme == .dark ? 0.11 : 0.07) : 0.0
+                                )
+                        )
+                )
+                .contentShape(Circle())
+                .animation(Motion.hover, value: effectiveHover)
+                .animation(Motion.fade, value: isMenuOpen)
+        }
+        .buttonStyle(.plain)
+        .background(
+            MenuAnchorRepresentable(box: anchorBox)
+                .allowsHitTesting(false)
+        )
+        .onHover { isHovered = $0 }
+        .help(helpText)
+    }
+
+    private func presentMenu() {
+        guard let anchorView = anchorBox.view else { return }
+        let menu = NSMenu()
+        let proxy = MenuActionProxy(handlers: items.map(\.action))
+        for (idx, item) in items.enumerated() {
+            let menuItem = NSMenuItem(
+                title: item.title,
+                action: #selector(MenuActionProxy.invoke(_:)),
+                keyEquivalent: ""
+            )
+            menuItem.tag = idx
+            menuItem.target = proxy
+            menuItem.image = NSImage(systemSymbolName: item.systemImage, accessibilityDescription: nil)
+            menu.addItem(menuItem)
+        }
+
+        anchorBox.activeProxy = proxy
+        isMenuOpen = true
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchorView.bounds.height + 4), in: anchorView)
+        isMenuOpen = false
+        isHovered = false
+    }
+
+    private struct MenuAnchorRepresentable: NSViewRepresentable {
+        let box: AnchorBox
+
+        final class FlippedAnchorView: NSView {
+            override var isFlipped: Bool { true }
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        }
+
+        func makeNSView(context: Context) -> FlippedAnchorView {
+            let v = FlippedAnchorView()
+            box.view = v
+            return v
+        }
+
+        func updateNSView(_ nsView: FlippedAnchorView, context: Context) {
+            box.view = nsView
+        }
     }
 }
