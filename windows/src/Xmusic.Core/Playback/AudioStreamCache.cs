@@ -100,6 +100,24 @@ public sealed class AudioStreamCache
         }
     }
 
+    /// <summary>
+    /// Best-effort background prefetch for the upcoming track. Shares `_inFlight` with
+    /// <see cref="GetOrDownloadAsync"/> so switching to the prefetched track joins seamlessly
+    /// with zero duplicate download traffic.
+    /// </summary>
+    public async Task<string?> PrefetchAsync(string cacheKey, string url, CancellationToken ct)
+    {
+        if (_maxSizeMb <= 0 || string.IsNullOrWhiteSpace(url)) return null;
+        try
+        {
+            return await GetOrDownloadAsync(cacheKey, url, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private async Task<string> DownloadInternalAsync(string cacheKey, string url, CancellationToken ct)
     {
         using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

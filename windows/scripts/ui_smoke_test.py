@@ -356,7 +356,13 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
             raise RuntimeError(f"NowPlaying overlay did not visually dismiss (diff={diff_close:.2f})")
         record_step("now_playing_close", True, f"Closed cleanly, visual diff={diff_close:.1f}", s7.name)
 
-        # 6. Toggle Queue Card & M2-A Library Pages (proves main UI is NOT click-blocked!)
+        # 6. Toggle Vertical Volume Popover, Queue Card & M2-A Library Pages (proves main UI is NOT click-blocked!)
+        click_ctrl("DockVolumeBtn", wait_after=0.5)
+        s8v = capture_screenshot(hwnd, out_dir / "08b_volume_popover.png")
+        win.type_keys("{ESC}")
+        time.sleep(0.3)
+        record_step("volume_popover", True, "Opened and dismissed vertical volume popover cleanly", s8v.name)
+
         click_ctrl("QueueBtn", wait_after=0.5)
         s8 = capture_screenshot(hwnd, out_dir / "08_queue_open.png")
         click_ctrl("QueueBtn", wait_after=0.4)
@@ -368,7 +374,11 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
 
         click_ctrl("NavHistoryBtn", wait_after=0.6)
         s10 = capture_screenshot(hwnd, out_dir / "10_history_stats.png")
-        record_step("nav_history_stats", True, "Opened History & Listening Stats page", s10.name)
+        click_ctrl("StatsTrend30dBtn", wait_after=0.4)
+        click_ctrl("StatsTabRecentBtn", wait_after=0.4)
+        click_ctrl("StatsTabOverviewBtn", wait_after=0.4)
+        click_ctrl("StatsTrend7dBtn", wait_after=0.3)
+        record_step("nav_history_stats", True, "Opened History & Listening Stats page (Overview/Recent & 7D/30D)", s10.name)
 
         click_ctrl("NavLocalMusicBtn", wait_after=0.6)
         s11 = capture_screenshot(hwnd, out_dir / "11_local_music.png")
@@ -403,10 +413,21 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         time.sleep(0.3)
         record_step("command_palette", True, "Opened, filtered, and dismissed Ctrl+K Command Palette", s16.name)
 
-        click_ctrl("DockLyricsBtn", wait_after=0.8)
-        s17 = capture_screenshot(hwnd, out_dir / "17_desktop_lyrics.png")
-        click_ctrl("DockLyricsBtn", wait_after=0.5)
-        record_step("desktop_lyrics", True, "Toggled floating always-on-top Desktop Lyrics window", s17.name)
+        # Desktop Lyrics now lives inside Settings -> General & UI
+        click_ctrl("SettingsBtn", wait_after=0.5)
+        click_ctrl("SettingsTabGeneralBtn", wait_after=0.4)
+        dl_toggle = win.child_window(auto_id="DesktopLyricsToggle")
+        if dl_toggle.exists(timeout=3.0):
+            dl_toggle.toggle()
+            time.sleep(0.8)
+            assert_responsive(hwnd, proc, "toggle:DesktopLyricsToggle:on")
+            s17 = capture_screenshot(hwnd, out_dir / "17_desktop_lyrics.png")
+            dl_toggle.toggle()
+            time.sleep(0.5)
+            assert_responsive(hwnd, proc, "toggle:DesktopLyricsToggle:off")
+            record_step("desktop_lyrics", True, "Toggled floating always-on-top Desktop Lyrics via Settings", s17.name)
+        else:
+            raise RuntimeError("DesktopLyricsToggle not found in Settings")
 
         click_ctrl("DockMiniPlayerBtn", wait_after=0.7)
         s18 = capture_screenshot(hwnd, out_dir / "18_mini_player.png")
@@ -441,14 +462,16 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s21 = capture_screenshot(hwnd, out_dir / "21_songlists_zh_light_hover.png")
         record_step("songlists_zh_light_hover", True, "Captured Song Lists card hover in zh-CN Light theme", s21.name)
 
-        # Verify compact responsive layout at 860x620
+        # Verify compact responsive layout at 860x620 (both Song Lists & Settings!)
         r_old = RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(r_old))
         user32.SetWindowPos(hwnd, 0, r_old.left, r_old.top, 860, 620, SWP_NOZORDER | SWP_SHOWWINDOW)
         time.sleep(0.6)
         assert_responsive(hwnd, proc, "resize_narrow_860x620")
         s19 = capture_screenshot(hwnd, out_dir / "19_narrow_responsive.png")
-        record_step("responsive_narrow", True, "Verified compact responsive layout at 860x620", s19.name)
+        click_ctrl("SettingsBtn", wait_after=0.6)
+        s19b = capture_screenshot(hwnd, out_dir / "19b_narrow_settings.png")
+        record_step("responsive_narrow", True, "Verified compact responsive layout at 860x620 (Song Lists & Settings)", s19b.name)
         position_window(hwnd)
 
         click_ctrl("SettingsBtn", wait_after=0.5)

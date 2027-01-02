@@ -28,22 +28,26 @@ public sealed partial class MainWindow
     private string _activeLibraryListId = PlaylistRepository.ListIdLove;
     private string _activeLibraryMode = "favorites"; // "favorites" | "local" | "playlists"
     private string _activeSettingsTab = "general"; // "general" | "dsp" | "sources" | "about"
+    private string _activeStatsTab = "overview"; // "overview" | "recent"
+    private int _statsTrendDays = 7; // 7 | 30
+    private string? _selectedStatsArtist;
     private bool _isSyncingSettingsControls;
     private long _lastStatsTickMs;
     private string _lastTopArtistsSig = string.Empty;
+    private string _lastTopTracksSig = string.Empty;
     private string _lastRecentTracksSig = string.Empty;
 
     private readonly ObservableCollection<TrackRowVm> _libraryRows = [];
     private readonly ObservableCollection<UserPlaylistRowVm> _userPlaylistRows = [];
-    private readonly ObservableCollection<ArtistStatRowVm> _topArtistRows = [];
-    private readonly ObservableCollection<TrackRowVm> _historyRecentRows = [];
+    private readonly ObservableCollection<StatsTopTrackRowVm> _statsTopTrackRows = [];
+    private readonly ObservableCollection<StatsRecentRowVm> _statsRecentRows = [];
 
     private void InitializeM2AStorageAndState()
     {
         LibraryTracksList.ItemsSource = _libraryRows;
         UserPlaylistsList.ItemsSource = _userPlaylistRows;
-        StatsTopArtistsList.ItemsSource = _topArtistRows;
-        StatsRecentList.ItemsSource = _historyRecentRows;
+        StatsTopTracksList.ItemsSource = _statsTopTrackRows;
+        StatsRecentList.ItemsSource = _statsRecentRows;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(SyncSourcesToggle, SyncSourcesLabel);
 
         try
@@ -89,6 +93,7 @@ public sealed partial class MainWindow
 
             ApplyLoadedSettingsToUi();
             RefreshSyncUi(_syncClient.Snapshot);
+            RestorePlaybackRecoveryIfNeeded();
         }
         catch (Exception ex)
         {
@@ -138,6 +143,8 @@ public sealed partial class MainWindow
             // Audio & Motion preferences
             _playMode = _settings.WinPlayMode;
             UpdatePlayModeIcon();
+            ApplyVolumePercent(_settings.WinVolumePercent, persist: false);
+            _audio.SetCacheMaxSizeMb(_settings.CacheMaxSizeMb);
             DynamicCoverColorToggle.IsOn = _settings.DynamicCoverColor;
             RefreshLyricTranslationButtonState();
             AutoFailoverToggle.IsOn = _settings.AutoSwitchApiSource;
@@ -328,41 +335,247 @@ public sealed partial class MainWindow
         }
     }
 
+    private void OnStatsTabClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tab && tab != _activeStatsTab)
+        {
+            _activeStatsTab = tab;
+            RefreshStatsTabStyles();
+            RefreshHistoryStatsView(force: true);
+        }
+    }
+
+    private void RefreshStatsTabStyles()
+    {
+        bool isOverview = _activeStatsTab == "overview";
+        SetPillActive(StatsTabOverviewBtn, isOverview);
+        SetPillActive(StatsTabRecentBtn, !isOverview);
+        StatsOverviewPanel.Visibility = isOverview ? Visibility.Visible : Visibility.Collapsed;
+        StatsRecentPanel.Visibility = isOverview ? Visibility.Collapsed : Visibility.Visible;
+        SetPillActive(StatsTrend7dBtn, _statsTrendDays == 7);
+        SetPillActive(StatsTrend30dBtn, _statsTrendDays == 30);
+    }
+
+    private void OnStatsTrendRangeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tag && int.TryParse(tag, out int days) && days != _statsTrendDays)
+        {
+            _statsTrendDays = days == 30 ? 30 : 7;
+            RefreshStatsTabStyles();
+            RefreshHistoryStatsView(force: true);
+        }
+    }
+
+    private void OnStatsArtistChipClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn) return;
+        string? artist = btn.Tag as string;
+        if (string.IsNullOrWhiteSpace(artist)) artist = null;
+        _selectedStatsArtist = string.Equals(_selectedStatsArtist, artist, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : artist;
+        RefreshHistoryStatsView(force: true);
+    }
+
+    private void OnStatsPlayTopTracksClick(object sender, RoutedEventArgs e)
+    {
+        var tracks = _statsTopTrackRows
+            .Select(r => r.Entry.ToMusicTrack())
+            .Where(t => t is not null)
+            .Cast<MusicTrack>()
+            .ToList();
+        if (tracks.Count > 0)
+        {
+            SetQueueAndPlay(tracks, tracks[0]);
+        }
+    }
+
+    private void OnStatsSyncTopPlaylistClick(object sender, RoutedEventArgs e)
+    {
+        if (_stats is null || _playlists is null) return;
+        string name = string.IsNullOrWhiteSpace(_selectedStatsArtist)
+            ? AppStrings.T("My Top 20 Tracks", "最常听 Top 20")
+            : AppStrings.T($"{_selectedStatsArtist} · Top Tracks", $"{_selectedStatsArtist} · 常听歌单");
+        int count = _stats.SyncTopPlaylist(_playlists, name, _selectedStatsArtist);
+        ShowToast(count > 0
+            ? AppStrings.T($"Synced {count} tracks to '{name}'", $"已同步 {count} 首歌曲到自建歌单「{name}」")
+            : AppStrings.T("No qualified tracks to sync yet", "暂无可同步的常听歌曲"));
+    }
+
+    private void OnStatsTopTrackClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not StatsTopTrackRowVm row) return;
+        var track = row.Entry.ToMusicTrack();
+        if (track is null) return;
+        var all = _statsTopTrackRows
+            .Select(r => r.Entry.ToMusicTrack())
+            .Where(t => t is not null)
+            .Cast<MusicTrack>()
+            .ToList();
+        SetQueueAndPlay(all.Count > 0 ? all : [track], track);
+    }
+
+    private void OnStatsRecentClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not StatsRecentRowVm row) return;
+        var track = row.FallbackTrack ?? _stats?.ResolveRecentTrack(row.Entry);
+        if (track is null) return;
+        var all = _statsRecentRows
+            .Select(r => r.FallbackTrack ?? _stats?.ResolveRecentTrack(r.Entry))
+            .Where(t => t is not null)
+            .Cast<MusicTrack>()
+            .ToList();
+        SetQueueAndPlay(all.Count > 0 ? all : [track], track);
+    }
+
     private void RefreshHistoryStatsView(bool force = false)
     {
         if (_stats is null || _playlists is null) return;
         if (!force && HistoryStatsPage.Visibility != Visibility.Visible) return;
 
+        RefreshStatsTabStyles();
         var snap = _stats.GetSnapshot();
+
+        // Keep selected artist valid if data changed via cloud sync
+        if (!string.IsNullOrWhiteSpace(_selectedStatsArtist))
+        {
+            string selKey = ListeningStatsRepository.NormalizeArtistKey(_selectedStatsArtist);
+            var matched = snap.TopArtists.FirstOrDefault(a =>
+                string.Equals(ListeningStatsRepository.NormalizeArtistKey(a.Singer), selKey, StringComparison.Ordinal));
+            _selectedStatsArtist = matched?.Singer;
+        }
+
+        // 1. Header Streak Pill + Hero Summary Metrics
+        StatsStreakBadge.Visibility = snap.StreakDays > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (snap.StreakDays > 0)
+        {
+            SetTextIfChanged(StatsStreakBadgeText, AppStrings.T(
+                $"🔥 {snap.StreakDays}d streak",
+                $"🔥 连续 {snap.StreakDays} 天"
+            ));
+        }
+        SetTextIfChanged(KpiTimeValue, StatsFormatHelper.FormatDuration(snap.TotalSeconds));
+        SetTextIfChanged(StatsHeroMetaText, AppStrings.T(
+            $"{snap.UniqueTrackCount} unique tracks · {snap.ActiveDaysCount} active days",
+            $"累计听过 {snap.UniqueTrackCount} 首不同歌曲 · 活跃 {snap.ActiveDaysCount} 天"
+        ));
+        SetTextIfChanged(KpiTodayValue, StatsFormatHelper.FormatDuration(snap.TodaySeconds));
+        SetTextIfChanged(KpiWeekValue, StatsFormatHelper.FormatDuration(snap.WeekSeconds));
         SetTextIfChanged(KpiPlaysValue, snap.TotalPlays.ToString());
-        SetTextIfChanged(KpiTimeValue, (snap.TotalSeconds / 60).ToString());
-        SetTextIfChanged(KpiTodayValue, (snap.TodaySeconds / 60).ToString());
-        SetTextIfChanged(KpiStreakValue, snap.StreakDays.ToString());
+        SetTextIfChanged(KpiStreakValue, AppStrings.T($"{snap.StreakDays} d", $"{snap.StreakDays} 天"));
 
+        // 2. 7D / 30D Trend Chart (Win2D)
+        var trendPoints = ListeningStatsRepository.BuildTrendPoints(snap.SafeDailySeconds, _statsTrendDays);
+        long peakSec = trendPoints.Count > 0 ? trendPoints.Max(p => p.Seconds) : 0;
+        SetTextIfChanged(StatsTrendPeakText, AppStrings.T(
+            $"Peak day: {StatsFormatHelper.FormatDuration(peakSec)}",
+            $"单日峰值：{StatsFormatHelper.FormatDuration(peakSec)}"
+        ));
+        var seed = XmusicThemeSeeds.Find(_settings.ThemeSeedId);
+        bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
+        var accent = isLight
+            ? Color.FromArgb(255, (byte)(seed.R * 0.84), (byte)(seed.G * 0.84), (byte)(seed.B * 0.84))
+            : Color.FromArgb(255, seed.R, seed.G, seed.B);
+        StatsTrendChart.UpdateTrend(trendPoints, accent, isLight);
+
+        // 3. 4-Period Active Hours Distribution (Morning / Afternoon / Evening / Late Night)
+        var periods = snap.SafePeriodSeconds;
+        long totalPeriodSec = periods[0] + periods[1] + periods[2] + periods[3];
+        ProgressBar[] periodBars = [StatsPeriod0Bar, StatsPeriod1Bar, StatsPeriod2Bar, StatsPeriod3Bar];
+        TextBlock[] periodVals = [StatsPeriod0Val, StatsPeriod1Val, StatsPeriod2Val, StatsPeriod3Val];
+        for (int i = 0; i < 4; i++)
+        {
+            double pct = totalPeriodSec > 0 ? Math.Round(periods[i] * 100.0 / totalPeriodSec) : 0;
+            periodBars[i].Value = pct;
+            SetTextIfChanged(periodVals[i], $"{pct:0}% · {StatsFormatHelper.FormatDuration(periods[i])}");
+        }
+
+        // 4. Top 16 Artists Interactive Filter Chips
         int langFlag = AppStrings.IsChinese ? 1 : 0;
-        string topSig = string.Join("|", snap.TopArtists.Select(a => $"{a.Singer}:{a.PlayCount}:{a.TotalSeconds / 60}:{langFlag}"));
-        if (force || !string.Equals(topSig, _lastTopArtistsSig, StringComparison.Ordinal))
+        string artistSig = string.Join("|", snap.TopArtists.Select(a => $"{a.Singer}:{a.PlayCount}")) + $"#{_selectedStatsArtist}#{langFlag}";
+        StatsArtistsCard.Visibility = snap.TopArtists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (force || !string.Equals(artistSig, _lastTopArtistsSig, StringComparison.Ordinal))
         {
-            _lastTopArtistsSig = topSig;
-            _topArtistRows.Clear();
-            for (int i = 0; i < snap.TopArtists.Count; i++)
+            _lastTopArtistsSig = artistSig;
+            StatsArtistsChipsPanel.Children.Clear();
+            var allBtn = new Button
             {
-                var a = snap.TopArtists[i];
-                _topArtistRows.Add(new ArtistStatRowVm(i + 1, a.Singer, a.PlayCount, a.TotalSeconds));
+                Tag = string.Empty,
+                Content = AppStrings.T("All Artists", "全部歌手"),
+                Padding = new Thickness(12, 5, 12, 5),
+                FontSize = 12,
+                Style = string.IsNullOrEmpty(_selectedStatsArtist) ? ResolveAccentButtonStyle() : ResolveDefaultButtonStyle(),
+            };
+            allBtn.Click += OnStatsArtistChipClick;
+            StatsArtistsChipsPanel.Children.Add(allBtn);
+
+            foreach (var artist in snap.TopArtists)
+            {
+                bool active = string.Equals(_selectedStatsArtist, artist.Singer, StringComparison.OrdinalIgnoreCase);
+                var chip = new Button
+                {
+                    Tag = artist.Singer,
+                    Content = $"{artist.Singer} ({artist.PlayCount})",
+                    Padding = new Thickness(12, 5, 12, 5),
+                    FontSize = 12,
+                    Style = active ? ResolveAccentButtonStyle() : ResolveDefaultButtonStyle(),
+                };
+                chip.Click += OnStatsArtistChipClick;
+                StatsArtistsChipsPanel.Children.Add(chip);
             }
         }
 
-        var recent = _playlists.GetTracks(PlaylistRepository.ListIdDefault);
-        string recentSig = string.Join("|", recent.Select(t => $"{t.Id}:{t.Name}:{t.Singer}"));
-        if (force || !string.Equals(recentSig, _lastRecentTracksSig, StringComparison.Ordinal))
+        // 5. Top 20 Tracks Ranking (filtered by selected artist if any)
+        var filteredTop = _stats.GetTopTracksForArtist(_selectedStatsArtist, 20);
+        SetTextIfChanged(StatsTopTracksHeader, string.IsNullOrWhiteSpace(_selectedStatsArtist)
+            ? AppStrings.T($"Top Tracks ({filteredTop.Count})", $"最常听歌曲 ({filteredTop.Count})")
+            : AppStrings.T($"{_selectedStatsArtist} · Top Tracks ({filteredTop.Count})", $"{_selectedStatsArtist} · 常听歌曲 ({filteredTop.Count})"));
+        StatsPlayTopBtn.IsEnabled = filteredTop.Count > 0;
+        StatsSyncPlaylistBtn.IsEnabled = filteredTop.Count > 0;
+        StatsTopTracksEmptyText.Visibility = filteredTop.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        string topTracksSig = string.Join("|", filteredTop.Select(t => $"{t.Id}:{t.PlayCount}:{t.TotalSeconds / 60}")) + $"#{langFlag}";
+        if (force || !string.Equals(topTracksSig, _lastTopTracksSig, StringComparison.Ordinal))
         {
-            _lastRecentTracksSig = recentSig;
-            _historyRecentRows.Clear();
-            for (int i = 0; i < recent.Count; i++)
+            _lastTopTracksSig = topTracksSig;
+            _statsTopTrackRows.Clear();
+            for (int i = 0; i < filteredTop.Count; i++)
             {
-                _historyRecentRows.Add(CreateTrackRowVm(i + 1, recent[i]));
+                _statsTopTrackRows.Add(new StatsTopTrackRowVm(i + 1, filteredTop[i]));
             }
         }
+
+        // 6. Recent Plays Timeline (prefer cross-device synced recentHistory, fallback to local default playlist)
+        var syncedRecent = snap.SafeRecentHistory;
+        if (syncedRecent.Count > 0)
+        {
+            string recentSig = "S:" + string.Join("|", syncedRecent.Select(r => $"{r.Id}:{r.PlayedAt}")) + $"#{langFlag}";
+            if (force || !string.Equals(recentSig, _lastRecentTracksSig, StringComparison.Ordinal))
+            {
+                _lastRecentTracksSig = recentSig;
+                _statsRecentRows.Clear();
+                foreach (var entry in syncedRecent)
+                {
+                    _statsRecentRows.Add(new StatsRecentRowVm(entry));
+                }
+            }
+        }
+        else
+        {
+            var localRecent = _playlists.GetTracks(PlaylistRepository.ListIdDefault);
+            string recentSig = "L:" + string.Join("|", localRecent.Select(t => $"{t.Id}:{t.Name}")) + $"#{langFlag}";
+            if (force || !string.Equals(recentSig, _lastRecentTracksSig, StringComparison.Ordinal))
+            {
+                _lastRecentTracksSig = recentSig;
+                _statsRecentRows.Clear();
+                foreach (var t in localRecent)
+                {
+                    var entry = new RecentPlayEntry(t.Id, t.Name, t.Singer, t.Source, t.Img, 0);
+                    _statsRecentRows.Add(new StatsRecentRowVm(entry, t));
+                }
+            }
+        }
+        StatsRecentEmptyText.Visibility = _statsRecentRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnLibraryPlayAllClick(object sender, RoutedEventArgs e)
@@ -377,14 +590,6 @@ public sealed partial class MainWindow
         if (e.ClickedItem is TrackRowVm row)
         {
             SetQueueAndPlay(_libraryRows.Select(r => r.Track).ToList(), row.Track);
-        }
-    }
-
-    private void OnHistoryTrackClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is TrackRowVm row)
-        {
-            SetQueueAndPlay(_historyRecentRows.Select(r => r.Track).ToList(), row.Track);
         }
     }
 
@@ -644,6 +849,10 @@ public sealed partial class MainWindow
         }
 
         PushDspParametersToAudio();
+        if (HistoryStatsPage.Visibility == Visibility.Visible)
+        {
+            RefreshHistoryStatsView(force: true);
+        }
     }
 
     private void RefreshThemeAndLanguageButtons()
@@ -772,12 +981,27 @@ public sealed partial class MainWindow
         LocalFolderPathBox.PlaceholderText = AppStrings.T("Paste local music folder path or drag & drop audio files anywhere…", "粘贴本地音乐文件夹路径，或直接拖入音频文件…");
         NewPlaylistNameBox.PlaceholderText = AppStrings.T("New playlist name…", "输入新建歌单名称…");
         HistoryStatsTitle.Text = AppStrings.T("History & Listening Stats", "听歌足迹与统计");
+        StatsTabOverviewBtn.Content = AppStrings.T("Overview", "数据总览");
+        StatsTabRecentBtn.Content = AppStrings.T("Recent Plays", "最近播放");
+        KpiTimeLabel.Text = AppStrings.T("Total Listening Time", "累计听歌时长");
+        KpiTodayLabel.Text = AppStrings.T("Today", "今日听歌");
+        KpiWeekLabel.Text = AppStrings.T("Last 7 Days", "近 7 天");
         KpiPlaysLabel.Text = AppStrings.T("Total Plays", "累计播放");
-        KpiTimeLabel.Text = AppStrings.T("Total Minutes", "累计分钟");
-        KpiTodayLabel.Text = AppStrings.T("Today (min)", "今日(分钟)");
-        KpiStreakLabel.Text = AppStrings.T("Streak (days)", "连续听歌(天)");
+        KpiStreakLabel.Text = AppStrings.T("Streak", "连续听歌");
+        StatsTrendTitle.Text = AppStrings.T("Listening Trend", "听歌趋势");
+        StatsTrend7dBtn.Content = AppStrings.T("7D", "近 7 天");
+        StatsTrend30dBtn.Content = AppStrings.T("30D", "近 30 天");
+        StatsPeriodTitle.Text = AppStrings.T("Active Hours", "活跃时段分布");
+        StatsPeriod0Label.Text = AppStrings.T("Morning (05–11)", "清晨 (05–11)");
+        StatsPeriod1Label.Text = AppStrings.T("Afternoon (12–17)", "午后 (12–17)");
+        StatsPeriod2Label.Text = AppStrings.T("Evening (18–22)", "傍晚 (18–22)");
+        StatsPeriod3Label.Text = AppStrings.T("Late Night (23–04)", "深夜 (23–04)");
         TopArtistsHeader.Text = AppStrings.T("Top Artists", "最常听歌手");
-        RecentPlayedHeader.Text = AppStrings.T("Recently Played", "最近播放");
+        StatsPlayTopBtn.Content = AppStrings.T("Play All", "播放常听");
+        StatsSyncPlaylistBtn.Content = AppStrings.T("Sync as Playlist", "同步为歌单");
+        StatsTopTracksEmptyText.Text = AppStrings.T("Play songs for at least 15 seconds to build your listening footprint.", "单曲有效播放满 15 秒即可记录听歌足迹。");
+        RecentPlayedHeader.Text = AppStrings.T("Recently Played", "最近播放记录");
+        StatsRecentEmptyText.Text = AppStrings.T("No recent plays recorded yet.", "暂无最近播放记录。");
 
         // Settings page & Segmented Tabs
         SettingsPageTitle.Text = AppStrings.T("Settings", "设置");

@@ -148,12 +148,18 @@ public sealed class PlaylistRepository
         PlaylistsChanged?.Invoke();
     }
 
-    public UserPlaylistInfo CreateUserPlaylist(string name, IReadOnlyList<MusicTrack>? initialTracks = null)
+    public UserPlaylistInfo CreateUserPlaylist(
+        string name,
+        IReadOnlyList<MusicTrack>? initialTracks = null,
+        string? source = null,
+        string? sourceListId = null)
     {
         string clean = string.IsNullOrWhiteSpace(name) ? "Playlist" : name.Trim();
         var info = new UserPlaylistInfo(
             Id: "userlist_" + Guid.NewGuid().ToString("N")[..12],
             Name: clean,
+            Source: string.IsNullOrWhiteSpace(source) ? null : source.Trim(),
+            SourceListId: string.IsNullOrWhiteSpace(sourceListId) ? null : sourceListId.Trim(),
             LocationUpdateTime: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         );
         var deduped = Deduplicate(initialTracks ?? Array.Empty<MusicTrack>());
@@ -167,6 +173,26 @@ public sealed class PlaylistRepository
         }
         PlaylistsChanged?.Invoke();
         return info;
+    }
+
+    public bool ReplaceUserPlaylistTracks(string listId, IReadOnlyList<MusicTrack> tracks)
+    {
+        var deduped = Deduplicate(tracks);
+        lock (_lock)
+        {
+            int idx = _userPlaylists.FindIndex(p => p.Id == listId);
+            if (idx < 0) return false;
+            _tracksCache[listId] = deduped;
+            _userPlaylists[idx] = _userPlaylists[idx] with
+            {
+                LocationUpdateTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            };
+            _storage.SetItem(KeyUserList, SerializeUserListJson(_userPlaylists));
+            _storage.ReplacePlaylistTracks(listId, deduped);
+            LocalPlaylistMutated?.Invoke();
+        }
+        PlaylistsChanged?.Invoke();
+        return true;
     }
 
     public bool RenameUserPlaylist(string listId, string newName)

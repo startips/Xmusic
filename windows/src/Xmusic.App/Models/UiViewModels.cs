@@ -8,6 +8,7 @@ using Windows.UI.Text;
 using Xmusic.App.Localization;
 using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
+using Xmusic.Core.Storage;
 
 namespace Xmusic.App.Models;
 
@@ -133,6 +134,57 @@ public sealed class UserPlaylistRowVm
     }
 }
 
+public static class StatsFormatHelper
+{
+    public static string FormatDuration(long totalSeconds)
+    {
+        long totalMin = Math.Max(0, totalSeconds / 60);
+        long hrs = totalMin / 60;
+        long mins = totalMin % 60;
+        if (hrs > 0)
+        {
+            return AppStrings.T($"{hrs} hr {mins} min", $"{hrs} 小时 {mins} 分钟");
+        }
+        if (totalMin > 0)
+        {
+            return AppStrings.T($"{totalMin} min", $"{totalMin} 分钟");
+        }
+        if (totalSeconds > 0)
+        {
+            return AppStrings.T($"{totalSeconds} sec", $"{totalSeconds} 秒");
+        }
+        return AppStrings.T("0 min", "0 分钟");
+    }
+
+    public static string FormatRelativeTime(long epochMs)
+    {
+        if (epochMs <= 0) return string.Empty;
+        var dt = DateTimeOffset.FromUnixTimeMilliseconds(epochMs).ToLocalTime();
+        var now = DateTimeOffset.Now;
+        var diff = now - dt;
+        if (diff.TotalMinutes < 1) return AppStrings.T("Just now", "刚刚");
+        if (diff.TotalMinutes < 60)
+        {
+            int mins = Math.Max(1, (int)diff.TotalMinutes);
+            return AppStrings.T($"{mins}m ago", $"{mins} 分钟前");
+        }
+        if (dt.Date == now.Date) return dt.ToString("HH:mm");
+        if (dt.Date == now.Date.AddDays(-1)) return AppStrings.T($"Yesterday {dt:HH:mm}", $"昨天 {dt:HH:mm}");
+        return dt.Year == now.Year ? dt.ToString("MM-dd HH:mm") : dt.ToString("yyyy-MM-dd");
+    }
+
+    public static string FormatSourceBadge(string source) => source.ToLowerInvariant() switch
+    {
+        "local" => AppStrings.T("LOCAL", "本地"),
+        "wy" => AppStrings.T("WY", "小芸"),
+        "kw" => AppStrings.T("KW", "小蜗"),
+        "tx" => AppStrings.T("TX", "小秋"),
+        "kg" => AppStrings.T("KG", "小枸"),
+        "mg" => AppStrings.T("MG", "小蜜"),
+        _ => source.ToUpperInvariant(),
+    };
+}
+
 public sealed class ArtistStatRowVm
 {
     public string RankText { get; }
@@ -142,8 +194,58 @@ public sealed class ArtistStatRowVm
     {
         RankText = rank.ToString();
         Singer = singer;
-        long mins = Math.Max(1, seconds / 60);
-        DetailText = AppStrings.T($"{plays} plays · {mins} min", $"{plays} 次播放 · {mins} 分钟");
+        DetailText = AppStrings.T(
+            $"{plays} plays · {StatsFormatHelper.FormatDuration(seconds)}",
+            $"{plays} 次播放 · {StatsFormatHelper.FormatDuration(seconds)}"
+        );
+    }
+}
+
+public sealed class StatsTopTrackRowVm
+{
+    public int Rank { get; }
+    public string RankText => Rank.ToString();
+    public StatTrackEntry Entry { get; }
+    public string Name => Entry.Name;
+    public string Singer => Entry.Singer;
+    public string SourceBadge => StatsFormatHelper.FormatSourceBadge(Entry.Source);
+    public string MetricText { get; }
+    public ImageSource? CoverImage { get; }
+
+    public StatsTopTrackRowVm(int rank, StatTrackEntry entry)
+    {
+        Rank = rank;
+        Entry = entry;
+        MetricText = AppStrings.T(
+            $"{entry.PlayCount} plays · {StatsFormatHelper.FormatDuration(entry.TotalSeconds)}",
+            $"{entry.PlayCount} 次 · {StatsFormatHelper.FormatDuration(entry.TotalSeconds)}"
+        );
+        if (!string.IsNullOrWhiteSpace(entry.Img) && Uri.TryCreate(entry.Img, UriKind.Absolute, out var uri))
+        {
+            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 72 };
+        }
+    }
+}
+
+public sealed class StatsRecentRowVm
+{
+    public RecentPlayEntry Entry { get; }
+    public MusicTrack? FallbackTrack { get; }
+    public string Name => Entry.Name;
+    public string Singer => Entry.Singer;
+    public string SourceBadge => StatsFormatHelper.FormatSourceBadge(Entry.Source);
+    public string TimeText { get; }
+    public ImageSource? CoverImage { get; }
+
+    public StatsRecentRowVm(RecentPlayEntry entry, MusicTrack? fallbackTrack = null)
+    {
+        Entry = entry;
+        FallbackTrack = fallbackTrack;
+        TimeText = StatsFormatHelper.FormatRelativeTime(entry.PlayedAt);
+        if (!string.IsNullOrWhiteSpace(entry.Img) && Uri.TryCreate(entry.Img, UriKind.Absolute, out var uri))
+        {
+            CoverImage = new BitmapImage(uri) { DecodePixelWidth = 72 };
+        }
     }
 }
 

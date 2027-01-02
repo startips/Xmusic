@@ -403,4 +403,93 @@ public sealed class XmusicCoreTests
         // Upper-mid presence dip (~3.6 kHz, around index 48) must be negative (< -3.5 dB)
         Assert.True(curve[48] < -3.5f, $"Expected 3.6 kHz cut < -3.5 dB, got {curve[48]}");
     }
+
+    [Fact]
+    public void PlaybackRecoveryCodec_RoundTripsQueueAndResetsNearEndPosition()
+    {
+        var t1 = new MusicTrack("wy_100", "wy", "100", "Song A", "Artist A", "Album A", DurationSec: 210, Img: "https://example.com/a.jpg");
+        var t2 = new MusicTrack("wy_200", "wy", "200", "Song B", "Artist B", "Album B", DurationSec: 185);
+        var state = PlaybackRecoveryCodec.CreateState(t1, [t1, t2], positionSec: 74.35, durationSec: 210, savePosition: true);
+        Assert.NotNull(state);
+        string encoded = PlaybackRecoveryCodec.Encode(state!);
+        var decoded = PlaybackRecoveryCodec.Decode(encoded);
+        Assert.NotNull(decoded);
+        Assert.Equal("wy_100", decoded!.CurrentTrack.Id);
+        Assert.Equal(2, decoded.Queue.Count);
+        Assert.InRange(decoded.PositionSec, 74.0, 75.0);
+        Assert.Equal(210, decoded.DurationSec);
+
+        // Near end (<3s remaining) resets resume position to 0
+        var nearEnd = PlaybackRecoveryCodec.CreateState(t1, [t1], positionSec: 208.5, durationSec: 210, savePosition: true);
+        Assert.Equal(0.0, nearEnd!.PositionSec);
+
+        // savePosition=false preserves track/queue but resets position to 0
+        var noSavePos = PlaybackRecoveryCodec.CreateState(t1, [t1, t2], positionSec: 90.0, durationSec: 210, savePosition: false);
+        Assert.Equal(0.0, noSavePos!.PositionSec);
+        Assert.Equal("wy_100", noSavePos.CurrentTrack.Id);
+    }
+
+    [Fact]
+    public void ListeningStatsRepository_AlignsCrossClientSchemaArtistsTrendAndSmartPlaylist()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "xmusic_stats_parity_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var storage = new XmusicStorageEngine(tmp);
+            var playlists = new PlaylistRepository(storage);
+            var stats = new ListeningStatsRepository(storage);
+
+            var t1 = new MusicTrack("wy_1", "wy", "1", "晴天", "周杰伦、费玉清", "叶惠美", DurationSec: 269, Img: "https://example.com/1.jpg");
+            var t2 = new MusicTrack("wy_2", "wy", "2", "稻香", "周杰伦", "魔杰座", DurationSec: 223);
+            var t3 = new MusicTrack("tx_3", "tx", "3", "Yellow", "Coldplay", "Parachutes", DurationSec: 266);
+
+            stats.OnTrackSessionStarted(t1.Id);
+            stats.OnPlaybackTick(t1, 20_000);
+            stats.OnTrackSessionStarted(t2.Id);
+            stats.OnPlaybackTick(t2, 25_000);
+            stats.OnTrackSessionStarted(t3.Id);
+            stats.OnPlaybackTick(t3, 18_000);
+
+            var shard = stats.ExportSyncShard();
+            // Verify wire schema parity with Android, macOS, and sync-server
+            Assert.NotNull(shard["recentHistory"]);
+            var recentArr = shard["recentHistory"]!.AsArray();
+            Assert.Equal(3, recentArr.Count);
+            Assert.Equal("tx_3", recentArr[0]!["id"]!.GetValue<string>());
+            Assert.NotNull(shard["tracks"]!["wy_1"]!["musicInfo"]);
+
+            var snap = stats.GetSnapshot();
+            Assert.Equal(3, snap.TotalPlays);
+            Assert.Equal(3, snap.UniqueTrackCount);
+            Assert.Equal(1, snap.ActiveDaysCount);
+            Assert.Equal(4, snap.SafePeriodSeconds.Count);
+            Assert.Equal(snap.TotalSeconds, snap.SafePeriodSeconds.Sum());
+            // Primary artist extraction merges "周杰伦、费玉清" with "周杰伦"
+            Assert.Equal("周杰伦", snap.TopArtists[0].Singer);
+            Assert.Equal(2, snap.TopArtists[0].PlayCount);
+            Assert.Equal(2, stats.GetTopTracksForArtist("周杰伦").Count);
+            Assert.Single(stats.GetTopTracksForArtist("Coldplay"));
+
+            var trend7 = ListeningStatsRepository.BuildTrendPoints(snap.SafeDailySeconds, 7);
+            Assert.Equal(7, trend7.Count);
+            Assert.Equal(snap.TodaySeconds, trend7[^1].Seconds);
+
+            int synced = stats.SyncTopPlaylist(playlists, "最常听 Top 20");
+            Assert.Equal(3, synced);
+            var smartPl = playlists.GetUserPlaylists().Single(p => p.Source == ListeningStatsRepository.SourceStats);
+            Assert.Equal(ListeningStatsRepository.SourceListIdTop20, smartPl.SourceListId);
+            Assert.Equal(3, playlists.GetTracks(smartPl.Id).Count);
+
+            // Settings WinVolumePercent stays local-only (`windows.*`) and never leaks into cloud sync
+            var s = new AppSettings { WinVolumePercent = 62 };
+            string merged = SettingsCodec.MergeSettingsJson(null, s);
+            Assert.Equal(62, SettingsCodec.ParseSettingsJson(merged).WinVolumePercent);
+            var syncable = SettingsCodec.ExportSyncableSettings(merged, includeApiSource: true);
+            Assert.False(syncable.ContainsKey("windows.volumePercent"));
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, recursive: true); } catch { }
+        }
+    }
 }

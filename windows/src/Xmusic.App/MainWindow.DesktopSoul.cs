@@ -36,7 +36,7 @@ public sealed partial class MainWindow
             string icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Xmusic.ico");
             _desktopHost = new Win32DesktopHost(_hwnd, icoPath);
             _desktopHost.RestoreRequested += () => DispatcherQueue.TryEnqueue(RestoreFromTray);
-            _desktopHost.PlayPauseRequested += () => DispatcherQueue.TryEnqueue(() => _audio.TogglePlayPause());
+            _desktopHost.PlayPauseRequested += () => DispatcherQueue.TryEnqueue(ToggleOrResumePlayback);
             _desktopHost.PrevRequested += () => DispatcherQueue.TryEnqueue(PlayPrevious);
             _desktopHost.NextRequested += () => DispatcherQueue.TryEnqueue(PlayNextManual);
             _desktopHost.ToggleLyricsRequested += () => DispatcherQueue.TryEnqueue(() => SetDesktopLyricsEnabled(_desktopLyrics is null));
@@ -256,14 +256,32 @@ public sealed partial class MainWindow
 
         SidebarCol.Width = new GridLength(compact ? 188 : (wide ? 244 : 224));
         LeaderboardSidebarCol.Width = new GridLength(compact ? 168 : (wide ? 240 : 210));
-        StatsArtistsCol.Width = new GridLength(compact ? 176 : (wide ? 260 : 230));
         if (_activeLibraryMode == "playlists")
         {
             LibraryPlaylistsCol.Width = new GridLength(GetLibraryPlaylistsColumnWidth());
         }
 
-        DockTimeText.Visibility = width < 1100 ? Visibility.Collapsed : Visibility.Visible;
-        VolumeSlider.Width = compact ? 54 : (width < 1100 ? 62 : (wide ? 86 : 72));
+        // Settings & Listening Stats responsive padding & stacked charts on narrow windows
+        var pagePad = compact ? new Thickness(16, 16, 16, 118) : new Thickness(28, 20, 28, 126);
+        SettingsContentPanel.Padding = pagePad;
+        HistoryStatsContentPanel.Padding = pagePad;
+        if (width < 980)
+        {
+            StatsTrendCol.Width = new GridLength(1, GridUnitType.Star);
+            StatsPeriodCol.Width = new GridLength(0);
+            Grid.SetRow(StatsPeriodCard, 1);
+            Grid.SetColumn(StatsPeriodCard, 0);
+        }
+        else
+        {
+            StatsTrendCol.Width = new GridLength(1.45, GridUnitType.Star);
+            StatsPeriodCol.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetRow(StatsPeriodCard, 0);
+            Grid.SetColumn(StatsPeriodCard, 1);
+        }
+
+        // With vertical volume popover button (32px), full mm:ss / mm:ss fits cleanly down to 920px
+        DockTimeText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         FloatingDock.MaxWidth = compact ? 780 : (wide ? 1040 : 940);
         FloatingDock.Margin = compact
             ? new Thickness(14, 0, 14, 12)
@@ -547,7 +565,7 @@ public sealed partial class MainWindow
             case "nav_local": OnNavLocalMusicClick(this, new RoutedEventArgs()); break;
             case "nav_playlists": OnNavMyPlaylistsClick(this, new RoutedEventArgs()); break;
             case "nav_settings": OnNavSettingsClick(this, new RoutedEventArgs()); break;
-            case "play_pause": _audio.TogglePlayPause(); break;
+            case "play_pause": ToggleOrResumePlayback(); break;
             case "next_track": PlayNextManual(); break;
             case "prev_track": PlayPrevious(); break;
             case "toggle_np": OnToggleNowPlayingClick(this, new RoutedEventArgs()); break;

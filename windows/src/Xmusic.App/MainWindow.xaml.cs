@@ -51,6 +51,16 @@ public sealed partial class MainWindow : Window
 
     private readonly Dictionary<string, (IReadOnlyList<SongListTag> Hot, IReadOnlyList<SongListTagGroup> Groups)> _songListTagsCache = new(StringComparer.OrdinalIgnoreCase);
 
+    private sealed record PreparedNextTrack(string TrackId, string PreferredQuality, string ResolvedQuality, string Url);
+    private readonly Dictionary<string, ParsedLyrics> _lyricMemoryCache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _lyricMemoryOrder = new();
+    private PreparedNextTrack? _preparedNextTrack;
+    private CancellationTokenSource? _prefetchCts;
+    private double _pendingResumePositionSec;
+    private double _restoredDurationSec;
+    private long _lastRecoverySaveMs;
+    private double _lastNonZeroVolume = 85.0;
+
     private List<MusicTrack> _queue = [];
     private readonly PlaybackSession _playback = new();
     private MusicTrack? _currentTrack => _playback.Track;
@@ -219,7 +229,10 @@ public sealed partial class MainWindow : Window
 
         if (_smtc is not null)
         {
-            _smtc.PlayRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Resume());
+            _smtc.PlayRequested += () => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_isPlaying) ToggleOrResumePlayback();
+            });
             _smtc.PauseRequested += () => DispatcherQueue.TryEnqueue(() => _audio.Pause());
             _smtc.NextRequested += () => DispatcherQueue.TryEnqueue(() => PlayNextManual());
             _smtc.PreviousRequested += () => DispatcherQueue.TryEnqueue(PlayPrevious);
@@ -231,6 +244,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Program.LogInfo("App", "MainWindow closing");
+            CancelNextTrackPrefetch();
+            PersistPlaybackRecovery();
             SaveWindowBoundsOnClose();
             _lifetimeCts.Cancel();
             _playback.Dispose();
@@ -384,7 +399,6 @@ public sealed partial class MainWindow : Window
         UpdateCollection(_songListDetailRows);
         UpdateCollection(_leaderboardTrackRows);
         UpdateCollection(_libraryRows);
-        UpdateCollection(_historyRecentRows);
         UpdateCollection(_queueRows);
     }
 
@@ -534,7 +548,7 @@ public sealed partial class MainWindow : Window
         }
         else if (e.Key == VirtualKey.Space && e.OriginalSource is not TextBox)
         {
-            _audio.TogglePlayPause();
+            ToggleOrResumePlayback();
             e.Handled = true;
         }
     }
@@ -1214,6 +1228,8 @@ public sealed partial class MainWindow : Window
         }
         _planner.InsertUpNext(track.Id, _currentTrack.Id, _queue);
         RebuildQueueRows();
+        PersistPlaybackRecovery();
+        if (_isPlaying) ScheduleNextTrackPrefetch();
         ShowToast(AppStrings.T($"Playing next: {track.Name}", $"已加入下一首播放：{track.Name}"));
     }
 
@@ -1309,9 +1325,223 @@ public sealed partial class MainWindow : Window
             : AppStrings.T("Up Next", "待播清单");
     }
 
-    private async Task PlayTrackAsync(MusicTrack track)
+    private void CancelNextTrackPrefetch()
     {
+        try { _prefetchCts?.Cancel(); } catch { }
+        try { _prefetchCts?.Dispose(); } catch { }
+        _prefetchCts = null;
+        _preparedNextTrack = null;
+    }
+
+    private void ScheduleNextTrackPrefetch()
+    {
+        CancelNextTrackPrefetch();
+        if (_settings.CacheMaxSizeMb <= 0 || _currentTrack is not { } current) return;
+        var nextTrack = _planner.PeekNextTrack(_queue, current.Id, _playMode, fromTrackEnd: true);
+        if (nextTrack is null || string.Equals(nextTrack.Id, current.Id, StringComparison.Ordinal)) return;
+        if (!string.IsNullOrWhiteSpace(nextTrack.LocalPath)) return;
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        _prefetchCts = cts;
+        var ct = cts.Token;
+        string anchorId = current.Id;
+        string preferredQuality = _settings.PlayQuality;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // Polite delay so current track playback start, lyrics, and cover palette get full bandwidth.
+                await Task.Delay(1800, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || _currentTrack?.Id != anchorId) return;
+
+                var resolved = _userApiPool is not null && _userApiPool.GetSources().Count > 0
+                    ? await _userApiPool.ResolveWithFailoverAsync(_sdk, nextTrack, preferredQuality, _settings.AutoSwitchApiSource, _settings.AutoSwitchQuality, ct).ConfigureAwait(false)
+                    : await _sdk.ResolveMusicUrlAsync(nextTrack, preferredQuality: preferredQuality).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || _currentTrack?.Id != anchorId) return;
+
+                _preparedNextTrack = new PreparedNextTrack(nextTrack.Id, preferredQuality, resolved.Quality, resolved.Url);
+                string? cachedFile = await _audio.PrefetchUrlAsync(nextTrack.Id, resolved.Quality, resolved.Url, ct).ConfigureAwait(false);
+                if (cachedFile is not null && !ct.IsCancellationRequested)
+                {
+                    Program.LogInfo("Prefetch", $"Cached next track '{nextTrack.Name}' ({resolved.Quality})");
+                }
+
+                // Also pre-warm lyrics in memory so track switch renders lyrics in 0ms.
+                if (!ct.IsCancellationRequested && !_lyricMemoryCache.ContainsKey(nextTrack.Id))
+                {
+                    try
+                    {
+                        var info = await _sdk.GetLyricAsync(nextTrack).ConfigureAwait(false);
+                        var parsed = LyricEngine.Parse(info);
+                        if (parsed.Lines.Count > 0)
+                        {
+                            DispatcherQueue.TryEnqueue(() => StoreCachedLyrics(nextTrack.Id, parsed));
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch
+            {
+                // Best-effort background prefetch: never disturb active playback.
+            }
+        }, ct);
+    }
+
+    private void StoreCachedLyrics(string trackId, ParsedLyrics parsed)
+    {
+        if (_lyricMemoryCache.ContainsKey(trackId))
+        {
+            _lyricMemoryCache[trackId] = parsed;
+            return;
+        }
+        _lyricMemoryCache[trackId] = parsed;
+        _lyricMemoryOrder.Enqueue(trackId);
+        while (_lyricMemoryOrder.Count > 24)
+        {
+            string oldest = _lyricMemoryOrder.Dequeue();
+            _lyricMemoryCache.Remove(oldest);
+        }
+    }
+
+    private void PersistPlaybackRecovery()
+    {
+        if (_storage is null) return;
+        bool isUiSmoke = string.Equals(Environment.GetEnvironmentVariable("XMUSIC_UI_SMOKE"), "1", StringComparison.Ordinal);
+        if (isUiSmoke) return;
+        try
+        {
+            double pos = _audio.HasLoadedMedia ? _audio.PositionSeconds : _pendingResumePositionSec;
+            double dur = _audio.HasLoadedMedia && _audio.DurationSeconds > 0
+                ? _audio.DurationSeconds
+                : (_restoredDurationSec > 0 ? _restoredDurationSec : (_currentTrack?.DurationSec ?? 0));
+
+            var state = PlaybackRecoveryCodec.CreateState(
+                _currentTrack,
+                _queue,
+                pos,
+                dur,
+                savePosition: _settings.SavePlayTime
+            );
+            if (state is null)
+            {
+                _storage.RemoveItem(PlaybackRecoveryCodec.StorageKey);
+            }
+            else
+            {
+                _storage.SetItem(PlaybackRecoveryCodec.StorageKey, PlaybackRecoveryCodec.Encode(state));
+            }
+            _lastRecoverySaveMs = Environment.TickCount64;
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("MainWindow.PersistPlaybackRecovery", ex);
+        }
+    }
+
+    private void RestorePlaybackRecoveryIfNeeded()
+    {
+        if (_storage is null) return;
+        bool isUiSmoke = string.Equals(Environment.GetEnvironmentVariable("XMUSIC_UI_SMOKE"), "1", StringComparison.Ordinal);
+        if (isUiSmoke) return;
+
+        try
+        {
+            var state = PlaybackRecoveryCodec.Decode(_storage.GetItem(PlaybackRecoveryCodec.StorageKey));
+            if (state is null) return;
+            var track = state.CurrentTrack;
+            if (!string.IsNullOrWhiteSpace(track.LocalPath) && !File.Exists(track.LocalPath))
+            {
+                _storage.RemoveItem(PlaybackRecoveryCodec.StorageKey);
+                return;
+            }
+
+            _queue = state.Queue.ToList();
+            _planner.SyncQueue(_queue, track.Id);
+            var req = _playback.Select(track);
+            _pendingResumePositionSec = _settings.SavePlayTime ? state.PositionSec : 0.0;
+            _restoredDurationSec = state.DurationSec > 0 ? state.DurationSec : track.DurationSec;
+
+            RebuildQueueRows();
+            RefreshFavoriteButtonState();
+            SyncAllTrackRowStates();
+
+            DockTrackTitle.Text = track.Name;
+            DockTrackSubtitle.Text = track.Singer;
+            NowPlayingTitle.Text = track.Name;
+            NowPlayingArtist.Text = string.IsNullOrWhiteSpace(track.AlbumName)
+                ? track.Singer
+                : $"{track.Singer} · {track.AlbumName}";
+            UpdateTrackQualityBadges(track, resolvedQuality: !string.IsNullOrWhiteSpace(track.LocalPath) ? Path.GetExtension(track.LocalPath).TrimStart('.') : null);
+            _ = UpdateDynamicCoverPaletteAsync(track, req);
+
+            ImageSource? art = (!string.IsNullOrWhiteSpace(track.Img) && Uri.TryCreate(track.Img, UriKind.Absolute, out var uri))
+                ? new BitmapImage(uri)
+                : null;
+            DockCoverImage.Source = art;
+            NowPlayingCoverImage.Source = art;
+            SyncMiniPlayerState();
+            UpdateDesktopLyricsCurrentLine();
+            try { _smtc?.UpdateMetadata(track); } catch { }
+
+            string posStr = FormatTime(_pendingResumePositionSec);
+            string durStr = FormatTime(_restoredDurationSec);
+            DockTimeText.Text = $"{posStr} / {durStr}";
+            NpElapsedText.Text = posStr;
+            NpDurationText.Text = durStr;
+            double p01 = _restoredDurationSec > 0 ? Math.Clamp(_pendingResumePositionSec / _restoredDurationSec, 0.0, 1.0) : 0.0;
+            DockProgressBar.UpdateState(p01, false, !_isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+            NowPlayingProgressBar.UpdateState(p01, false, _isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+
+            if (string.IsNullOrWhiteSpace(track.LocalPath))
+            {
+                _ = LoadLyricsForTrackAsync(track, req);
+            }
+
+            Program.LogInfo("Recovery", $"Restored '{track.Name}' ({track.Source}) at {_pendingResumePositionSec:F1}s / {_restoredDurationSec:F1}s (paused)");
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("MainWindow.RestorePlaybackRecoveryIfNeeded", ex);
+        }
+    }
+
+    private void ToggleOrResumePlayback()
+    {
+        if (_isPlaying)
+        {
+            _audio.Pause();
+            PersistPlaybackRecovery();
+            return;
+        }
+        if (_audio.HasLoadedMedia)
+        {
+            _audio.Resume();
+            return;
+        }
+        if (_currentTrack is { } restored)
+        {
+            _ = PlayTrackAsync(restored, startPositionSec: _pendingResumePositionSec);
+        }
+        else if (_queue.Count > 0)
+        {
+            _ = PlayTrackAsync(_queue[0]);
+        }
+    }
+
+    private async Task PlayTrackAsync(MusicTrack track, double startPositionSec = 0.0)
+    {
+        var prefetched = _preparedNextTrack is { } prep
+            && string.Equals(prep.TrackId, track.Id, StringComparison.Ordinal)
+            && string.Equals(prep.PreferredQuality, _settings.PlayQuality, StringComparison.OrdinalIgnoreCase)
+                ? prep
+                : null;
+        CancelNextTrackPrefetch();
+
         var request = _playback.Select(track);
+        _pendingResumePositionSec = startPositionSec > 0.5 ? startPositionSec : 0.0;
+        _restoredDurationSec = track.DurationSec;
         if (_isPlaying) OnPlaybackStateChanged(false);
         var stopPrevious = _audio.StopPreviousAsync(request);
         _parsedLyrics = ParsedLyrics.Empty;
@@ -1320,7 +1550,7 @@ public sealed partial class MainWindow : Window
         _lastDisplayedDurSec = -1;
         _lyricRows.Clear();
         _lastUiPhase = $"PlayTrack:{track.Source}";
-        Program.LogInfo("Play", $"Requesting track '{track.Name}' ({track.Source}/{track.Id})");
+        Program.LogInfo("Play", $"Requesting track '{track.Name}' ({track.Source}/{track.Id}, start={startPositionSec:F1}s)");
         RefreshFavoriteButtonState();
         SyncAllTrackRowStates();
 
@@ -1340,27 +1570,57 @@ public sealed partial class MainWindow : Window
         NowPlayingCoverImage.Source = art;
         SyncMiniPlayerState();
         UpdateDesktopLyricsCurrentLine();
+        PersistPlaybackRecovery();
 
         try { _smtc?.UpdateMetadata(track); } catch { }
 
         await stopPrevious;
         if (request.IsCancellationRequested) return;
-        DockTimeText.Text = "00:00 / 00:00";
-        NpElapsedText.Text = NpDurationText.Text = "00:00";
-        DockProgressBar.UpdateState(0, false, !_isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
-        NowPlayingProgressBar.UpdateState(0, false, _isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+        string initPosStr = FormatTime(_pendingResumePositionSec);
+        string initDurStr = FormatTime(track.DurationSec);
+        DockTimeText.Text = $"{initPosStr} / {initDurStr}";
+        NpElapsedText.Text = initPosStr;
+        NpDurationText.Text = initDurStr;
+        double initP01 = track.DurationSec > 0 ? Math.Clamp(_pendingResumePositionSec / track.DurationSec, 0.0, 1.0) : 0.0;
+        DockProgressBar.UpdateState(initP01, false, !_isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+        NowPlayingProgressBar.UpdateState(initP01, false, _isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
 
         // Local audio file playback bypasses online SDK URL resolution
         if (!string.IsNullOrWhiteSpace(track.LocalPath) && File.Exists(track.LocalPath))
         {
             DockTrackSubtitle.Text = AppStrings.T($"{track.Singer} · LOCAL", $"{track.Singer} · 本地音频");
             UpdateTrackQualityBadges(track, resolvedQuality: Path.GetExtension(track.LocalPath).TrimStart('.'));
-            _audio.PlayLocalFile(track.LocalPath, request);
+            _audio.PlayLocalFile(track.LocalPath, request, startPositionSec);
             return;
         }
 
-        // Fetch lyrics concurrently
-        _ = LoadLyricsForTrackAsync(track, request);
+        // Apply memory-cached prefetched lyrics instantly if available, else fetch concurrently
+        if (_lyricMemoryCache.TryGetValue(track.Id, out var cachedLyrics))
+        {
+            ApplyParsedLyricsToUi(cachedLyrics);
+        }
+        else
+        {
+            _ = LoadLyricsForTrackAsync(track, request);
+        }
+
+        // Instant hit from prefetched next-track cache (disk or shared in-flight download)
+        if (prefetched is not null)
+        {
+            try
+            {
+                DockTrackSubtitle.Text = $"{track.Singer} · {prefetched.ResolvedQuality.ToUpperInvariant()}";
+                UpdateTrackQualityBadges(track, prefetched.ResolvedQuality);
+                Program.LogInfo("Prefetch", $"Playing prefetched '{track.Name}' ({prefetched.ResolvedQuality})");
+                await _audio.PlayUrlAsync(track.Id, prefetched.ResolvedQuality, prefetched.Url, request, startPositionSec);
+                if (!request.IsCancellationRequested && _audio.HasLoadedMedia) return;
+            }
+            catch (Exception ex)
+            {
+                if (request.IsCancellationRequested) return;
+                Program.LogInfo("Prefetch", $"Prefetched playback fallback for '{track.Name}': {ex.Message}");
+            }
+        }
 
         try
         {
@@ -1370,7 +1630,7 @@ public sealed partial class MainWindow : Window
             if (request.IsCancellationRequested) return;
             DockTrackSubtitle.Text = $"{track.Singer} · {resolved.Quality.ToUpperInvariant()}";
             UpdateTrackQualityBadges(track, resolved.Quality);
-            await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, request);
+            await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, request, startPositionSec);
         }
         catch (Exception ex)
         {
@@ -1488,6 +1748,19 @@ public sealed partial class MainWindow : Window
         ApplyThemeAwareProgressColors();
     }
 
+    private void ApplyParsedLyricsToUi(ParsedLyrics parsed)
+    {
+        _parsedLyrics = parsed;
+        _activeLyricIdx = -1;
+        _lyricRows.Clear();
+        for (int i = 0; i < parsed.Lines.Count; i++)
+        {
+            var vm = new LyricLineVm(parsed.Lines[i], _settings.ShowLyricTranslation);
+            vm.SetDistanceTier(Math.Min(4, i + 1));
+            _lyricRows.Add(vm);
+        }
+    }
+
     private async Task LoadLyricsForTrackAsync(MusicTrack track, CancellationToken ct)
     {
         try
@@ -1495,15 +1768,8 @@ public sealed partial class MainWindow : Window
             var info = await _sdk.GetLyricAsync(track);
             if (ct.IsCancellationRequested) return;
             var parsed = LyricEngine.Parse(info);
-            _parsedLyrics = parsed;
-            _activeLyricIdx = -1;
-            _lyricRows.Clear();
-            for (int i = 0; i < parsed.Lines.Count; i++)
-            {
-                var vm = new LyricLineVm(parsed.Lines[i], _settings.ShowLyricTranslation);
-                vm.SetDistanceTier(Math.Min(4, i + 1));
-                _lyricRows.Add(vm);
-            }
+            if (parsed.Lines.Count > 0) StoreCachedLyrics(track.Id, parsed);
+            ApplyParsedLyricsToUi(parsed);
         }
         catch
         {
@@ -1524,12 +1790,15 @@ public sealed partial class MainWindow : Window
 
         if (playing)
         {
+            _pendingResumePositionSec = 0.0;
             _lastStatsTickMs = Environment.TickCount64;
             _tickTimer.Start();
+            ScheduleNextTrackPrefetch();
         }
         else
         {
             _tickTimer.Stop();
+            PersistPlaybackRecovery();
             // Render one settled frame so wave/bars transition cleanly when paused
             double dur = _audio.DurationSeconds;
             double p01 = dur > 0 ? Math.Clamp(_audio.PositionSeconds / dur, 0.0, 1.0) : 0.0;
@@ -1557,6 +1826,10 @@ public sealed partial class MainWindow : Window
             long deltaMs = _lastStatsTickMs > 0 ? Math.Clamp(nowMs - _lastStatsTickMs, 0, 500) : 33;
             _lastStatsTickMs = nowMs;
             _stats?.OnPlaybackTick(_currentTrack, deltaMs);
+            if (nowMs - _lastRecoverySaveMs >= 10_000)
+            {
+                PersistPlaybackRecovery();
+            }
         }
 
         double pos = _audio.PositionSeconds;
@@ -1682,10 +1955,26 @@ public sealed partial class MainWindow : Window
 
     private void OnSeekProgress01(double p01)
     {
-        double dur = _audio.DurationSeconds;
-        if (dur > 0)
+        if (_audio.HasLoadedMedia)
         {
-            _audio.Seek(p01 * dur);
+            double dur = _audio.DurationSeconds;
+            if (dur > 0)
+            {
+                _audio.Seek(p01 * dur);
+                PersistPlaybackRecovery();
+            }
+        }
+        else if (_currentTrack is not null && _restoredDurationSec > 0)
+        {
+            _pendingResumePositionSec = Math.Clamp(p01, 0.0, 1.0) * _restoredDurationSec;
+            string posStr = FormatTime(_pendingResumePositionSec);
+            string durStr = FormatTime(_restoredDurationSec);
+            DockTimeText.Text = $"{posStr} / {durStr}";
+            NpElapsedText.Text = posStr;
+            NpDurationText.Text = durStr;
+            DockProgressBar.UpdateState(p01, false, !_isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+            NowPlayingProgressBar.UpdateState(p01, false, _isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+            PersistPlaybackRecovery();
         }
     }
 
@@ -1697,7 +1986,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnTogglePlayClick(object sender, RoutedEventArgs e) => _audio.TogglePlayPause();
+    private void OnTogglePlayClick(object sender, RoutedEventArgs e) => ToggleOrResumePlayback();
     private void OnNextClick(object sender, RoutedEventArgs e) => PlayNextManual();
     private void OnPrevClick(object sender, RoutedEventArgs e) => PlayPrevious();
 
@@ -1725,6 +2014,7 @@ public sealed partial class MainWindow : Window
         UpdatePlayModeIcon();
         _settings = _settings with { WinPlayMode = _playMode };
         SaveAppSettings(markSyncDirty: false);
+        if (_isPlaying) ScheduleNextTrackPrefetch();
         string modeLabel = _playMode switch
         {
             PlayMode.SingleLoop => AppStrings.T("Single Loop", "单曲循环"),
@@ -1735,28 +2025,58 @@ public sealed partial class MainWindow : Window
         ShowToast(AppStrings.T($"Play mode: {modeLabel}", $"播放模式：{modeLabel}"));
     }
 
-    private void OnVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    private void ApplyVolumePercent(double rawPercent, bool persist)
     {
-        if (_isSyncingVolume) return;
+        double clamped = Math.Clamp(Math.Round(rawPercent), 0, 100);
+        if (clamped > 0) _lastNonZeroVolume = clamped;
         _isSyncingVolume = true;
         try
         {
-            _audio.SetVolume((float)(e.NewValue / 100.0));
-            if (NpVolumeSlider is not null) NpVolumeSlider.Value = e.NewValue;
+            _audio.SetVolume((float)(clamped / 100.0));
+            if (VolumeSlider is not null && Math.Abs(VolumeSlider.Value - clamped) > 0.1) VolumeSlider.Value = clamped;
+            if (NpVolumeSlider is not null && Math.Abs(NpVolumeSlider.Value - clamped) > 0.1) NpVolumeSlider.Value = clamped;
+
+            string pctText = $"{(int)clamped}%";
+            if (VolumePercentText is not null) VolumePercentText.Text = pctText;
+            if (NpVolumePercentText is not null) NpVolumePercentText.Text = pctText;
+
+            string glyph = clamped <= 0.5
+                ? "\uE74F"
+                : (clamped < 35 ? "\uE993" : (clamped < 70 ? "\uE994" : "\uE995"));
+            if (DockVolumeIcon is not null) DockVolumeIcon.Glyph = glyph;
+            if (DockMuteIcon is not null) DockMuteIcon.Glyph = glyph;
+            if (NpVolumeIcon is not null) NpVolumeIcon.Glyph = glyph;
+            if (NpMuteIcon is not null) NpMuteIcon.Glyph = glyph;
         }
-        finally { _isSyncingVolume = false; }
+        finally
+        {
+            _isSyncingVolume = false;
+        }
+
+        if (persist && _settings.WinVolumePercent != (int)clamped)
+        {
+            _settings = _settings with { WinVolumePercent = (int)clamped };
+            SaveAppSettings(markSyncDirty: false);
+        }
+    }
+
+    private void OnToggleMuteClick(object sender, RoutedEventArgs e)
+    {
+        double current = VolumeSlider?.Value ?? 85;
+        double target = current > 0.5 ? 0 : Math.Max(15, _lastNonZeroVolume);
+        ApplyVolumePercent(target, persist: true);
+    }
+
+    private void OnVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_isSyncingVolume) return;
+        ApplyVolumePercent(e.NewValue, persist: true);
     }
 
     private void OnNpVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         if (_isSyncingVolume) return;
-        _isSyncingVolume = true;
-        try
-        {
-            _audio.SetVolume((float)(e.NewValue / 100.0));
-            if (VolumeSlider is not null) VolumeSlider.Value = e.NewValue;
-        }
-        finally { _isSyncingVolume = false; }
+        ApplyVolumePercent(e.NewValue, persist: true);
     }
 
     private void OnToggleQueueClick(object sender, RoutedEventArgs e)
@@ -1991,7 +2311,7 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
         FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
 
-        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: 160);
+        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: _isNowPlayingOpen ? 115 : 95);
 
         float collapsedScale = 0.14f;
         float dx = 0f;
@@ -2043,7 +2363,7 @@ public sealed partial class MainWindow : Window
             Motion.AnimateScale(NowPlayingCover, collapsedScale, Motion.CoverClose);
             Motion.AnimateTranslation(NowPlayingCover, new Vector3(dx, dy, 0f), Motion.CoverClose);
 
-            await Task.Delay(190);
+            await Task.Delay(165);
             if (gen == _nowPlayingAnimGen && !_isNowPlayingOpen)
             {
                 NowPlayingOverlay.Visibility = Visibility.Collapsed;
@@ -2060,16 +2380,16 @@ public sealed partial class MainWindow : Window
         {
             if (!Motion.IsReduced)
             {
-                visual.Properties.InsertVector3("Translation", new Vector3(0f, 16f, 0f));
+                visual.Properties.InsertVector3("Translation", new Vector3(0f, 12f, 0f));
             }
-            int delayMs = 35 + order * 20;
-            Motion.AnimateOpacity(block, 1f, durationMs: 150, delayMs: delayMs);
+            int delayMs = 15 + order * 15;
+            Motion.AnimateOpacity(block, 1f, durationMs: 115, delayMs: delayMs);
             Motion.AnimateTranslation(block, Vector3.Zero, Motion.ContentIn, TimeSpan.FromMilliseconds(delayMs));
         }
         else
         {
-            Motion.AnimateOpacity(block, 0f, durationMs: 100);
-            Motion.AnimateTranslation(block, new Vector3(0f, 12f, 0f), Motion.CoverClose);
+            Motion.AnimateOpacity(block, 0f, durationMs: 80);
+            Motion.AnimateTranslation(block, new Vector3(0f, 10f, 0f), Motion.CoverClose);
         }
     }
 

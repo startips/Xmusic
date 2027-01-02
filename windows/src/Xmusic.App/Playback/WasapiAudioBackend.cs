@@ -47,6 +47,10 @@ public sealed class WasapiAudioBackend : IDisposable
 
     public AudioSpectrumAnalyzer Spectrum => _spectrum;
     public bool IsPlaying => _isPlaying;
+    public bool HasLoadedMedia
+    {
+        get { lock (_stateLock) { return _output is not null; } }
+    }
 
     /// <summary>Lock-free atomic position read safe for high-frequency UI thread polling.</summary>
     public double PositionSeconds => BitConverter.Int64BitsToDouble(Volatile.Read(ref _positionBits));
@@ -123,7 +127,19 @@ public sealed class WasapiAudioBackend : IDisposable
         _exclusiveMode = exclusiveMode;
     }
 
-    public async Task PlayUrlAsync(string trackId, string quality, string url, CancellationToken ct)
+    public void SetCacheMaxSizeMb(int maxSizeMb) => _streamCache.SetMaxSizeMb(maxSizeMb);
+
+    public bool HasCachedFile(string trackId, string quality) =>
+        _streamCache.TryGetCompleteFile(AudioStreamCache.MakeKey(trackId, quality)) is not null;
+
+    public Task<string?> PrefetchUrlAsync(string trackId, string quality, string url, CancellationToken ct)
+    {
+        if (_disposed || ct.IsCancellationRequested) return Task.FromResult<string?>(null);
+        string cacheKey = AudioStreamCache.MakeKey(trackId, quality);
+        return _streamCache.PrefetchAsync(cacheKey, url, ct);
+    }
+
+    public async Task PlayUrlAsync(string trackId, string quality, string url, CancellationToken ct, double startPositionSec = 0.0)
     {
         if (_disposed || ct.IsCancellationRequested) return;
         string cacheKey = AudioStreamCache.MakeKey(trackId, quality);
@@ -138,7 +154,7 @@ public sealed class WasapiAudioBackend : IDisposable
                 return;
             }
 
-            await Task.Run(() => StartLocalFileAsync(localFile, cacheKey, ct)).ConfigureAwait(false);
+            await Task.Run(() => StartLocalFileAsync(localFile, cacheKey, ct, startPositionSec)).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -154,12 +170,12 @@ public sealed class WasapiAudioBackend : IDisposable
         }
     }
 
-    public void PlayLocalFile(string filePath, CancellationToken request)
+    public void PlayLocalFile(string filePath, CancellationToken request, double startPositionSec = 0.0)
     {
-        _ = Task.Run(() => StartLocalFileAsync(filePath, cacheKey: null, request));
+        _ = Task.Run(() => StartLocalFileAsync(filePath, cacheKey: null, request, startPositionSec));
     }
 
-    private async Task StartLocalFileAsync(string filePath, string? cacheKey, CancellationToken request)
+    private async Task StartLocalFileAsync(string filePath, string? cacheKey, CancellationToken request, double startPositionSec = 0.0)
     {
         await _lifecycleGate.WaitAsync().ConfigureAwait(false);
         MediaFoundationReader? reader = null;
@@ -205,6 +221,15 @@ public sealed class WasapiAudioBackend : IDisposable
                 output.Init(dspProvider);
             }
 
+            double initialPos = (double.IsFinite(startPositionSec) && startPositionSec > 0.5 && totalDuration > 2.0)
+                ? Math.Clamp(startPositionSec, 0.0, Math.Max(0.0, totalDuration - 1.5))
+                : 0.0;
+            if (initialPos > 0.5)
+            {
+                try { dspProvider.SeekSeconds(initialPos); }
+                catch { initialPos = 0.0; }
+            }
+
             EventHandler<StoppedEventArgs> stoppedHandler = (_, args) => OnWasapiPlaybackStopped(request, args);
             output.PlaybackStopped += stoppedHandler;
             string? deviceId = device?.ID;
@@ -212,7 +237,7 @@ public sealed class WasapiAudioBackend : IDisposable
             {
                 if (_disposed || request.IsCancellationRequested) return;
                 SetDurationSeconds(totalDuration);
-                SetPositionSeconds(0.0);
+                SetPositionSeconds(initialPos);
                 _reader = reader;
                 _outputRequest = request;
                 _dspProvider = dspProvider;

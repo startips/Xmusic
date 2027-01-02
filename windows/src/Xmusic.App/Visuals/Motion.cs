@@ -47,12 +47,12 @@ public static class Motion
     public static SpringSpec Hover => Pick((0.20, 0.76f), (0.16, 0.88f));
     public static SpringSpec Glide => Pick((0.24, 0.80f), (0.20, 0.90f));
     public static SpringSpec Row => new(0.18, 0.86f);
-    public static SpringSpec Breath => Pick((0.36, 0.68f), (0.30, 0.86f));
-    public static SpringSpec Lyric => Pick((0.30, 0.74f), (0.26, 0.90f));
-    public static SpringSpec CoverOpen => Pick((0.32, 0.84f), (0.26, 0.94f));
-    public static SpringSpec CoverClose => Pick((0.26, 0.90f), (0.22, 0.96f));
-    public static SpringSpec ContentIn => Pick((0.26, 0.86f), (0.22, 0.94f));
-    public static SpringSpec PageGate => new(0.18, 0.92f);
+    public static SpringSpec Breath => Pick((0.30, 0.78f), (0.24, 0.90f));
+    public static SpringSpec Lyric => Pick((0.26, 0.80f), (0.22, 0.92f));
+    public static SpringSpec CoverOpen => Pick((0.15, 0.92f), (0.12, 0.98f));
+    public static SpringSpec CoverClose => Pick((0.13, 0.95f), (0.10, 0.98f));
+    public static SpringSpec ContentIn => Pick((0.15, 0.92f), (0.12, 0.96f));
+    public static SpringSpec PageGate => new(0.16, 0.94f);
 
     private static SpringSpec Pick((double, float) lively, (double, float) calm)
     {

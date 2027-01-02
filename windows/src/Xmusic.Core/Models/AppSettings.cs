@@ -57,6 +57,7 @@ public sealed record AppSettings
     public int? WinWindowX { get; init; }
     public int? WinWindowY { get; init; }
     public bool WinWindowMaximized { get; init; }
+    public int WinVolumePercent { get; init; } = 85;
 }
 
 /// <summary>
@@ -156,6 +157,7 @@ public static class SettingsCodec
             WinWindowX = GetOptionalInt(obj["windows.windowX"], -16384, 16384),
             WinWindowY = GetOptionalInt(obj["windows.windowY"], -16384, 16384),
             WinWindowMaximized = GetBool(obj["windows.windowMaximized"], false),
+            WinVolumePercent = Math.Clamp(GetInt(obj["windows.volumePercent"], 85), 0, 100),
         };
     }
 
@@ -257,6 +259,7 @@ public static class SettingsCodec
         if (settings.WinWindowY is { } wy) obj["windows.windowY"] = Math.Clamp(wy, -16384, 16384);
         else obj.Remove("windows.windowY");
         obj["windows.windowMaximized"] = settings.WinWindowMaximized;
+        obj["windows.volumePercent"] = Math.Clamp(settings.WinVolumePercent, 0, 100);
 
         return SerializeSortedJson(obj);
     }
