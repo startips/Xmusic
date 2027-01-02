@@ -15,13 +15,18 @@ namespace Xmusic.App;
 
 public sealed partial class MainWindow
 {
+    private const int StandardDipWidth = 1060;
+    private const int StandardDipHeight = 660;
+    private const int MiniDipWidth = 390;
+    private const int MiniDipHeight = 146;
+
     private Win32DesktopHost? _desktopHost;
     private DesktopLyricsWindow? _desktopLyrics;
     private nint _hwnd;
     private bool _allowTrueExit;
     private bool _isMiniPlayer;
+    private bool _wasMaximizedBeforeMini;
     private bool _isRestoringWindowBounds;
-    private SizeInt32 _savedFullSize = new(1160, 720);
     private readonly DispatcherTimer _windowBoundsSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
     private readonly ObservableCollection<CommandPaletteItemVm> _commandPaletteRows = [];
@@ -68,8 +73,8 @@ public sealed partial class MainWindow
         RootGrid.SizeChanged += (_, e) => ApplyResponsiveLayout(e.NewSize.Width, e.NewSize.Height);
         RestoreSavedWindowBounds();
         ApplyResponsiveLayout(
-            RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : (_settings.WinWindowWidth ?? 1160),
-            RootGrid.ActualHeight > 0 ? RootGrid.ActualHeight : (_settings.WinWindowHeight ?? 720)
+            RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : StandardDipWidth,
+            RootGrid.ActualHeight > 0 ? RootGrid.ActualHeight : StandardDipHeight
         );
 
         _isSyncingSettingsControls = true;
@@ -106,7 +111,18 @@ public sealed partial class MainWindow
         try { _desktopHost?.Dispose(); } catch { }
     }
 
-    // MARK: - Window Geometry Persistence & Responsive Multi-Resolution Adaptation
+    // MARK: - Fixed-Proportion Standard Window (1060x660) + Maximize Mode (Plan A)
+
+    private SizeInt32 ComputeStandardPhysicalSize(RectInt32 workArea)
+    {
+        double scale = Win32DesktopHost.GetDpiScale(_hwnd);
+        int targetW = (int)Math.Round(StandardDipWidth * scale);
+        int targetH = (int)Math.Round(StandardDipHeight * scale);
+
+        int maxW = Math.Max(640, workArea.Width - 16);
+        int maxH = Math.Max(480, workArea.Height - 16);
+        return new SizeInt32(Math.Min(targetW, maxW), Math.Min(targetH, maxH));
+    }
 
     private void RestoreSavedWindowBounds()
     {
@@ -116,49 +132,42 @@ public sealed partial class MainWindow
         {
             if (AppWindow.Presenter is OverlappedPresenter op)
             {
-                try
-                {
-                    op.PreferredMinimumWidth = 780;
-                    op.PreferredMinimumHeight = 540;
-                }
-                catch { }
+                // Plan A: Fixed standard proportion (no arbitrary edge-drag resize) + Maximize/Restore support
+                op.IsResizable = false;
+                op.IsMaximizable = true;
+                op.IsMinimizable = true;
             }
-
-            if (isUiSmoke) return;
 
             var primaryArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
             var wa = primaryArea.WorkArea;
             if (wa.Width <= 0 || wa.Height <= 0) return;
 
-            if (_settings.WinWindowWidth is { } savedW && _settings.WinWindowHeight is { } savedH)
+            var stdSize = ComputeStandardPhysicalSize(wa);
+            int w = stdSize.Width;
+            int h = stdSize.Height;
+            int x = wa.X + Math.Max(0, (wa.Width - w) / 2);
+            int y = wa.Y + Math.Max(0, (wa.Height - h) / 2);
+
+            if (!isUiSmoke && _settings.WinWindowX is { } savedX && _settings.WinWindowY is { } savedY)
             {
-                int w = Math.Clamp(savedW, 780, Math.Max(780, wa.Width));
-                int h = Math.Clamp(savedH, 540, Math.Max(540, wa.Height));
-
-                int x = wa.X + Math.Max(0, (wa.Width - w) / 2);
-                int y = wa.Y + Math.Max(0, (wa.Height - h) / 2);
-
-                if (_settings.WinWindowX is { } savedX && _settings.WinWindowY is { } savedY)
+                var targetArea = DisplayArea.GetFromPoint(
+                    new PointInt32(savedX + w / 2, savedY + h / 2),
+                    DisplayAreaFallback.Nearest
+                );
+                var twa = targetArea.WorkArea;
+                if (twa.Width > 0 && twa.Height > 0)
                 {
-                    var targetArea = DisplayArea.GetFromPoint(
-                        new PointInt32(savedX + w / 2, savedY + h / 2),
-                        DisplayAreaFallback.Nearest
-                    );
-                    var twa = targetArea.WorkArea;
-                    if (twa.Width > 0 && twa.Height > 0)
-                    {
-                        w = Math.Clamp(savedW, 780, Math.Max(780, twa.Width));
-                        h = Math.Clamp(savedH, 540, Math.Max(540, twa.Height));
-                        x = Math.Clamp(savedX, twa.X, twa.X + Math.Max(0, twa.Width - w));
-                        y = Math.Clamp(savedY, twa.Y, twa.Y + Math.Max(0, twa.Height - h));
-                    }
+                    var targetSize = ComputeStandardPhysicalSize(twa);
+                    w = targetSize.Width;
+                    h = targetSize.Height;
+                    x = Math.Clamp(savedX, twa.X, twa.X + Math.Max(0, twa.Width - w));
+                    y = Math.Clamp(savedY, twa.Y, twa.Y + Math.Max(0, twa.Height - h));
                 }
-
-                AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
-                _savedFullSize = new SizeInt32(w, h);
             }
 
-            if (_settings.WinWindowMaximized && AppWindow.Presenter is OverlappedPresenter maxOp)
+            AppWindow.MoveAndResize(new RectInt32(x, y, w, h));
+
+            if (!isUiSmoke && _settings.WinWindowMaximized && AppWindow.Presenter is OverlappedPresenter maxOp)
             {
                 maxOp.Maximize();
             }
@@ -209,14 +218,8 @@ public sealed partial class MainWindow
                 }
             }
 
-            var sz = AppWindow.Size;
             var pos = AppWindow.Position;
-            if (sz.Width < 780 || sz.Height < 540) return;
-
-            _savedFullSize = sz;
-            if (_settings.WinWindowWidth == sz.Width
-                && _settings.WinWindowHeight == sz.Height
-                && _settings.WinWindowX == pos.X
+            if (_settings.WinWindowX == pos.X
                 && _settings.WinWindowY == pos.Y
                 && !_settings.WinWindowMaximized)
             {
@@ -225,8 +228,6 @@ public sealed partial class MainWindow
 
             _settings = _settings with
             {
-                WinWindowWidth = sz.Width,
-                WinWindowHeight = sz.Height,
                 WinWindowX = pos.X,
                 WinWindowY = pos.Y,
                 WinWindowMaximized = false,
@@ -241,31 +242,31 @@ public sealed partial class MainWindow
 
     private double GetLibraryPlaylistsColumnWidth()
     {
-        double w = RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : 1160;
-        if (w < 920) return 172;
-        if (w > 1440) return 248;
-        return 220;
+        double w = RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : StandardDipWidth;
+        if (w < 940) return 184;
+        if (w > 1340) return 244;
+        return 212;
     }
 
     private void ApplyResponsiveLayout(double width, double height)
     {
         if (width <= 0 || height <= 0 || _isMiniPlayer) return;
 
-        bool compact = width < 920;
-        bool wide = width > 1440;
+        bool compact = width < 940;
+        bool wide = width > 1340;
 
-        SidebarCol.Width = new GridLength(compact ? 188 : (wide ? 244 : 224));
-        LeaderboardSidebarCol.Width = new GridLength(compact ? 168 : (wide ? 240 : 210));
+        SidebarCol.Width = new GridLength(compact ? 196 : (wide ? 236 : 216));
+        LeaderboardSidebarCol.Width = new GridLength(compact ? 176 : (wide ? 236 : 204));
         if (_activeLibraryMode == "playlists")
         {
             LibraryPlaylistsCol.Width = new GridLength(GetLibraryPlaylistsColumnWidth());
         }
 
-        // Settings & Listening Stats responsive padding & stacked charts on narrow windows
-        var pagePad = compact ? new Thickness(16, 16, 16, 118) : new Thickness(28, 20, 28, 126);
+        // Standard (1060x660) vs Maximized Widescreen layout tuning
+        var pagePad = compact ? new Thickness(18, 16, 18, 118) : new Thickness(26, 18, 26, 122);
         SettingsContentPanel.Padding = pagePad;
         HistoryStatsContentPanel.Padding = pagePad;
-        if (width < 980)
+        if (width < 900)
         {
             StatsTrendCol.Width = new GridLength(1, GridUnitType.Star);
             StatsPeriodCol.Width = new GridLength(0);
@@ -280,23 +281,22 @@ public sealed partial class MainWindow
             Grid.SetColumn(StatsPeriodCard, 1);
         }
 
-        // With vertical volume popover button (32px), full mm:ss / mm:ss fits cleanly down to 920px
-        DockTimeText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        FloatingDock.MaxWidth = compact ? 780 : (wide ? 1040 : 940);
+        DockTimeText.Visibility = width < 860 ? Visibility.Collapsed : Visibility.Visible;
+        FloatingDock.MaxWidth = wide ? 1040 : 940;
         FloatingDock.Margin = compact
-            ? new Thickness(14, 0, 14, 12)
-            : (wide ? new Thickness(28, 0, 28, 16) : new Thickness(24, 0, 24, 14));
+            ? new Thickness(16, 0, 16, 12)
+            : (wide ? new Thickness(28, 0, 28, 16) : new Thickness(22, 0, 22, 14));
 
-        QueueCard.Width = compact ? Math.Clamp(width - 210, 260, 320) : (wide ? 384 : 344);
-        CommentsCard.Width = compact ? Math.Clamp(width - 210, 260, 340) : (wide ? 420 : 380);
+        QueueCard.Width = wide ? 380 : 340;
+        CommentsCard.Width = wide ? 416 : 372;
 
         NowPlayingContentGrid.Padding = compact
-            ? new Thickness(28, 8, 28, 24)
-            : (wide ? new Thickness(64, 16, 64, 38) : new Thickness(48, 12, 48, 32));
-        double coverSize = Math.Clamp(Math.Min((height - 52) * 0.44, width * 0.27), 170, 346);
+            ? new Thickness(28, 8, 28, 22)
+            : (wide ? new Thickness(64, 16, 64, 38) : new Thickness(44, 10, 44, 26));
+        double coverSize = Math.Clamp(Math.Min((height - 56) * 0.44, width * 0.27), 190, 356);
         NowPlayingCover.Width = coverSize;
         NowPlayingCover.Height = coverSize;
-        NowPlayingLeftCol.Width = Math.Clamp(coverSize + 28, 248, 392);
+        NowPlayingLeftCol.Width = Math.Clamp(coverSize + 36, 268, 396);
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -415,44 +415,42 @@ public sealed partial class MainWindow
 
         try
         {
+            double scale = Win32DesktopHost.GetDpiScale(_hwnd);
             if (_isMiniPlayer)
             {
                 if (_isNowPlayingOpen) OnToggleNowPlayingClick(this, new RoutedEventArgs());
-                _savedFullSize = AppWindow.Size;
+                if (AppWindow.Presenter is OverlappedPresenter p)
+                {
+                    _wasMaximizedBeforeMini = p.State == OverlappedPresenterState.Maximized;
+                    if (_wasMaximizedBeforeMini) p.Restore();
+                    p.IsAlwaysOnTop = true;
+                    p.IsResizable = false;
+                    p.IsMaximizable = false;
+                }
                 MainShellGrid.Visibility = Visibility.Collapsed;
                 MiniPlayerShell.Visibility = Visibility.Visible;
                 SyncMiniPlayerState();
-
-                if (AppWindow.Presenter is OverlappedPresenter p)
-                {
-                    p.IsAlwaysOnTop = true;
-                    try
-                    {
-                        p.PreferredMinimumWidth = null;
-                        p.PreferredMinimumHeight = null;
-                    }
-                    catch { }
-                }
-                AppWindow.Resize(new SizeInt32(390, 146));
+                AppWindow.Resize(new SizeInt32(
+                    (int)Math.Round(MiniDipWidth * scale),
+                    (int)Math.Round(MiniDipHeight * scale)
+                ));
             }
             else
             {
                 MiniPlayerShell.Visibility = Visibility.Collapsed;
                 MainShellGrid.Visibility = Visibility.Visible;
 
-                int w = Math.Max(900, _savedFullSize.Width);
-                int h = Math.Max(620, _savedFullSize.Height);
-                AppWindow.Resize(new SizeInt32(w, h));
+                var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+                var stdSize = ComputeStandardPhysicalSize(area.WorkArea);
+                AppWindow.Resize(stdSize);
                 if (AppWindow.Presenter is OverlappedPresenter p)
                 {
                     p.IsAlwaysOnTop = false;
-                    try
-                    {
-                        p.PreferredMinimumWidth = 780;
-                        p.PreferredMinimumHeight = 540;
-                    }
-                    catch { }
+                    p.IsResizable = false;
+                    p.IsMaximizable = true;
+                    if (_wasMaximizedBeforeMini) p.Maximize();
                 }
+                _wasMaximizedBeforeMini = false;
             }
         }
         catch (Exception ex)

@@ -115,6 +115,18 @@ public sealed unsafe class Win32DesktopHost : IDisposable
         }
     }
 
+    public static double GetDpiScale(nint hwnd)
+    {
+        if (hwnd == 0) return 1.0;
+        try
+        {
+            uint dpi = GetDpiForWindow(hwnd);
+            if (dpi >= 48 && dpi <= 480) return dpi / 96.0;
+        }
+        catch { }
+        return 1.0;
+    }
+
     public static void SetClickThrough(nint hwnd, bool clickThrough, bool toolWindow = true)
     {
         if (hwnd == 0) return;
@@ -351,4 +363,7 @@ public sealed unsafe class Win32DesktopHost : IDisposable
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtrW(nint hWnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
 }

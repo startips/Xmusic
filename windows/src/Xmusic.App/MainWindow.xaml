@@ -304,9 +304,9 @@
                 </Setter>
             </Style>
 
-            <!-- 7. Borderless Song List Card Container -->
+            <!-- 7. Borderless Song List Card Container (4 crisp columns at 1060x660 standard width) -->
             <Style x:Key="SongListCardContainerStyle" TargetType="GridViewItem">
-                <Setter Property="Margin" Value="4" />
+                <Setter Property="Margin" Value="3" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
@@ -576,7 +576,7 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarCol" Width="224" />
+                <ColumnDefinition x:Name="SidebarCol" Width="216" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
@@ -913,8 +913,8 @@
                             ItemClick="OnSearchSongListCardClick">
                             <GridView.ItemTemplate>
                                 <DataTemplate x:DataType="models:SongListCardVm">
-                                    <StackPanel Width="158" Spacing="7" Margin="6">
-                                        <Grid Width="158" Height="158">
+                                    <StackPanel Width="172" Spacing="7" Margin="5">
+                                        <Grid Width="172" Height="172">
                                             <Border CornerRadius="13" Background="{ThemeResource CoverPlaceholderBrush}" BorderBrush="{ThemeResource GlassCardBorderBrush}" BorderThickness="1">
                                                 <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                             </Border>
@@ -1041,8 +1041,8 @@
                             ItemClick="OnSongListCardClick">
                             <GridView.ItemTemplate>
                                 <DataTemplate x:DataType="models:SongListCardVm">
-                                    <StackPanel Width="158" Spacing="7" Margin="6">
-                                        <Grid Width="158" Height="158">
+                                    <StackPanel Width="172" Spacing="7" Margin="5">
+                                        <Grid Width="172" Height="172">
                                             <Border CornerRadius="13" Background="{ThemeResource CoverPlaceholderBrush}" BorderBrush="{ThemeResource GlassCardBorderBrush}" BorderThickness="1">
                                                 <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                             </Border>
@@ -1316,7 +1316,7 @@
                         HorizontalScrollMode="Disabled"
                         VerticalScrollBarVisibility="Auto"
                         Visibility="Collapsed">
-                        <StackPanel x:Name="HistoryStatsContentPanel" Spacing="16" Padding="28,20,28,126" MaxWidth="960" HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="HistoryStatsContentPanel" Spacing="16" Padding="26,18,26,122" MaxWidth="920" HorizontalAlignment="Stretch">
                             <!-- Header + Streak Badge + Overview / Recent Segmented Tabs -->
                             <Grid ColumnSpacing="12" RowSpacing="10">
                                 <Grid.ColumnDefinitions>
@@ -1570,7 +1570,7 @@
                         HorizontalScrollMode="Disabled"
                         VerticalScrollBarVisibility="Auto"
                         Visibility="Collapsed">
-                        <StackPanel x:Name="SettingsContentPanel" Spacing="16" Padding="28,20,28,126" MaxWidth="860" HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="SettingsContentPanel" Spacing="16" Padding="26,18,26,122" MaxWidth="800" HorizontalAlignment="Stretch">
                             <StackPanel Spacing="12">
                                 <TextBlock x:Name="SettingsPageTitle" Text="Settings" FontFamily="{StaticResource XmusicDisplayFont}" FontSize="24" FontWeight="Bold" />
 

@@ -32,7 +32,10 @@ if TYPE_CHECKING:
 WM_NULL = 0x0000
 WM_CLOSE = 0x0010
 SMTO_ABORTIFHUNG = 0x0002
+SW_MAXIMIZE = 3
 SW_RESTORE = 9
+GWL_STYLE = -16
+WS_THICKFRAME = 0x00040000
 SWP_NOZORDER = 0x0004
 SWP_SHOWWINDOW = 0x0040
 PW_RENDERFULLCONTENT = 0x00000002
@@ -136,13 +139,6 @@ def find_main_hwnd(pid: int, timeout_sec: float = 25.0) -> int:
 
 def position_window(hwnd: int) -> tuple[int, int, int, int]:
     user32.ShowWindow(hwnd, SW_RESTORE)
-    screen_w = user32.GetSystemMetrics(0)
-    screen_h = user32.GetSystemMetrics(1)
-    target_w = min(1160, max(900, screen_w - 24))
-    target_h = min(720, max(620, screen_h - 48))
-    x = max(0, (screen_w - target_w) // 2)
-    y = max(0, (screen_h - target_h) // 2)
-    user32.SetWindowPos(hwnd, 0, x, y, target_w, target_h, SWP_NOZORDER | SWP_SHOWWINDOW)
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.4)
     rect = RECT()
@@ -462,17 +458,27 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s21 = capture_screenshot(hwnd, out_dir / "21_songlists_zh_light_hover.png")
         record_step("songlists_zh_light_hover", True, "Captured Song Lists card hover in zh-CN Light theme", s21.name)
 
-        # Verify compact responsive layout at 860x620 (both Song Lists & Settings!)
-        r_old = RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(r_old))
-        user32.SetWindowPos(hwnd, 0, r_old.left, r_old.top, 860, 620, SWP_NOZORDER | SWP_SHOWWINDOW)
+        # Verify Plan A fixed-proportion window (non-resizable edge) + Maximize / Restore modes
+        style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+        if style & WS_THICKFRAME:
+            raise RuntimeError(f"Expected non-resizable standard window (WS_THICKFRAME cleared), got style=0x{style:x}")
+        click_ctrl("SettingsBtn", wait_after=0.5)
+        user32.ShowWindow(hwnd, SW_MAXIMIZE)
         time.sleep(0.6)
-        assert_responsive(hwnd, proc, "resize_narrow_860x620")
-        s19 = capture_screenshot(hwnd, out_dir / "19_narrow_responsive.png")
-        click_ctrl("SettingsBtn", wait_after=0.6)
-        s19b = capture_screenshot(hwnd, out_dir / "19b_narrow_settings.png")
-        record_step("responsive_narrow", True, "Verified compact responsive layout at 860x620 (Song Lists & Settings)", s19b.name)
-        position_window(hwnd)
+        assert_responsive(hwnd, proc, "maximize_window")
+        s19 = capture_screenshot(hwnd, out_dir / "19_maximized_settings.png")
+        user32.ShowWindow(hwnd, SW_RESTORE)
+        time.sleep(0.6)
+        assert_responsive(hwnd, proc, "restore_standard_window")
+        s19b = capture_screenshot(hwnd, out_dir / "19b_standard_settings.png")
+        r_restored = RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r_restored))
+        record_step(
+            "window_modes_plan_a",
+            True,
+            f"Verified non-resizable fixed standard window ({r_restored.right - r_restored.left}x{r_restored.bottom - r_restored.top}) + Maximize/Restore",
+            s19b.name,
+        )
 
         click_ctrl("SettingsBtn", wait_after=0.5)
         click_ctrl("ThemeSystemBtn", wait_after=0.3)
