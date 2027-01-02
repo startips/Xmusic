@@ -363,6 +363,30 @@ final class XmusicCoreTests: XCTestCase {
         XCTAssertEqual(savedObj["androidFutureKey"] as? String, "keep_me")
     }
 
+    func testMenuBarIconDefaultsToVisibleAndStaysLocal() throws {
+        XCTAssertTrue(AppSettings().macMenuBarIconEnabled)
+        var raw = #"{"macos.menuBarLyricEnabled":true,"macos.hideToMenuBarOnClose":false}"#
+        var settings = SettingsCodec.parseSettingsJSON(raw)
+        XCTAssertTrue(settings.macMenuBarIconEnabled)
+
+        for visible in [false, true] {
+            settings.macMenuBarIconEnabled = visible
+            raw = try SettingsCodec.mergeSettingsJSON(existingRawJSON: raw, settings: settings)
+            XCTAssertEqual(SettingsCodec.parseSettingsJSON(raw).macMenuBarIconEnabled, visible)
+            XCTAssertNil(SettingsCodec.exportSyncableSettings(rawJSON: raw, includeApiSource: true)["macos.menuBarIconEnabled"])
+
+            let merged = try SettingsCodec.mergeRemoteSettingsPreservingLocal(
+                currentRawJSON: raw,
+                remoteObj: ["macos.menuBarIconEnabled": !visible],
+                includeApiSource: true
+            )
+            let restored = SettingsCodec.parseSettingsJSON(merged)
+            XCTAssertEqual(restored.macMenuBarIconEnabled, visible)
+            XCTAssertTrue(restored.macMenuBarLyricEnabled)
+            XCTAssertFalse(restored.macHideToMenuBarOnClose)
+        }
+    }
+
     func testDspAndThemeTokens() throws {
         XCTAssertEqual(DspConfig.centerFreqsHz, [60, 230, 910, 3600, 14000])
         XCTAssertEqual(DspConfig.peakingCoeffs(centerFreqHz: 910, gainMillibels: 0, sampleRate: 48000), .identity)

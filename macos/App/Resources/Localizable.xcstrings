@@ -3437,13 +3437,29 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Keep playing in Menu Bar when closing main window"
+            "value": "Keep playing in the background when the main window closes"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭主窗口时隐藏到菜单栏继续播放"
+            "value": "关闭主窗口后继续在后台播放"
+          }
+        }
+      }
+    },
+    "settings.window.menubar_icon": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Xmusic icon in the menu bar (local only)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在菜单栏显示 Xmusic 图标（仅本机生效）"
           }
         }
       }

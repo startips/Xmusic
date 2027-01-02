@@ -93,6 +93,7 @@ public struct AppSettings: Equatable, Sendable {
 
     // macOS-local settings (`macos.*` prefix — strictly excluded from cloud sync)
     public var macUseSystemAccent: Bool
+    public var macMenuBarIconEnabled: Bool
     public var macMenuBarLyricEnabled: Bool
     public var macHideToMenuBarOnClose: Bool
     public var macOutputDeviceUID: String?
@@ -141,6 +142,7 @@ public struct AppSettings: Equatable, Sendable {
         enableUserApiLog: Bool = false,
         enableSyncLog: Bool = false,
         macUseSystemAccent: Bool = false,
+        macMenuBarIconEnabled: Bool = true,
         macMenuBarLyricEnabled: Bool = true,
         macHideToMenuBarOnClose: Bool = true,
         macOutputDeviceUID: String? = nil,
@@ -188,6 +190,7 @@ public struct AppSettings: Equatable, Sendable {
         self.enableUserApiLog = enableUserApiLog
         self.enableSyncLog = enableSyncLog
         self.macUseSystemAccent = macUseSystemAccent
+        self.macMenuBarIconEnabled = macMenuBarIconEnabled
         self.macMenuBarLyricEnabled = macMenuBarLyricEnabled
         self.macHideToMenuBarOnClose = macHideToMenuBarOnClose
         self.macOutputDeviceUID = macOutputDeviceUID
@@ -323,6 +326,7 @@ public enum SettingsCodec {
             enableUserApiLog: boolValue(obj["common.isEnableUserApiLog"]) ?? false,
             enableSyncLog: boolValue(obj["common.isEnableSyncLog"]) ?? false,
             macUseSystemAccent: boolValue(obj["macos.useSystemAccent"]) ?? false,
+            macMenuBarIconEnabled: boolValue(obj["macos.menuBarIconEnabled"]) ?? true,
             macMenuBarLyricEnabled: boolValue(obj["macos.menuBarLyricEnabled"]) ?? true,
             macHideToMenuBarOnClose: boolValue(obj["macos.hideToMenuBarOnClose"]) ?? true,
             macOutputDeviceUID: nonEmptyString(obj["macos.outputDeviceUID"]),
@@ -393,6 +397,7 @@ public enum SettingsCodec {
         obj["common.isEnableUserApiLog"] = settings.enableUserApiLog
         obj["common.isEnableSyncLog"] = settings.enableSyncLog
         obj["macos.useSystemAccent"] = settings.macUseSystemAccent
+        obj["macos.menuBarIconEnabled"] = settings.macMenuBarIconEnabled
         obj["macos.menuBarLyricEnabled"] = settings.macMenuBarLyricEnabled
         obj["macos.hideToMenuBarOnClose"] = settings.macHideToMenuBarOnClose
         if let uid = settings.macOutputDeviceUID, !uid.isEmpty {

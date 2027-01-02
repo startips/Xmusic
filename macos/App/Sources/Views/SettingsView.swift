@@ -171,13 +171,16 @@ struct SettingsView: View {
         }
     }
 
-    private func settingBinding<T: Equatable>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+    private func settingBinding<T: Equatable>(
+        _ keyPath: WritableKeyPath<AppSettings, T>,
+        markSync: Bool? = nil
+    ) -> Binding<T> {
         Binding(
             get: { app.settings[keyPath: keyPath] },
             set: { newValue in
                 guard app.settings[keyPath: keyPath] != newValue else { return }
                 app.settings[keyPath: keyPath] = newValue
-                app.persistSettings()
+                app.persistSettings(markSync: markSync)
             }
         )
     }
@@ -255,7 +258,10 @@ struct SettingsView: View {
                     Text("settings.theme.progress_effect.off").tag(ProgressEffect.off)
                 }
 
+                Toggle("settings.window.menubar_icon", isOn: settingBinding(\.macMenuBarIconEnabled, markSync: false))
+
                 Toggle("settings.window.menubar_lyric", isOn: settingBinding(\.macMenuBarLyricEnabled))
+                    .disabled(!app.settings.macMenuBarIconEnabled)
 
                 Toggle("settings.window.hide_on_close", isOn: settingBinding(\.macHideToMenuBarOnClose))
             }

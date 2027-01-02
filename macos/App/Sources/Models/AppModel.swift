@@ -1009,6 +1009,9 @@ final class AppStateModel {
             enabled: next.desktopLyricEnabled,
             locked: next.desktopLyricLocked
         )
+        if prev.macMenuBarIconEnabled != next.macMenuBarIconEnabled {
+            menuBarController.sync(visible: next.macMenuBarIconEnabled)
+        }
         refreshMenuBarTitle()
         if !next.dynamicCoverColor || playback.currentTrack?.img == nil {
             paletteTask?.cancel()

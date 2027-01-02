@@ -15,9 +15,19 @@ final class MenuBarLyricController: NSObject {
     func attach(appModel: AppStateModel, onShowMainWindow: @escaping () -> Void) {
         self.appModel = appModel
         self.onShowMainWindow = onShowMainWindow
+        sync(visible: appModel.settings.macMenuBarIconEnabled)
+    }
+
+    func sync(visible: Bool) {
+        guard visible else {
+            teardown()
+            return
+        }
+        guard statusItem == nil, let appModel, let onShowMainWindow else { return }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = "com.startips.xmusic.menubar.lyric"
+        item.isVisible = true
         if let button = item.button {
             button.image = brandLogoImage
             button.imagePosition = .imageLeading
@@ -40,16 +50,16 @@ final class MenuBarLyricController: NSObject {
         guard let button = statusItem?.button else { return }
         button.image = brandLogoImage
         guard showLyrics, let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            button.imagePosition = .imageOnly
             button.title = ""
+            button.imagePosition = .imageOnly
             return
         }
         // Keep menu bar width compact (<= 16 chars alongside the Xmusic logo) so crowded
         // menu bars and MacBook notches are far less likely to hide the item.
         let maxChars = 16
         let truncated = raw.count > maxChars ? String(raw.prefix(maxChars - 1)) + "…" : raw
-        button.imagePosition = .imageLeading
         button.title = " " + truncated
+        button.imagePosition = .imageLeading
     }
 
     /// Renders the official Xmusic X + eighth-note monogram as a crisp, resolution-independent
@@ -134,7 +144,13 @@ final class MenuBarLyricController: NSObject {
     }
 
     func teardown() {
-        popover.performClose(nil)
+        if popover.isShown {
+            // Finish closing before removing the status button that anchors the popover.
+            popover.animates = false
+            popover.close()
+            popover.animates = true
+        }
+        popover.contentViewController = nil
         if let statusItem {
             NSStatusBar.system.removeStatusItem(statusItem)
             self.statusItem = nil
