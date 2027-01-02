@@ -458,10 +458,26 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s21 = capture_screenshot(hwnd, out_dir / "21_songlists_zh_light_hover.png")
         record_step("songlists_zh_light_hover", True, "Captured Song Lists card hover in zh-CN Light theme", s21.name)
 
-        # Verify Plan A fixed-proportion window (non-resizable edge) + Maximize / Restore modes
+        # Verify resizable window with 1060x660 DIP minimum floor (can enlarge/maximize, cannot shrink below floor)
         style = user32.GetWindowLongW(hwnd, GWL_STYLE)
-        if style & WS_THICKFRAME:
-            raise RuntimeError(f"Expected non-resizable standard window (WS_THICKFRAME cleared), got style=0x{style:x}")
+        if not (style & WS_THICKFRAME):
+            raise RuntimeError(f"Expected resizable window (WS_THICKFRAME set), got style=0x{style:x}")
+        r_before = RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r_before))
+        min_w_expected = r_before.right - r_before.left
+        min_h_expected = r_before.bottom - r_before.top
+        # Attempt to shrink below minimum floor; WinUI PreferredMinimumWidth/Height must clamp it
+        user32.SetWindowPos(hwnd, 0, r_before.left, r_before.top, 700, 480, SWP_NOZORDER | SWP_SHOWWINDOW)
+        time.sleep(0.4)
+        r_clamped = RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r_clamped))
+        clamped_w = r_clamped.right - r_clamped.left
+        clamped_h = r_clamped.bottom - r_clamped.top
+        if clamped_w < min_w_expected - 8 or clamped_h < min_h_expected - 8:
+            raise RuntimeError(
+                f"Window shrank below minimum floor: got {clamped_w}x{clamped_h}, expected >= {min_w_expected}x{min_h_expected}"
+            )
+
         click_ctrl("SettingsBtn", wait_after=0.5)
         user32.ShowWindow(hwnd, SW_MAXIMIZE)
         time.sleep(0.6)
@@ -471,12 +487,10 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         time.sleep(0.6)
         assert_responsive(hwnd, proc, "restore_standard_window")
         s19b = capture_screenshot(hwnd, out_dir / "19b_standard_settings.png")
-        r_restored = RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(r_restored))
         record_step(
-            "window_modes_plan_a",
+            "window_resize_min_floor",
             True,
-            f"Verified non-resizable fixed standard window ({r_restored.right - r_restored.left}x{r_restored.bottom - r_restored.top}) + Maximize/Restore",
+            f"Verified resizable window clamped at min floor ({clamped_w}x{clamped_h}) + Maximize/Restore",
             s19b.name,
         )
 
