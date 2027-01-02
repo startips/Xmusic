@@ -555,50 +555,83 @@ public sealed partial class MainWindow
     {
         var seed = XmusicThemeSeeds.Find(seedId);
         var color = Color.FromArgb(255, seed.R, seed.G, seed.B);
+        var hoverLight = Color.FromArgb(255, (byte)Math.Min(255, seed.R + 18), (byte)Math.Min(255, seed.G + 18), (byte)Math.Min(255, seed.B + 18));
         var darkColor = Color.FromArgb(255, (byte)(seed.R * 0.85), (byte)(seed.G * 0.85), (byte)(seed.B * 0.85));
-        var brush = new SolidColorBrush(color);
-        var darkBrush = new SolidColorBrush(darkColor);
-        var navPillLight = new SolidColorBrush(Color.FromArgb(0x22, seed.R, seed.G, seed.B));
-        var navPillDark = new SolidColorBrush(Color.FromArgb(0x2E, seed.R, seed.G, seed.B));
-        var coverLight = new SolidColorBrush(Color.FromArgb(0x1E, seed.R, seed.G, seed.B));
-        var coverDark = new SolidColorBrush(Color.FromArgb(0x24, seed.R, seed.G, seed.B));
-        var badgeLight = new SolidColorBrush(Color.FromArgb(0x22, seed.R, seed.G, seed.B));
-        var badgeDark = new SolidColorBrush(Color.FromArgb(0x28, seed.R, seed.G, seed.B));
+        var pressColor = Color.FromArgb(255, (byte)(seed.R * 0.72), (byte)(seed.G * 0.72), (byte)(seed.B * 0.72));
+        var navPillLight = Color.FromArgb(0x22, seed.R, seed.G, seed.B);
+        var navPillDark = Color.FromArgb(0x2E, seed.R, seed.G, seed.B);
+        var coverLight = Color.FromArgb(0x1E, seed.R, seed.G, seed.B);
+        var coverDark = Color.FromArgb(0x24, seed.R, seed.G, seed.B);
+        var badgeLight = Color.FromArgb(0x22, seed.R, seed.G, seed.B);
+        var badgeDark = Color.FromArgb(0x28, seed.R, seed.G, seed.B);
+
+        static void SetBrushColor(ResourceDictionary d, string key, Color c)
+        {
+            if (d.TryGetValue(key, out var existing) && existing is SolidColorBrush sb)
+            {
+                sb.Color = c;
+            }
+            else
+            {
+                d[key] = new SolidColorBrush(c);
+            }
+        }
 
         if (Application.Current.Resources is ResourceDictionary res)
         {
             void UpdateDict(
                 ResourceDictionary d,
-                SolidColorBrush primary,
-                SolidColorBrush navPill,
-                SolidColorBrush coverBg,
-                SolidColorBrush badgeBg)
+                Color primary,
+                Color secondary,
+                Color tertiary,
+                Color navPill,
+                Color coverBg,
+                Color badgeBg)
             {
-                d["AccentFillColorDefaultBrush"] = primary;
-                d["AccentFillColorSecondaryBrush"] = brush;
-                d["SliderTrackValueFill"] = primary;
-                d["SliderThumbBackground"] = primary;
-                d["ToggleSwitchFillOn"] = primary;
-                d["NavActivePillBrush"] = navPill;
-                d["CoverPlaceholderBrush"] = coverBg;
-                d["BadgeAccentBgBrush"] = badgeBg;
+                SetBrushColor(d, "AccentFillColorDefaultBrush", primary);
+                SetBrushColor(d, "AccentFillColorSecondaryBrush", secondary);
+                SetBrushColor(d, "AccentFillColorTertiaryBrush", tertiary);
+                SetBrushColor(d, "SliderTrackValueFill", primary);
+                SetBrushColor(d, "SliderTrackValueFillPointerOver", secondary);
+                SetBrushColor(d, "SliderTrackValueFillPressed", tertiary);
+                SetBrushColor(d, "SliderThumbBackground", primary);
+                SetBrushColor(d, "SliderThumbBackgroundPointerOver", secondary);
+                SetBrushColor(d, "SliderThumbBackgroundPressed", tertiary);
+                SetBrushColor(d, "ToggleSwitchFillOn", primary);
+                SetBrushColor(d, "ToggleSwitchFillOnPointerOver", secondary);
+                SetBrushColor(d, "ToggleSwitchFillOnPressed", tertiary);
+                SetBrushColor(d, "NavActivePillBrush", navPill);
+                SetBrushColor(d, "CoverPlaceholderBrush", coverBg);
+                SetBrushColor(d, "BadgeAccentBgBrush", badgeBg);
             }
-            bool isLight = RootGrid.ActualTheme == ElementTheme.Light;
-            UpdateDict(
-                res,
-                isLight ? darkBrush : brush,
-                isLight ? navPillLight : navPillDark,
-                isLight ? coverLight : coverDark,
-                isLight ? badgeLight : badgeDark
-            );
+
             if (res.ThemeDictionaries.TryGetValue("Light", out var lightObj) && lightObj is ResourceDictionary lightDict)
             {
-                UpdateDict(lightDict, darkBrush, navPillLight, coverLight, badgeLight);
+                UpdateDict(lightDict, darkColor, color, pressColor, navPillLight, coverLight, badgeLight);
             }
             if (res.ThemeDictionaries.TryGetValue("Default", out var darkObj) && darkObj is ResourceDictionary darkDict)
             {
-                UpdateDict(darkDict, brush, navPillDark, coverDark, badgeDark);
+                UpdateDict(darkDict, color, hoverLight, darkColor, navPillDark, coverDark, badgeDark);
             }
+        }
+
+        // Highlight active theme seed swatch ring in Settings
+        (Button Btn, string Id)[] swatches =
+        [
+            (SeedXmusicBtn, "xmusic"),
+            (SeedOceanBtn, "ocean"),
+            (SeedIrisBtn, "iris"),
+            (SeedCoralBtn, "coral"),
+            (SeedAmberBtn, "amber"),
+            (SeedSlateBtn, "slate"),
+        ];
+        foreach (var (swBtn, id) in swatches)
+        {
+            if (swBtn is null) continue;
+            bool active = string.Equals(seed.Id, id, StringComparison.OrdinalIgnoreCase);
+            swBtn.Background = active
+                ? new SolidColorBrush(Color.FromArgb(0x30, seed.R, seed.G, seed.B))
+                : new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
         }
 
         if (_settings.DynamicCoverColor && _activeCoverPalette is { } cp)

@@ -262,8 +262,8 @@ public sealed partial class MainWindow
             LibraryPlaylistsCol.Width = new GridLength(GetLibraryPlaylistsColumnWidth());
         }
 
-        DockTimeText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        VolumeSlider.Width = compact ? 56 : (wide ? 86 : 72);
+        DockTimeText.Visibility = width < 1100 ? Visibility.Collapsed : Visibility.Visible;
+        VolumeSlider.Width = compact ? 54 : (width < 1100 ? 62 : (wide ? 86 : 72));
         FloatingDock.MaxWidth = compact ? 780 : (wide ? 1040 : 940);
         FloatingDock.Margin = compact
             ? new Thickness(14, 0, 14, 12)

@@ -745,16 +745,16 @@
                 BorderBrush="{ThemeResource CanvasStageBorderBrush}"
                 BorderThickness="1,1,0,0">
                 <Grid>
-                    <!-- Dynamic Ambient Brand / Cover Glow Wash -->
+                    <!-- Dynamic Ambient Brand / Cover Glow Wash (pure vertical fade to 0 alpha so bottom edge has zero seam) -->
                     <Border
                         x:Name="AmbientTopGlow"
-                        Height="210"
+                        Height="230"
                         CornerRadius="16,0,0,0"
                         VerticalAlignment="Top"
                         IsHitTestVisible="False">
                         <Border.Background>
-                            <LinearGradientBrush StartPoint="0.35,0" EndPoint="0.5,1">
-                                <GradientStop x:Name="AmbientGlowTopStop" Color="#244DAF7C" Offset="0.0" />
+                            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                <GradientStop x:Name="AmbientGlowTopStop" Color="#224DAF7C" Offset="0.0" />
                                 <GradientStop x:Name="AmbientGlowBottomStop" Color="#004DAF7C" Offset="1.0" />
                             </LinearGradientBrush>
                         </Border.Background>
