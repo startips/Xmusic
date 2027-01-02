@@ -1571,6 +1571,7 @@ private struct TrackListTableView: View {
                         .frame(width: 58, alignment: .trailing)
                 }
                 .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
                 .foregroundStyle(secondaryText.opacity(0.82))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -1580,13 +1581,9 @@ private struct TrackListTableView: View {
             }
             .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
 
-            ScrollViewReader { scrollProxy in
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        Color.clear
-                            .frame(height: 0)
-                            .id("__track_table_top__")
-                        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            let rows = ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                         let isCur = track.id == currentTrackId
                         TrackRowView(
                             index: index + 1,
@@ -1645,22 +1642,31 @@ private struct TrackListTableView: View {
                         }
                     }
                 }
-                    .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
-                    .padding(.top, 4)
-                    .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
-                }
-                .scrollEdgeEffectStyle(.soft, for: .all)
-                .onChange(of: scrollResetKey) { _, _ in
-                    hoveredTrackId = nil
-                    scrollProxy.scrollTo("__track_table_top__", anchor: .top)
-                }
-                .onHover { inside in
-                    if !inside {
-                        withAnimation(Motion.row) {
-                            hoveredTrackId = nil
-                        }
+                .padding(.horizontal, LiquidGlassMetrics.pageHorizontalPadding)
+                .padding(.top, 6)
+                .padding(.bottom, LiquidGlassMetrics.floatingDockScrollClearance)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .onHover { inside in
+                if !inside {
+                    withAnimation(Motion.row) {
+                        hoveredTrackId = nil
                     }
                 }
+            }
+
+            if let scrollResetKey {
+                // Drop the old scroll view immediately so a quick return can't restore its offset.
+                ZStack(alignment: .top) {
+                    rows
+                        .id(scrollResetKey)
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                }
+                .clipped()
+                .animation(Motion.pageFade, value: scrollResetKey)
+                .onChange(of: scrollResetKey) { hoveredTrackId = nil }
+            } else {
+                rows
             }
         }
         .onGeometryChange(for: TrackTableLayoutBucket.self) { proxy in

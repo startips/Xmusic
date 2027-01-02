@@ -753,6 +753,8 @@ private struct MainSidebarView: View {
             .padding(.top, 42)
             .padding(.bottom, 20)
             .frame(minWidth: 212, alignment: .leading)
+            // Keep the selection spring inside the sidebar when the detail content changes.
+            .animation(Motion.glide, value: currentSelection)
         }
         .ignoresSafeArea(edges: .top)
         .clipped()
@@ -939,9 +941,7 @@ private struct MainSidebarView: View {
         Button {
             // Releasing a dragged row also ends its button press; that is a drop, not a click.
             if let drag = playlistDrag, drag.hasMoved, selection == .userPlaylist(drag.id) { return }
-            withAnimation(Motion.glide) {
-                app.selectedSidebar = selection
-            }
+            app.selectedSidebar = selection
         } label: {
             label()
                 .background {
