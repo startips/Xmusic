@@ -261,10 +261,23 @@ jobs:
               --notes "Automated Sparkle 2 update feed for Xmusic for macOS (stable & dev channels)."
           fi
 
-          gh release download macos-appcast \
-            --repo "$REPO" \
-            --pattern "appcast.xml" \
-            --dir "$WORK_DIR" || true
+          HAS_EXISTING_APPCAST="$(gh release view macos-appcast --repo "$REPO" --json assets --jq '[.assets[] | select(.name == "appcast.xml")] | length' 2>/dev/null || echo 0)"
+          if [[ "${HAS_EXISTING_APPCAST:-0}" -gt 0 ]]; then
+            for attempt in 1 2 3; do
+              if gh release download macos-appcast \
+                --repo "$REPO" \
+                --pattern "appcast.xml" \
+                --dir "$WORK_DIR" \
+                --clobber; then
+                break
+              fi
+              if [[ "$attempt" -eq 3 ]]; then
+                echo "::error::Failed to download existing appcast.xml after 3 attempts; aborting to preserve history."
+                exit 1
+              fi
+              sleep $((attempt * 3))
+            done
+          fi
 
           gh release view "$TAG_NAME" --repo "$REPO" --json body --jq .body > "$WORK_DIR/notes.md" || true
 
@@ -279,4 +292,21 @@ jobs:
             --ed-signature "$ED_SIGNATURE" \
             --notes-file "$WORK_DIR/notes.md"
 
-          gh release upload macos-appcast "$WORK_DIR/appcast.xml" --repo "$REPO" --clobber
+          UPLOAD_OK=0
+          for attempt in 1 2 3 4 5; do
+            if gh release upload macos-appcast "$WORK_DIR/appcast.xml" --repo "$REPO" --clobber; then
+              ASSET_STATE="$(gh release view macos-appcast --repo "$REPO" --json assets --jq '.assets[] | select(.name == "appcast.xml") | .state' 2>/dev/null | head -n 1 || true)"
+              if [[ "$ASSET_STATE" == "uploaded" ]]; then
+                UPLOAD_OK=1
+                break
+              fi
+              echo "::warning::appcast.xml asset state is '${ASSET_STATE:-missing}' after upload (attempt ${attempt}/5)."
+            else
+              echo "::warning::gh release upload failed on attempt ${attempt}/5."
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$UPLOAD_OK" -ne 1 ]]; then
+            echo "::error::Failed to upload verified appcast.xml after 5 attempts."
+            exit 1
+          fi
