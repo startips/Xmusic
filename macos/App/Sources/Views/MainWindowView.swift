@@ -517,9 +517,13 @@ private struct MainSidebarView: View {
     @Binding var renameDraft: String
 
     @State private var hoveredSelection: SidebarSelection? = nil
+    @State private var isSearchPlaylistsHovered = false
     @State private var isAddPlaylistHovered = false
     @State private var isSettingsHovered = false
     @State private var isUpdateBadgeHovered = false
+    @State private var isPlaylistSearchExpanded = false
+    @State private var playlistSearchQuery = ""
+    @FocusState private var isPlaylistSearchFocused: Bool
     @State private var playlistDrag: PlaylistDrag? = nil
     @Namespace private var hoverNS
     @Namespace private var selectedNS
@@ -530,8 +534,13 @@ private struct MainSidebarView: View {
         let accent = app.effectiveAccentColor
         let currentSelection = app.selectedSidebar ?? .search
         let activeHover: SidebarSelection? = (hoverOcclusion.isOverModal || playlistDrag != nil) ? nil : hoveredSelection
+        let searchPlaylistsHovered = isSearchPlaylistsHovered && !hoverOcclusion.isOverModal && playlistDrag == nil
         let addPlaylistHovered = isAddPlaylistHovered && !hoverOcclusion.isOverModal && playlistDrag == nil
-        let displayedPlaylists = playlistDrag?.playlists ?? app.userPlaylists
+        let isPlaylistFiltering = !playlistSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let filteredPlaylists: [UserPlaylistInfo] = isPlaylistFiltering
+            ? app.userPlaylists.filter { app.matchesUserPlaylist($0, query: playlistSearchQuery) }
+            : app.userPlaylists
+        let displayedPlaylists = playlistDrag?.playlists ?? filteredPlaylists
 
         VStack(spacing: 0) {
         ScrollView(.vertical, showsIndicators: false) {
@@ -599,11 +608,52 @@ private struct MainSidebarView: View {
                     }
                 }
 
-                // My Playlists (long-press drag-to-reorder + `+` menu for New Playlist / Import URL)
+                // My Playlists (long-press drag-to-reorder + inline search + `+` menu for New Playlist / Import URL)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack {
+                    HStack(spacing: 2) {
                         sectionHeader("nav.section.playlists")
                         Spacer()
+                        if !app.userPlaylists.isEmpty {
+                            Button {
+                                withAnimation(Motion.pop) {
+                                    isPlaylistSearchExpanded.toggle()
+                                    if !isPlaylistSearchExpanded {
+                                        playlistSearchQuery = ""
+                                        isPlaylistSearchFocused = false
+                                    }
+                                }
+                                if isPlaylistSearchExpanded {
+                                    Task { @MainActor in
+                                        isPlaylistSearchFocused = true
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(
+                                        (isPlaylistSearchExpanded || searchPlaylistsHovered) ? accent : .secondary
+                                    )
+                                    .scaleEffect(searchPlaylistsHovered ? Motion.scale(1.10) : 1.0)
+                                    .frame(width: 22, height: 22)
+                                    .background(
+                                        Circle()
+                                            .fill(
+                                                isPlaylistSearchExpanded
+                                                    ? accent.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                                                    : Color.primary.opacity(
+                                                        searchPlaylistsHovered ? (colorScheme == .dark ? 0.11 : 0.07) : 0.0
+                                                    )
+                                            )
+                                    )
+                                    .contentShape(Circle())
+                                    .animation(Motion.hover, value: searchPlaylistsHovered)
+                                    .animation(Motion.fade, value: isPlaylistSearchExpanded)
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { isSearchPlaylistsHovered = $0 }
+                            .help(String(localized: "playlist.search.tooltip"))
+                        }
+
                         Menu {
                             Button {
                                 onOpenNewPlaylist()
@@ -639,6 +689,52 @@ private struct MainSidebarView: View {
                         .onHover { isAddPlaylistHovered = $0 }
                         .help(String(localized: "playlist.create.title"))
                         .padding(.trailing, 4)
+                    }
+
+                    if isPlaylistSearchExpanded {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            TextField("playlist.search.placeholder", text: $playlistSearchQuery)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12))
+                                .focused($isPlaylistSearchFocused)
+                                .onKeyPress(.escape) {
+                                    withAnimation(Motion.pop) {
+                                        playlistSearchQuery = ""
+                                        isPlaylistSearchExpanded = false
+                                        isPlaylistSearchFocused = false
+                                    }
+                                    return .handled
+                                }
+                            if !playlistSearchQuery.isEmpty {
+                                Button {
+                                    playlistSearchQuery = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(String(localized: "action.clear"))
+                            }
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5.5)
+                        .softGlass(.control, in: Capsule(style: .continuous))
+                        .padding(.horizontal, 4)
+                        .padding(.top, 2)
+                        .padding(.bottom, 4)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    if isPlaylistFiltering && displayedPlaylists.isEmpty {
+                        Text("playlist.search.empty")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -714,6 +810,7 @@ private struct MainSidebarView: View {
                                 LongPressGesture(minimumDuration: 0.22)
                                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("myPlaylistsList")))
                                     .onChanged { value in
+                                        guard !isPlaylistFiltering else { return }
                                         switch value {
                                         case .first(true):
                                             break
@@ -726,6 +823,7 @@ private struct MainSidebarView: View {
                                         }
                                     }
                                     .onEnded { _ in
+                                        guard !isPlaylistFiltering else { return }
                                         finishPlaylistDrag(id: list.id)
                                     }
                             )
@@ -768,6 +866,13 @@ private struct MainSidebarView: View {
         }
 
         sidebarFooter(accent: accent)
+        }
+        .onChange(of: app.userPlaylists.isEmpty) { _, empty in
+            if empty && (isPlaylistSearchExpanded || !playlistSearchQuery.isEmpty) {
+                isPlaylistSearchExpanded = false
+                playlistSearchQuery = ""
+                isPlaylistSearchFocused = false
+            }
         }
     }
 
@@ -1209,17 +1314,25 @@ private struct CommandPaletteOverlayView: View {
                                 .padding(.top, 4)
                             ForEach(matches.playlists) { pl in
                                 let rowId = "pl:\(pl.id)"
+                                let count = app.playlistTrackCount(pl.id)
                                 paletteRowButton(id: rowId) {
                                     app.selectedSidebar = .userPlaylist(pl.id)
                                     app.isNowPlayingPresented = false
                                     app.isCommandPalettePresented = false
                                     app.commandQuery = ""
                                 } label: {
-                                    HStack {
+                                    HStack(spacing: 8) {
                                         Label(pl.name, systemImage: "music.note.list")
                                             .font(.system(size: 13))
                                             .foregroundStyle(primaryText)
+                                            .lineLimit(1)
                                         Spacer()
+                                        if count > 0 {
+                                            Text("\(count)")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .monospacedDigit()
+                                                .foregroundStyle(secondaryText)
+                                        }
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
@@ -1228,28 +1341,36 @@ private struct CommandPaletteOverlayView: View {
                         }
 
                         if !matches.tracks.isEmpty {
-                            Text("nav.section.library")
+                            Text("command.palette.playlist_tracks")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(secondaryText)
                                 .padding(.horizontal, 12)
                                 .padding(.top, 4)
-                            ForEach(matches.tracks) { track in
-                                let rowId = "tr:\(track.id)"
+                            ForEach(matches.tracks) { match in
+                                let rowId = "tr:\(match.id)"
                                 paletteRowButton(id: rowId) {
-                                    app.playTrack(track)
+                                    let contextList = app.tracksForPlaylist(match.listId)
+                                    app.playTrack(match.track, fromList: contextList.isEmpty ? nil : contextList)
                                     app.isCommandPalettePresented = false
                                     app.commandQuery = ""
                                 } label: {
-                                    HStack {
-                                        Label(track.name, systemImage: "play.circle")
+                                    HStack(spacing: 8) {
+                                        Label(match.track.name, systemImage: "play.circle")
                                             .font(.system(size: 13))
                                             .foregroundStyle(primaryText)
                                             .lineLimit(1)
-                                        Spacer()
-                                        Text(track.singer)
+                                        Spacer(minLength: 8)
+                                        Text(match.track.singer)
                                             .font(.system(size: 11))
                                             .foregroundStyle(secondaryText)
                                             .lineLimit(1)
+                                        Text(match.playlistName)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(secondaryText)
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.primary.opacity(0.07), in: Capsule(style: .continuous))
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)

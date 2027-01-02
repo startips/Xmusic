@@ -28,6 +28,7 @@ struct SettingsView: View {
         .init(tab: .sources, titleKey: "settings.tab.sources", systemImage: "shippingbox"),
         .init(tab: .sync, titleKey: "settings.tab.sync", systemImage: "icloud"),
         .init(tab: .storage, titleKey: "settings.tab.storage", systemImage: "internaldrive"),
+        .init(tab: .shortcuts, titleKey: "settings.tab.shortcuts", systemImage: "keyboard"),
         .init(tab: .logs, titleKey: "settings.tab.logs", systemImage: "doc.text.magnifyingglass"),
         .init(tab: .about, titleKey: "settings.tab.about", systemImage: "info.circle"),
     ]
@@ -63,6 +64,8 @@ struct SettingsView: View {
                         syncTab
                     case .storage:
                         storageTab
+                    case .shortcuts:
+                        shortcutsTab
                     case .logs:
                         logsTab
                     case .about:
@@ -127,9 +130,9 @@ struct SettingsView: View {
                             )
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 7)
-                    .frame(minWidth: 66)
+                    .frame(minWidth: 62)
                     .background {
                         ZStack {
                             if isHovered {
@@ -1061,6 +1064,109 @@ struct SettingsView: View {
                 }
             }
             return true
+        }
+    }
+
+    private var shortcutsTab: some View {
+        ScrollView {
+            Form {
+                Section("settings.shortcuts.section.playback") {
+                    shortcutRow(
+                        title: "dock.play_pause",
+                        subtitle: "settings.shortcuts.note.non_text",
+                        keys: [String(localized: "settings.shortcuts.key.space")]
+                    )
+                    shortcutRow(title: "dock.previous", keys: ["⌘", "←"])
+                    shortcutRow(title: "dock.next", keys: ["⌘", "→"])
+                    shortcutRow(
+                        title: "settings.shortcuts.seek_backward",
+                        subtitle: "settings.shortcuts.note.non_text",
+                        keys: ["⌥", "←"]
+                    )
+                    shortcutRow(
+                        title: "settings.shortcuts.seek_forward",
+                        subtitle: "settings.shortcuts.note.non_text",
+                        keys: ["⌥", "→"]
+                    )
+                    shortcutRow(title: "menu.volume_up", keys: ["⌘", "↑"])
+                    shortcutRow(title: "menu.volume_down", keys: ["⌘", "↓"])
+                    shortcutRow(title: "dock.like", keys: ["⌘", "L"])
+                    shortcutRow(title: "play_mode.cycle", keys: ["⌘", "⇧", "P"])
+                }
+
+                Section("settings.shortcuts.section.search") {
+                    shortcutRow(
+                        title: "command.palette.open",
+                        subtitle: "settings.shortcuts.command_palette_hint",
+                        keys: ["⌘", "K"]
+                    )
+                    shortcutRow(title: "settings.shortcuts.focus_search", keys: ["⌘", "F"])
+                    shortcutRow(title: "menu.sync_refresh", keys: ["⌘", "R"])
+                    shortcutRow(title: "settings.shortcuts.open_settings", keys: ["⌘", ","])
+                    shortcutRow(title: "settings.shortcuts.dismiss_or_back", keys: ["Esc"])
+                }
+
+                Section("settings.shortcuts.section.views") {
+                    shortcutRow(title: "menu.toggle_lyrics", keys: ["⌘", "⇧", "L"])
+                    shortcutRow(title: "menu.toggle_mini_player", keys: ["⌘", "⇧", "M"])
+                    shortcutRow(title: "command.palette.toggle_inspector", keys: ["⌥", "⌘", "U"])
+                }
+
+                Section("settings.shortcuts.section.navigation") {
+                    shortcutRow(title: "nav.search", keys: ["⌘", "1"])
+                    shortcutRow(title: "nav.song_lists", keys: ["⌘", "2"])
+                    shortcutRow(title: "nav.leaderboards", keys: ["⌘", "3"])
+                    shortcutRow(title: "nav.private_radio", keys: ["⌘", "4"])
+                    shortcutRow(title: "nav.favorites", keys: ["⌘", "5"])
+                }
+
+                Section("settings.shortcuts.section.tips") {
+                    Text("settings.shortcuts.tips.wheel_horizontal")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Text("settings.shortcuts.tips.search_suggestions")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .padding(16)
+        }
+    }
+
+    private func shortcutRow(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey? = nil,
+        keys: [String]
+    ) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13))
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 4) {
+                ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+                    Text(key)
+                        .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.primary.opacity(0.88))
+                        .padding(.horizontal, key.count > 1 ? 7 : 6)
+                        .frame(minWidth: 24, minHeight: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.12), lineWidth: 0.6)
+                        )
+                }
+            }
         }
     }
 

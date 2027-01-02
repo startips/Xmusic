@@ -89,6 +89,16 @@ enum PlatformSource: String, CaseIterable, Identifiable {
         case .mg: return "search.source.mg"
         }
     }
+
+    var localizedKeyString: String {
+        switch self {
+        case .wy: return "search.source.wy"
+        case .kw: return "search.source.kw"
+        case .tx: return "search.source.tx"
+        case .kg: return "search.source.kg"
+        case .mg: return "search.source.mg"
+        }
+    }
 }
 
 enum SearchMode: String, CaseIterable, Identifiable {
@@ -200,8 +210,17 @@ enum SettingsTab: Hashable {
     case sources
     case sync
     case storage
+    case shortcuts
     case logs
     case about
+}
+
+struct CommandPaletteTrackMatch: Identifiable {
+    let track: MusicTrack
+    let listId: String
+    let playlistName: String
+
+    var id: String { "\(listId):\(track.id)" }
 }
 
 @Observable
@@ -1397,16 +1416,86 @@ final class AppStateModel {
         setVolume(playback.volume + delta)
     }
 
-    func commandPaletteMatches(for query: String) -> (playlists: [UserPlaylistInfo], tracks: [MusicTrack]) {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return ([], []) }
-        let matchedPlaylists = userPlaylists.filter { $0.name.lowercased().contains(q) }.prefix(4)
-        var seen = Set<String>()
-        let pool = (favoriteTracks + localTracks + recentTracks).filter { seen.insert($0.id).inserted }
-        let matchedTracks = pool.filter {
-            $0.name.lowercased().contains(q) || $0.singer.lowercased().contains(q) || $0.albumName.lowercased().contains(q)
-        }.prefix(5)
-        return (Array(matchedPlaylists), Array(matchedTracks))
+    func matchesUserPlaylist(_ playlist: UserPlaylistInfo, query: String) -> Bool {
+        let tokens = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard !tokens.isEmpty else { return true }
+
+        let name = playlist.name.lowercased()
+        let rawSource = (playlist.source ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let localizedSource: String = {
+            if let platform = PlatformSource(rawValue: rawSource) {
+                return String(localized: String.LocalizationValue(platform.localizedKeyString)).lowercased()
+            }
+            return rawSource
+        }()
+        let haystack = "\(name) \(rawSource) \(localizedSource)"
+        return tokens.allSatisfy { haystack.contains($0) }
+    }
+
+    func commandPaletteMatches(for query: String) -> (playlists: [UserPlaylistInfo], tracks: [CommandPaletteTrackMatch]) {
+        let tokens = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard !tokens.isEmpty else { return ([], []) }
+
+        let matchedPlaylists = userPlaylists
+            .filter { matchesUserPlaylist($0, query: query) }
+            .prefix(8)
+
+        var seenTrackIds = Set<String>()
+        var matchedTracks: [CommandPaletteTrackMatch] = []
+        let maxTrackMatches = 12
+
+        func collectMatches(from tracks: [MusicTrack], listId: String, playlistName: String) {
+            guard matchedTracks.count < maxTrackMatches else { return }
+            for track in tracks {
+                guard matchedTracks.count < maxTrackMatches else { break }
+                guard !seenTrackIds.contains(track.id) else { continue }
+                let searchable = "\(track.name) \(track.singer) \(track.albumName)".lowercased()
+                if tokens.allSatisfy({ searchable.contains($0) }) {
+                    seenTrackIds.insert(track.id)
+                    matchedTracks.append(
+                        CommandPaletteTrackMatch(
+                            track: track,
+                            listId: listId,
+                            playlistName: playlistName
+                        )
+                    )
+                }
+            }
+        }
+
+        for pl in userPlaylists {
+            collectMatches(from: tracksForPlaylist(pl.id), listId: pl.id, playlistName: pl.name)
+        }
+        collectMatches(
+            from: favoriteTracks,
+            listId: PlaylistRepository.listIdLove,
+            playlistName: String(localized: "nav.favorites")
+        )
+        collectMatches(
+            from: localTracks,
+            listId: PlaylistRepository.listIdLocal,
+            playlistName: String(localized: "nav.local")
+        )
+        collectMatches(
+            from: downloadTracks,
+            listId: PlaylistRepository.listIdDownload,
+            playlistName: String(localized: "nav.downloads")
+        )
+        collectMatches(
+            from: recentTracks,
+            listId: PlaylistRepository.listIdDefault,
+            playlistName: String(localized: "stats.tab.recent")
+        )
+
+        return (Array(matchedPlaylists), matchedTracks)
     }
 
     private func refreshMenuBarTitle() {

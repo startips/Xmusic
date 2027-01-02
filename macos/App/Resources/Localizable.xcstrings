@@ -1,6 +1,363 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "about.credits.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Special thanks to lx-music-mobile (lyswhut) for early design inspiration and custom source / sync protocol ecosystem compatibility."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "感谢 lx-music-mobile（lyswhut）在项目早期提供的设计灵感，以及自定义音源与同步协议生态兼容。"
+          }
+        }
+      }
+    },
+    "about.credits.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acknowledgments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特别致谢"
+          }
+        }
+      }
+    },
+    "about.disclaimer.1": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. Data Sources: This app does not store or provide copyrighted audio files. Online stream URLs are resolved solely by third-party custom source scripts imported by the user; this app is not responsible for the availability or accuracy of external scripts or links."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1. 数据来源：本软件本身不存储、不提供任何受版权保护的音频文件；在线播放链接均由用户自行导入的第三方自定义音源脚本解析返回，本软件不对第三方脚本及外部链接的准确性或可用性负责。"
+          }
+        }
+      }
+    },
+    "about.disclaimer.2": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2. Copyright Notice: Copyright of cached or downloaded audio and artwork belongs to their original rightsholders. Please respect copyright, support official releases, and delete test data within 24 hours."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2. 版权提示：缓存或下载的音频与封面数据版权归原权利人所有，请尊重版权、支持正版，并在 24 小时内清除测试产生的版权数据。"
+          }
+        }
+      }
+    },
+    "about.disclaimer.3": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3. Non-Commercial Use: This project is completely free and open-source for learning audio engines and client architecture. No commercial cooperation or donations are accepted. Do not use in violation of local laws."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3. 非商业与合规：本项目完全免费且开源，仅用于音频引擎与客户端架构学习交流，不接受任何商业合作或捐赠，禁止在违反当地法律法规的情况下使用。"
+          }
+        }
+      }
+    },
+    "about.disclaimer.4": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4. Limitation of Liability: To the fullest extent permitted by applicable law, the developer is not liable for any direct or indirect damages arising from the use or inability to use this software."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4. 免责条款：在适用法律允许的最大范围内，因使用或无法使用本软件所产生的任何直接或间接损失，开发者不承担责任。"
+          }
+        }
+      }
+    },
+    "about.license.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free and open-source software — view full license text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自由开源协议发行 — 点击查看完整协议文本"
+          }
+        }
+      }
+    },
+    "about.license.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apache License 2.0"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apache License 2.0"
+          }
+        }
+      }
+    },
+    "about.repo.issues.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report bugs, suggest features, or browse release history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提交 Bug、功能建议或查看发布记录"
+          }
+        }
+      }
+    },
+    "about.repo.issues.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feedback & Issues"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "问题反馈（Issues）"
+          }
+        }
+      }
+    },
+    "about.repo.main.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Android & macOS clients and Cloud Sync server source code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Android / macOS 客户端与 Cloud Sync 服务端源码"
+          }
+        }
+      }
+    },
+    "about.repo.main.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xmusic Main Repository"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xmusic 主仓库"
+          }
+        }
+      }
+    },
+    "about.repo.sdk.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cross-platform Rust music source SDK (wasmi + QuickJS-NG)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rust 跨平台音源运行时（wasmi + QuickJS-NG）"
+          }
+        }
+      }
+    },
+    "about.repo.sdk.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xmusic-sdk Core Runtime"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xmusic-sdk 音源底座"
+          }
+        }
+      }
+    },
+    "about.sdk.sources.builtin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built-in"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置"
+          }
+        }
+      }
+    },
+    "about.sdk.sources.hot_updated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hot-updated"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "热更新"
+          }
+        }
+      }
+    },
+    "about.sdk.sources.line": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sources %1$@ · %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音源规则 %1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "about.section.disclaimer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disclaimer & Copyright"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "免责与版权声明"
+          }
+        }
+      }
+    },
+    "about.section.license": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "License & Acknowledgments"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源协议与致谢"
+          }
+        }
+      }
+    },
+    "about.section.repos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open-Source Repositories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源仓库与链接"
+          }
+        }
+      }
+    },
+    "about.tagline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cross-platform music player built with native UI and a Rust audio source runtime"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基于原生技术栈与 Rust 音源底座构建的跨平台音乐播放器"
+          }
+        }
+      }
+    },
     "action.back": {
       "localizations": {
         "en": {
@@ -29,6 +386,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "取消"
+          }
+        }
+      }
+    },
+    "action.clear": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除"
           }
         }
       }
@@ -205,6 +578,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜索歌曲、歌单或执行命令…"
+          }
+        }
+      }
+    },
+    "command.palette.playlist_tracks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Songs in Playlists & Library"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌单与曲库歌曲"
           }
         }
       }
@@ -1329,6 +1718,23 @@
         }
       }
     },
+    "nav.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置"
+          }
+        }
+      }
+    },
     "nav.song_lists": {
       "localizations": {
         "en": {
@@ -1725,6 +2131,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "重命名歌单"
+          }
+        }
+      }
+    },
+    "playlist.search.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching playlists"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到匹配的歌单"
+          }
+        }
+      }
+    },
+    "playlist.search.placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter playlists…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索歌单名称或平台…"
+          }
+        }
+      }
+    },
+    "playlist.search.tooltip": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter My Playlists"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索我的歌单"
           }
         }
       }
@@ -2609,6 +3063,57 @@
         }
       }
     },
+    "settings.logs.filter.error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Errors"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "异常"
+          }
+        }
+      }
+    },
+    "settings.logs.filter.other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他"
+          }
+        }
+      }
+    },
+    "settings.logs.filter.playback_source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback & Source"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放与音源"
+          }
+        }
+      }
+    },
     "settings.logs.level.all": {
       "localizations": {
         "en": {
@@ -2817,6 +3322,246 @@
         }
       }
     },
+    "settings.shortcuts.command_palette_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search across all playlists, library tracks, and quick commands"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跨全部歌单与曲库搜歌、直达歌单或执行快捷命令"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.dismiss_or_back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Overlay or Go Back"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭浮层或返回上一级"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.focus_search": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus Discover Search"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聚焦「发现 - 搜索」输入框"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.key.space": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空格"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.note.non_text": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active when not typing in a text field"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非文本输入状态下生效"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.open_settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开设置"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.section.navigation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sidebar Navigation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "侧边栏快速切换"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.section.playback": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放控制"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.section.search": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search & Actions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索与快捷操作"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.section.tips": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interaction Tips"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交互小贴士"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.section.views": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Views & Floating Windows"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "视图与悬浮窗"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.seek_backward": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seek Backward 5s"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快退 5 秒"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.seek_forward": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seek Forward 5s"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快进 5 秒"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.tips.search_suggestions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use ↑ / ↓ and Return to pick search suggestions, or Esc to dismiss."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在搜索联想列表中可使用 ↑ / ↓ 方向键与回车快速选中，按 Esc 收起。"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.tips.wheel_horizontal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hover over horizontal tag bars (Song Lists categories, Leaderboards, etc.) and scroll the mouse wheel to pan left and right."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将鼠标悬停在歌单广场分类栏、排行榜标签栏等横向滚动栏上，可直接滑动滚轮左右翻看。"
+          }
+        }
+      }
+    },
     "settings.sources.activate": {
       "localizations": {
         "en": {
@@ -2845,6 +3590,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "当前启用"
+          }
+        }
+      }
+    },
+    "settings.sources.badge_cooldown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cooldown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冷却中"
+          }
+        }
+      }
+    },
+    "settings.sources.badge_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败"
+          }
+        }
+      }
+    },
+    "settings.sources.badge_fallback_off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standby Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已排除备用"
           }
         }
       }
@@ -2893,6 +3689,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "导入本地文件…"
+          }
+        }
+      }
+    },
+    "settings.sources.multi_switch_desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supports multiple sources with automatic priority failover, quality upgrade, and cross-platform fallback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支持导入多个音源并按优先级自动切换（失败或音质不达标时优先切备用源，再跨平台换源）"
           }
         }
       }
@@ -3048,6 +3861,23 @@
         }
       }
     },
+    "settings.sources.toggle_fallback_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include or exclude this script from automatic fallback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启或关闭此脚本参与自动切换备用"
+          }
+        }
+      }
+    },
     "settings.sources.url_placeholder": {
       "localizations": {
         "en": {
@@ -3140,6 +3970,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "日志"
+          }
+        }
+      }
+    },
+    "settings.tab.shortcuts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcuts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键"
           }
         }
       }
@@ -5112,512 +5958,121 @@
         }
       }
     },
-    "settings.sources.badge_cooldown": {
+    "update.auto_check": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cooldown"
+            "value": "Automatically check for updates"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "冷却中"
+            "value": "自动检查更新"
           }
         }
       }
     },
-    "settings.sources.badge_failed": {
+    "update.auto_download": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Failed"
+            "value": "Download updates automatically and install on quit"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "失败"
+            "value": "后台自动下载并在退出应用时安装"
           }
         }
       }
     },
-    "settings.sources.badge_fallback_off": {
+    "update.available_short_fmt": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Standby Off"
+            "value": "Update available · v%@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已排除备用"
+            "value": "有新版本 · v%@"
           }
         }
       }
     },
-    "settings.sources.toggle_fallback_help": {
+    "update.badge.new": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Include or exclude this script from automatic fallback"
+            "value": "New"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开启或关闭此脚本参与自动切换备用"
+            "value": "新版本"
           }
         }
       }
     },
-    "settings.sources.multi_switch_desc": {
+    "update.channel.dev": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Supports multiple sources with automatic priority failover, quality upgrade, and cross-platform fallback"
+            "value": "Dev Preview"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "支持导入多个音源并按优先级自动切换（失败或音质不达标时优先切备用源，再跨平台换源）"
+            "value": "开发版"
           }
         }
       }
     },
-    "about.tagline": {
+    "update.channel.label": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A cross-platform music player built with native UI and a Rust audio source runtime"
+            "value": "Update channel"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "基于原生技术栈与 Rust 音源底座构建的跨平台音乐播放器"
+            "value": "更新通道"
           }
         }
       }
     },
-    "about.section.repos": {
+    "update.channel.stable": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open-Source Repositories"
+            "value": "Stable"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开源仓库与链接"
-          }
-        }
-      }
-    },
-    "about.repo.main.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xmusic Main Repository"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xmusic 主仓库"
-          }
-        }
-      }
-    },
-    "about.repo.main.desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Android & macOS clients and Cloud Sync server source code"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Android / macOS 客户端与 Cloud Sync 服务端源码"
-          }
-        }
-      }
-    },
-    "about.repo.sdk.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "xmusic-sdk Core Runtime"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "xmusic-sdk 音源底座"
-          }
-        }
-      }
-    },
-    "about.repo.sdk.desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cross-platform Rust music source SDK (wasmi + QuickJS-NG)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rust 跨平台音源运行时（wasmi + QuickJS-NG）"
-          }
-        }
-      }
-    },
-    "about.sdk.sources.builtin": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Built-in"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "内置"
-          }
-        }
-      }
-    },
-    "about.sdk.sources.hot_updated": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hot-updated"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "热更新"
-          }
-        }
-      }
-    },
-    "about.sdk.sources.line": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sources %1$@ · %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音源规则 %1$@ · %2$@"
-          }
-        }
-      }
-    },
-    "about.repo.issues.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Feedback & Issues"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "问题反馈（Issues）"
-          }
-        }
-      }
-    },
-    "about.repo.issues.desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Report bugs, suggest features, or browse release history"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提交 Bug、功能建议或查看发布记录"
-          }
-        }
-      }
-    },
-    "about.section.license": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "License & Acknowledgments"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开源协议与致谢"
-          }
-        }
-      }
-    },
-    "about.license.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apache License 2.0"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apache License 2.0"
-          }
-        }
-      }
-    },
-    "about.license.desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Free and open-source software — view full license text"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自由开源协议发行 — 点击查看完整协议文本"
-          }
-        }
-      }
-    },
-    "about.credits.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Acknowledgments"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "特别致谢"
-          }
-        }
-      }
-    },
-    "about.credits.desc": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Special thanks to lx-music-mobile (lyswhut) for early design inspiration and custom source / sync protocol ecosystem compatibility."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "感谢 lx-music-mobile（lyswhut）在项目早期提供的设计灵感，以及自定义音源与同步协议生态兼容。"
-          }
-        }
-      }
-    },
-    "about.section.disclaimer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Disclaimer & Copyright"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "免责与版权声明"
-          }
-        }
-      }
-    },
-    "about.disclaimer.1": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1. Data Sources: This app does not store or provide copyrighted audio files. Online stream URLs are resolved solely by third-party custom source scripts imported by the user; this app is not responsible for the availability or accuracy of external scripts or links."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1. 数据来源：本软件本身不存储、不提供任何受版权保护的音频文件；在线播放链接均由用户自行导入的第三方自定义音源脚本解析返回，本软件不对第三方脚本及外部链接的准确性或可用性负责。"
-          }
-        }
-      }
-    },
-    "about.disclaimer.2": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "2. Copyright Notice: Copyright of cached or downloaded audio and artwork belongs to their original rightsholders. Please respect copyright, support official releases, and delete test data within 24 hours."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "2. 版权提示：缓存或下载的音频与封面数据版权归原权利人所有，请尊重版权、支持正版，并在 24 小时内清除测试产生的版权数据。"
-          }
-        }
-      }
-    },
-    "about.disclaimer.3": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "3. Non-Commercial Use: This project is completely free and open-source for learning audio engines and client architecture. No commercial cooperation or donations are accepted. Do not use in violation of local laws."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "3. 非商业与合规：本项目完全免费且开源，仅用于音频引擎与客户端架构学习交流，不接受任何商业合作或捐赠，禁止在违反当地法律法规的情况下使用。"
-          }
-        }
-      }
-    },
-    "about.disclaimer.4": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "4. Limitation of Liability: To the fullest extent permitted by applicable law, the developer is not liable for any direct or indirect damages arising from the use or inability to use this software."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "4. 免责条款：在适用法律允许的最大范围内，因使用或无法使用本软件所产生的任何直接或间接损失，开发者不承担责任。"
-          }
-        }
-      }
-    },
-    "settings.logs.filter.error": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Errors"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "异常"
-          }
-        }
-      }
-    },
-    "settings.logs.filter.playback_source": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Playback & Source"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "播放与音源"
-          }
-        }
-      }
-    },
-    "settings.logs.filter.other": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Other"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他"
-          }
-        }
-      }
-    },
-    "nav.settings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Settings"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置"
+            "value": "稳定版"
           }
         }
       }
@@ -5673,53 +6128,19 @@
         }
       }
     },
-    "update.badge.new": {
+    "update.last_checked_fmt": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New"
+            "value": "Last checked: %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新版本"
-          }
-        }
-      }
-    },
-    "update.status.checking": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking for updates…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在检查更新…"
-          }
-        }
-      }
-    },
-    "update.status.up_to_date": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're up to date"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已是最新版本"
+            "value": "上次检查：%@"
           }
         }
       }
@@ -5758,19 +6179,19 @@
         }
       }
     },
-    "update.available_short_fmt": {
+    "update.status.checking": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update available · v%@"
+            "value": "Checking for updates…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "有新版本 · v%@"
+            "value": "正在检查更新…"
           }
         }
       }
@@ -5809,104 +6230,19 @@
         }
       }
     },
-    "update.channel.label": {
+    "update.status.up_to_date": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update channel"
+            "value": "You're up to date"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更新通道"
-          }
-        }
-      }
-    },
-    "update.channel.stable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stable"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "稳定版"
-          }
-        }
-      }
-    },
-    "update.channel.dev": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dev Preview"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开发版"
-          }
-        }
-      }
-    },
-    "update.auto_check": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically check for updates"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动检查更新"
-          }
-        }
-      }
-    },
-    "update.auto_download": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Download updates automatically and install on quit"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "后台自动下载并在退出应用时安装"
-          }
-        }
-      }
-    },
-    "update.last_checked_fmt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last checked: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上次检查：%@"
+            "value": "已是最新版本"
           }
         }
       }

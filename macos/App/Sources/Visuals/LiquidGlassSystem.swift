@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import XmusicCore
 
@@ -925,5 +926,255 @@ struct HoverMarqueeText: View {
                     hoverStartDate = Date()
                 }
             }
+    }
+}
+
+// MARK: - Mouse Wheel Horizontal Scroll Bridge
+
+/// Converts vertical mouse wheel scrolling while hovering over a horizontal `ScrollView`
+/// into smooth horizontal scrolling, while preserving native trackpad two-finger horizontal gestures.
+private struct WheelHorizontalScrollModifier: ViewModifier {
+    var isEnabled: Bool = true
+    var passThroughAtEdges: Bool = false
+    var discreteOnly: Bool = false
+
+    func body(content: Content) -> some View {
+        content.background(
+            WheelHorizontalScrollProbe(
+                isEnabled: isEnabled,
+                passThroughAtEdges: passThroughAtEdges,
+                discreteOnly: discreteOnly
+            )
+            .allowsHitTesting(false)
+        )
+    }
+}
+
+extension View {
+    /// Attach to the **inner content** of a `ScrollView(.horizontal)` so mouse-wheel scrolling
+    /// over the bar smoothly scrolls it horizontally.
+    func wheelHorizontalScroll(
+        isEnabled: Bool = true,
+        passThroughAtEdges: Bool = false,
+        discreteOnly: Bool = false
+    ) -> some View {
+        modifier(
+            WheelHorizontalScrollModifier(
+                isEnabled: isEnabled,
+                passThroughAtEdges: passThroughAtEdges,
+                discreteOnly: discreteOnly
+            )
+        )
+    }
+}
+
+private struct WheelHorizontalScrollProbe: NSViewRepresentable {
+    let isEnabled: Bool
+    let passThroughAtEdges: Bool
+    let discreteOnly: Bool
+
+    func makeNSView(context: Context) -> WheelHorizontalScrollProbeView {
+        let view = WheelHorizontalScrollProbeView()
+        view.isWheelEnabled = isEnabled
+        view.passThroughAtEdges = passThroughAtEdges
+        view.discreteOnly = discreteOnly
+        return view
+    }
+
+    func updateNSView(_ nsView: WheelHorizontalScrollProbeView, context: Context) {
+        nsView.isWheelEnabled = isEnabled
+        nsView.passThroughAtEdges = passThroughAtEdges
+        nsView.discreteOnly = discreteOnly
+    }
+}
+
+private final class WheelHorizontalScrollProbeView: NSView {
+    var isWheelEnabled: Bool = true
+    var passThroughAtEdges: Bool = false
+    var discreteOnly: Bool = false
+
+    private var monitor: Any?
+    private weak var targetScrollView: NSScrollView?
+    private var smoothTimer: Timer?
+    private var smoothTargetX: CGFloat?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            resolveScrollView()
+            installMonitorIfNeeded()
+        } else {
+            teardown()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            teardown()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    deinit {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        smoothTimer?.invalidate()
+    }
+
+    private func teardown() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        smoothTimer?.invalidate()
+        smoothTimer = nil
+        smoothTargetX = nil
+        targetScrollView = nil
+    }
+
+    private func resolveScrollView() {
+        if let enclosing = enclosingScrollView {
+            targetScrollView = enclosing
+            return
+        }
+        var cursor: NSView? = superview
+        while let current = cursor {
+            if let sv = current as? NSScrollView {
+                targetScrollView = sv
+                return
+            }
+            cursor = current.superview
+        }
+    }
+
+    private func installMonitorIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            return self.handleScrollWheel(event)
+        }
+    }
+
+    private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
+        guard isWheelEnabled, let window = self.window, event.window === window else {
+            return event
+        }
+        if targetScrollView == nil || targetScrollView?.window !== window {
+            resolveScrollView()
+        }
+        guard let scrollView = targetScrollView,
+              let documentView = scrollView.documentView,
+              !scrollView.isHiddenOrHasHiddenAncestor else {
+            return event
+        }
+
+        // Only handle events when cursor is hovering inside this horizontal scroll bar.
+        let localPoint = scrollView.convert(event.locationInWindow, from: nil)
+        guard scrollView.bounds.contains(localPoint) else {
+            return event
+        }
+
+        let clipView = scrollView.contentView
+        let docSize = documentView.frame.size
+        let visibleSize = clipView.bounds.size
+        let maxX = max(0, docSize.width - visibleSize.width)
+
+        // Ensure this is a horizontal-only bar rather than an outer vertical scroll container.
+        guard docSize.height <= visibleSize.height + 24 else {
+            return event
+        }
+
+        let deltaX = event.scrollingDeltaX
+        let deltaY = event.scrollingDeltaY
+
+        // Let native horizontal gestures (trackpad two-finger swipe / horizontal tilt wheel) pass through.
+        if abs(deltaX) > 0.01 && abs(deltaX) >= abs(deltaY) {
+            cancelSmoothScroll()
+            return event
+        }
+
+        guard abs(deltaY) > 0.001 else {
+            return event
+        }
+
+        let isPrecise = event.hasPreciseScrollingDeltas
+        if discreteOnly && isPrecise {
+            return event
+        }
+
+        guard maxX > 1 else {
+            return passThroughAtEdges ? event : nil
+        }
+
+        let currentX = clipView.bounds.origin.x
+        let horizontalStep: CGFloat = isPrecise ? -deltaY : (-deltaY * 36.0)
+
+        if passThroughAtEdges {
+            let atLeadingEdge = currentX <= 0.5 && horizontalStep < 0
+            let atTrailingEdge = currentX >= maxX - 0.5 && horizontalStep > 0
+            if atLeadingEdge || atTrailingEdge {
+                cancelSmoothScroll()
+                return event
+            }
+        }
+
+        if isPrecise {
+            cancelSmoothScroll()
+            let nextX = min(max(0, currentX + horizontalStep), maxX)
+            clipView.scroll(to: NSPoint(x: nextX, y: clipView.bounds.origin.y))
+            scrollView.reflectScrolledClipView(clipView)
+        } else {
+            let base = smoothTargetX ?? currentX
+            let nextTarget = min(max(0, base + horizontalStep), maxX)
+            smoothTargetX = nextTarget
+            startSmoothScrollTimer()
+        }
+
+        return nil
+    }
+
+    private func startSmoothScrollTimer() {
+        guard smoothTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.stepSmoothScroll()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        smoothTimer = timer
+    }
+
+    private func stepSmoothScroll() {
+        guard let scrollView = targetScrollView,
+              let documentView = scrollView.documentView,
+              let target = smoothTargetX else {
+            cancelSmoothScroll()
+            return
+        }
+        let clipView = scrollView.contentView
+        let maxX = max(0, documentView.frame.width - clipView.bounds.width)
+        let clampedTarget = min(max(0, target), maxX)
+        let currentX = clipView.bounds.origin.x
+        let diff = clampedTarget - currentX
+
+        if abs(diff) < 0.6 {
+            clipView.scroll(to: NSPoint(x: clampedTarget, y: clipView.bounds.origin.y))
+            scrollView.reflectScrolledClipView(clipView)
+            cancelSmoothScroll()
+            return
+        }
+
+        let nextX = currentX + diff * 0.28
+        clipView.scroll(to: NSPoint(x: nextX, y: clipView.bounds.origin.y))
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
+    private func cancelSmoothScroll() {
+        smoothTimer?.invalidate()
+        smoothTimer = nil
+        smoothTargetX = nil
     }
 }

@@ -1053,6 +1053,11 @@ struct MainDetailContentView: View {
                                         }
                                     }
                                     .padding(.vertical, 2)
+                                    .wheelHorizontalScroll(
+                                        isEnabled: !hoverOcclusion.isBackgroundOccluded,
+                                        passThroughAtEdges: true,
+                                        discreteOnly: true
+                                    )
                                 }
                             }
                         }
@@ -2822,6 +2827,10 @@ private struct SongListTagBarView: View {
                         }
                         .padding(.vertical, 2)
                         .animation(Motion.glide, value: selectedTagId)
+                        .wheelHorizontalScroll(
+                            isEnabled: !hoverOcclusion.isBackgroundOccluded && !showAllPopover,
+                            passThroughAtEdges: false
+                        )
                     }
                     .id(barKey)
                     .transition(Motion.slideSwap(direction: slideDirection, distance: 20))
@@ -3005,6 +3014,10 @@ private struct LeaderboardTabBarView: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .wheelHorizontalScroll(
+                    isEnabled: !hoverOcclusion.isBackgroundOccluded,
+                    passThroughAtEdges: false
+                )
             }
             .id(sourceKey)
             .transition(Motion.gentleSlideSwap(direction: slideDirection, distance: 12))
@@ -3063,6 +3076,11 @@ private struct StatsArtistFilterBarView: View {
                 }
             }
             .padding(.vertical, 2)
+            .wheelHorizontalScroll(
+                isEnabled: !hoverOcclusion.isBackgroundOccluded,
+                passThroughAtEdges: true,
+                discreteOnly: true
+            )
         }
         .onHover { inside in
             if !inside {
