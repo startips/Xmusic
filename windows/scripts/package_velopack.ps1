@@ -87,8 +87,69 @@ if (-not (Test-Path $SetupSrc)) {
     $SetupSrc = $Found.FullName
 }
 
-$SetupDest = Join-Path $DistOutDir "Xmusic-$TagName-win-x64-Setup.exe"
-Copy-Item -Path $SetupSrc -Destination $SetupDest -Force
+$SetupBaseName = "Xmusic-$TagName-win-x64-Setup"
+$SetupDest = Join-Path $DistOutDir "$SetupBaseName.exe"
+
+# Wrap Velopack Setup.exe in an interactive Inno Setup wizard so users can choose any install folder
+# while preserving Velopack incremental in-app auto-updates (`--installto "{app}" -s`).
+$WinRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+$IssScript = Join-Path $WinRoot "installer\XmusicSetup.iss"
+$IsccPath = $null
+foreach ($candidate in @(
+    (Get-Command "iscc.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
+    "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe"
+)) {
+    if ($candidate -and (Test-Path $candidate)) {
+        $IsccPath = $candidate
+        break
+    }
+}
+
+if (-not $IsccPath -and (Get-Command "choco" -ErrorAction SilentlyContinue)) {
+    Write-Host "==> Installing Inno Setup 6 via Chocolatey..."
+    & choco install innosetup --no-progress -y | Out-Null
+    foreach ($candidate in @(
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+    )) {
+        if (Test-Path $candidate) { $IsccPath = $candidate; break }
+    }
+}
+
+if ($IsccPath -and (Test-Path $IssScript)) {
+    $AbsVelopackSetup = (Resolve-Path $SetupSrc).Path
+    $AbsDistDir = (Resolve-Path $DistOutDir).Path
+    $AbsIcon = if ($IconPath -and (Test-Path $IconPath)) { (Resolve-Path $IconPath).Path } else { "" }
+
+    $IsccArgs = @(
+        "/DMyAppVersion=$Version",
+        "/DVelopackSetupExe=$AbsVelopackSetup",
+        "/DMyOutputDir=$AbsDistDir",
+        "/DMyOutputBaseName=$SetupBaseName"
+    )
+    if ($AbsIcon) {
+        $IsccArgs += "/DMyIconFile=$AbsIcon"
+    }
+    $IsccDir = Split-Path -Parent $IsccPath
+    if (Test-Path (Join-Path $IsccDir "Languages\ChineseSimplified.isl")) {
+        $IsccArgs += "/DHasChineseIsl=1"
+    }
+    $IsccArgs += $IssScript
+
+    Write-Host "==> Wrapping Velopack Setup.exe with Inno Setup folder-picker wizard ($IsccPath)..."
+    & $IsccPath @IsccArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "ISCC failed with exit code $LASTEXITCODE"
+    }
+    if (-not (Test-Path $SetupDest)) {
+        throw "Inno Setup did not produce expected output: $SetupDest"
+    }
+} else {
+    Write-Warning "ISCC.exe not found; falling back to direct Velopack Setup.exe without custom folder picker."
+    Copy-Item -Path $SetupSrc -Destination $SetupDest -Force
+}
 
 $hash = (Get-FileHash -Path $SetupDest -Algorithm SHA256).Hash.ToLowerInvariant()
 $name = Split-Path -Leaf $SetupDest

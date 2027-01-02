@@ -43,6 +43,47 @@ public sealed class AudioStreamCache
         EvictIfNeeded();
     }
 
+    public (long TotalBytes, int FileCount) GetCacheStats()
+    {
+        if (!Directory.Exists(_cacheDir)) return (0L, 0);
+        long total = 0;
+        int count = 0;
+        try
+        {
+            foreach (var f in new DirectoryInfo(_cacheDir).GetFiles())
+            {
+                if (f.Name.Contains(".part.", StringComparison.Ordinal)) continue;
+                total += f.Length;
+                count++;
+            }
+        }
+        catch { }
+        return (total, count);
+    }
+
+    public int ClearAllInactive()
+    {
+        if (!Directory.Exists(_cacheDir)) return 0;
+        int removed = 0;
+        try
+        {
+            foreach (var f in new DirectoryInfo(_cacheDir).GetFiles())
+            {
+                if (f.Name.Contains(".part.", StringComparison.Ordinal)) continue;
+                string stem = Path.GetFileNameWithoutExtension(f.Name);
+                if (_activeKeys.ContainsKey(stem)) continue;
+                try
+                {
+                    f.Delete();
+                    removed++;
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return removed;
+    }
+
     public static string MakeKey(string trackId, string quality)
     {
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{trackId}|{quality}"));

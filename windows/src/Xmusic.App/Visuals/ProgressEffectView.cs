@@ -28,6 +28,7 @@ public sealed partial class ProgressEffectView : Grid
     private CanvasStrokeStyle? _waveStrokeStyle;
 
     private double _progress;
+    private double? _hoverRatio;
     private bool _isPlaying;
     private bool _isHovered;
     private bool _isDragging;
@@ -46,10 +47,12 @@ public sealed partial class ProgressEffectView : Grid
     public Color TrackColor { get; set; } = Color.FromArgb(56, 255, 255, 255);
 
     public event Action<double>? SeekRequested;
+    /// <summary>Fires on hover/scrub with (isActive, ratio01, localX) for floating time tooltips.</summary>
+    public event Action<bool, double, double>? HoverPreviewChanged;
 
     public ProgressEffectView()
     {
-        MinHeight = 14;
+        MinHeight = 16;
         Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
         Children.Add(_canvas);
 
@@ -61,12 +64,19 @@ public sealed partial class ProgressEffectView : Grid
             _canvas.RemoveFromVisualTree();
         };
 
-        PointerEntered += (_, _) => { _isHovered = true; RequestRedraw(); };
-        PointerExited += (_, _) => { _isHovered = false; RequestRedraw(); };
+        PointerEntered += OnBarPointerEntered;
+        PointerExited += OnBarPointerExited;
         PointerPressed += OnBarPointerPressed;
         PointerMoved += OnBarPointerMoved;
         PointerReleased += OnBarPointerReleased;
-        PointerCanceled += (_, _) => { _isDragging = false; RequestRedraw(); };
+        PointerCanceled += (_, _) =>
+        {
+            _isDragging = false;
+            _isHovered = false;
+            _hoverRatio = null;
+            HoverPreviewChanged?.Invoke(false, _progress, 0);
+            RequestRedraw();
+        };
     }
 
     public void UpdateState(double progress01, bool isPlaying, bool isVisible, ReadOnlySpan<float> spectrumBands, float bass)
@@ -88,34 +98,34 @@ public sealed partial class ProgressEffectView : Grid
         _effectBlend += (targetBlend - _effectBlend) * blendStep;
         if (MathF.Abs(_effectBlend - targetBlend) < 0.01f) _effectBlend = targetBlend;
 
-        // Smooth frame-rate-independent motion aligned 1:1 with macOS ProgressEffectMotion
+        // Smooth frame-rate-independent motion with lively music-reactive amplitude
         double clampedBass = Math.Clamp(bass, 0.0, 1.0);
         double averaging = 1.0 - Math.Exp(-dt * 1.4);
         _bassAverage += (clampedBass - _bassAverage) * averaging;
-        double beat = Math.Clamp((clampedBass - _bassAverage) * 3.0, 0.0, 1.0);
+        double beat = Math.Clamp((clampedBass - _bassAverage) * 3.4, 0.0, 1.0);
 
         double targetAmp = active
-            ? Math.Clamp(0.18 + 0.38 * clampedBass + 0.44 * beat, 0.0, 1.0)
+            ? Math.Clamp(0.28 + 0.44 * clampedBass + 0.56 * beat, 0.0, 1.0)
             : 0.0;
-        double ampRate = targetAmp > _smoothedAmplitude ? 10.0 : 4.5;
+        double ampRate = targetAmp > _smoothedAmplitude ? 12.0 : 5.0;
         _smoothedAmplitude += (targetAmp - _smoothedAmplitude) * (1.0 - Math.Exp(-dt * ampRate));
 
-        double speed = 1.0 + 0.45 * clampedBass;
+        double speed = 1.0 + 0.55 * clampedBass;
         if (active || _effectBlend > 0.01f)
         {
-            _phase += dt * 3.0 * speed;
+            _phase += dt * 3.8 * speed;
         }
 
-        double attack = 1.0 - Math.Exp(-dt * 24.0);
-        double release = 1.0 - Math.Exp(-dt * 8.0);
+        double attack = 1.0 - Math.Exp(-dt * 26.0);
+        double release = 1.0 - Math.Exp(-dt * 8.5);
         int count = Math.Min(spectrumBands.Length, _smoothedBands.Length);
         for (int i = 0; i < count; i++)
         {
-            double tilt = 1.0 + 0.5 * i / Math.Max(1, count - 1);
+            double tilt = 1.0 + 0.55 * i / Math.Max(1, count - 1);
             double value = Math.Clamp(spectrumBands[i] * tilt, 0.0, 1.0);
             _bandAverages[i] += (value - _bandAverages[i]) * averaging;
             double shaped = active
-                ? Math.Clamp(0.58 * Math.Pow(value, 1.8) + 1.35 * Math.Max(0.0, value - _bandAverages[i]), 0.0, 1.0)
+                ? Math.Clamp(0.24 + 0.68 * Math.Pow(value, 1.35) + 1.55 * Math.Max(0.0, value - _bandAverages[i]), 0.0, 1.0)
                 : 0.0;
             double delta = shaped - _smoothedBands[i];
             _smoothedBands[i] += delta * (delta > 0 ? attack : release);
@@ -166,6 +176,15 @@ public sealed partial class ProgressEffectView : Grid
             if (_effectBlend <= 0.02f || Effect == ProgressEffect.Off)
             {
                 ds.FillRoundedRectangle(startX, midY - halfT, endX - startX, lineWidth, halfT, halfT, TrackColor);
+                if (_hoverRatio is { } hr && !_isDragging)
+                {
+                    float hoverW = MathF.Max(0f, (endX - startX) * (float)hr);
+                    if (hoverW > 0.5f)
+                    {
+                        var ghostColor = Color.FromArgb(60, AccentColor.R, AccentColor.G, AccentColor.B);
+                        ds.FillRoundedRectangle(startX, midY - halfT, hoverW, lineWidth, halfT, halfT, ghostColor);
+                    }
+                }
                 float fillW = MathF.Max(0f, headX - startX);
                 if (fillW > 0.5f)
                 {
@@ -185,11 +204,11 @@ public sealed partial class ProgressEffectView : Grid
                     ds.FillRoundedRectangle(railStart, midY - halfT, endX - railStart, lineWidth, halfT, halfT, TrackColor);
                 }
 
-                // Keep peak vertical displacement gentle and guaranteed inside canvas bounds
-                float safeMaxAmp = MathF.Max(0.8f, (h - lineWidth) * 0.34f);
-                float maxAmplitude = MathF.Min(2.4f * scale, safeMaxAmp);
+                // Lively music-reactive wave amplitude bounded cleanly inside canvas height
+                float safeMaxAmp = MathF.Max(1.5f, (h - lineWidth) * 0.43f);
+                float maxAmplitude = MathF.Min(4.8f * scale, safeMaxAmp);
                 float amplitude = maxAmplitude * (float)_smoothedAmplitude * _effectBlend;
-                double wavelength = 34.0 * scale;
+                double wavelength = 28.0 * scale;
                 double k = (2.0 * Math.PI) / wavelength;
                 float fillW = headX - startX;
 
@@ -204,9 +223,9 @@ public sealed partial class ProgressEffectView : Grid
 
                     using var pb = new CanvasPathBuilder(sender);
                     pb.BeginFigure(startX, midY);
-                    int steps = Math.Clamp((int)(fillW / 4f), 8, 110);
-                    float edgeIn = 16f * scale;
-                    float edgeOut = 20f * scale;
+                    int steps = Math.Clamp((int)(fillW / 3.5f), 10, 128);
+                    float edgeIn = 14f * scale;
+                    float edgeOut = 18f * scale;
 
                     for (int i = 1; i < steps; i++)
                     {
@@ -215,7 +234,7 @@ public sealed partial class ProgressEffectView : Grid
                         edge = MathF.Max(0f, edge);
                         float envelope = edge * edge * (3f - 2f * edge);
                         double theta = x * k - _phase;
-                        double shape = 0.8 * Math.Sin(theta) + 0.2 * Math.Sin(theta * 0.53 + 1.1);
+                        double shape = 0.78 * Math.Sin(theta) + 0.22 * Math.Sin(theta * 0.57 + 1.1);
                         float y = midY + amplitude * envelope * (float)shape;
                         pb.AddLine(x, y);
                     }
@@ -231,11 +250,11 @@ public sealed partial class ProgressEffectView : Grid
             else // ProgressEffect.Bars (mirrored spectrum capsules matching macOS)
             {
                 float targetPitch = scale > 1.2f ? 6.5f : 5.0f;
-                float barWidth = scale > 1.2f ? 3.2f : 2.4f;
+                float barWidth = scale > 1.2f ? 3.2f : 2.5f;
                 float usableW = MathF.Max(1f, endX - startX);
                 int count = Math.Max(8, (int)(usableW / targetPitch));
                 float pitch = usableW / count;
-                float maxHeight = MathF.Max(barWidth + 1f, MathF.Min(h - 2f, 10.5f * scale));
+                float maxHeight = MathF.Max(barWidth + 2f, MathF.Min(h - 1.5f, 15.0f * scale));
                 float r = barWidth * 0.5f;
 
                 for (int i = 0; i < count; i++)
@@ -269,6 +288,24 @@ public sealed partial class ProgressEffectView : Grid
         }
     }
 
+    private void OnBarPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _isHovered = true;
+        UpdateHoverPreview(e);
+        RequestRedraw();
+    }
+
+    private void OnBarPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isHovered = false;
+        if (!_isDragging)
+        {
+            _hoverRatio = null;
+            HoverPreviewChanged?.Invoke(false, _progress, 0);
+        }
+        RequestRedraw();
+    }
+
     private void OnBarPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         _isDragging = true;
@@ -282,6 +319,11 @@ public sealed partial class ProgressEffectView : Grid
         {
             UpdateScrubFromPointer(e);
         }
+        else if (_isHovered)
+        {
+            UpdateHoverPreview(e);
+            RequestRedraw();
+        }
     }
 
     private void OnBarPointerReleased(object sender, PointerRoutedEventArgs e)
@@ -291,14 +333,34 @@ public sealed partial class ProgressEffectView : Grid
         _isDragging = false;
         ReleasePointerCapture(e.Pointer);
         SeekRequested?.Invoke(_progress);
+        if (!_isHovered)
+        {
+            _hoverRatio = null;
+            HoverPreviewChanged?.Invoke(false, _progress, 0);
+        }
+    }
+
+    private double ComputePointerRatio(PointerRoutedEventArgs e, out double localX)
+    {
+        float pad = 4f * ScaleMultiplier;
+        double usable = Math.Max(1.0, ActualWidth - pad * 2.0);
+        localX = e.GetCurrentPoint(this).Position.X;
+        return Math.Clamp((localX - pad) / usable, 0.0, 1.0);
+    }
+
+    private void UpdateHoverPreview(PointerRoutedEventArgs e)
+    {
+        double ratio = ComputePointerRatio(e, out double localX);
+        _hoverRatio = ratio;
+        HoverPreviewChanged?.Invoke(true, ratio, localX);
     }
 
     private void UpdateScrubFromPointer(PointerRoutedEventArgs e)
     {
-        float pad = 4f * ScaleMultiplier;
-        double usable = Math.Max(1.0, ActualWidth - pad * 2.0);
-        double x = e.GetCurrentPoint(this).Position.X - pad;
-        _progress = Math.Clamp(x / usable, 0.0, 1.0);
+        double ratio = ComputePointerRatio(e, out double localX);
+        _progress = ratio;
+        _hoverRatio = ratio;
+        HoverPreviewChanged?.Invoke(true, ratio, localX);
         RequestRedraw();
     }
 }

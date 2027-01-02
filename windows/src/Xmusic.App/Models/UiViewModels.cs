@@ -253,11 +253,15 @@ public sealed class CustomSourceRowVm
 {
     public string Id { get; }
     public string Name { get; }
+    public string DetailText { get; }
     public string StatusText { get; }
-    public CustomSourceRowVm(string id, string name, bool isActive, bool cooledDown, bool loadFailed)
+    public CustomSourceRowVm(string id, string name, bool isActive, bool cooledDown, bool loadFailed, string version = "", string sourceUrl = "")
     {
         Id = id;
-        Name = name;
+        Name = string.IsNullOrWhiteSpace(version) ? name : $"{name}  v{version.TrimStart('v', 'V')}";
+        DetailText = string.IsNullOrWhiteSpace(sourceUrl)
+            ? AppStrings.T("Local script", "本地导入脚本")
+            : sourceUrl;
         StatusText = isActive
             ? (loadFailed
                 ? AppStrings.T("Active (Update failed, keeping previous)", "当前主源（更新失败，沿用旧版）")
@@ -265,6 +269,45 @@ public sealed class CustomSourceRowVm
             : (loadFailed
                 ? AppStrings.T("Load failed", "加载失败")
                 : (cooledDown ? AppStrings.T("Backup (Cooldown)", "备用（冷却中）") : AppStrings.T("Backup", "备用")));
+    }
+}
+
+public sealed class OutputDeviceOptionVm
+{
+    public string Id { get; }
+    public string DisplayName { get; }
+    public OutputDeviceOptionVm(string id, string displayName)
+    {
+        Id = id;
+        DisplayName = displayName;
+    }
+    public override string ToString() => DisplayName;
+}
+
+public sealed class LogRowVm
+{
+    private static readonly SolidColorBrush ErrorBrush = new(Color.FromArgb(255, 0xE5, 0x48, 0x4D));
+    private static readonly SolidColorBrush WarnBrush = new(Color.FromArgb(255, 0xE8, 0x9B, 0x2D));
+    private static readonly SolidColorBrush InfoBrush = new(Color.FromArgb(180, 140, 150, 146));
+
+    public string Level { get; }
+    public string Category { get; }
+    public string TimeText { get; }
+    public string Message { get; }
+    public Brush LevelBrush { get; }
+
+    public LogRowVm(AppLogEntry entry)
+    {
+        Level = entry.Level;
+        Category = entry.Category;
+        TimeText = entry.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff");
+        Message = entry.Message;
+        LevelBrush = entry.Level switch
+        {
+            "ERROR" => ErrorBrush,
+            "WARN" => WarnBrush,
+            _ => InfoBrush,
+        };
     }
 }
 

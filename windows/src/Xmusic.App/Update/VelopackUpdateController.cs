@@ -33,6 +33,7 @@ public sealed class VelopackUpdateController
     private bool _startupScheduled;
 
     public event Action? StateChanged;
+    public event Action<string, string>? LogMessage;
 
     public bool IsInstalled { get; private set; }
     public string CurrentVersion { get; private set; }
@@ -189,9 +190,13 @@ public sealed class VelopackUpdateController
                 LastCheckedAt = DateTimeOffset.UtcNow;
                 SavePrefs();
             }
+            LogMessage?.Invoke("INFO", result is not null
+                ? $"Update available: v{result.Info.TargetFullRelease.Version} (channel={ChannelFeedId(channel)}, fallback={result.FromFallback})"
+                : $"Already up to date (v{CurrentVersion}, channel={ChannelFeedId(channel)})");
         }
         catch (Exception ex)
         {
+            LogMessage?.Invoke("WARN", $"Update check failed (channel={ChannelFeedId(channel)}): {ex.Message}");
             lock (_gate) { if (!ct.IsCancellationRequested && userInitiated) LastErrorMessage = ex.Message; }
         }
         finally
@@ -283,9 +288,11 @@ public sealed class VelopackUpdateController
                 DownloadProgressPercent = 100;
                 _pending = release with { Downloaded = true, Automatic = automatic, ApplyOnQuit = applyOnQuit };
             }
+            LogMessage?.Invoke("INFO", $"Downloaded v{release.Info.TargetFullRelease.Version} (auto={automatic}, applyOnQuit={applyOnQuit})");
         }
         catch (Exception ex)
         {
+            LogMessage?.Invoke("WARN", $"Update download failed: {ex.Message}");
             lock (_gate) { if (!ct.IsCancellationRequested && !automatic) LastErrorMessage = ex.Message; }
         }
         finally

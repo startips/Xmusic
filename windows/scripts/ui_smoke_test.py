@@ -267,8 +267,8 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s1 = capture_screenshot(hwnd, out_dir / "01_launch_search.png")
         record_step("launch", True, f"hwnd=0x{hwnd:x}, rect={rect}", s1.name)
 
-        # Verify removed title-bar clutter is absent (Ctrl+K button & WASAPI badge)
-        for removed_id in ("OpenCommandPaletteBtn", "TitleBarAudioBadgeText", "NavMyPlaylistsBtn"):
+        # Verify removed title-bar & dock clutter is absent
+        for removed_id in ("OpenCommandPaletteBtn", "TitleBarAudioBadgeText", "NavMyPlaylistsBtn", "DockTimeText", "DockMiniPlayerBtn"):
             if win.child_window(auto_id=removed_id).exists(timeout=0.3):
                 raise RuntimeError(f"Removed element '{removed_id}' should no longer exist in UI")
 
@@ -292,10 +292,11 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         s3 = capture_screenshot(hwnd, out_dir / "03_leaderboards.png")
         record_step("nav_leaderboards", True, "Navigated to Leaderboards", s3.name)
 
-        # 3. Navigate Settings segmented tabs (General -> Audio & EQ -> Shortcuts -> Sources & Sync -> Updates & About)
+        # 3. Navigate Settings segmented tabs (General -> Audio & EQ -> Shortcuts -> Sources & Sync -> Storage & Logs -> About)
         click_ctrl("SettingsBtn", wait_after=0.8)
         s4a = capture_screenshot(hwnd, out_dir / "04_settings_general.png")
         click_ctrl("SettingsTabDspBtn", wait_after=0.6)
+        get_ctrl("Quality320kBtn")
         s4b = capture_screenshot(hwnd, out_dir / "04b_settings_dsp_eq.png")
         click_ctrl("SettingsTabShortcutsBtn", wait_after=0.6)
         get_ctrl("GlobalHotkeysToggle")
@@ -306,10 +307,14 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         if "xmusic-sdk v" not in sdk_text.lower() or "unavailable" in sdk_text.lower():
             raise RuntimeError(f"xmusic-sdk failed to initialize in Settings: '{sdk_text}'")
         s4 = capture_screenshot(hwnd, out_dir / "04c_settings_sources.png")
+        click_ctrl("SettingsTabStorageBtn", wait_after=0.6)
+        get_ctrl("AudioCacheUsedText")
+        get_ctrl("LogsListView")
+        s4st = capture_screenshot(hwnd, out_dir / "04st_settings_storage_logs.png")
         click_ctrl("SettingsTabAboutBtn", wait_after=0.5)
         s4d = capture_screenshot(hwnd, out_dir / "04d_settings_about.png")
         click_ctrl("SettingsTabGeneralBtn", wait_after=0.4)
-        record_step("nav_settings_sdk", True, f"Verified all 5 Settings tabs (incl. Shortcuts); SDK status='{sdk_text}'", s4s.name)
+        record_step("nav_settings_sdk", True, f"Verified all 6 Settings tabs (incl. Storage & Logs); SDK status='{sdk_text}'", s4st.name)
 
         # 4. Return to Search & run live query
         click_ctrl("NavSearchBtn", wait_after=0.6)
@@ -439,10 +444,16 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         else:
             raise RuntimeError("DesktopLyricsToggle not found in Settings")
 
-        click_ctrl("DockMiniPlayerBtn", wait_after=0.7)
+        # Trigger Mini Player via Ctrl+K Command Palette (compact macOS-style dock has no Mini Player icon)
+        win.type_keys("^k")
+        time.sleep(0.5)
+        cmd_box2 = get_ctrl("CommandPaletteInput")
+        cmd_box2.click_input()
+        cmd_box2.type_keys("mini{ENTER}", with_spaces=False)
+        time.sleep(0.8)
         s18 = capture_screenshot(hwnd, out_dir / "18_mini_player.png")
         click_ctrl("MiniExpandBtn", wait_after=0.7)
-        record_step("mini_player", True, "Toggled compact Mini Player and expanded back cleanly", s18.name)
+        record_step("mini_player", True, "Toggled compact Mini Player via Command Palette and expanded back cleanly", s18.name)
 
         # 7. Bilingual (zh-CN / en-US), Dark & Light Theme, Hover Border & Responsive Breakpoint Verification
         click_ctrl("SettingsBtn", wait_after=0.6)

@@ -54,12 +54,12 @@ public static class Motion
     public static SpringSpec ContentIn => Pick((0.10, 0.92f), (0.08, 0.96f));
     public static SpringSpec PageGate => new(0.10, 0.94f);
 
-    public static int CoverOpenDurationMs => IsReduced ? 0 : (Style == InterfaceMotion.Lively ? 175 : 125);
-    public static int CoverCloseDurationMs => IsReduced ? 0 : (Style == InterfaceMotion.Lively ? 135 : 95);
+    public static int CoverOpenDurationMs => IsReduced ? 0 : (Style == InterfaceMotion.Lively ? 190 : 140);
+    public static int CoverCloseDurationMs => IsReduced ? 0 : (Style == InterfaceMotion.Lively ? 215 : 160);
 
     /// <summary>
-    /// Fast cubic-bezier flight for NowPlaying cover open/close so artwork arrives in lockstep
-    /// with the overlay fade instead of trailing with an asymptotic spring tail.
+    /// Smooth cubic-bezier flight for NowPlaying cover open/close so artwork arrives in lockstep
+    /// with the overlay fade without trailing or snapping shut too abruptly.
     /// </summary>
     public static void AnimateCoverFlight(
         UIElement element,
@@ -82,7 +82,7 @@ public static class Motion
         }
 
         var compositor = visual.Compositor;
-        var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+        var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
         var dur = TimeSpan.FromMilliseconds(durationMs);
 
         var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
@@ -215,7 +215,7 @@ public static class Motion
     }
 
     /// <summary>
-    /// EntranceGate: crisp, low-latency entrance when switching content pages.
+    /// EntranceGate: crisp, ultra-snappy entrance when switching content pages.
     /// </summary>
     public static void AnimateEntranceGate(UIElement page)
     {
@@ -229,15 +229,21 @@ public static class Motion
         }
         if (Style == InterfaceMotion.Calm)
         {
-            visual.Opacity = 0.55f;
+            visual.Opacity = 0.65f;
             visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            AnimateOpacity(page, 1f, durationMs: 60);
+            AnimateOpacity(page, 1f, durationMs: 50);
             return;
         }
-        visual.Opacity = 0.35f;
-        visual.Properties.InsertVector3("Translation", new Vector3(0f, 4f, 0f));
-        AnimateOpacity(page, 1f, durationMs: 75);
-        AnimateTranslation(page, Vector3.Zero, PageGate);
+        visual.Opacity = 0.45f;
+        AnimateOpacity(page, 1f, durationMs: 58);
+
+        var compositor = visual.Compositor;
+        var easeOut = compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f));
+        var transAnim = compositor.CreateVector3KeyFrameAnimation();
+        transAnim.Duration = TimeSpan.FromMilliseconds(85);
+        transAnim.InsertKeyFrame(0f, new Vector3(0f, 5f, 0f));
+        transAnim.InsertKeyFrame(1f, Vector3.Zero, easeOut);
+        visual.StartAnimation("Translation", transAnim);
     }
 
     /// <summary>

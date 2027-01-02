@@ -201,6 +201,7 @@ public sealed partial class MainWindow : Window
             ApplyThemeSeed(_settings.ThemeSeedId);
         };
         DockProgressBar.SeekRequested += OnSeekProgress01;
+        DockProgressBar.HoverPreviewChanged += OnDockProgressHoverPreview;
         NowPlayingProgressBar.SeekRequested += OnSeekProgress01;
 
         Motion.AttachBouncyPress(DockCoverButton, 0.90f);
@@ -252,6 +253,11 @@ public sealed partial class MainWindow : Window
         }
 
         _updater.StateChanged += () => dispatcher.TryEnqueue(RefreshUpdateUi);
+        _updater.LogMessage += (level, msg) =>
+        {
+            if (level == "WARN") Program.LogWarn("Updater", msg);
+            else Program.LogInfo("Updater", msg);
+        };
         _tickTimer.Tick += OnProgressTick;
 
         Closed += (_, _) =>
@@ -284,7 +290,8 @@ public sealed partial class MainWindow : Window
         RefreshUpdateUi();
         StartUiStallWatchdog();
         _updater.StartBackgroundCheckIfNeeded();
-        _ = RunSourceOperationAsync(LoadSavedCustomSourceIfPresentAsync);
+        _ = RunSourceOperationAsync(LoadSavedCustomSourceIfPresentAsync)
+            .ContinueWith(_ => StartBackgroundSubscribedSourceRefreshIfNeeded(), TaskScheduler.Default);
         _ = LoadHotSearchForCurrentSourceAsync();
         _syncClient?.StartIfPaired();
         Program.LogInfo("App", $"MainWindow initialized (v{_updater.CurrentVersion}, sdk={_sdk.CoreVersion})");
@@ -992,10 +999,12 @@ public sealed partial class MainWindow : Window
             RefreshSearchStatusBanner();
             SearchStatusBanner.Visibility = Visibility.Visible;
             UpdateSearchPlaceholderAndVisibility();
+            Program.LogInfo("Search", $"Query '{kw}' ({_searchMode}/{_searchSource}) -> {_lastSearchCount} result(s)");
         }
         catch (Exception ex)
         {
             _lastSearchCount = -1;
+            Program.LogWarn("Search", $"Query '{kw}' ({_searchMode}/{_searchSource}) failed: {ex.Message}");
             SearchStatusBanner.Text = AppStrings.T($"Search failed: {ex.Message}", $"搜索失败：{ex.Message}");
             SearchStatusBanner.Visibility = Visibility.Visible;
         }
@@ -1795,7 +1804,6 @@ public sealed partial class MainWindow : Window
 
             string posStr = FormatTime(_pendingResumePositionSec);
             string durStr = FormatTime(_restoredDurationSec);
-            DockTimeText.Text = $"{posStr} / {durStr}";
             NpElapsedText.Text = posStr;
             NpDurationText.Text = durStr;
             double p01 = _restoredDurationSec > 0 ? Math.Clamp(_pendingResumePositionSec / _restoredDurationSec, 0.0, 1.0) : 0.0;
@@ -1887,7 +1895,6 @@ public sealed partial class MainWindow : Window
         if (request.IsCancellationRequested) return;
         string initPosStr = FormatTime(_pendingResumePositionSec);
         string initDurStr = FormatTime(track.DurationSec);
-        DockTimeText.Text = $"{initPosStr} / {initDurStr}";
         NpElapsedText.Text = initPosStr;
         NpDurationText.Text = initDurStr;
         double initP01 = track.DurationSec > 0 ? Math.Clamp(_pendingResumePositionSec / track.DurationSec, 0.0, 1.0) : 0.0;
@@ -1933,10 +1940,13 @@ public sealed partial class MainWindow : Window
 
         try
         {
+            long t0 = Environment.TickCount64;
             var resolved = _userApiPool is not null && _userApiPool.GetSources().Count > 0
                 ? await _userApiPool.ResolveWithFailoverAsync(_sdk, track, _settings.PlayQuality, _settings.AutoSwitchApiSource, _settings.AutoSwitchQuality, request)
                 : await _sdk.ResolveMusicUrlAsync(track, preferredQuality: _settings.PlayQuality);
             if (request.IsCancellationRequested) return;
+            long elapsedMs = Environment.TickCount64 - t0;
+            Program.LogInfo("Play", $"Resolved '{track.Name}' via {resolved.ApiName ?? "active"} ({resolved.Quality}) in {elapsedMs}ms");
             DockTrackSubtitle.Text = $"{track.Singer} · {resolved.Quality.ToUpperInvariant()}";
             UpdateTrackQualityBadges(track, resolved.Quality);
             await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, request, startPositionSec);
@@ -2107,7 +2117,7 @@ public sealed partial class MainWindow : Window
         NpPlayPauseIcon.Glyph = glyph;
         SyncMiniPlayerState();
         try { _smtc?.UpdatePlaybackState(playing); } catch { }
-        FluidBg.SetState(_isNowPlayingOpen, playing);
+        FluidBg.SetState(_isNowPlayingOpen && _settings.DynamicBg, playing);
 
         if (playing)
         {
@@ -2176,13 +2186,10 @@ public sealed partial class MainWindow : Window
         {
             _lastDisplayedSec = posSec;
             _lastDisplayedDurSec = durSec;
-            string posStr = FormatTime(pos);
-            string durStr = FormatTime(dur);
-            DockTimeText.Text = $"{posStr} / {durStr}";
             if (_isNowPlayingOpen)
             {
-                NpElapsedText.Text = posStr;
-                NpDurationText.Text = durStr;
+                NpElapsedText.Text = FormatTime(pos);
+                NpDurationText.Text = FormatTime(dur);
             }
         }
 
@@ -2254,6 +2261,27 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
+    private void OnDockProgressHoverPreview(bool active, double ratio01, double localX)
+    {
+        double dur = _audio.HasLoadedMedia && _audio.DurationSeconds > 0
+            ? _audio.DurationSeconds
+            : (_restoredDurationSec > 0 ? _restoredDurationSec : (_currentTrack?.DurationSec ?? 0));
+        if (!active || dur <= 0.5)
+        {
+            DockHoverTimePill.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        double previewSec = Math.Clamp(ratio01, 0.0, 1.0) * dur;
+        DockHoverTimeText.Text = $"{FormatTime(previewSec)} / {FormatTime(dur)}";
+        double hostW = DockHostGrid.ActualWidth > 0 ? DockHostGrid.ActualWidth : DockHostGrid.Width;
+        double pillW = DockHoverTimePill.ActualWidth > 20 ? DockHoverTimePill.ActualWidth : 88;
+        // DockProgressBar sits inset by 33px (13px dock padding + 20px bar margin)
+        double targetLeft = Math.Clamp(33.0 + localX - pillW * 0.5, 10.0, Math.Max(10.0, hostW - pillW - 10.0));
+        DockHoverTimePill.Margin = new Thickness(targetLeft, -24, 0, 0);
+        DockHoverTimePill.Visibility = Visibility.Visible;
+    }
+
     private void OnSeekProgress01(double p01)
     {
         if (_audio.HasLoadedMedia)
@@ -2261,6 +2289,7 @@ public sealed partial class MainWindow : Window
             double dur = _audio.DurationSeconds;
             if (dur > 0)
             {
+                Program.LogInfo("Play", $"Seek -> {p01 * dur:F1}s / {dur:F1}s");
                 _audio.Seek(p01 * dur);
                 PersistPlaybackRecovery();
             }
@@ -2270,7 +2299,6 @@ public sealed partial class MainWindow : Window
             _pendingResumePositionSec = Math.Clamp(p01, 0.0, 1.0) * _restoredDurationSec;
             string posStr = FormatTime(_pendingResumePositionSec);
             string durStr = FormatTime(_restoredDurationSec);
-            DockTimeText.Text = $"{posStr} / {durStr}";
             NpElapsedText.Text = posStr;
             NpDurationText.Text = durStr;
             DockProgressBar.UpdateState(p01, false, !_isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
@@ -2591,9 +2619,9 @@ public sealed partial class MainWindow : Window
 
         NowPlayingOverlay.IsHitTestVisible = _isNowPlayingOpen;
         UpdateTitleBarCaptionColors(_isNowPlayingOpen || RootGrid.ActualTheme == ElementTheme.Dark);
-        FluidBg.SetState(_isNowPlayingOpen, _isPlaying);
+        FluidBg.SetState(_isNowPlayingOpen && _settings.DynamicBg, _isPlaying);
 
-        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: _isNowPlayingOpen ? 130 : 110);
+        Motion.AnimateOpacity(NowPlayingOverlay, _isNowPlayingOpen ? 1f : 0f, durationMs: _isNowPlayingOpen ? 145 : 175);
 
         float collapsedScale = 0.14f;
         float dx = 0f;
@@ -2679,8 +2707,8 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            Motion.AnimateOpacity(block, 0f, durationMs: 70);
-            Motion.AnimateTranslation(block, new Vector3(0f, 8f, 0f), Motion.CoverClose);
+            Motion.AnimateOpacity(block, 0f, durationMs: 120);
+            Motion.AnimateTranslation(block, new Vector3(0f, 10f, 0f), Motion.CoverClose);
         }
     }
 

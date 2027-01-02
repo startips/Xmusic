@@ -1,4 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -129,8 +132,14 @@ public sealed partial class MainWindow
             foreach (var s in _userApiPool.GetSources())
             {
                 bool cooled = _userApiPool.Health.IsCooledDown(s.Id);
-                _customSourceRows.Add(new CustomSourceRowVm(s.Id, s.Name, s.Id == _sdk.ActiveCustomSourceId,
-                    cooled, _failedSources.Contains(s.Id)));
+                _customSourceRows.Add(new CustomSourceRowVm(
+                    s.Id,
+                    s.Name,
+                    s.Id == _sdk.ActiveCustomSourceId,
+                    cooled,
+                    _failedSources.Contains(s.Id),
+                    s.Version,
+                    s.SourceUrl));
             }
             if (selected is not null) CustomSourcesList.SelectedItem = _customSourceRows.FirstOrDefault(s => s.Id == selected);
         }
@@ -145,10 +154,16 @@ public sealed partial class MainWindow
     {
         if (_sourceOperationBusy)
         {
-            CustomSourcesList.IsEnabled = LoadCustomSourceBtn.IsEnabled = ActivateCustomSourceBtn.IsEnabled = RemoveCustomSourceBtn.IsEnabled = false;
+            CustomSourcesList.IsEnabled = LoadCustomSourceBtn.IsEnabled = ImportLocalSourceBtn.IsEnabled = RefreshCustomSourcesBtn.IsEnabled = ActivateCustomSourceBtn.IsEnabled = RemoveCustomSourceBtn.IsEnabled = false;
+            CustomSourcesSpinner.IsActive = true;
+            CustomSourcesSpinner.Visibility = Visibility.Visible;
             return;
         }
-        CustomSourcesList.IsEnabled = LoadCustomSourceBtn.IsEnabled = true;
+        CustomSourcesSpinner.IsActive = false;
+        CustomSourcesSpinner.Visibility = Visibility.Collapsed;
+        CustomSourcesList.IsEnabled = LoadCustomSourceBtn.IsEnabled = ImportLocalSourceBtn.IsEnabled = true;
+        bool hasSubscribed = _userApiPool?.GetSources().Any(s => !string.IsNullOrWhiteSpace(s.SourceUrl)) == true;
+        RefreshCustomSourcesBtn.IsEnabled = hasSubscribed;
         var selected = CustomSourcesList.SelectedItem as CustomSourceRowVm;
         RemoveCustomSourceBtn.IsEnabled = selected is not null;
         ActivateCustomSourceBtn.IsEnabled = selected is not null
@@ -159,7 +174,207 @@ public sealed partial class MainWindow
     {
         if (_isSyncingSettingsControls) return;
         _settings = _settings with { AutoSwitchApiSource = AutoFailoverToggle.IsOn };
+        Program.LogInfo("UserApi", $"Auto-failover toggled -> {_settings.AutoSwitchApiSource}");
         SaveAppSettings();
+    }
+
+    private void OnAutoSwitchQualityToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingSettingsControls) return;
+        _settings = _settings with { AutoSwitchQuality = AutoSwitchQualityToggle.IsOn };
+        Program.LogInfo("UserApi", $"Auto quality fallback toggled -> {_settings.AutoSwitchQuality}");
+        SaveAppSettings();
+    }
+
+    private async void OnRefreshCustomSourcesClick(object sender, RoutedEventArgs e)
+    {
+        await RunSourceOperationAsync(() => RefreshSubscribedSourcesCoreAsync(userInitiated: true));
+    }
+
+    private void StartBackgroundSubscribedSourceRefreshIfNeeded()
+    {
+        bool isUiSmoke = string.Equals(Environment.GetEnvironmentVariable("XMUSIC_UI_SMOKE"), "1", StringComparison.Ordinal);
+        if (isUiSmoke || _userApiPool is null) return;
+        if (!_userApiPool.GetSources().Any(s => !string.IsNullOrWhiteSpace(s.SourceUrl))) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(4500, _lifetimeCts.Token).ConfigureAwait(false);
+                if (_lifetimeCts.IsCancellationRequested) return;
+                DispatcherQueue.TryEnqueue(() =>
+                    _ = RunSourceOperationAsync(() => RefreshSubscribedSourcesCoreAsync(userInitiated: false)));
+            }
+            catch { }
+        });
+    }
+
+    private async Task RefreshSubscribedSourcesCoreAsync(bool userInitiated)
+    {
+        if (_userApiPool is null) return;
+        var subscribed = _userApiPool.GetSources()
+            .Where(s => !string.IsNullOrWhiteSpace(s.SourceUrl))
+            .ToList();
+        if (subscribed.Count == 0)
+        {
+            if (userInitiated)
+            {
+                ShowToast(AppStrings.T("No subscribed URL sources to update", "当前没有可更新的在线订阅音源"));
+            }
+            return;
+        }
+
+        if (userInitiated)
+        {
+            CustomSourceStatusText.Text = AppStrings.T("Checking subscribed sources for updates…", "正在检查订阅音源更新…");
+        }
+        Program.LogInfo("UserApi", $"Checking {subscribed.Count} subscribed source(s) for updates (manual={userInitiated})");
+
+        int updated = 0;
+        int upToDate = 0;
+        int failed = 0;
+        string activeId = _userApiPool.ActiveId;
+
+        foreach (var existing in subscribed)
+        {
+            if (_lifetimeCts.IsCancellationRequested) return;
+            try
+            {
+                var fetched = await _sdk.FetchCustomSourceScriptAsync(existing.SourceUrl, _lifetimeCts.Token);
+                if (string.Equals(fetched.Script, existing.Script, StringComparison.Ordinal))
+                {
+                    upToDate++;
+                    continue;
+                }
+
+                var merged = fetched with
+                {
+                    Id = existing.Id,
+                    Enabled = existing.Enabled,
+                    AllowShowUpdateAlert = existing.AllowShowUpdateAlert,
+                };
+                bool isActive = string.Equals(existing.Id, activeId, StringComparison.Ordinal);
+                await Task.Run(() => _sdk.LoadCustomSourceById(merged.Id, merged.Name, merged.Script, setActive: isActive));
+                if (_lifetimeCts.IsCancellationRequested) return;
+
+                _userApiPool.AddOrUpdate(merged, setActive: isActive);
+                _failedSources.Remove(merged.Id);
+                _userApiPool.Health.Reset(merged.Id);
+                if (isActive) _loadedSourceName = merged.Name;
+                updated++;
+                Program.LogInfo("UserApi", $"Updated source '{merged.Name}' (v{existing.Version} -> v{merged.Version})");
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Program.LogWarn("UserApi", $"Failed updating '{existing.Name}' ({existing.SourceUrl}): {ex.Message}");
+            }
+        }
+
+        string summary = (updated, upToDate, failed) switch
+        {
+            (> 0, _, 0) => AppStrings.T($"Updated {updated} source(s), {upToDate} up to date", $"已更新 {updated} 个音源，{upToDate} 个已是最新"),
+            (> 0, _, > 0) => AppStrings.T($"Updated {updated}, {failed} failed", $"已更新 {updated} 个音源，{failed} 个失败"),
+            (0, > 0, 0) => AppStrings.T($"All {upToDate} subscribed source(s) are up to date", $"全部 {upToDate} 个订阅音源均为最新版本"),
+            _ => AppStrings.T($"Source update failed ({failed} error(s))", $"音源更新失败（{failed} 个出错）"),
+        };
+
+        if (userInitiated || updated > 0)
+        {
+            CustomSourceStatusText.Text = summary;
+            if (userInitiated)
+            {
+                ShowToast(summary);
+            }
+        }
+        Program.LogInfo("UserApi", $"Source update check finished: updated={updated}, upToDate={upToDate}, failed={failed}");
+    }
+
+    private async void OnImportLocalSourceFileClick(object sender, RoutedEventArgs e)
+    {
+        string? filePath = ShowOpenJsFileDialog(_hwnd);
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+
+        await RunSourceOperationAsync(async () =>
+        {
+            if (_userApiPool is null) throw new InvalidOperationException("Source storage unavailable");
+            string script = (await File.ReadAllTextAsync(filePath, Encoding.UTF8)).TrimStart('\uFEFF');
+            if (string.IsNullOrWhiteSpace(script)) throw new InvalidDataException("Empty script file");
+
+            string fallbackName = Path.GetFileNameWithoutExtension(filePath);
+            string id = "win_file_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(filePath).ToLowerInvariant())))[..22];
+            string loadedName = await Task.Run(() => _sdk.LoadCustomSourceById(id, fallbackName, script, setActive: true));
+            if (_lifetimeCts.IsCancellationRequested) return;
+
+            var stored = new StoredUserApiSource(id, loadedName, string.Empty, script);
+            _userApiPool.AddOrUpdate(stored, setActive: true);
+            _failedSources.Remove(id);
+            ShowActiveSource(stored);
+            Program.LogInfo("UserApi", $"Imported local source file '{loadedName}' ({Path.GetFileName(filePath)})");
+            ShowToast(AppStrings.T($"Imported local source: {loadedName}", $"已导入本地音源：{loadedName}"));
+        });
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct OpenFileNameW
+    {
+        public int lStructSize;
+        public nint hwndOwner;
+        public nint hInstance;
+        public string lpstrFilter;
+        public nint lpstrCustomFilter;
+        public int nMaxCustFilter;
+        public int nFilterIndex;
+        public nint lpstrFile;
+        public int nMaxFile;
+        public nint lpstrFileTitle;
+        public int nMaxFileTitle;
+        public string? lpstrInitialDir;
+        public string? lpstrTitle;
+        public int Flags;
+        public short nFileOffset;
+        public short nFileExtension;
+        public string? lpstrDefExt;
+        public nint lCustData;
+        public nint lpfnHook;
+        public string? lpTemplateName;
+        public nint pvReserved;
+        public int dwReserved;
+        public int FlagsEx;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetOpenFileNameW(ref OpenFileNameW lpofn);
+
+    private static string? ShowOpenJsFileDialog(nint ownerHwnd)
+    {
+        const int maxChars = 1024;
+        nint fileBuf = Marshal.AllocHGlobal(maxChars * 2);
+        try
+        {
+            Marshal.WriteInt16(fileBuf, 0);
+            var ofn = new OpenFileNameW
+            {
+                lStructSize = Marshal.SizeOf<OpenFileNameW>(),
+                hwndOwner = ownerHwnd,
+                lpstrFilter = "JavaScript Source (*.js)\0*.js\0All Files (*.*)\0*.*\0\0",
+                lpstrFile = fileBuf,
+                nMaxFile = maxChars,
+                lpstrTitle = AppStrings.T("Select Custom Music Source Script", "选择自定义音源脚本 (.js)"),
+                Flags = 0x00080000 | 0x00001000 | 0x00000800, // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST
+            };
+            return GetOpenFileNameW(ref ofn) ? Marshal.PtrToStringUni(fileBuf) : null;
+        }
+        catch (Exception ex)
+        {
+            Program.LogCrash("ShowOpenJsFileDialog", ex);
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fileBuf);
+        }
     }
 
     private void OnCustomSourceSelectionChanged(object sender, SelectionChangedEventArgs e)

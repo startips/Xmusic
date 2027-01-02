@@ -560,4 +560,36 @@ public sealed class XmusicCoreTests
         var darkAdj = CoverPaletteCalculator.AdjustForThemeReadability(deepPurple, isLightTheme: false);
         Assert.True(Math.Max(darkAdj.R, Math.Max(darkAdj.G, darkAdj.B)) >= 190);
     }
+
+    [Fact]
+    public void AudioStreamCache_ReportsStatsAndClearsOnlyInactiveFiles()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "xmusic_cache_clear_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var cache = new AudioStreamCache(tmp, maxSizeMb: 512);
+            string k1 = AudioStreamCache.MakeKey("wy_active", "320k");
+            string k2 = AudioStreamCache.MakeKey("wy_idle", "flac");
+            File.WriteAllBytes(Path.Combine(tmp, k1 + ".mp3"), new byte[8192]);
+            File.WriteAllBytes(Path.Combine(tmp, k2 + ".flac"), new byte[16384]);
+
+            var (totalBytes, count) = cache.GetCacheStats();
+            Assert.Equal(2, count);
+            Assert.Equal(8192 + 16384, totalBytes);
+
+            cache.MarkActive(k1);
+            int removed = cache.ClearAllInactive();
+            Assert.Equal(1, removed);
+            Assert.NotNull(cache.TryGetCompleteFile(k1));
+            Assert.Null(cache.TryGetCompleteFile(k2));
+
+            cache.UnmarkActive(k1);
+            Assert.Equal(1, cache.ClearAllInactive());
+            Assert.Equal((0L, 0), cache.GetCacheStats());
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, recursive: true); } catch { }
+        }
+    }
 }

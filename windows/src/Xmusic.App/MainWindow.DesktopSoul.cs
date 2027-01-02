@@ -319,11 +319,11 @@ public sealed partial class MainWindow
             Grid.SetColumn(StatsPeriodCard, 1);
         }
 
-        DockTimeText.Visibility = width < 860 ? Visibility.Collapsed : Visibility.Visible;
-        FloatingDock.MaxWidth = wide ? 1040 : 940;
-        FloatingDock.Margin = compact
+        double dockW = Math.Clamp(stageW - 48, 480, wide ? 640 : 600);
+        DockHostGrid.Width = dockW;
+        DockHostGrid.Margin = compact
             ? new Thickness(16, 0, 16, 12)
-            : (wide ? new Thickness(28, 0, 28, 16) : new Thickness(22, 0, 22, 14));
+            : (wide ? new Thickness(24, 0, 24, 16) : new Thickness(20, 0, 20, 14));
 
         QueueCard.Width = wide ? 380 : 340;
         CommentsCard.Width = wide ? 416 : 372;

@@ -28,8 +28,10 @@ public sealed partial class MainWindow
     private AppSettings _settingsBaseline = new();
     private string _activeLibraryListId = PlaylistRepository.ListIdLove;
     private string _activeLibraryMode = "favorites"; // "favorites" | "local" | "playlists"
-    private string _activeSettingsTab = "general"; // "general" | "dsp" | "shortcuts" | "sources" | "about"
+    private string _activeSettingsTab = "general"; // "general" | "dsp" | "shortcuts" | "sources" | "storage" | "about"
     private string _activeStatsTab = "overview"; // "overview" | "recent"
+    private string _activeLogFilter = "all"; // "all" | "error" | "playback" | "other"
+    private string _logSearchQuery = string.Empty;
     private int _statsTrendDays = 7; // 7 | 30
     private string? _selectedStatsArtist;
     private string _sidebarPlaylistFilter = string.Empty;
@@ -47,12 +49,16 @@ public sealed partial class MainWindow
     private readonly ObservableCollection<TrackRowVm> _libraryRows = [];
     private readonly ObservableCollection<StatsTopTrackRowVm> _statsTopTrackRows = [];
     private readonly ObservableCollection<StatsRecentRowVm> _statsRecentRows = [];
+    private readonly ObservableCollection<OutputDeviceOptionVm> _outputDeviceOptions = [];
+    private readonly ObservableCollection<LogRowVm> _logRows = [];
 
     private void InitializeM2AStorageAndState()
     {
         LibraryTracksList.ItemsSource = _libraryRows;
         StatsTopTracksList.ItemsSource = _statsTopTrackRows;
         StatsRecentList.ItemsSource = _statsRecentRows;
+        OutputDeviceCombo.ItemsSource = _outputDeviceOptions;
+        LogsListView.ItemsSource = _logRows;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(SyncSourcesToggle, SyncSourcesLabel);
 
         try
@@ -96,6 +102,15 @@ public sealed partial class MainWindow
             });
             _stats.StatsChanged += () => dispatcher.TryEnqueue(() => RefreshHistoryStatsView(force: false));
             _searchHistory.HistoryChanged += () => dispatcher.TryEnqueue(RefreshSearchHistoryUi);
+            Program.LogsUpdated += () => dispatcher.TryEnqueue(() =>
+            {
+                if (!_lifetimeCts.IsCancellationRequested
+                    && SettingsPage.Visibility == Visibility.Visible
+                    && _activeSettingsTab == "storage")
+                {
+                    RefreshLogsUi();
+                }
+            });
             _userApiPool.LocalSourcesMutated += () => _syncClient.MarkModuleDirty(SyncModules.UserApis);
             _syncClient.StateChanged += snap => dispatcher.TryEnqueue(() => RefreshSyncUi(snap));
 
@@ -154,11 +169,24 @@ public sealed partial class MainWindow
             ApplyVolumePercent(_settings.WinVolumePercent, persist: false);
             _audio.SetCacheMaxSizeMb(_settings.CacheMaxSizeMb);
             DynamicCoverColorToggle.IsOn = _settings.DynamicCoverColor;
+            DynamicBgToggle.IsOn = _settings.DynamicBg;
+            FluidBg.Visibility = _settings.DynamicBg ? Visibility.Visible : Visibility.Collapsed;
             LyricTranslationToggle.IsOn = _settings.ShowLyricTranslation;
+            SavePlayTimeToggle.IsOn = _settings.SavePlayTime;
+            int lyricFont = Math.Clamp(_settings.DesktopLyricFontSize, 14, 32);
+            DesktopLyricsFontSlider.Value = lyricFont;
+            DesktopLyricsFontValText.Text = $"{lyricFont} pt";
             AutoFailoverToggle.IsOn = _settings.AutoSwitchApiSource;
+            AutoSwitchQualityToggle.IsOn = _settings.AutoSwitchQuality;
             SyncSourcesToggle.IsOn = _syncClient?.IsModuleEnabled(SyncModules.UserApis) == true;
             WasapiExclusiveToggle.IsOn = _settings.WinWasapiExclusive;
             _audio.SetOutputConfiguration(_settings.WinOutputDeviceId, _settings.WinWasapiExclusive);
+            RefreshPlayQualityButtons();
+            RefreshOutputDevicesList();
+            int cacheLimit = Math.Clamp(_settings.CacheMaxSizeMb, 256, 4096);
+            CacheLimitSlider.Value = cacheLimit;
+            CacheLimitValText.Text = $"{cacheLimit} MB";
+            RefreshCacheStatsUi();
 
             DockProgressBar.Effect = _settings.WinProgressEffect;
             NowPlayingProgressBar.Effect = _settings.WinProgressEffect;
@@ -222,13 +250,290 @@ public sealed partial class MainWindow
         SettingsSectionDsp.Visibility = _activeSettingsTab == "dsp" ? Visibility.Visible : Visibility.Collapsed;
         SettingsSectionShortcuts.Visibility = _activeSettingsTab == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         SettingsSectionSources.Visibility = _activeSettingsTab == "sources" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsSectionStorage.Visibility = _activeSettingsTab == "storage" ? Visibility.Visible : Visibility.Collapsed;
         SettingsSectionAbout.Visibility = _activeSettingsTab == "about" ? Visibility.Visible : Visibility.Collapsed;
 
         SetPillActive(SettingsTabGeneralBtn, _activeSettingsTab == "general");
         SetPillActive(SettingsTabDspBtn, _activeSettingsTab == "dsp");
         SetPillActive(SettingsTabShortcutsBtn, _activeSettingsTab == "shortcuts");
         SetPillActive(SettingsTabSourcesBtn, _activeSettingsTab == "sources");
+        SetPillActive(SettingsTabStorageBtn, _activeSettingsTab == "storage");
         SetPillActive(SettingsTabAboutBtn, _activeSettingsTab == "about");
+
+        if (_activeSettingsTab == "storage")
+        {
+            RefreshCacheStatsUi();
+            RefreshLogsUi();
+        }
+        else if (_activeSettingsTab == "dsp")
+        {
+            RefreshOutputDevicesList();
+        }
+    }
+
+    private void OnDynamicBgToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingSettingsControls) return;
+        bool on = DynamicBgToggle.IsOn;
+        _settings = _settings with { DynamicBg = on };
+        FluidBg.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        FluidBg.SetState(_isNowPlayingOpen && on, _isPlaying);
+        SaveAppSettings();
+    }
+
+    private void OnSavePlayTimeToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingSettingsControls) return;
+        _settings = _settings with { SavePlayTime = SavePlayTimeToggle.IsOn };
+        SaveAppSettings();
+    }
+
+    private void OnDesktopLyricsFontSizeChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        int size = Math.Clamp((int)Math.Round(e.NewValue), 14, 32);
+        if (DesktopLyricsFontValText is not null) DesktopLyricsFontValText.Text = $"{size} pt";
+        if (_isSyncingSettingsControls) return;
+        _settings = _settings with { DesktopLyricFontSize = size };
+        _desktopLyrics?.SetFontSize(size);
+        SaveAppSettings(markSyncDirty: false);
+    }
+
+    private void OnSelectPlayQualityClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string quality) return;
+        _settings = _settings with { PlayQuality = quality };
+        RefreshPlayQualityButtons();
+        Program.LogInfo("Audio", $"Preferred streaming quality -> {quality}");
+        SaveAppSettings();
+    }
+
+    private void RefreshPlayQualityButtons()
+    {
+        string q = _settings.PlayQuality.ToLowerInvariant();
+        SetPillActive(Quality128kBtn, q == "128k");
+        SetPillActive(Quality320kBtn, q == "320k");
+        SetPillActive(QualityFlacBtn, q == "flac");
+        SetPillActive(QualityFlac24Btn, q == "flac24bit");
+    }
+
+    private void RefreshOutputDevicesList()
+    {
+        bool prevGuard = _isSyncingSettingsControls;
+        _isSyncingSettingsControls = true;
+        try
+        {
+            _outputDeviceOptions.Clear();
+            _outputDeviceOptions.Add(new OutputDeviceOptionVm(string.Empty, AppStrings.T("System Default Output", "跟随系统默认输出设备")));
+            var devices = _audio.GetOutputDevices();
+            foreach (var dev in devices)
+            {
+                string label = dev.IsDefault
+                    ? $"{dev.FriendlyName} ({AppStrings.T("Default", "默认")})"
+                    : dev.FriendlyName;
+                _outputDeviceOptions.Add(new OutputDeviceOptionVm(dev.Id, label));
+            }
+
+            string targetId = _settings.WinOutputDeviceId ?? string.Empty;
+            var match = _outputDeviceOptions.FirstOrDefault(o => string.Equals(o.Id, targetId, StringComparison.Ordinal));
+            if (match is null && !string.IsNullOrEmpty(targetId))
+            {
+                match = new OutputDeviceOptionVm(targetId, AppStrings.T("Saved Device (Unavailable)", "已选设备（当前未连接）"));
+                _outputDeviceOptions.Add(match);
+            }
+            OutputDeviceCombo.SelectedItem = match ?? _outputDeviceOptions[0];
+        }
+        finally
+        {
+            _isSyncingSettingsControls = prevGuard;
+        }
+    }
+
+    private void OnRefreshOutputDevicesClick(object sender, RoutedEventArgs e) => RefreshOutputDevicesList();
+
+    private void OnOutputDeviceSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingSettingsControls || OutputDeviceCombo.SelectedItem is not OutputDeviceOptionVm opt) return;
+        string? devId = string.IsNullOrWhiteSpace(opt.Id) ? null : opt.Id;
+        _settings = _settings with { WinOutputDeviceId = devId };
+        _audio.SetOutputConfiguration(devId, _settings.WinWasapiExclusive);
+        Program.LogInfo("Audio", $"Output device selected -> {opt.DisplayName}");
+        SaveAppSettings(markSyncDirty: false);
+    }
+
+    private void OnCacheLimitSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        int mb = Math.Clamp((int)Math.Round(e.NewValue / 256.0) * 256, 256, 4096);
+        if (CacheLimitValText is not null) CacheLimitValText.Text = $"{mb} MB";
+        if (_isSyncingSettingsControls) return;
+        _settings = _settings with { CacheMaxSizeMb = mb };
+        _audio.SetCacheMaxSizeMb(mb);
+        SaveAppSettings(markSyncDirty: false);
+        RefreshCacheStatsUi();
+    }
+
+    private void RefreshCacheStatsUi()
+    {
+        if (AudioCacheUsedText is null) return;
+        var (bytes, files) = _audio.GetAudioCacheStats();
+        double mb = bytes / (1024.0 * 1024.0);
+        AudioCacheUsedText.Text = AppStrings.T($"{mb:F1} MB ({files} files)", $"{mb:F1} MB（{files} 个音频文件）");
+    }
+
+    private void OnClearAudioCacheClick(object sender, RoutedEventArgs e)
+    {
+        int removed = _audio.ClearAudioCache();
+        RefreshCacheStatsUi();
+        Program.LogInfo("Storage", $"Cleared audio cache ({removed} file(s) removed)");
+        ShowToast(AppStrings.T($"Cleared {removed} cached audio file(s)", $"已清理 {removed} 个音频缓存文件"));
+    }
+
+    private void OnClearArtworkCacheClick(object sender, RoutedEventArgs e)
+    {
+        int removed = 0;
+        try
+        {
+            if (Directory.Exists(ArtworkCacheDir))
+            {
+                foreach (var f in new DirectoryInfo(ArtworkCacheDir).GetFiles())
+                {
+                    try { f.Delete(); removed++; } catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Program.LogWarn("Storage", $"Clear artwork cache error: {ex.Message}");
+        }
+        Program.LogInfo("Storage", $"Cleared artwork cache ({removed} file(s) removed)");
+        ShowToast(AppStrings.T($"Cleared {removed} cached cover image(s)", $"已清理 {removed} 个封面缓存文件"));
+    }
+
+    private void OnLogsRefreshClick(object sender, RoutedEventArgs e) => RefreshLogsUi();
+
+    private void OnLogsFilterClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string filter)
+        {
+            _activeLogFilter = filter;
+            RefreshLogsUi();
+        }
+    }
+
+    private void OnLogsSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        _logSearchQuery = LogsSearchBox.Text.Trim();
+        RefreshLogsUi();
+    }
+
+    private void RefreshLogsUi()
+    {
+        if (LogsListView is null || LogsSummaryText is null) return;
+
+        SetPillActive(LogsFilterAllBtn, _activeLogFilter == "all");
+        SetPillActive(LogsFilterErrorBtn, _activeLogFilter == "error");
+        SetPillActive(LogsFilterPlaybackBtn, _activeLogFilter == "playback");
+        SetPillActive(LogsFilterOtherBtn, _activeLogFilter == "other");
+
+        var all = Program.GetRecentLogs();
+        IEnumerable<AppLogEntry> filtered = all;
+        if (_activeLogFilter == "error")
+        {
+            filtered = filtered.Where(l => l.Level is "ERROR" or "WARN");
+        }
+        else if (_activeLogFilter == "playback")
+        {
+            filtered = filtered.Where(l =>
+                l.Category.Contains("Play", StringComparison.OrdinalIgnoreCase)
+                || l.Category.Contains("Audio", StringComparison.OrdinalIgnoreCase)
+                || l.Category.Contains("UserApi", StringComparison.OrdinalIgnoreCase)
+                || l.Category.Contains("Prefetch", StringComparison.OrdinalIgnoreCase)
+                || l.Category.Contains("Recovery", StringComparison.OrdinalIgnoreCase)
+                || l.Category.Contains("SDK", StringComparison.OrdinalIgnoreCase));
+        }
+        else if (_activeLogFilter == "other")
+        {
+            filtered = filtered.Where(l =>
+                !l.Category.Contains("Play", StringComparison.OrdinalIgnoreCase)
+                && !l.Category.Contains("Audio", StringComparison.OrdinalIgnoreCase)
+                && !l.Category.Contains("UserApi", StringComparison.OrdinalIgnoreCase)
+                && !l.Category.Contains("Prefetch", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(_logSearchQuery))
+        {
+            string q = _logSearchQuery;
+            filtered = filtered.Where(l =>
+                l.Category.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || l.Message.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || l.Level.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var list = filtered.Reverse().Take(250).ToList();
+        _logRows.Clear();
+        foreach (var item in list)
+        {
+            _logRows.Add(new LogRowVm(item));
+        }
+
+        double kb = Program.GetLogFileSizeBytes() / 1024.0;
+        LogsSummaryText.Text = AppStrings.T(
+            $"{list.Count} / {all.Count} entries · {kb:F1} KB on disk",
+            $"显示 {list.Count} / 共 {all.Count} 条 · 磁盘占用 {kb:F1} KB"
+        );
+    }
+
+    private void OnLogsCopyClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dp = new DataPackage();
+            dp.SetText(Program.ExportFullLogsText());
+            Clipboard.SetContent(dp);
+            ShowToast(AppStrings.T("Diagnostic logs copied to clipboard", "运行日志已复制到剪贴板"));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(AppStrings.T($"Copy failed: {ex.Message}", $"复制失败：{ex.Message}"));
+        }
+    }
+
+    private void OnLogsExportClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(BackupFolder);
+            string file = Path.Combine(BackupFolder, $"xmusic-windows-log-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            File.WriteAllText(file, Program.ExportFullLogsText());
+            ShowToast(AppStrings.T($"Logs exported to Documents\\Xmusic", "日志已导出至 Documents\\Xmusic"), durationSec: 3.5);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(AppStrings.T($"Export failed: {ex.Message}", $"导出失败：{ex.Message}"));
+        }
+    }
+
+    private void OnLogsOpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(Program.AppDataDir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Program.AppDataDir,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowToast(AppStrings.T($"Failed to open folder: {ex.Message}", $"打开目录失败：{ex.Message}"));
+        }
+    }
+
+    private void OnLogsClearClick(object sender, RoutedEventArgs e)
+    {
+        Program.ClearLogs();
+        RefreshLogsUi();
+        ShowToast(AppStrings.T("Diagnostic logs cleared", "运行日志已清空"));
     }
 
     private void OnLyricTranslationToggled(object sender, RoutedEventArgs e)
@@ -1444,17 +1749,22 @@ public sealed partial class MainWindow
         RecentPlayedHeader.Text = AppStrings.T("Recently Played", "最近播放记录");
         StatsRecentEmptyText.Text = AppStrings.T("No recent plays recorded yet.", "暂无最近播放记录。");
 
-        // Settings page & 5 Segmented Tabs (including Shortcuts)
+        // Settings page & 6 Segmented Tabs (macOS parity)
         SettingsPageTitle.Text = AppStrings.T("Settings", "设置");
-        SettingsTabGeneralBtn.Content = AppStrings.T("General & UI", "外观与桌面");
+        SettingsTabGeneralBtn.Content = AppStrings.T("General", "外观与桌面");
         SettingsTabDspBtn.Content = AppStrings.T("Audio & EQ", "音频与均衡器");
         SettingsTabShortcutsBtn.Content = AppStrings.T("Shortcuts", "快捷键");
         SettingsTabSourcesBtn.Content = AppStrings.T("Sources & Sync", "音源与云同步");
-        SettingsTabAboutLabel.Text = AppStrings.T("Updates & About", "更新与关于");
+        SettingsTabStorageBtn.Content = AppStrings.T("Storage & Logs", "存储与日志");
+        SettingsTabAboutLabel.Text = AppStrings.T("About", "更新与关于");
         AppearanceCardTitle.Text = AppStrings.T("Appearance & Language", "外观与语言");
         DynamicCoverColorRowLabel.Text = AppStrings.T(
             "Adapt menu accents, controls & fluid glow to album cover",
             "随专辑封面动态切换菜单文字、按钮与全局氛围配色"
+        );
+        DynamicBgRowLabel.Text = AppStrings.T(
+            "Dynamic fluid mesh background in Now Playing",
+            "沉浸播放页启用动态流光背景"
         );
         LanguageRowLabel.Text = AppStrings.T("Language", "界面语言");
         ThemeModeRowLabel.Text = AppStrings.T("Theme Mode", "主题模式");
@@ -1463,10 +1773,18 @@ public sealed partial class MainWindow
         ThemeLightBtn.Content = AppStrings.T("Light", "浅色");
         ThemeDarkBtn.Content = AppStrings.T("Dark", "深色");
 
+        AudioOutputCardTitle.Text = AppStrings.T("Playback Quality & Audio Output", "播放音质与音频输出");
+        PlayQualityRowLabel.Text = AppStrings.T("Preferred Streaming Quality", "默认在线播放音质");
+        OutputDeviceRowLabel.Text = AppStrings.T("Audio Output Device", "音频输出设备");
+        RefreshOutputDevicesList();
+
         CustomSourceCardTitle.Text = AppStrings.T("Custom Music Source (QuickJS-NG)", "自定义音源（QuickJS-NG）");
-        CustomSourceUrlBox.PlaceholderText = AppStrings.T("Paste custom source script URL (https://…)", "粘贴自定义音源脚本 URL（https://…）");
+        CustomSourceUrlBox.PlaceholderText = AppStrings.T("Paste custom source script URL (https://…) or local .js path", "粘贴自定义音源脚本 URL（https://…）");
         LoadCustomSourceBtn.Content = AppStrings.T("Load Source", "加载音源");
-        AutoFailoverRowLabel.Text = AppStrings.T("Auto-failover across backup sources & quality tiers", "自动故障切换备用音源与音质降级");
+        ImportLocalSourceBtn.Content = AppStrings.T("Import File", "导入脚本");
+        RefreshCustomSourcesBtn.Content = AppStrings.T("Update Sources", "检查并更新音源");
+        AutoFailoverRowLabel.Text = AppStrings.T("Auto-failover across backup sources when active source fails", "主音源解析失败时自动切换备用音源");
+        AutoQualityFallbackRowLabel.Text = AppStrings.T("Auto-downgrade quality tier when higher bitrate is unavailable", "高音质不可用时自动降级音质播放");
         ActivateCustomSourceBtn.Content = AppStrings.T("Set as Active", "设为主音源");
         RemoveCustomSourceBtn.Content = AppStrings.T("Remove Selected Source", "移除所选音源");
         InitSdkStatus();
@@ -1483,7 +1801,7 @@ public sealed partial class MainWindow
         LoudnessGainLabel.Text = AppStrings.T("Loudness Gain", "响度增益");
         VolumeNormRowLabel.Text = AppStrings.T("Adaptive Loudness Normalization", "自适应响度均衡");
 
-        CloudSyncCardTitle.Text = AppStrings.T("Cloud Sync & Backup (6 Modules)", "6 模块双向云同步与备份");
+        CloudSyncCardTitle.Text = AppStrings.T("Cloud Sync (6 Modules)", "6 模块双向云同步");
         SyncSourcesLabel.Text = AppStrings.T("Sync custom source scripts and subscription URLs with trusted devices", "与受信任的设备同步自定义音源脚本和订阅链接");
         SyncServerUrlBox.PlaceholderText = AppStrings.T("https://sync.example.com", "同步服务器地址（https://…）");
         SyncSecretBox.PlaceholderText = AppStrings.T("Pair code / key", "配对密钥 / 口令");
@@ -1491,14 +1809,37 @@ public sealed partial class MainWindow
         SyncPairBtn.Content = AppStrings.T("Pair & Sync", "配对并同步");
         SyncNowBtn.Content = AppStrings.T("Sync Now", "立即同步");
         SyncUnpairBtn.Content = AppStrings.T("Unpair", "解除配对");
+        if (_syncClient is not null) RefreshSyncUi(_syncClient.Snapshot);
+
+        // Storage, Cache, Backup & Logs tab
+        CacheCardTitle.Text = AppStrings.T("Audio & Cover Cache", "音频与封面缓存");
+        CacheLimitRowLabel.Text = AppStrings.T("Max Audio Cache Size", "音频缓存上限");
+        ClearAudioCacheBtn.Content = AppStrings.T("Clear Audio Cache", "清理音频缓存");
+        ClearArtworkCacheBtn.Content = AppStrings.T("Clear Cover Cache", "清理封面缓存");
+        RefreshCacheStatsUi();
+        BackupCardTitle.Text = AppStrings.T("Data Backup & Restore", "本地数据备份与恢复");
+        BackupCardSubtitle.Text = AppStrings.T("Export playlists, listening stats, settings, and taste rules to Documents\\Xmusic.", "将歌单、听歌足迹、设置与口味规则导出至 Documents\\Xmusic。");
         ExportBackupBtn.Content = AppStrings.T("Export Backup", "导出备份");
         ImportBackupBtn.Content = AppStrings.T("Import Latest Backup", "导入最新备份");
-        if (_syncClient is not null) RefreshSyncUi(_syncClient.Snapshot);
+        LogsCardTitle.Text = AppStrings.T("Runtime Diagnostic Logs", "运行诊断日志");
+        LogsRefreshBtn.Content = AppStrings.T("Refresh", "刷新");
+        LogsCopyBtn.Content = AppStrings.T("Copy", "复制");
+        LogsExportBtn.Content = AppStrings.T("Export", "导出日志");
+        LogsOpenFolderBtn.Content = AppStrings.T("Folder", "打开目录");
+        LogsClearBtn.Content = AppStrings.T("Clear", "清空");
+        LogsFilterAllBtn.Content = AppStrings.T("All", "全部");
+        LogsFilterErrorBtn.Content = AppStrings.T("Errors", "错误与警告");
+        LogsFilterPlaybackBtn.Content = AppStrings.T("Playback", "播放与音源");
+        LogsFilterOtherBtn.Content = AppStrings.T("Other", "其他");
+        LogsSearchBox.PlaceholderText = AppStrings.T("Filter logs…", "搜索日志关键词…");
+        RefreshLogsUi();
 
         DesktopIntegrationTitle.Text = AppStrings.T("Lyrics & Desktop Integration", "歌词与桌面集成");
         LyricTranslationRowLabel.Text = AppStrings.T("Show translated lyrics when available", "显示双语歌词翻译（如有）");
         DesktopLyricsRowLabel.Text = AppStrings.T("Desktop Floating Lyrics (Always-on-top)", "桌面悬浮歌词（始终置顶）");
         DesktopLyricsLockRowLabel.Text = AppStrings.T("Lock Desktop Lyrics (Click-through)", "锁定桌面歌词（鼠标穿透）");
+        DesktopLyricsFontRowLabel.Text = AppStrings.T("Desktop Lyrics Font Size", "桌面歌词字号");
+        SavePlayTimeRowLabel.Text = AppStrings.T("Save playback progress on exit & restore on launch", "退出时保存播放进度，重启后继续播放");
         MinimizeToTrayRowLabel.Text = AppStrings.T("Minimize to System Tray when closing window", "关闭窗口时最小化到系统托盘");
 
         // Dedicated Shortcuts Settings Tab
@@ -1536,8 +1877,11 @@ public sealed partial class MainWindow
         ToggleSwitch[] toggles =
         [
             DynamicCoverColorToggle,
+            DynamicBgToggle,
             LyricTranslationToggle,
+            SavePlayTimeToggle,
             AutoFailoverToggle,
+            AutoSwitchQualityToggle,
             SyncSourcesToggle,
             EqEnabledToggle,
             VolumeNormToggle,

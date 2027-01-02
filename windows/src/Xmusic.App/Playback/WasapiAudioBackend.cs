@@ -129,6 +129,10 @@ public sealed class WasapiAudioBackend : IDisposable
 
     public void SetCacheMaxSizeMb(int maxSizeMb) => _streamCache.SetMaxSizeMb(maxSizeMb);
 
+    public (long TotalBytes, int FileCount) GetAudioCacheStats() => _streamCache.GetCacheStats();
+
+    public int ClearAudioCache() => _streamCache.ClearAllInactive();
+
     public bool HasCachedFile(string trackId, string quality) =>
         _streamCache.TryGetCompleteFile(AudioStreamCache.MakeKey(trackId, quality)) is not null;
 
