@@ -280,7 +280,7 @@ public sealed partial class MainWindow
 
         var activeBrush = ResolveThemeBrush("NavActivePillBrush");
         var idleBrush = ResolveThemeBrush("GlassCardSurfaceBrush");
-        var activeBorder = ResolveThemeBrush("AccentFillColorDefaultBrush");
+        var activeBorder = ResolveThemeBrush("XmusicAccentBrush");
         var idleBorder = ResolveThemeBrush("GlassCardBorderBrush");
 
         (Button Btn, string Id)[] cards =

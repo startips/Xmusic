@@ -828,7 +828,7 @@ public sealed partial class MainWindow : Window
         }
 
         var ghostStyle = RootGrid.Resources.TryGetValue("GhostIconBtnStyle", out var gs) ? gs as Style : null;
-        var accentBrush = ResolveThemeBrush("AccentFillColorDefaultBrush");
+        var accentBrush = ResolveThemeBrush("XmusicAccentBrush");
 
         for (int i = 0; i < count; i++)
         {
@@ -1944,9 +1944,18 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             if (request.IsCancellationRequested) return;
-            Program.LogCrash("PlayTrackAsync", ex);
+            bool missingSource = string.IsNullOrEmpty(_loadedSourceName)
+                || ex.GetType().Name.Contains("UserApiNotReady", StringComparison.OrdinalIgnoreCase);
+            if (missingSource)
+            {
+                Program.LogInfo("Play", $"Skipped online resolve for '{track.Name}': no active custom source");
+            }
+            else
+            {
+                Program.LogCrash("PlayTrackAsync", ex);
+            }
             DockTrackSubtitle.Text = track.Singer;
-            ShowToast(string.IsNullOrEmpty(_loadedSourceName)
+            ShowToast(missingSource
                 ? AppStrings.T("Load a custom music source in Settings to play online tracks", "请在「设置」中加载自定义音源以播放在线歌曲")
                 : AppStrings.T($"Failed to resolve track: {ex.Message}", $"音源解析失败：{ex.Message}"), durationSec: 4.5);
         }

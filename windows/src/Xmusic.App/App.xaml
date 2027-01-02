@@ -25,6 +25,9 @@
 
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="XmusicAccentBrush" Color="#FF2E9E66" />
+                    <SolidColorBrush x:Key="XmusicAccentSecondaryBrush" Color="#FF3FB57A" />
+                    <SolidColorBrush x:Key="XmusicAccentTertiaryBrush" Color="#FF248554" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF2E9E66" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF3FB57A" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF248554" />
@@ -62,6 +65,9 @@
                     <SolidColorBrush x:Key="RowBadgeBgBrush" Color="#11000000" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="XmusicAccentBrush" Color="#FF45B87F" />
+                    <SolidColorBrush x:Key="XmusicAccentSecondaryBrush" Color="#FF58C790" />
+                    <SolidColorBrush x:Key="XmusicAccentTertiaryBrush" Color="#FF369E6A" />
                     <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF45B87F" />
                     <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF58C790" />
                     <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF369E6A" />

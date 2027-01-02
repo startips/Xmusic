@@ -438,6 +438,7 @@ public sealed partial class MainWindow
                 Content = rowGrid,
                 Height = 36,
                 Padding = new Thickness(10, 0, 10, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Style = isActive ? _navActiveStyle : _navIdleStyle,
                 ContextFlyout = flyout,
             };
@@ -1212,6 +1213,9 @@ public sealed partial class MainWindow
                 Color coverBg,
                 Color badgeBg)
             {
+                SetBrushColor(d, "XmusicAccentBrush", primary);
+                SetBrushColor(d, "XmusicAccentSecondaryBrush", secondary);
+                SetBrushColor(d, "XmusicAccentTertiaryBrush", tertiary);
                 SetBrushColor(d, "AccentFillColorDefaultBrush", primary);
                 SetBrushColor(d, "AccentFillColorSecondaryBrush", secondary);
                 SetBrushColor(d, "AccentFillColorTertiaryBrush", tertiary);
