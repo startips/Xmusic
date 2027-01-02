@@ -1487,7 +1487,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="DynamicCoverColorRowLabel" Text="Adapt fluid glow &amp; Now Playing palette to album cover" VerticalAlignment="Center" FontSize="13" Opacity="0.86" TextWrapping="Wrap" />
-                                            <ToggleSwitch x:Name="DynamicCoverColorToggle" Grid.Column="1" MinWidth="0" IsOn="True" Toggled="OnDynamicCoverColorToggled" />
+                                            <ToggleSwitch x:Name="DynamicCoverColorToggle" Grid.Column="1" MinWidth="0" Toggled="OnDynamicCoverColorToggled" />
                                         </Grid>
                                     </StackPanel>
                                 </Border>
@@ -1556,7 +1556,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="GlobalHotkeysRowLabel" Text="Global Hotkeys (Ctrl+Alt+Space / ← / → / L)" VerticalAlignment="Center" FontSize="13" Opacity="0.86" />
-                                            <ToggleSwitch x:Name="GlobalHotkeysToggle" Grid.Column="1" MinWidth="0" IsOn="True" Toggled="OnGlobalHotkeysToggled" />
+                                            <ToggleSwitch x:Name="GlobalHotkeysToggle" Grid.Column="1" MinWidth="0" Toggled="OnGlobalHotkeysToggled" />
                                         </Grid>
                                     </StackPanel>
                                 </Border>
@@ -1684,7 +1684,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="AutoFailoverRowLabel" Text="Auto-failover across backup sources &amp; quality tiers" VerticalAlignment="Center" FontSize="13" Opacity="0.86" TextWrapping="Wrap" />
-                                            <ToggleSwitch x:Name="AutoFailoverToggle" Grid.Column="1" MinWidth="0" IsOn="True" Toggled="OnAutoFailoverToggled" />
+                                            <ToggleSwitch x:Name="AutoFailoverToggle" Grid.Column="1" MinWidth="0" Toggled="OnAutoFailoverToggled" />
                                         </Grid>
                                         <ListView x:Name="CustomSourcesList" MaxHeight="148" SelectionMode="Single" ItemContainerStyle="{StaticResource TrackRowContainerStyle}" SelectionChanged="OnCustomSourceSelectionChanged" DoubleTapped="OnCustomSourceDoubleTapped">
                                             <ListView.ItemTemplate>

@@ -959,7 +959,7 @@ public sealed partial class MainWindow
         var accent = isLight
             ? Color.FromArgb(255, (byte)(seed.R * 0.84), (byte)(seed.G * 0.84), (byte)(seed.B * 0.84))
             : Color.FromArgb(255, seed.R, seed.G, seed.B);
-        EqCurveView.UpdateCurve(dspParams, accent, isLight);
+        EqCurveView?.UpdateCurve(dspParams, accent, isLight);
     }
 
     // MARK: - 6-Module Cloud Sync & Full Backup

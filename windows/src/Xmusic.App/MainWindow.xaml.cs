@@ -138,7 +138,20 @@ public sealed partial class MainWindow : Window
         try { _smtc = new SmtcController(); }
         catch (Exception ex) { Program.LogCrash("SmtcController.ctor", ex); }
 
-        InitializeComponent();
+        _isSyncingSettingsControls = true;
+        _isSyncingVolume = true;
+        _isSyncingUpdateControls = true;
+        try
+        {
+            InitializeComponent();
+        }
+        finally
+        {
+            _isSyncingSettingsControls = false;
+            _isSyncingVolume = false;
+            _isSyncingUpdateControls = false;
+        }
+        _audio.SetVolume((float)(VolumeSlider.Value / 100.0));
         ExtendsContentIntoTitleBar = true;
         try { SetTitleBar(TitleBarDragRegion); } catch { }
         TrySetWindowIconAndLogo();
@@ -1462,7 +1475,8 @@ public sealed partial class MainWindow : Window
 
     private void ApplyCoverOrSeedAtmosphere(FluidOrbPalette palette)
     {
-        FluidBg.SetPalette(palette);
+        FluidBg?.SetPalette(palette);
+        if (AmbientGlowTopStop is null || AmbientGlowBottomStop is null || DockProgressBar is null) return;
         bool lightTheme = RootGrid.ActualTheme == ElementTheme.Light;
         AmbientGlowTopStop.Color = Color.FromArgb(
             lightTheme ? (byte)0x20 : (byte)0x2C,
