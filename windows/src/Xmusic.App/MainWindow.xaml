@@ -766,7 +766,7 @@
                     </Border>
 
                     <!-- PAGE 1: SEARCH & QUICK DISCOVER -->
-                    <Grid x:Name="SearchPage" Padding="28,22,28,0" Visibility="Visible">
+                    <Grid x:Name="SearchPage" Padding="24,20,24,0" Visibility="Visible">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -913,8 +913,8 @@
                             ItemClick="OnSearchSongListCardClick">
                             <GridView.ItemTemplate>
                                 <DataTemplate x:DataType="models:SongListCardVm">
-                                    <StackPanel Width="172" Spacing="7" Margin="5">
-                                        <Grid Width="172" Height="172">
+                                    <StackPanel Width="166" Spacing="7" Margin="5">
+                                        <Grid Width="166" Height="166">
                                             <Border CornerRadius="13" Background="{ThemeResource CoverPlaceholderBrush}" BorderBrush="{ThemeResource GlassCardBorderBrush}" BorderThickness="1">
                                                 <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                             </Border>
@@ -951,7 +951,7 @@
                     </Grid>
 
                     <!-- PAGE 2: SONG LISTS (with Dedicated Playlist Detail Hero Header) -->
-                    <Grid x:Name="SongListsPage" Padding="28,22,28,0" Visibility="Collapsed">
+                    <Grid x:Name="SongListsPage" Padding="24,20,24,0" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -1041,8 +1041,8 @@
                             ItemClick="OnSongListCardClick">
                             <GridView.ItemTemplate>
                                 <DataTemplate x:DataType="models:SongListCardVm">
-                                    <StackPanel Width="172" Spacing="7" Margin="5">
-                                        <Grid Width="172" Height="172">
+                                    <StackPanel Width="166" Spacing="7" Margin="5">
+                                        <Grid Width="166" Height="166">
                                             <Border CornerRadius="13" Background="{ThemeResource CoverPlaceholderBrush}" BorderBrush="{ThemeResource GlassCardBorderBrush}" BorderThickness="1">
                                                 <Image Source="{x:Bind CoverImage}" Stretch="UniformToFill" />
                                             </Border>
@@ -1316,7 +1316,7 @@
                         HorizontalScrollMode="Disabled"
                         VerticalScrollBarVisibility="Auto"
                         Visibility="Collapsed">
-                        <StackPanel x:Name="HistoryStatsContentPanel" Spacing="16" Padding="26,18,26,122" MaxWidth="920" HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="HistoryStatsContentPanel" Spacing="16" Padding="24,18,24,122" HorizontalAlignment="Stretch">
                             <!-- Header + Streak Badge + Overview / Recent Segmented Tabs -->
                             <Grid ColumnSpacing="12" RowSpacing="10">
                                 <Grid.ColumnDefinitions>
@@ -1570,7 +1570,7 @@
                         HorizontalScrollMode="Disabled"
                         VerticalScrollBarVisibility="Auto"
                         Visibility="Collapsed">
-                        <StackPanel x:Name="SettingsContentPanel" Spacing="16" Padding="26,18,26,122" MaxWidth="800" HorizontalAlignment="Stretch">
+                        <StackPanel x:Name="SettingsContentPanel" Spacing="16" Padding="24,18,24,122" HorizontalAlignment="Stretch">
                             <StackPanel Spacing="12">
                                 <TextBlock x:Name="SettingsPageTitle" Text="Settings" FontFamily="{StaticResource XmusicDisplayFont}" FontSize="24" FontWeight="Bold" />
 

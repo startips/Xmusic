@@ -255,17 +255,22 @@ public sealed partial class MainWindow
         bool compact = width < 940;
         bool wide = width > 1340;
 
-        SidebarCol.Width = new GridLength(compact ? 196 : (wide ? 236 : 216));
+        double sidebarW = compact ? 196 : (wide ? 236 : 216);
+        SidebarCol.Width = new GridLength(sidebarW);
         LeaderboardSidebarCol.Width = new GridLength(compact ? 176 : (wide ? 236 : 204));
         if (_activeLibraryMode == "playlists")
         {
             LibraryPlaylistsCol.Width = new GridLength(GetLibraryPlaylistsColumnWidth());
         }
 
-        // Standard (1060x660) vs Maximized Widescreen layout tuning
-        var pagePad = compact ? new Thickness(18, 16, 18, 118) : new Thickness(26, 18, 26, 122);
-        SettingsContentPanel.Padding = pagePad;
-        HistoryStatsContentPanel.Padding = pagePad;
+        // Compute symmetrical horizontal centering padding instead of MaxWidth on ScrollViewer child
+        // (avoids WinUI 3 ScrollContentPresenter horizontal offset shift when ViewportWidth > MaxWidth).
+        double stageW = Math.Max(400, width - sidebarW);
+        double basePad = compact ? 18 : 24;
+        double settingsSidePad = Math.Max(basePad, Math.Floor((stageW - 840) * 0.5));
+        double statsSidePad = Math.Max(basePad, Math.Floor((stageW - 940) * 0.5));
+        SettingsContentPanel.Padding = new Thickness(settingsSidePad, 18, settingsSidePad, 122);
+        HistoryStatsContentPanel.Padding = new Thickness(statsSidePad, 18, statsSidePad, 122);
         if (width < 900)
         {
             StatsTrendCol.Width = new GridLength(1, GridUnitType.Star);
