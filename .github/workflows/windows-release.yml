@@ -202,7 +202,19 @@ jobs:
           WORK_DIR="$(mktemp -d)"
           trap 'rm -rf "$WORK_DIR"' EXIT
 
-          gh release download windows-feed --repo "$REPO" --pattern "releases.win-x64-dev.json" --dir "$WORK_DIR" || true
+          HAS_DEV_MANIFEST="$(gh release view windows-feed --repo "$REPO" --json assets --jq '[.assets[] | select(.name == "releases.win-x64-dev.json")] | length' 2>/dev/null || echo 0)"
+          if [[ "${HAS_DEV_MANIFEST:-0}" -gt 0 ]]; then
+            for attempt in 1 2 3; do
+              if gh release download windows-feed --repo "$REPO" --pattern "releases.win-x64-dev.json" --dir "$WORK_DIR" --clobber; then
+                break
+              fi
+              if [[ "$attempt" -eq 3 ]]; then
+                echo "::error::Failed to download existing releases.win-x64-dev.json after 3 attempts; aborting to avoid pruning dev packages."
+                exit 1
+              fi
+              sleep $((attempt * 3))
+            done
+          fi
           cp ./feed-upload/releases.win-x64-stable.json "$WORK_DIR/"
 
           KEEP_LIST="$(python3 windows/scripts/prune_feed.py \
@@ -210,7 +222,25 @@ jobs:
             --manifest "$WORK_DIR/releases.win-x64-dev.json" \
             --max-versions 3)"
 
-          gh release upload windows-feed "$WORK_DIR/releases.win-x64-stable.json" ./feed-upload/*.nupkg --repo "$REPO" --clobber
+          UPLOAD_FILES=("$WORK_DIR/releases.win-x64-stable.json" ./feed-upload/*.nupkg)
+          UPLOAD_OK=0
+          for attempt in 1 2 3 4 5; do
+            if gh release upload windows-feed "${UPLOAD_FILES[@]}" --repo "$REPO" --clobber; then
+              MANIFEST_STATE="$(gh release view windows-feed --repo "$REPO" --json assets --jq '.assets[] | select(.name == "releases.win-x64-stable.json") | .state' 2>/dev/null | head -n 1 || true)"
+              if [[ "$MANIFEST_STATE" == "uploaded" ]]; then
+                UPLOAD_OK=1
+                break
+              fi
+              echo "::warning::releases.win-x64-stable.json state is '${MANIFEST_STATE:-missing}' after upload (attempt ${attempt}/5)."
+            else
+              echo "::warning::gh release upload failed on attempt ${attempt}/5."
+            fi
+            sleep $((attempt * 3))
+          done
+          if [[ "$UPLOAD_OK" -ne 1 ]]; then
+            echo "::error::Failed to upload verified windows-feed stable assets after 5 attempts."
+            exit 1
+          fi
 
           EXISTING_ASSETS="$(gh release view windows-feed --repo "$REPO" --json assets --jq '.assets[].name')"
           while IFS= read -r asset; do
