@@ -69,7 +69,9 @@ public sealed class TrackRowVm : INotifyPropertyChanged
 
     public Visibility IndexVisibility => _isCurrent ? Visibility.Collapsed : Visibility.Visible;
     public Visibility PlayingGlyphVisibility => _isCurrent ? Visibility.Visible : Visibility.Collapsed;
-    public FontWeight TitleFontWeight => _isCurrent ? FontWeights.SemiBold : FontWeights.Medium;
+    public FontWeight TitleFontWeight => _isCurrent
+        ? Microsoft.UI.Text.FontWeights.SemiBold
+        : Microsoft.UI.Text.FontWeights.Medium;
     public string FavoriteGlyph => _isFavorite ? "\uEB52" : "\uEB51";
     public Brush FavoriteBrush => _isFavorite ? FavActiveBrush : FavIdleBrush;
 
@@ -261,7 +263,9 @@ public sealed class LyricLineVm : INotifyPropertyChanged
     }
 
     public double MainFontSize => MainSizes[_distanceTier];
-    public FontWeight MainWeight => _distanceTier == 0 ? FontWeights.Bold : FontWeights.SemiBold;
+    public FontWeight MainWeight => _distanceTier == 0
+        ? Microsoft.UI.Text.FontWeights.Bold
+        : Microsoft.UI.Text.FontWeights.SemiBold;
     public Brush MainForeground => MainBrushes[_distanceTier];
     public Brush SubForeground => SubBrushes[_distanceTier];
     public Visibility ActiveAccentVisibility => _distanceTier == 0 ? Visibility.Visible : Visibility.Collapsed;

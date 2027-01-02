@@ -408,6 +408,12 @@ public sealed partial class MainWindow
                 if (AppWindow.Presenter is OverlappedPresenter p)
                 {
                     p.IsAlwaysOnTop = true;
+                    try
+                    {
+                        p.PreferredMinimumWidth = null;
+                        p.PreferredMinimumHeight = null;
+                    }
+                    catch { }
                 }
                 AppWindow.Resize(new SizeInt32(390, 146));
             }
@@ -416,13 +422,19 @@ public sealed partial class MainWindow
                 MiniPlayerShell.Visibility = Visibility.Collapsed;
                 MainShellGrid.Visibility = Visibility.Visible;
 
-                if (AppWindow.Presenter is OverlappedPresenter p)
-                {
-                    p.IsAlwaysOnTop = false;
-                }
                 int w = Math.Max(900, _savedFullSize.Width);
                 int h = Math.Max(620, _savedFullSize.Height);
                 AppWindow.Resize(new SizeInt32(w, h));
+                if (AppWindow.Presenter is OverlappedPresenter p)
+                {
+                    p.IsAlwaysOnTop = false;
+                    try
+                    {
+                        p.PreferredMinimumWidth = 780;
+                        p.PreferredMinimumHeight = 540;
+                    }
+                    catch { }
+                }
             }
         }
         catch (Exception ex)

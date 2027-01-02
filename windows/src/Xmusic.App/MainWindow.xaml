@@ -9,7 +9,6 @@
 
     <Grid
         x:Name="RootGrid"
-        FontFamily="{StaticResource XmusicBodyFont}"
         KeyDown="OnRootKeyDown"
         AllowDrop="True"
         DragOver="OnRootDragOver"
@@ -576,11 +575,11 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- Dedicated Custom Window Drag Region (spans titlebar cleanly, leaving caption buttons free) -->
+            <!-- Dedicated Custom Window Drag Region (Column 1 only so Ctrl+K & NowPlaying collapse buttons in left 0..224px stay HTCLIENT) -->
             <Border
                 x:Name="TitleBarDragRegion"
                 Grid.Row="0"
-                Grid.ColumnSpan="2"
+                Grid.Column="1"
                 Background="Transparent" />
 
             <!-- Top-Left Brand Identity & Quick Command Trigger (aligned to 40px TitleBar baseline) -->

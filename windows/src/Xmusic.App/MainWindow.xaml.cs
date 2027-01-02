@@ -19,6 +19,7 @@ using Xmusic.Core.Lyric;
 using Xmusic.Core.Models;
 using Xmusic.Core.MusicSdk;
 using Xmusic.Core.Playback;
+using Xmusic.Core.Storage;
 using Xmusic.Core.Theme;
 
 namespace Xmusic.App;
@@ -1203,7 +1204,7 @@ public sealed partial class MainWindow : Window
         ShowToast(AppStrings.T($"Playing next: {track.Name}", $"已加入下一首播放：{track.Name}"));
     }
 
-    private void OnTrackContextMenuOpening(object sender, object e)
+    private void OnTrackContextMenuOpening(object? sender, object e)
     {
         if (sender is not MenuFlyout flyout) return;
         MusicTrack? track = flyout.Items.OfType<MenuFlyoutItem>().FirstOrDefault()?.Tag as MusicTrack;

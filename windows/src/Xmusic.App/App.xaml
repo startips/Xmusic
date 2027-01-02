@@ -10,6 +10,7 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Typography Families aligned with DESIGN.md optical clarity -->
+            <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
             <FontFamily x:Key="XmusicBodyFont">Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
             <FontFamily x:Key="XmusicDisplayFont">Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI</FontFamily>
 
