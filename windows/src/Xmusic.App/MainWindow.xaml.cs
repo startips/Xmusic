@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window
     private readonly VelopackUpdateController _updater = new();
     private readonly DispatcherTimer _tickTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly float[] _spectrumBuf = new float[AudioSpectrumAnalyzer.BandCount];
-    private readonly CancellationTokenSource _watchdogCts = new();
+    private readonly CancellationTokenSource _lifetimeCts = new();
     private long _lastUiHeartbeatMs = Environment.TickCount64;
     private volatile string _lastUiPhase = "Startup";
     private int _lastDisplayedSec = -1;
@@ -50,7 +50,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, (IReadOnlyList<SongListTag> Hot, IReadOnlyList<SongListTagGroup> Groups)> _songListTagsCache = new(StringComparer.OrdinalIgnoreCase);
 
     private List<MusicTrack> _queue = [];
-    private MusicTrack? _currentTrack;
+    private readonly PlaybackSession _playback = new();
+    private MusicTrack? _currentTrack => _playback.Track;
     private ParsedLyrics _parsedLyrics = ParsedLyrics.Empty;
     private int _activeLyricIdx = -1;
     private PlayMode _playMode = PlayMode.ListLoop;
@@ -67,7 +68,6 @@ public sealed partial class MainWindow : Window
     private bool _isPlaying;
     private bool _isNowPlayingOpen;
     private bool _isSyncingUpdateControls;
-    private CancellationTokenSource? _playCts;
     private CancellationTokenSource? _toastCts;
     private string? _loadedSourceName;
     private Style? _accentButtonStyle;
@@ -170,10 +170,26 @@ public sealed partial class MainWindow : Window
         Motion.AttachBouncyPress(UpdatePrimaryBtn, 0.92f);
         Motion.AttachBouncyPress(SidebarUpdatePill, 0.92f);
 
-        _audio.PlaybackStateChanged += playing => DispatcherQueue.TryEnqueue(() => OnPlaybackStateChanged(playing));
-        _audio.TrackEnded += () => DispatcherQueue.TryEnqueue(PlayNextAuto);
-        _audio.PlaybackError += err => DispatcherQueue.TryEnqueue(() =>
+        var dispatcher = DispatcherQueue;
+        _audio.PlaybackStateChanged += (request, playing) => dispatcher.TryEnqueue(() =>
         {
+            if (!_playback.IsCurrent(request)) return;
+            if (playing && _playback.TryStart(request) && _currentTrack is { } track)
+            {
+                try { _playlists?.RecordRecentPlay(track); }
+                catch (Exception ex) { Program.LogCrash("RecordRecentPlay", ex); }
+                _stats?.OnTrackSessionStarted(track.Id);
+            }
+            OnPlaybackStateChanged(playing);
+        });
+        _audio.TrackEnded += request => dispatcher.TryEnqueue(() =>
+        {
+            if (_playback.TryEnd(request)) PlayNextAuto();
+        });
+        _audio.PlaybackError += (request, err) => dispatcher.TryEnqueue(() =>
+        {
+            if (!_playback.IsCurrent(request)) return;
+            OnPlaybackStateChanged(false);
             Program.LogCrash("PlaybackError", new InvalidOperationException(err));
             ShowToast(AppStrings.T($"Playback error: {err}", $"播放出错：{err}"), durationSec: 4.5);
         });
@@ -186,14 +202,15 @@ public sealed partial class MainWindow : Window
             _smtc.PreviousRequested += () => DispatcherQueue.TryEnqueue(PlayPrevious);
         }
 
-        _updater.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshUpdateUi);
+        _updater.StateChanged += () => dispatcher.TryEnqueue(RefreshUpdateUi);
         _tickTimer.Tick += OnProgressTick;
 
         Closed += (_, _) =>
         {
             Program.LogInfo("App", "MainWindow closing");
             SaveWindowBoundsOnClose();
-            _watchdogCts.Cancel();
+            _lifetimeCts.Cancel();
+            _playback.Dispose();
             _tickTimer.Stop();
             _updater.QueueInstallOnQuitIfReady();
             _audio.Dispose();
@@ -215,7 +232,8 @@ public sealed partial class MainWindow : Window
         RefreshUpdateUi();
         StartUiStallWatchdog();
         _updater.StartBackgroundCheckIfNeeded();
-        _ = LoadSavedCustomSourceIfPresentAsync();
+        _ = RunSourceOperationAsync(LoadSavedCustomSourceIfPresentAsync);
+        _syncClient?.StartIfPaired();
         Program.LogInfo("App", $"MainWindow initialized (v{_updater.CurrentVersion}, sdk={_sdk.CoreVersion})");
     }
 
@@ -223,7 +241,7 @@ public sealed partial class MainWindow : Window
     {
         Volatile.Write(ref _lastUiHeartbeatMs, Environment.TickCount64);
         var dq = DispatcherQueue;
-        var ct = _watchdogCts.Token;
+        var ct = _lifetimeCts.Token;
 
         var thread = new Thread(() =>
         {
@@ -961,25 +979,18 @@ public sealed partial class MainWindow : Window
 
     private async Task LoadSavedCustomSourceIfPresentAsync()
     {
-        try
+        // Import the legacy URL only once. An empty persisted pool means the user
+        // removed the last source; do not bring it back on the next launch.
+        if (_storage?.GetItem(UserApiPoolRepository.KeyStore) is null && File.Exists(SavedSourceUrlPath))
         {
-            if (!File.Exists(SavedSourceUrlPath)) return;
             string savedUrl = (await File.ReadAllTextAsync(SavedSourceUrlPath)).Trim();
-            if (string.IsNullOrWhiteSpace(savedUrl)) return;
-            CustomSourceUrlBox.Text = savedUrl;
-            _loadedSourceName = await _sdk.LoadCustomSourceFromUrlAsync(savedUrl);
-            CustomSourceStatusText.Text = AppStrings.T(
-                $"Active custom source: {_loadedSourceName}",
-                $"当前自定义音源：{_loadedSourceName}"
-            );
+            if (!string.IsNullOrWhiteSpace(savedUrl))
+            {
+                await ImportCustomSourceAsync(savedUrl);
+                return;
+            }
         }
-        catch (Exception ex)
-        {
-            CustomSourceStatusText.Text = AppStrings.T(
-                $"Saved source load failed: {ex.Message}",
-                $"已保存音源加载失败：{ex.Message}"
-            );
-        }
+        await LoadAllSavedPoolSourcesAsync();
     }
 
     private async void OnLoadCustomSourceClick(object sender, RoutedEventArgs e)
@@ -987,31 +998,40 @@ public sealed partial class MainWindow : Window
         string url = CustomSourceUrlBox.Text.Trim();
         if (url.Length == 0) return;
 
-        LoadCustomSourceBtn.IsEnabled = false;
-        CustomSourceStatusText.Text = AppStrings.T("Loading custom source script…", "正在加载自定义音源脚本…");
-        try
+        await RunSourceOperationAsync(async () =>
         {
-            var (id, name, script) = await _sdk.FetchCustomSourceScriptAsync(url);
-            _loadedSourceName = await Task.Run(() => _sdk.LoadCustomSourceById(id, name, script, setActive: true));
-            _userApiPool?.AddOrUpdate(id, _loadedSourceName, url, script, setActive: true);
-            _syncClient?.MarkModuleDirty(Xmusic.Core.Sync.SyncModules.UserApis);
-            string? dir = Path.GetDirectoryName(SavedSourceUrlPath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            await File.WriteAllTextAsync(SavedSourceUrlPath, url);
-            CustomSourceStatusText.Text = AppStrings.T(
-                $"Active custom source: {_loadedSourceName}",
-                $"当前自定义音源：{_loadedSourceName}"
-            );
+            await ImportCustomSourceAsync(url);
+            if (_lifetimeCts.IsCancellationRequested) return;
             ShowToast(AppStrings.T($"Loaded source: {_loadedSourceName}", $"已加载音源：{_loadedSourceName}"));
-        }
-        catch (Exception ex)
-        {
-            CustomSourceStatusText.Text = AppStrings.T($"Load failed: {ex.Message}", $"加载失败：{ex.Message}");
-        }
-        finally
-        {
-            LoadCustomSourceBtn.IsEnabled = true;
-        }
+        });
+    }
+
+    private async Task ImportCustomSourceAsync(string url)
+    {
+        if (_userApiPool is null) throw new InvalidOperationException(AppStrings.T("Source storage unavailable", "音源存储不可用"));
+        CustomSourceStatusText.Text = AppStrings.T("Loading custom source script…", "正在加载自定义音源脚本…");
+        var source = await _sdk.FetchCustomSourceScriptAsync(url, _lifetimeCts.Token);
+        var existing = _userApiPool.GetSources().FirstOrDefault(s => s.SourceUrl == url);
+        if (existing is not null) source = source with { Id = existing.Id, AllowShowUpdateAlert = existing.AllowShowUpdateAlert };
+        await Task.Run(() => _sdk.LoadCustomSourceById(source.Id, source.Name, source.Script, setActive: true));
+        if (_lifetimeCts.IsCancellationRequested) return;
+        _userApiPool.AddOrUpdate(source);
+        _failedSources.Remove(source.Id);
+        ShowActiveSource(source);
+    }
+
+    private void ShowActiveSource(StoredUserApiSource source)
+    {
+        _loadedSourceName = source.Name;
+        CustomSourceUrlBox.Text = source.SourceUrl;
+        CustomSourceStatusText.Text = AppStrings.T($"Active custom source: {source.Name}", $"当前自定义音源：{source.Name}");
+        SaveActiveSourcePreference();
+    }
+
+    private void SaveActiveSourcePreference()
+    {
+        _settings = _settings with { ApiSource = _sdk.ActiveCustomSourceId ?? string.Empty };
+        SaveAppSettings(markSyncDirty: SyncSourcesToggle.IsOn);
     }
 
     // MARK: - Playback & Queue
@@ -1038,11 +1058,9 @@ public sealed partial class MainWindow : Window
 
     private async Task PlayTrackAsync(MusicTrack track)
     {
-        _playCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _playCts = cts;
-
-        _currentTrack = track;
+        var request = _playback.Select(track);
+        if (_isPlaying) OnPlaybackStateChanged(false);
+        var stopPrevious = _audio.StopPreviousAsync(request);
         _parsedLyrics = ParsedLyrics.Empty;
         _activeLyricIdx = -1;
         _lastDisplayedSec = -1;
@@ -1050,9 +1068,6 @@ public sealed partial class MainWindow : Window
         _lyricRows.Clear();
         _lastUiPhase = $"PlayTrack:{track.Source}";
         Program.LogInfo("Play", $"Requesting track '{track.Name}' ({track.Source}/{track.Id})");
-        _playlists?.RecordRecentPlay(track);
-        _stats?.OnTrackSessionStarted(track.Id);
-        _lastStatsTickMs = Environment.TickCount64;
         RefreshFavoriteButtonState();
 
         DockTrackTitle.Text = track.Name;
@@ -1070,29 +1085,36 @@ public sealed partial class MainWindow : Window
 
         try { _smtc?.UpdateMetadata(track); } catch { }
 
+        await stopPrevious;
+        if (request.IsCancellationRequested) return;
+        DockTimeText.Text = "00:00 / 00:00";
+        NpElapsedText.Text = NpDurationText.Text = "00:00";
+        DockProgressBar.UpdateState(0, false, !_isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+        NowPlayingProgressBar.UpdateState(0, false, _isNowPlayingOpen, ReadOnlySpan<float>.Empty, 0f);
+
         // Local audio file playback bypasses online SDK URL resolution
         if (!string.IsNullOrWhiteSpace(track.LocalPath) && File.Exists(track.LocalPath))
         {
             DockTrackSubtitle.Text = AppStrings.T($"{track.Singer} · LOCAL", $"{track.Singer} · 本地");
-            _audio.PlayLocalFile(track.LocalPath);
+            _audio.PlayLocalFile(track.LocalPath, request);
             return;
         }
 
         // Fetch lyrics concurrently
-        _ = LoadLyricsForTrackAsync(track, cts.Token);
+        _ = LoadLyricsForTrackAsync(track, request);
 
         try
         {
             var resolved = _userApiPool is not null && _userApiPool.GetSources().Count > 0
-                ? await _userApiPool.ResolveWithFailoverAsync(_sdk, track, _settings.PlayQuality, _settings.AutoSwitchApiSource, _settings.AutoSwitchQuality)
+                ? await _userApiPool.ResolveWithFailoverAsync(_sdk, track, _settings.PlayQuality, _settings.AutoSwitchApiSource, _settings.AutoSwitchQuality, request)
                 : await _sdk.ResolveMusicUrlAsync(track, preferredQuality: _settings.PlayQuality);
-            if (cts.IsCancellationRequested) return;
+            if (request.IsCancellationRequested) return;
             DockTrackSubtitle.Text = $"{track.Singer} · {resolved.Quality.ToUpperInvariant()}";
-            await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, cts.Token);
+            await _audio.PlayUrlAsync(track.Id, resolved.Quality, resolved.Url, request);
         }
         catch (Exception ex)
         {
-            if (cts.IsCancellationRequested) return;
+            if (request.IsCancellationRequested) return;
             Program.LogCrash("PlayTrackAsync", ex);
             DockTrackSubtitle.Text = track.Singer;
             ShowToast(string.IsNullOrEmpty(_loadedSourceName)
@@ -1133,7 +1155,11 @@ public sealed partial class MainWindow : Window
         try { _smtc?.UpdatePlaybackState(playing); } catch { }
         FluidBg.SetState(_isNowPlayingOpen, playing);
 
-        if (playing) _tickTimer.Start();
+        if (playing)
+        {
+            _lastStatsTickMs = Environment.TickCount64;
+            _tickTimer.Start();
+        }
         else
         {
             _tickTimer.Stop();
@@ -1368,7 +1394,7 @@ public sealed partial class MainWindow : Window
         }
         if (_updater.HasAvailableUpdate)
         {
-            await _updater.DownloadPendingUpdateAsync(applyOnQuit: false);
+            await _updater.DownloadPendingUpdateAsync(applyOnQuit: true);
             return;
         }
         await _updater.CheckForUpdatesAsync(userInitiated: true);

@@ -34,20 +34,34 @@ public static class TrackJsonCodec
         if (!string.IsNullOrEmpty(track.CopyrightId)) obj["copyrightId"] = track.CopyrightId;
         if (!string.IsNullOrEmpty(track.LocalPath)) obj["localPath"] = track.LocalPath;
 
-        var meta = new JsonObject();
+        // Android and macOS read these from meta. Keep the flat fields for older Windows clients.
+        var meta = new JsonObject { ["songId"] = track.SongId };
         if (!string.IsNullOrEmpty(track.Img)) meta["picUrl"] = track.Img;
         if (!string.IsNullOrEmpty(track.AlbumName)) meta["albumName"] = track.AlbumName;
+        if (!string.IsNullOrEmpty(track.AlbumId)) meta["albumId"] = track.AlbumId;
+        if (!string.IsNullOrEmpty(track.Hash)) meta["hash"] = track.Hash;
+        if (!string.IsNullOrEmpty(track.StrMediaMid)) meta["strMediaMid"] = track.StrMediaMid;
+        if (!string.IsNullOrEmpty(track.AlbumMid)) meta["albumMid"] = track.AlbumMid;
+        if (!string.IsNullOrEmpty(track.TxSongId)) meta["id"] = track.TxSongId;
+        if (!string.IsNullOrEmpty(track.CopyrightId)) meta["copyrightId"] = track.CopyrightId;
+        if (!string.IsNullOrEmpty(track.LrcUrl)) meta["lrcUrl"] = track.LrcUrl;
+        if (!string.IsNullOrEmpty(track.MrcUrl)) meta["mrcUrl"] = track.MrcUrl;
+        if (!string.IsNullOrEmpty(track.TrcUrl)) meta["trcUrl"] = track.TrcUrl;
         if (track.SafeQualities.Count > 0)
         {
             var qArr = new JsonArray();
+            var qMap = new JsonObject();
             foreach (var q in track.SafeQualities)
             {
-                var qObj = new JsonObject { ["type"] = q.Type };
+                var qObj = new JsonObject();
                 if (!string.IsNullOrEmpty(q.Size)) qObj["size"] = q.Size;
                 if (!string.IsNullOrEmpty(q.Hash)) qObj["hash"] = q.Hash;
+                qMap[q.Type] = qObj.DeepClone();
+                qObj["type"] = q.Type;
                 qArr.Add((JsonNode)qObj);
             }
             meta["qualitys"] = qArr;
+            meta["_qualitys"] = qMap;
             obj["qualities"] = qArr.DeepClone();
         }
         obj["meta"] = meta;
@@ -74,21 +88,42 @@ public static class TrackJsonCodec
         if (id.Length == 0 || name.Length == 0) return null;
 
         string source = GetStr(obj["source"]) ?? "wy";
-        string songId = GetStr(obj["songId"]) ?? GetStr(obj["songmid"]) ?? id;
         string singer = GetStr(obj["singer"]) ?? string.Empty;
         var meta = obj["meta"] as JsonObject;
-        string albumName = GetStr(obj["albumName"]) ?? GetStr(meta?["albumName"]) ?? string.Empty;
-        string? albumId = GetStr(obj["albumId"]) ?? GetStr(meta?["albumId"]);
+        string prefix = source + "_";
+        string? songId = GetStr(meta?["songId"]);
+        // Earlier Windows imports sometimes persisted the full prefixed id as songId.
+        if (songId is null)
+        {
+            songId = GetStr(obj["songId"]) ?? GetStr(obj["songmid"]) ?? id;
+            if (songId == id && id.StartsWith(prefix, StringComparison.Ordinal) && id.Length > prefix.Length)
+                songId = id[prefix.Length..];
+        }
+        string albumName = GetStr(meta?["albumName"]) ?? GetStr(obj["albumName"]) ?? string.Empty;
+        string? albumId = GetStr(meta?["albumId"]) ?? GetStr(obj["albumId"]);
         string interval = GetStr(obj["interval"]) ?? "00:00";
         double duration = GetDouble(obj["duration"], 0);
-        string? img = GetStr(obj["img"]) ?? GetStr(meta?["picUrl"]);
-        string? hash = GetStr(obj["hash"]) ?? GetStr(meta?["hash"]);
-        string? strMediaMid = GetStr(obj["strMediaMid"]) ?? GetStr(meta?["strMediaMid"]);
-        string? copyrightId = GetStr(obj["copyrightId"]) ?? GetStr(meta?["copyrightId"]);
+        if (!double.IsFinite(duration) || duration <= 0)
+        {
+            duration = 0;
+            var parts = interval.Split(':');
+            if (parts.Length is 2 or 3)
+            {
+                foreach (string part in parts)
+                {
+                    if (!int.TryParse(part, out int n) || n < 0) { duration = 0; break; }
+                    duration = duration * 60 + n;
+                }
+            }
+        }
+        string? img = GetStr(meta?["picUrl"]) ?? GetStr(obj["img"]);
+        string? hash = GetStr(meta?["hash"]) ?? GetStr(obj["hash"]);
+        string? strMediaMid = GetStr(meta?["strMediaMid"]) ?? GetStr(obj["strMediaMid"]);
+        string? copyrightId = GetStr(meta?["copyrightId"]) ?? GetStr(obj["copyrightId"]);
         string? localPath = GetStr(obj["localPath"]);
 
         List<QualityInfo>? qualities = null;
-        var qArr = (obj["qualities"] as JsonArray) ?? (meta?["qualitys"] as JsonArray);
+        var qArr = (meta?["qualitys"] as JsonArray) ?? (obj["qualities"] as JsonArray);
         if (qArr is { Count: > 0 })
         {
             qualities = new List<QualityInfo>(qArr.Count);
@@ -99,9 +134,17 @@ public static class TrackJsonCodec
                     string? qType = GetStr(qObj["type"]);
                     if (!string.IsNullOrEmpty(qType))
                     {
-                        qualities.Add(new QualityInfo(qType, GetStr(qObj["size"]), GetStr(qObj["hash"])));
+                        qualities.Add(ReadQuality(qType, qObj));
                     }
                 }
+            }
+        }
+        else if (meta?["_qualitys"] is JsonObject qMap)
+        {
+            qualities = [];
+            foreach (var (type, value) in qMap)
+            {
+                if (value is JsonObject q && type.Length > 0) qualities.Add(ReadQuality(type, q));
             }
         }
 
@@ -120,12 +163,24 @@ public static class TrackJsonCodec
             Hash: hash,
             StrMediaMid: strMediaMid,
             CopyrightId: copyrightId,
-            LocalPath: localPath
+            LocalPath: localPath,
+            AlbumMid: GetStr(meta?["albumMid"]) ?? GetStr(obj["albumMid"]),
+            TxSongId: GetStr(meta?["id"]) ?? GetStr(obj["txSongId"]),
+            LrcUrl: GetStr(meta?["lrcUrl"]) ?? GetStr(obj["lrcUrl"]),
+            MrcUrl: GetStr(meta?["mrcUrl"]) ?? GetStr(obj["mrcUrl"]),
+            TrcUrl: GetStr(meta?["trcUrl"]) ?? GetStr(obj["trcUrl"])
         );
     }
 
-    private static string? GetStr(JsonNode? node) =>
-        node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+    private static QualityInfo ReadQuality(string type, JsonObject obj) =>
+        new(type == "flac32bit" ? "flac24bit" : type, GetStr(obj["size"]), GetStr(obj["hash"]));
+
+    private static string? GetStr(JsonNode? node)
+    {
+        if (node is not JsonValue v) return null;
+        if (v.TryGetValue<string>(out var s)) return string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+        return v.GetValueKind() == JsonValueKind.Number ? v.ToJsonString() : null;
+    }
 
     private static double GetDouble(JsonNode? node, double fallback)
     {
@@ -152,6 +207,9 @@ public sealed class XmusicStorageEngine : IDisposable
     public const int InlineMaxChars = 262_144;
 
     private readonly object _lock = new();
+    // Serialize a repository mutation and its change notification with sync snapshot/commit.
+    // Network operations must never hold this lock.
+    internal object MutationLock { get; } = new();
     private readonly SqliteConnection _conn;
     private readonly string _blobDir;
     private long _blobSeq;

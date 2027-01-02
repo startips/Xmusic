@@ -9,6 +9,7 @@ using Windows.UI;
 using Xmusic.App.Localization;
 using Xmusic.App.Models;
 using Xmusic.Core.Models;
+using Xmusic.Core.MusicSdk;
 using Xmusic.Core.Playback;
 using Xmusic.Core.Storage;
 using Xmusic.Core.Sync;
@@ -23,6 +24,7 @@ public sealed partial class MainWindow
     private ListeningStatsRepository? _stats;
     private XmusicSyncClient? _syncClient;
     private AppSettings _settings = new();
+    private AppSettings _settingsBaseline = new();
     private string _activeLibraryListId = PlaylistRepository.ListIdLove;
     private string _activeLibraryMode = "favorites"; // "favorites" | "local" | "playlists"
     private bool _isSyncingSettingsControls;
@@ -41,48 +43,51 @@ public sealed partial class MainWindow
         UserPlaylistsList.ItemsSource = _userPlaylistRows;
         StatsTopArtistsList.ItemsSource = _topArtistRows;
         StatsRecentList.ItemsSource = _historyRecentRows;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(SyncSourcesToggle, SyncSourcesLabel);
 
         try
         {
             _storage = new XmusicStorageEngine(Program.AppDataDir);
             _playlists = new PlaylistRepository(_storage);
             _stats = new ListeningStatsRepository(_storage);
+            _userApiPool = new UserApiPoolRepository(_storage);
 
             string? rawSettings = _storage.GetItem(SettingsCodec.KeySetting);
-            _settings = SettingsCodec.ParseSettingsJson(rawSettings);
+            _settings = _settingsBaseline = SettingsCodec.ParseSettingsJson(rawSettings);
 
             var tokenStore = new WindowsDpapiSyncTokenStore(Program.AppDataDir);
+            var dispatcher = DispatcherQueue;
             _syncClient = new XmusicSyncClient(
                 _storage,
                 _playlists,
                 _stats,
                 tokenStore,
                 getSettings: () => _settings,
-                applySettings: (next, _) => DispatcherQueue.TryEnqueue(() =>
+                applySettings: (_, _) => dispatcher.TryEnqueue(() =>
                 {
-                    _settings = next;
+                    if (_lifetimeCts.IsCancellationRequested || _storage is null) return;
+                    _settings = _settingsBaseline = SettingsCodec.ParseSettingsJson(_storage.GetItem(SettingsCodec.KeySetting));
                     ApplyLoadedSettingsToUi();
                 }),
-                exportUserApis: () => _userApiPool?.ExportSyncPayload() ?? new System.Text.Json.Nodes.JsonObject(),
-                applyUserApis: payload => _userApiPool?.ApplyRemotePayload(payload)
+                exportUserApis: _userApiPool.ExportSyncPayload,
+                applyUserApis: payload =>
+                {
+                    _userApiPool.ApplyRemotePayload(payload);
+                    dispatcher.TryEnqueue(() => _ = RunSourceOperationAsync(LoadAllSavedPoolSourcesAsync));
+                }
             );
 
-            _playlists.PlaylistsChanged += () => DispatcherQueue.TryEnqueue(() =>
+            _playlists.PlaylistsChanged += () => dispatcher.TryEnqueue(() =>
             {
                 RefreshLibraryView();
                 RefreshFavoriteButtonState();
             });
-            _playlists.LocalPlaylistMutated += () => _syncClient?.MarkModuleDirty(SyncModules.Playlists);
-            _stats.StatsChanged += () =>
-            {
-                _syncClient?.MarkModuleDirty(SyncModules.ListeningStats);
-                DispatcherQueue.TryEnqueue(() => RefreshHistoryStatsView(force: false));
-            };
-            _syncClient.StateChanged += snap => DispatcherQueue.TryEnqueue(() => RefreshSyncUi(snap));
+            _stats.StatsChanged += () => dispatcher.TryEnqueue(() => RefreshHistoryStatsView(force: false));
+            _userApiPool.LocalSourcesMutated += () => _syncClient.MarkModuleDirty(SyncModules.UserApis);
+            _syncClient.StateChanged += snap => dispatcher.TryEnqueue(() => RefreshSyncUi(snap));
 
             ApplyLoadedSettingsToUi();
             RefreshSyncUi(_syncClient.Snapshot);
-            _syncClient.StartIfPaired();
         }
         catch (Exception ex)
         {
@@ -101,12 +106,16 @@ public sealed partial class MainWindow
         if (_storage is null) return;
         try
         {
-            string? existing = _storage.GetItem(SettingsCodec.KeySetting);
-            string merged = SettingsCodec.MergeSettingsJson(existing, _settings);
-            _storage.SetItem(SettingsCodec.KeySetting, merged);
-            if (markSyncDirty)
+            if (_syncClient is not null)
             {
-                _syncClient?.MarkModuleDirty(SyncModules.Settings);
+                _settings = _settingsBaseline = _syncClient.SaveSettings(_settings, markSyncDirty, _settingsBaseline);
+            }
+            else
+            {
+                string? raw = _storage.GetItem(SettingsCodec.KeySetting);
+                string merged = SettingsCodec.MergeSettingsDeltaJson(raw, _settingsBaseline, _settings);
+                _storage.SetItem(SettingsCodec.KeySetting, merged);
+                _settings = _settingsBaseline = SettingsCodec.ParseSettingsJson(merged);
             }
         }
         catch (Exception ex)
@@ -128,6 +137,8 @@ public sealed partial class MainWindow
             // Audio & Motion preferences
             _playMode = _settings.WinPlayMode;
             UpdatePlayModeIcon();
+            AutoFailoverToggle.IsOn = _settings.AutoSwitchApiSource;
+            SyncSourcesToggle.IsOn = _syncClient?.IsModuleEnabled(SyncModules.UserApis) == true;
             WasapiExclusiveToggle.IsOn = _settings.WinWasapiExclusive;
             _audio.SetOutputConfiguration(_settings.WinOutputDeviceId, _settings.WinWasapiExclusive);
 
@@ -677,6 +688,7 @@ public sealed partial class MainWindow
         CustomSourceUrlBox.PlaceholderText = AppStrings.T("Paste custom source script URL (https://…)", "粘贴自定义音源脚本 URL（https://…）");
         LoadCustomSourceBtn.Content = AppStrings.T("Load Source", "加载音源");
         AutoFailoverRowLabel.Text = AppStrings.T("Auto-failover across backup sources & quality tiers", "自动故障切换备用音源与音质降级");
+        ActivateCustomSourceBtn.Content = AppStrings.T("Set as Active", "设为主音源");
         RemoveCustomSourceBtn.Content = AppStrings.T("Remove Selected Source", "移除所选音源");
         InitSdkStatus();
         RefreshCustomSourcesUi();
@@ -693,6 +705,7 @@ public sealed partial class MainWindow
         VolumeNormRowLabel.Text = AppStrings.T("Adaptive Loudness Normalization", "自适应响度均衡");
 
         CloudSyncCardTitle.Text = AppStrings.T("Cloud Sync & Backup (6 Modules)", "6 模块双向云同步与备份");
+        SyncSourcesLabel.Text = AppStrings.T("Sync custom source scripts and subscription URLs with trusted devices", "与受信任的设备同步自定义音源脚本和订阅链接");
         SyncServerUrlBox.PlaceholderText = AppStrings.T("https://sync.example.com", "同步服务器地址（https://…）");
         SyncSecretBox.PlaceholderText = AppStrings.T("Pair code / key", "配对密钥 / 口令");
         SyncDeviceNameBox.PlaceholderText = AppStrings.T("Device name", "设备名称");
@@ -731,6 +744,7 @@ public sealed partial class MainWindow
         ToggleSwitch[] toggles =
         [
             AutoFailoverToggle,
+            SyncSourcesToggle,
             EqEnabledToggle,
             VolumeNormToggle,
             DesktopLyricsToggle,
@@ -842,6 +856,12 @@ public sealed partial class MainWindow
 
     // MARK: - 6-Module Cloud Sync & Full Backup
 
+    private void OnSyncSourcesToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncingSettingsControls || _syncClient is null) return;
+        _syncClient.SetModuleEnabled(SyncModules.UserApis, SyncSourcesToggle.IsOn);
+    }
+
     private async void OnSyncPairClick(object sender, RoutedEventArgs e)
     {
         if (_syncClient is null) return;
@@ -849,8 +869,11 @@ public sealed partial class MainWindow
         try
         {
             await _syncClient.PairAsync(SyncServerUrlBox.Text, SyncSecretBox.Password, SyncDeviceNameBox.Text);
+            if (!_syncClient.IsPaired) return;
             SyncSecretBox.Password = string.Empty;
-            ShowToast(AppStrings.T("Paired & synced with cloud server", "云同步配对并同步成功"));
+            ShowToast(_syncClient.Snapshot.LastError is { } error
+                ? AppStrings.T($"Paired, but sync failed: {error}", $"已配对，同步失败：{error}")
+                : AppStrings.T("Paired & synced with cloud server", "云同步配对并同步成功"));
         }
         catch (Exception ex)
         {
@@ -870,7 +893,13 @@ public sealed partial class MainWindow
             return;
         }
         await _syncClient.SyncAllAsync();
-        ShowToast(AppStrings.T("Cloud sync completed", "云同步完成"));
+        if (!_syncClient.IsPaired) return;
+        var state = _syncClient.Snapshot;
+        ShowToast(state.LastError is { } error
+            ? AppStrings.T($"Cloud sync failed: {error}", $"云同步失败：{error}")
+            : state.StatsRequirePairing
+                ? AppStrings.T("Other modules synced. Pair again to sync listening stats.", "其他模块已同步。请重新配对以同步听歌统计。")
+                : AppStrings.T("Cloud sync completed", "云同步完成"));
     }
 
     private void OnSyncUnpairClick(object sender, RoutedEventArgs e)
@@ -893,8 +922,11 @@ public sealed partial class MainWindow
             ? DateTimeOffset.FromUnixTimeMilliseconds(snap.LastSyncAt).ToLocalTime().ToString("HH:mm:ss")
             : "-";
         string err = string.IsNullOrEmpty(snap.LastError) ? string.Empty : $" · {snap.LastError}";
+        string migration = snap.StatsRequirePairing ? AppStrings.T(
+            "\nListening stats are saved locally. Pair again to keep the previous device’s cloud history and sync new plays.",
+            "\n旧版听歌统计已保留。请重新配对以保留云端历史并同步新增播放，其他模块照常同步。") : string.Empty;
         string devCount = AppStrings.T($"{snap.DeviceCount} devices", $"{snap.DeviceCount} 台设备");
-        SyncStatusText.Text = $"{snap.ServerUrl} ({snap.DeviceName}) · {conn} · {devCount} · {synced}{err}";
+        SyncStatusText.Text = $"{snap.ServerUrl} ({snap.DeviceName}) · {conn} · {devCount} · {synced}{err}{migration}";
         if (string.IsNullOrWhiteSpace(SyncServerUrlBox.Text)) SyncServerUrlBox.Text = snap.ServerUrl;
         if (string.IsNullOrWhiteSpace(SyncDeviceNameBox.Text)) SyncDeviceNameBox.Text = snap.DeviceName;
         SyncNowBtn.IsEnabled = !snap.IsSyncing;
@@ -943,11 +975,18 @@ public sealed partial class MainWindow
                 return;
             }
             string json = File.ReadAllText(latest.FullName);
-            var (plCount, _) = BackupCodec.ImportBackupJson(json, _storage, _playlists, _stats, (restored, _) =>
-            {
-                _settings = restored;
-                ApplyLoadedSettingsToUi();
-            });
+            var (plCount, _) = BackupCodec.ImportBackupJson(
+                json,
+                _storage,
+                _playlists,
+                _stats,
+                onSettingsRestored: (restored, _) =>
+                {
+                    _settings = _settingsBaseline = restored;
+                    ApplyLoadedSettingsToUi();
+                },
+                tasteProfile: _tasteProfile,
+                syncClient: _syncClient);
             RefreshLibraryView();
             RefreshHistoryStatsView(force: true);
             ShowToast(AppStrings.T($"Restored {plCount} playlists from {latest.Name}", $"已从 {latest.Name} 恢复 {plCount} 个歌单"));

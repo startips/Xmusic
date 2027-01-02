@@ -34,15 +34,15 @@ public sealed class WasapiAudioBackend : IDisposable
     private bool _exclusiveMode;
     private float _volume = 0.85f;
     private DspParameters _dspParams = DspParameters.Flat;
-    private long _loadToken;
+    private CancellationToken _outputRequest;
     private long _positionBits;
     private long _durationBits;
     private volatile bool _isPlaying;
     private volatile bool _disposed;
 
-    public event Action<bool>? PlaybackStateChanged;
-    public event Action? TrackEnded;
-    public event Action<string>? PlaybackError;
+    public event Action<CancellationToken, bool>? PlaybackStateChanged;
+    public event Action<CancellationToken>? TrackEnded;
+    public event Action<CancellationToken, string>? PlaybackError;
     public event Action? OutputDevicesChanged;
 
     public AudioSpectrumAnalyzer Spectrum => _spectrum;
@@ -125,57 +125,51 @@ public sealed class WasapiAudioBackend : IDisposable
 
     public async Task PlayUrlAsync(string trackId, string quality, string url, CancellationToken ct)
     {
-        long token = Interlocked.Increment(ref _loadToken);
+        if (_disposed || ct.IsCancellationRequested) return;
         string cacheKey = AudioStreamCache.MakeKey(trackId, quality);
         _streamCache.MarkActive(cacheKey);
 
         try
         {
             string localFile = await _streamCache.GetOrDownloadAsync(cacheKey, url, ct).ConfigureAwait(false);
-            if (token != Interlocked.Read(ref _loadToken) || ct.IsCancellationRequested)
+            if (_disposed || ct.IsCancellationRequested)
             {
                 _streamCache.UnmarkActive(cacheKey);
                 return;
             }
 
-            await StartLocalFileAsync(localFile, cacheKey, token).ConfigureAwait(false);
+            await Task.Run(() => StartLocalFileAsync(localFile, cacheKey, ct)).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             _streamCache.UnmarkActive(cacheKey);
         }
         catch (Exception ex)
         {
             _streamCache.UnmarkActive(cacheKey);
-            if (token == Interlocked.Read(ref _loadToken))
+            if (!_disposed && !ct.IsCancellationRequested)
             {
-                PlaybackError?.Invoke(ex.Message);
+                PlaybackError?.Invoke(ct, ex.Message);
             }
         }
     }
 
-    public void PlayLocalFile(string filePath)
+    public void PlayLocalFile(string filePath, CancellationToken request)
     {
-        long token = Interlocked.Increment(ref _loadToken);
-        _ = Task.Run(() => StartLocalFileAsync(filePath, cacheKey: null, token));
+        _ = Task.Run(() => StartLocalFileAsync(filePath, cacheKey: null, request));
     }
 
-    private async Task StartLocalFileAsync(string filePath, string? cacheKey, long token)
+    private async Task StartLocalFileAsync(string filePath, string? cacheKey, CancellationToken request)
     {
         await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        MediaFoundationReader? reader = null;
+        WasapiOut? output = null;
+        bool attached = false;
         try
         {
-            if (_disposed || token != Interlocked.Read(ref _loadToken))
-            {
-                if (cacheKey is not null) _streamCache.UnmarkActive(cacheKey);
-                return;
-            }
-
-            // Tear down previous output completely OUTSIDE _stateLock to prevent any
-            // PlaybackStopped / UI-thread deadlock.
+            if (_disposed || request.IsCancellationRequested) return;
             DetachAndDisposeActive();
-
-            var reader = new MediaFoundationReader(filePath);
+            reader = new MediaFoundationReader(filePath);
             double totalDuration = Math.Max(0.0, reader.TotalTime.TotalSeconds);
             ISampleProvider sampleProvider = reader.ToSampleProvider();
             if (sampleProvider.WaveFormat.Channels == 1)
@@ -185,14 +179,16 @@ public sealed class WasapiAudioBackend : IDisposable
 
             _dsp.Configure(sampleProvider.WaveFormat.SampleRate, _dspParams);
             _dsp.ResetState();
-            var dspProvider = new DspSpectrumSampleProvider(reader, sampleProvider, _dsp, _spectrum, SetPositionSeconds)
+            var dspProvider = new DspSpectrumSampleProvider(reader, sampleProvider, _dsp, _spectrum, seconds =>
+            {
+                if (!request.IsCancellationRequested) SetPositionSeconds(seconds);
+            })
             {
                 Volume = _volume,
             };
 
             MMDevice? device = ResolveDevice();
             var shareMode = _exclusiveMode ? AudioClientShareMode.Exclusive : AudioClientShareMode.Shared;
-            WasapiOut output;
             try
             {
                 output = device is not null
@@ -200,55 +196,55 @@ public sealed class WasapiAudioBackend : IDisposable
                     : new WasapiOut(shareMode, useEventSync: true, latency: 80);
                 output.Init(dspProvider);
             }
-            catch when (_exclusiveMode)
+            catch when (shareMode == AudioClientShareMode.Exclusive && !request.IsCancellationRequested)
             {
+                try { output?.Dispose(); } catch { }
                 output = device is not null
                     ? new WasapiOut(device, AudioClientShareMode.Shared, useEventSync: true, latency: 80)
                     : new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 80);
                 output.Init(dspProvider);
             }
 
-            // Re-check cancellation before committing
-            if (_disposed || token != Interlocked.Read(ref _loadToken))
-            {
-                try { output.Dispose(); } catch { }
-                try { reader.Dispose(); } catch { }
-                if (cacheKey is not null) _streamCache.UnmarkActive(cacheKey);
-                return;
-            }
-
-            EventHandler<StoppedEventArgs> stoppedHandler = (_, args) => OnWasapiPlaybackStopped(token, args);
+            EventHandler<StoppedEventArgs> stoppedHandler = (_, args) => OnWasapiPlaybackStopped(request, args);
             output.PlaybackStopped += stoppedHandler;
-
-            SetDurationSeconds(totalDuration);
-            SetPositionSeconds(0.0);
-
+            string? deviceId = device?.ID;
             lock (_stateLock)
             {
+                if (_disposed || request.IsCancellationRequested) return;
+                SetDurationSeconds(totalDuration);
+                SetPositionSeconds(0.0);
                 _reader = reader;
+                _outputRequest = request;
                 _dspProvider = dspProvider;
                 _output = output;
                 _stoppedHandler = stoppedHandler;
                 _activeCacheKey = cacheKey;
-                _activeDeviceId = device?.ID;
+                _activeDeviceId = deviceId;
                 _isPlaying = true;
+                attached = true;
             }
 
             output.Play();
             Program.LogInfo("Audio", $"Started playback ({Path.GetFileName(filePath)}, dur={totalDuration:F1}s, sr={sampleProvider.WaveFormat.SampleRate}Hz)");
-            PlaybackStateChanged?.Invoke(true);
+            PlaybackStateChanged?.Invoke(request, true);
         }
         catch (Exception ex)
         {
-            if (cacheKey is not null) _streamCache.UnmarkActive(cacheKey);
-            Program.LogCrash("WasapiAudioBackend.StartLocalFileAsync", ex);
-            if (token == Interlocked.Read(ref _loadToken))
+            if (attached) DetachAndDisposeActive();
+            if (!_disposed && !request.IsCancellationRequested)
             {
-                PlaybackError?.Invoke(ex.Message);
+                Program.LogCrash("WasapiAudioBackend.StartLocalFileAsync", ex);
+                PlaybackError?.Invoke(request, ex.Message);
             }
         }
         finally
         {
+            if (!attached)
+            {
+                try { output?.Dispose(); } catch { }
+                try { reader?.Dispose(); } catch { }
+                if (cacheKey is not null) _streamCache.UnmarkActive(cacheKey);
+            }
             _lifecycleGate.Release();
         }
     }
@@ -262,16 +258,21 @@ public sealed class WasapiAudioBackend : IDisposable
     public void Pause()
     {
         WasapiOut? output;
-        lock (_stateLock) { output = _output; }
-        if (output is null) return;
+        CancellationToken request;
+        lock (_stateLock) { output = _output; request = _outputRequest; }
+        if (output is null || request.IsCancellationRequested) return;
 
         try
         {
             if (output.PlaybackState == PlaybackState.Playing)
             {
                 output.Pause();
-                _isPlaying = false;
-                PlaybackStateChanged?.Invoke(false);
+                lock (_stateLock)
+                {
+                    if (_output != output || request.IsCancellationRequested) return;
+                    _isPlaying = false;
+                }
+                PlaybackStateChanged?.Invoke(request, false);
             }
         }
         catch (Exception ex)
@@ -283,16 +284,21 @@ public sealed class WasapiAudioBackend : IDisposable
     public void Resume()
     {
         WasapiOut? output;
-        lock (_stateLock) { output = _output; }
-        if (output is null) return;
+        CancellationToken request;
+        lock (_stateLock) { output = _output; request = _outputRequest; }
+        if (output is null || request.IsCancellationRequested) return;
 
         try
         {
             if (output.PlaybackState != PlaybackState.Playing)
             {
                 output.Play();
-                _isPlaying = true;
-                PlaybackStateChanged?.Invoke(true);
+                lock (_stateLock)
+                {
+                    if (_output != output || request.IsCancellationRequested) return;
+                    _isPlaying = true;
+                }
+                PlaybackStateChanged?.Invoke(request, true);
             }
         }
         catch (Exception ex)
@@ -304,59 +310,64 @@ public sealed class WasapiAudioBackend : IDisposable
     public void Seek(double seconds)
     {
         DspSpectrumSampleProvider? provider;
-        lock (_stateLock) { provider = _dspProvider; }
-        if (provider is null) return;
+        CancellationToken request;
+        lock (_stateLock) { provider = _dspProvider; request = _outputRequest; }
+        if (provider is null || request.IsCancellationRequested) return;
 
         double dur = DurationSeconds;
         double clamped = Math.Clamp(seconds, 0.0, Math.Max(0.0, dur - 0.1));
         SetPositionSeconds(clamped);
 
         // Execute COM seek on threadpool so UI thread is never blocked by Media Foundation I/O
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
+            await _lifecycleGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                provider.SeekSeconds(clamped);
+                if (!_disposed && !request.IsCancellationRequested) provider.SeekSeconds(clamped);
             }
             catch (Exception ex)
             {
                 Program.LogCrash("WasapiAudioBackend.Seek", ex);
             }
-        });
-    }
-
-    public void Stop()
-    {
-        Interlocked.Increment(ref _loadToken);
-        _ = Task.Run(async () =>
-        {
-            await _lifecycleGate.WaitAsync().ConfigureAwait(false);
-            try { DetachAndDisposeActive(); }
             finally { _lifecycleGate.Release(); }
         });
-        _isPlaying = false;
-        PlaybackStateChanged?.Invoke(false);
     }
 
-    private void OnWasapiPlaybackStopped(long token, StoppedEventArgs args)
+    public Task StopPreviousAsync(CancellationToken request) => Task.Run(async () =>
     {
-        if (token != Interlocked.Read(ref _loadToken)) return;
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_disposed || request.IsCancellationRequested) return;
+            DetachAndDisposeActive();
+            SetDurationSeconds(0);
+            SetPositionSeconds(0);
+        }
+        finally { _lifecycleGate.Release(); }
+    });
 
-        _isPlaying = false;
+    private void OnWasapiPlaybackStopped(CancellationToken request, StoppedEventArgs args)
+    {
+        lock (_stateLock)
+        {
+            if (_disposed || request.IsCancellationRequested || request != _outputRequest) return;
+            _isPlaying = false;
+        }
         double dur = DurationSeconds;
         double pos = PositionSeconds;
         bool reachedEnd = args.Exception is null && dur > 0.5 && (dur - pos) <= 1.0;
 
         Program.LogInfo("Audio", $"PlaybackStopped (pos={pos:F1}/{dur:F1}s, reachedEnd={reachedEnd}, err={args.Exception?.Message ?? "none"})");
-        PlaybackStateChanged?.Invoke(false);
+        PlaybackStateChanged?.Invoke(request, false);
 
         if (args.Exception is not null)
         {
-            PlaybackError?.Invoke(args.Exception.Message);
+            PlaybackError?.Invoke(request, args.Exception.Message);
         }
         else if (reachedEnd)
         {
-            TrackEnded?.Invoke();
+            TrackEnded?.Invoke(request);
         }
     }
 
@@ -392,10 +403,12 @@ public sealed class WasapiAudioBackend : IDisposable
             oldCacheKey = _activeCacheKey;
 
             _output = null;
+            _outputRequest = default;
             _stoppedHandler = null;
             _reader = null;
             _dspProvider = null;
             _activeCacheKey = null;
+            _activeDeviceId = null;
         }
 
         if (oldOutput is not null)
@@ -435,7 +448,6 @@ public sealed class WasapiAudioBackend : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Interlocked.Increment(ref _loadToken);
         try { MediaDevice.DefaultAudioRenderDeviceChanged -= OnDefaultRenderDeviceChanged; } catch { }
         DetachAndDisposeActive();
         try { _deviceEnumerator.Dispose(); } catch { }

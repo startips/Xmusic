@@ -197,7 +197,8 @@ public sealed record SyncStateSnapshot(
     bool IsSyncing,
     long LastSyncAt,
     int DeviceCount,
-    string? LastError
+    string? LastError,
+    bool StatsRequirePairing = false
 );
 
 /// <summary>
@@ -230,6 +231,20 @@ public sealed class XmusicSyncClient : IDisposable
     private readonly Func<JsonObject>? _exportUserApis;
     private readonly Action<JsonObject>? _applyUserApis;
     private readonly SemaphoreSlim _syncLock = new(1, 1);
+    private object Gate => _storage.MutationLock;
+    private bool StatsRequirePairing => _deviceId.Length > 0 && _stats.LegacyDeviceId == _deviceId;
+    private readonly Dictionary<string, long> _edits = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _moduleChanges = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _delays = new(StringComparer.Ordinal);
+    private CancellationTokenSource _session = new();
+    private long? _statsEpoch;
+    private JsonObject? _initialSettings;
+    private int _pairAttempt;
+
+    internal HttpClient Http { get; init; } = SharedHttp;
+    internal bool EnableWebSocket { get; init; } = true;
+    internal TimeSpan UploadDelay { get; init; } = TimeSpan.FromSeconds(1.5);
+    internal TimeSpan StatsUploadDelay { get; init; } = TimeSpan.FromSeconds(15);
 
     private string _serverUrl = string.Empty;
     private string _serverName = string.Empty;
@@ -245,20 +260,29 @@ public sealed class XmusicSyncClient : IDisposable
     private bool _isSyncing;
     private string? _lastError;
 
-    private CancellationTokenSource? _wsCts;
+    private bool _wsStarted;
     private bool _disposed;
 
     public event Action<SyncStateSnapshot>? StateChanged;
+    public event Action<string>? DislikeRulesReceived;
 
-    public bool IsPaired =>
-        !string.IsNullOrWhiteSpace(_serverUrl)
-        && !string.IsNullOrWhiteSpace(_deviceId)
-        && !string.IsNullOrWhiteSpace(_token);
+    public bool IsPaired
+    {
+        get
+        {
+            lock (Gate) return !_disposed && !string.IsNullOrWhiteSpace(_serverUrl)
+                && !string.IsNullOrWhiteSpace(_deviceId) && !string.IsNullOrWhiteSpace(_token);
+        }
+    }
 
-    public SyncStateSnapshot Snapshot => new(
-        IsPaired, _serverUrl, _serverName, _deviceId, _deviceName,
-        _isConnected, _isSyncing, _lastSyncAt, _deviceCount, _lastError
-    );
+    public SyncStateSnapshot Snapshot
+    {
+        get
+        {
+            lock (Gate) return new(IsPaired, _serverUrl, _serverName, _deviceId, _deviceName,
+                _isConnected, _isSyncing, _lastSyncAt, _deviceCount, _lastError, StatsRequirePairing);
+        }
+    }
 
     public XmusicSyncClient(
         XmusicStorageEngine storage,
@@ -279,6 +303,53 @@ public sealed class XmusicSyncClient : IDisposable
         _exportUserApis = exportUserApis;
         _applyUserApis = applyUserApis;
         LoadConfig();
+        _playlists.LocalPlaylistMutated += OnPlaylistsChanged;
+        _stats.LocalStatsMutated += OnLocalStatsChanged;
+    }
+
+    private void OnPlaylistsChanged() => MarkModuleDirty(SyncModules.Playlists);
+    private void OnLocalStatsChanged() => MarkModuleDirty(SyncModules.ListeningStats);
+
+    public AppSettings SaveSettings(AppSettings settings, bool markSyncDirty, AppSettings? previous = null)
+    {
+        lock (Gate)
+        {
+            if (_disposed) return settings;
+            string? existing = _storage.GetItem(SettingsCodec.KeySetting);
+            string merged = previous is not null
+                ? SettingsCodec.MergeSettingsDeltaJson(existing, previous, settings)
+                : SettingsCodec.MergeSettingsJson(existing, settings);
+            _storage.SetItem(SettingsCodec.KeySetting, merged);
+            if (markSyncDirty) MarkModuleDirty(SyncModules.Settings);
+            return SettingsCodec.ParseSettingsJson(merged);
+        }
+    }
+
+    public bool IsModuleEnabled(string module)
+    {
+        lock (Gate) return _enabledModules.Contains(module);
+    }
+
+    public void SetModuleEnabled(string module, bool enabled)
+    {
+        if (!SyncModules.All.Contains(module)) throw new ArgumentOutOfRangeException(nameof(module));
+        lock (Gate)
+        {
+            if (_disposed || _enabledModules.Contains(module) == enabled) return;
+            if (enabled) _enabledModules.Add(module);
+            else _enabledModules.Remove(module);
+
+            // Merge the two collections again after a period with sync disabled.
+            _moduleChanges[module] = _moduleChanges.GetValueOrDefault(module) + 1;
+            _revisions.Remove(module);
+            if (module == SyncModules.Settings) _initialSettings = enabled ? ExportLocalModule(module) : null;
+            CancelDelay(module);
+            if (enabled && IsPaired && module != SyncModules.Settings) _dirtyModules.Add(module);
+            else _dirtyModules.Remove(module);
+            SaveConfig();
+        }
+        EmitState();
+        if (enabled) _ = SyncAllAsync();
     }
 
     public static string NormalizeServerUrl(string raw)
@@ -331,7 +402,13 @@ public sealed class XmusicSyncClient : IDisposable
         if (string.IsNullOrEmpty(cleanSecret)) throw new ArgumentException("Pair code / master key cannot be empty");
         string cleanDevice = string.IsNullOrWhiteSpace(deviceName) ? Environment.MachineName : deviceName.Trim();
 
-        _lastError = null;
+        int attempt;
+        lock (Gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            attempt = ++_pairAttempt;
+            _lastError = null;
+        }
         EmitState();
 
         var body = new JsonObject
@@ -349,222 +426,451 @@ public sealed class XmusicSyncClient : IDisposable
             throw new InvalidOperationException("Invalid pair response from sync server");
         }
 
-        _serverUrl = baseUrl;
-        _serverName = resp["serverName"]?.GetValue<string>() ?? string.Empty;
-        _deviceId = deviceId;
-        _deviceName = resp["deviceName"]?.GetValue<string>() ?? cleanDevice;
-        _token = token;
-        _revisions.Clear();
-        _dirtyModules.Clear();
-        _tokenStore.SaveToken($"sync_token_{deviceId}", token);
-        SaveConfig();
+        lock (Gate)
+        {
+            if (_disposed || attempt != _pairAttempt) return;
+            if (!_tokenStore.SaveToken($"sync_token_{deviceId}", token))
+                throw new InvalidOperationException("Could not save the device token");
+            EndSession();
+            if (_deviceId.Length > 0 && _deviceId != deviceId)
+            {
+                _tokenStore.DeleteToken($"sync_token_{_deviceId}");
+                _stats.ResetLocalShard(keepPending: true);
+            }
+            _serverUrl = baseUrl;
+            _serverName = resp["serverName"]?.GetValue<string>() ?? string.Empty;
+            _deviceId = deviceId;
+            _deviceName = resp["deviceName"]?.GetValue<string>() ?? cleanDevice;
+            _token = token;
+            _revisions.Clear();
+            _dirtyModules.Clear();
+            // A push with baseRevision=0 invokes the server's union merge. Pull existing
+            // settings first so that defaults on a new device cannot replace them.
+            _dirtyModules.UnionWith(_enabledModules);
+            _dirtyModules.Remove(SyncModules.Settings);
+            // Pairing can spend time syncing playlists before the first settings GET.
+            // Persist a baseline so local edits during that wait also survive a retry.
+            _initialSettings = _enabledModules.Contains(SyncModules.Settings) ? ExportLocalModule(SyncModules.Settings) : null;
+            _lastSyncAt = 0;
+            _statsEpoch = null;
+            SaveConfig();
+            StartWebSocketLoop();
+        }
         EmitState();
-
-        StartWebSocketLoop();
         await SyncAllAsync().ConfigureAwait(false);
     }
 
     public void Unpair()
     {
-        StopWebSocketLoop();
-        if (!string.IsNullOrEmpty(_deviceId)) _tokenStore.DeleteToken($"sync_token_{_deviceId}");
-        _serverUrl = string.Empty;
-        _serverName = string.Empty;
-        _deviceId = string.Empty;
-        _deviceName = string.Empty;
-        _token = string.Empty;
-        _revisions.Clear();
-        _dirtyModules.Clear();
-        _isConnected = false;
-        _lastError = null;
-        SaveConfig();
+        lock (Gate)
+        {
+            if (_disposed) return;
+            ++_pairAttempt;
+            EndSession();
+            if (_deviceId.Length > 0)
+            {
+                _tokenStore.DeleteToken($"sync_token_{_deviceId}");
+                _stats.ResetLocalShard(keepPending: true);
+            }
+            _serverUrl = _serverName = _deviceId = _deviceName = _token = string.Empty;
+            _revisions.Clear();
+            _dirtyModules.Clear();
+            _initialSettings = null;
+            _statsEpoch = null;
+            _lastSyncAt = 0;
+            _deviceCount = 0;
+            _lastError = null;
+            SaveConfig();
+        }
         EmitState();
     }
 
     public void MarkModuleDirty(string module)
     {
-        if (!IsPaired || !_enabledModules.Contains(module)) return;
-        _dirtyModules.Add(module);
-        SaveConfig();
+        lock (Gate)
+        {
+            if (!IsPaired || !_enabledModules.Contains(module)) return;
+            _edits[module] = _edits.GetValueOrDefault(module) + 1;
+            if (_dirtyModules.Add(module)) SaveConfig();
+            if (module == SyncModules.ListeningStats && StatsRequirePairing) return;
+            // Continuous playback emits a change every five seconds. Keep the first
+            // deadline for stats so the upload can't be postponed indefinitely.
+            if (module == SyncModules.ListeningStats && _delays.ContainsKey(module)) return;
+            CancelDelay(module);
+            var delay = new CancellationTokenSource();
+            _delays[module] = delay;
+            _ = UploadAfterDelayAsync(module, delay);
+        }
+    }
+
+    private void CancelDelay(string module)
+    {
+        if (_delays.Remove(module, out var delay)) delay.Cancel();
+    }
+
+    private async Task UploadAfterDelayAsync(string module, CancellationTokenSource delay)
+    {
+        try
+        {
+            await Task.Delay(module == SyncModules.ListeningStats ? StatsUploadDelay : UploadDelay, delay.Token).ConfigureAwait(false);
+            lock (Gate)
+            {
+                if (_delays.GetValueOrDefault(module) != delay) return;
+                _delays.Remove(module);
+            }
+            await SyncAsync(module).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (delay.IsCancellationRequested) { }
+        finally { delay.Dispose(); }
     }
 
     public void StartIfPaired()
     {
-        if (!IsPaired) return;
-        StartWebSocketLoop();
+        lock (Gate)
+        {
+            if (!IsPaired) return;
+            StartWebSocketLoop();
+        }
         _ = SyncAllAsync();
     }
 
-    public async Task SyncAllAsync()
+    public Task SyncAllAsync() => SyncAsync(null);
+
+    private async Task SyncAsync(string? dirtyModule)
     {
-        if (!IsPaired) return;
-        await _syncLock.WaitAsync().ConfigureAwait(false);
-        _isSyncing = true;
-        _lastError = null;
-        EmitState();
+        string server, token;
+        CancellationToken ct;
+        lock (Gate)
+        {
+            if (!IsPaired) return;
+            server = _serverUrl;
+            token = _token;
+            ct = _session.Token;
+        }
+        try { await _syncLock.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
         try
         {
-            var summary = await SendJsonAsync($"{_serverUrl}/api/v1/sync/summary", HttpMethod.Get, _token, null, gzip: false).ConfigureAwait(false);
-            _deviceCount = summary["deviceCount"] is JsonValue dc && dc.TryGetValue<int>(out var cnt) ? cnt : _deviceCount;
-            if (summary["serverName"] is JsonValue sn && sn.TryGetValue<string>(out var snStr) && !string.IsNullOrEmpty(snStr))
+            lock (Gate)
             {
-                _serverName = snStr;
+                if (ct.IsCancellationRequested || (dirtyModule != null && !_dirtyModules.Contains(dirtyModule))) return;
+                _isSyncing = true;
+                _lastError = null;
             }
-            var remoteMods = summary["modules"] as JsonObject ?? new JsonObject();
-
-            foreach (string mod in SyncModules.All)
+            EmitState();
+            var summary = await SendJsonAsync($"{server}/api/v1/sync/summary", HttpMethod.Get, token, null, false, ct).ConfigureAwait(false);
+            var remoteMods = summary["modules"] as JsonObject ?? throw new JsonException("Missing sync module summary");
+            bool statsRolledBack;
+            lock (Gate)
             {
-                if (!IsPaired || !_enabledModules.Contains(mod)) continue;
-                long localRev = _revisions.GetValueOrDefault(mod);
-                long remoteRev = remoteMods[mod] is JsonObject mObj && mObj["revision"] is JsonValue rv && rv.TryGetValue<long>(out var r) ? r : 0;
-                bool isDirty = _dirtyModules.Contains(mod);
-
-                if (mod == SyncModules.Settings && localRev == 0 && remoteRev > 0 && !isDirty)
-                {
-                    await PullModuleAsync(mod).ConfigureAwait(false);
-                }
-                else if (isDirty || (localRev == 0 && remoteRev == 0))
-                {
-                    await PushModuleAsync(mod, localRev).ConfigureAwait(false);
-                }
-                else if (remoteRev > localRev)
-                {
-                    await PullModuleAsync(mod).ConfigureAwait(false);
-                }
+                ct.ThrowIfCancellationRequested();
+                _deviceCount = summary["deviceCount"]?.GetValue<int>() ?? _deviceCount;
+                _serverName = summary["serverName"]?.GetValue<string>() ?? _serverName;
+                statsRolledBack = ObserveStatsEpoch(summary);
+            }
+            foreach (string module in SyncModules.All)
+            {
+                if (dirtyModule != null && module != dirtyModule
+                    && !(statsRolledBack && module == SyncModules.ListeningStats)) continue;
+                long remoteRev = remoteMods[module]?["revision"]?.GetValue<long>() ?? 0;
+                await SyncModuleAsync(module, remoteRev, server, token, ct).ConfigureAwait(false);
             }
 
-            _lastSyncAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            SaveConfig();
+            lock (Gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                _lastSyncAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                SaveConfig();
+            }
         }
         catch (Exception ex)
         {
-            _lastError = ex.Message;
+            lock (Gate) { if (!ct.IsCancellationRequested) _lastError = ex.Message; }
         }
         finally
         {
-            _isSyncing = false;
+            lock (Gate) { if (!ct.IsCancellationRequested) _isSyncing = false; }
             _syncLock.Release();
-            EmitState();
+            if (!ct.IsCancellationRequested) EmitState();
         }
     }
 
-    private async Task PushModuleAsync(string module, long baseRev)
+    private async Task SyncModuleAsync(string module, long remoteRev, string server, string token, CancellationToken ct)
     {
-        var payload = ExportLocalModule(module);
-        var req = new JsonObject
+        long before, baseRev, moduleVersion;
+        JsonObject? request = null;
+        lock (Gate)
         {
-            ["baseRevision"] = baseRev,
-            ["payload"] = payload,
-        };
-        var resp = await SendJsonAsync($"{_serverUrl}/api/v1/sync/modules/{module}", HttpMethod.Post, _token, req, gzip: true).ConfigureAwait(false);
-        long newRev = resp["revision"] is JsonValue rv && rv.TryGetValue<long>(out var r) ? r : baseRev;
-        bool merged = resp["merged"] is JsonValue mv && mv.TryGetValue<bool>(out var m) && m;
-        if ((merged || module == SyncModules.ListeningStats) && resp["payload"] is JsonObject serverPayload)
-        {
-            ApplyRemoteModule(module, serverPayload);
+            ct.ThrowIfCancellationRequested();
+            if (!_enabledModules.Contains(module)) return;
+            // The old client persisted only the global aggregate. The server replaces
+            // the entire device shard on POST and cannot return its previous value.
+            if (module == SyncModules.ListeningStats && StatsRequirePairing) return;
+            moduleVersion = _moduleChanges.GetValueOrDefault(module);
+            before = _edits.GetValueOrDefault(module);
+            baseRev = _revisions.GetValueOrDefault(module);
+            // The server prefers existing values without a common settings base.
+            // Pull once, then replay the keys edited since this device paired.
+            bool firstSettingsPull = module == SyncModules.Settings && baseRev == 0 && remoteRev > 0;
+            if (firstSettingsPull && (_initialSettings != null || !_dirtyModules.Contains(module)))
+            {
+                _initialSettings ??= ExportLocalModule(module);
+            }
+            else if (_dirtyModules.Contains(module) || (baseRev == 0 && remoteRev == 0))
+            {
+                request = new JsonObject { ["baseRevision"] = baseRev, ["payload"] = ExportLocalModule(module) };
+            }
+            else if (remoteRev <= baseRev) return;
         }
-        _revisions[module] = newRev;
-        _dirtyModules.Remove(module);
-        SaveConfig();
+
+        bool push = request != null;
+        var response = await SendJsonAsync($"{server}/api/v1/sync/modules/{module}", push ? HttpMethod.Post : HttpMethod.Get,
+            token, request, push, ct).ConfigureAwait(false);
+        long revision = response["revision"]?.GetValue<long>() ?? throw new JsonException("Missing module revision");
+        bool merged = response["merged"]?.GetValue<bool>() == true;
+        Action? afterLock;
+        lock (Gate)
+        {
+            afterLock = CommitModuleResponseLocked(module, moduleVersion, before, baseRev, push, request, response, revision, merged, ct);
+        }
+        afterLock?.Invoke();
     }
 
-    private async Task PullModuleAsync(string module)
+    private Action? CommitModuleResponseLocked(
+        string module,
+        long moduleVersion,
+        long before,
+        long baseRev,
+        bool push,
+        JsonObject? request,
+        JsonObject response,
+        long revision,
+        bool merged,
+        CancellationToken ct)
     {
-        var resp = await SendJsonAsync($"{_serverUrl}/api/v1/sync/modules/{module}", HttpMethod.Get, _token, null, gzip: false).ConfigureAwait(false);
-        long rev = resp["revision"] is JsonValue rv && rv.TryGetValue<long>(out var r) ? r : 0;
-        if (resp["payload"] is JsonObject payload)
+        ct.ThrowIfCancellationRequested();
+        if (!_enabledModules.Contains(module) || moduleVersion != _moduleChanges.GetValueOrDefault(module)) return null;
+        if (module == SyncModules.ListeningStats)
         {
-            ApplyRemoteModule(module, payload);
-            _revisions[module] = rev;
-            _dirtyModules.Remove(module);
+            if (ObserveStatsEpoch(response) && push)
+            {
+                // The rollback raced the POST: refresh display now and replace the pre-rollback shard just accepted.
+                Action? notify = response["payload"] is JsonObject rolledBackPayload
+                    ? ApplyRemoteModule(module, rolledBackPayload)
+                    : null;
+                MarkModuleDirty(module);
+                return notify;
+            }
+            if (push && response["payload"] is JsonObject) _stats.AcknowledgeUpload();
+        }
+        if (!push && revision <= baseRev) return null;
+        if (!push && module == SyncModules.Settings && _initialSettings is not null && _dirtyModules.Contains(module))
+        {
+            var firstPull = response["payload"] as JsonObject ?? throw new JsonException("Missing settings");
+            var notify = ApplySettings(firstPull, _initialSettings);
+            _initialSettings = null;
+            _revisions[module] = revision;
             SaveConfig();
+            MarkModuleDirty(module);
+            return notify;
         }
+        if (_edits.GetValueOrDefault(module) != before)
+        {
+            Action? notify = null;
+            if (push && _revisions.GetValueOrDefault(module) == baseRev)
+            {
+                if (module == SyncModules.ListeningStats)
+                {
+                    if (response["payload"] is JsonObject statsResult)
+                    {
+                        _stats.ApplyRemoteWithPending(statsResult);
+                    }
+                    _revisions[module] = revision;
+                    SaveConfig();
+                    return null;
+                }
+                if (merged)
+                {
+                    if (response["payload"] is not JsonObject result || request?["payload"] is not JsonObject sent) return null;
+                    if (module == SyncModules.Playlists) _playlists.ApplyMergeWithPendingEdits(sent, result);
+                    else if (module == SyncModules.Settings) notify = ApplySettings(result, sent);
+                    else if (module == SyncModules.UserApis) notify = ApplySourceMerge(sent, result);
+                    else return null; // Retry from the last applied base.
+                }
+                if (module == SyncModules.Settings) _initialSettings = null;
+                _revisions[module] = revision;
+                SaveConfig();
+            }
+            return notify;
+        }
+
+        Action? afterApply = null;
+        if (!push || merged || module == SyncModules.ListeningStats)
+        {
+            if (response["payload"] is not JsonObject payload) throw new JsonException("Missing sync payload");
+            afterApply = ApplyRemoteModule(module, payload);
+        }
+        if (module == SyncModules.Settings) _initialSettings = null;
+        _revisions[module] = revision;
+        _dirtyModules.Remove(module);
+        CancelDelay(module);
+        SaveConfig();
+        return afterApply;
+    }
+
+    private static Dictionary<string, JsonObject> IndexApisById(JsonNode? node)
+    {
+        var map = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        if (node is not JsonArray arr) return map;
+        foreach (var item in arr)
+        {
+            if (item is JsonObject obj && obj["id"] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+            {
+                map[s.Trim()] = obj;
+            }
+        }
+        return map;
+    }
+
+    private Action? ApplySourceMerge(JsonObject sent, JsonObject result)
+    {
+        // Keep sources added by other devices, then replay only local edits made
+        // after the request was sent. This includes removal of a just-uploaded source.
+        var now = ExportLocalModule(SyncModules.UserApis);
+        var old = IndexApisById(sent["apis"]);
+        var merged = IndexApisById(result["apis"]);
+        foreach (var (id, api) in IndexApisById(now["apis"]))
+        {
+            if (!old.Remove(id, out var previous) || !JsonNode.DeepEquals(previous, api)) merged[id] = api;
+        }
+        foreach (string removedId in old.Keys) merged.Remove(removedId);
+        result["apis"] = new JsonArray(merged.Values.Select(a => a.DeepClone()).ToArray());
+        if (!JsonNode.DeepEquals(now["activeApiId"], sent["activeApiId"]))
+            result["activeApiId"] = now["activeApiId"]?.DeepClone();
+        return ApplyRemoteModule(SyncModules.UserApis, result);
+    }
+
+    private bool ObserveStatsEpoch(JsonObject response)
+    {
+        if (response["statsEpoch"] is not JsonValue value || !value.TryGetValue<long>(out long epoch)) return false;
+        if (_statsEpoch is { } previous && epoch <= previous) return false;
+        bool rollback = _statsEpoch.HasValue;
+        _statsEpoch = epoch;
+        if (rollback)
+        {
+            _stats.ResetLocalShard(keepPending: false);
+            _revisions.Remove(SyncModules.ListeningStats);
+            _dirtyModules.Remove(SyncModules.ListeningStats);
+            CancelDelay(SyncModules.ListeningStats);
+        }
+        SaveConfig();
+        return rollback;
     }
 
     private JsonObject ExportLocalModule(string module) => module switch
     {
         SyncModules.Playlists => _playlists.ExportSyncPayload(),
-        SyncModules.ListeningStats => _stats.ExportSyncShard(),
+        SyncModules.ListeningStats => _stats.BeginUpload(),
         SyncModules.Settings => SettingsCodec.ExportSyncableSettings(
             _storage.GetItem(SettingsCodec.KeySetting) ?? SettingsCodec.MergeSettingsJson(null, _getSettings()),
             includeApiSource: _enabledModules.Contains(SyncModules.UserApis)
         ),
         SyncModules.EqProfiles => EqPresets.ExportSyncableProfiles(_storage.GetItem(EqPresets.KeyEqProfiles)),
         SyncModules.DislikeRules => new JsonObject { ["rules"] = _storage.GetItem(KeyDislikeRules) ?? string.Empty },
-        SyncModules.UserApis => _exportUserApis?.Invoke() ?? new JsonObject { ["scripts"] = new JsonArray() },
+        SyncModules.UserApis => _exportUserApis?.Invoke() ?? throw new InvalidOperationException("Source pool unavailable"),
         _ => new JsonObject(),
     };
 
-    private void ApplyRemoteModule(string module, JsonObject payload)
+    private Action? ApplyRemoteModule(string module, JsonObject payload)
     {
         switch (module)
         {
             case SyncModules.Playlists:
                 _playlists.ApplyRemoteSyncPayload(payload);
-                break;
+                return null;
             case SyncModules.ListeningStats:
                 _stats.ApplyRemotePayload(payload);
-                break;
+                return null;
             case SyncModules.Settings:
-            {
-                string existing = _storage.GetItem(SettingsCodec.KeySetting) ?? SettingsCodec.MergeSettingsJson(null, _getSettings());
-                var mergedObj = JsonNode.Parse(existing) as JsonObject ?? new JsonObject();
-                foreach (var kv in payload)
-                {
-                    if (SettingsCodec.IsLocalOnlyKey(kv.Key)) continue;
-                    mergedObj[kv.Key] = kv.Value?.DeepClone();
-                }
-                string mergedRaw = mergedObj.ToJsonString();
-                _storage.SetItem(SettingsCodec.KeySetting, mergedRaw);
-                _applySettings(SettingsCodec.ParseSettingsJson(mergedRaw), mergedRaw);
-                break;
-            }
+                return ApplySettings(payload);
             case SyncModules.EqProfiles:
                 _storage.SetItem(EqPresets.KeyEqProfiles, payload.ToJsonString());
-                break;
+                return null;
             case SyncModules.DislikeRules:
                 if (payload["rules"] is JsonValue rv && rv.TryGetValue<string>(out var rules))
                 {
                     _storage.SetItem(KeyDislikeRules, rules);
+                    return () => DislikeRulesReceived?.Invoke(rules);
                 }
-                break;
+                return null;
             case SyncModules.UserApis:
-                _applyUserApis?.Invoke(payload);
-                break;
+                if (_applyUserApis is null) throw new InvalidOperationException("Source pool unavailable");
+                _applyUserApis(payload);
+                return null;
+            default:
+                return null;
         }
+    }
+
+    private Action ApplySettings(JsonObject payload, JsonObject? beforePull = null)
+    {
+        string existing = _storage.GetItem(SettingsCodec.KeySetting) ?? SettingsCodec.MergeSettingsJson(null, _getSettings());
+        var merged = JsonNode.Parse(existing) as JsonObject ?? new JsonObject();
+        foreach (var (key, value) in payload)
+        {
+            if (SettingsCodec.IsLocalOnlyKey(key)) continue;
+            if (!_enabledModules.Contains(SyncModules.UserApis) && SettingsCodec.ApiSourceSettingKeys.Contains(key)) continue;
+            if (beforePull is not null && !JsonNode.DeepEquals(beforePull[key], merged[key])) continue;
+            merged[key] = value?.DeepClone();
+        }
+        string raw = merged.ToJsonString();
+        _storage.SetItem(SettingsCodec.KeySetting, raw);
+        var parsed = SettingsCodec.ParseSettingsJson(raw);
+        return () => _applySettings(parsed, raw);
     }
 
     private void StartWebSocketLoop()
     {
-        StopWebSocketLoop();
-        if (!IsPaired) return;
-        var cts = new CancellationTokenSource();
-        _wsCts = cts;
-        _ = Task.Run(() => WebSocketLoopAsync(cts.Token));
+        if (!IsPaired || !EnableWebSocket || _wsStarted) return;
+        _wsStarted = true;
+        var ct = _session.Token;
+        string server = _serverUrl, token = _token;
+        _ = Task.Run(() => WebSocketLoopAsync(server, token, ct));
     }
 
-    private void StopWebSocketLoop()
+    private void EndSession()
     {
-        _wsCts?.Cancel();
-        _wsCts = null;
+        _session.Cancel();
+        _session.Dispose();
+        if (!_disposed) _session = new CancellationTokenSource();
+        foreach (string module in _delays.Keys.ToArray()) CancelDelay(module);
+        _edits.Clear();
+        _wsStarted = false;
+        _isSyncing = false;
         _isConnected = false;
     }
 
-    private async Task WebSocketLoopAsync(CancellationToken ct)
+    private async Task WebSocketLoopAsync(string server, string token, CancellationToken ct)
     {
         int[] delaysSec = [2, 4, 8, 15, 30];
         int attempt = 0;
         while (!ct.IsCancellationRequested && IsPaired)
         {
             using var ws = new ClientWebSocket();
-            ws.Options.SetRequestHeader("Authorization", $"Bearer {_token}");
+            ws.Options.SetRequestHeader("Authorization", $"Bearer {token}");
             ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
             try
             {
-                await ws.ConnectAsync(new Uri(ToWebSocketUrl(_serverUrl)), ct).ConfigureAwait(false);
+                await ws.ConnectAsync(new Uri(ToWebSocketUrl(server)), ct).ConfigureAwait(false);
+                bool reconnected = attempt > 0;
                 attempt = 0;
-                _isConnected = true;
+                lock (Gate)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _isConnected = true;
+                }
                 EmitState();
+                if (reconnected) _ = SyncAllAsync();
 
                 byte[] buf = new byte[8192];
                 while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
@@ -574,14 +880,14 @@ public sealed class XmusicSyncClient : IDisposable
                     if (res.MessageType == WebSocketMessageType.Text && res.Count > 0)
                     {
                         string msg = Encoding.UTF8.GetString(buf, 0, res.Count);
-                        if (msg.Contains("module_updated", StringComparison.OrdinalIgnoreCase))
+                        if (!ct.IsCancellationRequested && msg.Contains("module_updated", StringComparison.OrdinalIgnoreCase))
                         {
                             _ = SyncAllAsync();
                         }
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
@@ -591,8 +897,8 @@ public sealed class XmusicSyncClient : IDisposable
             }
             finally
             {
-                _isConnected = false;
-                EmitState();
+                lock (Gate) { if (!ct.IsCancellationRequested) _isConnected = false; }
+                if (!ct.IsCancellationRequested) EmitState();
             }
 
             if (ct.IsCancellationRequested) break;
@@ -602,7 +908,7 @@ public sealed class XmusicSyncClient : IDisposable
         }
     }
 
-    private static async Task<JsonObject> SendJsonAsync(string url, HttpMethod method, string? token, JsonObject? body, bool gzip)
+    private async Task<JsonObject> SendJsonAsync(string url, HttpMethod method, string? token, JsonObject? body, bool gzip, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(method, url);
         if (!string.IsNullOrEmpty(token))
@@ -630,8 +936,8 @@ public sealed class XmusicSyncClient : IDisposable
             }
         }
 
-        using var resp = await SharedHttp.SendAsync(req).ConfigureAwait(false);
-        string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
+        string text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
         {
             throw new HttpRequestException($"HTTP {(int)resp.StatusCode}: {text}");
@@ -651,6 +957,17 @@ public sealed class XmusicSyncClient : IDisposable
             _deviceId = obj["deviceId"]?.GetValue<string>() ?? string.Empty;
             _deviceName = obj["deviceName"]?.GetValue<string>() ?? string.Empty;
             _lastSyncAt = obj["lastSyncAt"] is JsonValue lv && lv.TryGetValue<long>(out var l) ? l : 0;
+            if (obj["statsEpoch"] is JsonValue ep && ep.TryGetValue<long>(out var epoch)) _statsEpoch = epoch;
+            _initialSettings = obj["initialSettings"] as JsonObject;
+            if (obj["enabledModules"] is JsonArray modules)
+            {
+                _enabledModules.Clear();
+                foreach (var item in modules)
+                {
+                    if (item is JsonValue value && value.TryGetValue<string>(out var id) && SyncModules.All.Contains(id))
+                        _enabledModules.Add(id);
+                }
+            }
 
             if (!string.IsNullOrEmpty(_deviceId))
             {
@@ -667,11 +984,16 @@ public sealed class XmusicSyncClient : IDisposable
             {
                 foreach (var n in dmArr)
                 {
-                    if (n is JsonValue dv && dv.TryGetValue<string>(out var s)) _dirtyModules.Add(s);
+                    if (n is JsonValue dv && dv.TryGetValue<string>(out var s) && _enabledModules.Contains(s)) _dirtyModules.Add(s);
                 }
             }
         }
-        catch (JsonException) { }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            _token = string.Empty;
+            _enabledModules.Clear();
+            _enabledModules.UnionWith(SyncModules.DefaultEnabled);
+        }
     }
 
     private void SaveConfig()
@@ -696,6 +1018,8 @@ public sealed class XmusicSyncClient : IDisposable
             ["revisions"] = revObj,
             ["dirtyModules"] = dirtyArr,
             ["lastSyncAt"] = _lastSyncAt,
+            ["statsEpoch"] = _statsEpoch,
+            ["initialSettings"] = _initialSettings?.DeepClone(),
         };
         _storage.SetItem(KeySyncConfig, obj.ToJsonString());
     }
@@ -704,9 +1028,14 @@ public sealed class XmusicSyncClient : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        StopWebSocketLoop();
-        _syncLock.Dispose();
+        lock (Gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _playlists.LocalPlaylistMutated -= OnPlaylistsChanged;
+            _stats.LocalStatsMutated -= OnLocalStatsChanged;
+            EndSession();
+            // An in-flight continuation may still release the managed semaphore.
+        }
     }
 }

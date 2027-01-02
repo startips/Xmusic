@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using uniffi.xmusic_sdk_ffi;
 using Xmusic.Core.Models;
+using Xmusic.Core.Security;
 
 namespace Xmusic.Core.MusicSdk;
 
@@ -12,6 +15,10 @@ public sealed class MusicSdkService : IDisposable
     private readonly object _initLock = new();
     private NativeXmusicSdk? _sdk;
     private string? _initError;
+    private bool _disposed;
+    private readonly CustomSourceRuntime _sources;
+    public string? ActiveCustomSourceId => _sources.ActiveId;
+    public string[] LoadedCustomSourceIds => _sources.LoadedIds;
 
     public string CoreVersion { get; private set; } = "unknown";
     public bool IsAvailable => EnsureSdk() is not null;
@@ -21,6 +28,11 @@ public sealed class MusicSdkService : IDisposable
 
     public MusicSdkService(string? cacheDirectory = null)
     {
+        _sources = new CustomSourceRuntime(
+            (info, timeoutMs) => RequireSdk().UserApiLoadScriptById(info, timeoutMs, setActive: false),
+            id => RequireSdk().UserApiStatusById(id),
+            id => RequireSdk().UserApiSetActiveScript(id),
+            id => RequireSdk().UserApiUnloadScriptById(id));
         _cacheDir = cacheDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Xmusic",
@@ -34,7 +46,7 @@ public sealed class MusicSdkService : IDisposable
         lock (_initLock)
         {
             if (_sdk is not null) return _sdk;
-            if (_initError is not null) return null;
+            if (_disposed || _initError is not null) return null;
             try
             {
                 Directory.CreateDirectory(_cacheDir);
@@ -206,25 +218,29 @@ public sealed class MusicSdkService : IDisposable
             return new CommentPageResult(raw.source, list, raw.total, raw.page, raw.maxPage);
         });
 
-    public async Task<(string Id, string Name, string Script)> FetchCustomSourceScriptAsync(string scriptUrl)
+    public async Task<StoredUserApiSource> FetchCustomSourceScriptAsync(string scriptUrl, CancellationToken ct = default)
     {
-        using var handler = new SocketsHttpHandler
-        {
-            AutomaticDecompression = System.Net.DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(15),
-        };
-        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Xmusic/0.1");
-        string script = await http.GetStringAsync(scriptUrl).ConfigureAwait(false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        using var response = await PublicHttp.Scripts.GetAsync(scriptUrl, timeout.Token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        byte[] bytes = await PublicHttp.ReadBodyCappedAsync(response.Content, timeout.Token).ConfigureAwait(false);
+        string script = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        if (string.IsNullOrWhiteSpace(script)) throw new InvalidDataException("Empty custom source script");
         var meta = XmusicSdkFfiMethods.ParseUserApiScriptHeader(script);
         string name = string.IsNullOrWhiteSpace(meta?.name) ? "Custom Source" : meta.name;
-        string id = $"win_api_{Math.Abs(StringComparer.Ordinal.GetHashCode(scriptUrl)):X8}";
-        return (id, name, script);
+        return new StoredUserApiSource(SourceId(scriptUrl), name, scriptUrl, script,
+            Description: meta?.description ?? "", Version: meta?.version ?? "",
+            Author: meta?.author ?? "", Homepage: meta?.homepage ?? "");
     }
+
+    private static string SourceId(string key) =>
+        "win_api_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..24];
 
     public string LoadCustomSourceById(string id, string fallbackName, string script, bool setActive, ulong timeoutMs = 15_000)
     {
-        var sdk = RequireSdk();
+        if (Encoding.UTF8.GetByteCount(script) > ScriptUrlValidator.MaxDecompressedResponseBytes)
+            throw new InvalidDataException("Custom source exceeds 16 MiB");
         var meta = XmusicSdkFfiMethods.ParseUserApiScriptHeader(script);
         string name = string.IsNullOrWhiteSpace(meta?.name) ? fallbackName : meta.name;
         var info = new NativeUserApiScriptInfo(
@@ -236,62 +252,27 @@ public sealed class MusicSdkService : IDisposable
             homepage: meta?.homepage ?? string.Empty,
             script: script
         );
-        sdk.UserApiLoadScriptById(info, timeoutMs, setActive);
+        _sources.Load(info, timeoutMs, setActive);
         return name;
     }
 
-    public void UnloadCustomSourceById(string id)
-    {
-        if (EnsureSdk() is { } sdk)
-        {
-            try { sdk.UserApiUnloadScriptById(id); } catch { }
-        }
-    }
-
-    public bool SetActiveCustomSource(string id)
-    {
-        return EnsureSdk()?.UserApiSetActiveScript(id) ?? false;
-    }
+    public void UnloadCustomSourceById(string id) => _sources.Unload(id);
 
     public Task<ResolvedMusicUrl> ResolveMusicUrlByIdAsync(string apiId, MusicTrack track, string preferredQuality = "320k", bool forceRefresh = false) =>
         Task.Run(() =>
         {
-            var res = RequireSdk().UserApiResolveMusicUrlById(apiId, ToNativeTrack(track), preferredQuality, forceRefresh);
+            var res = RequireSdk().UserApiResolveMusicUrlById(_sources.NativeId(apiId), ToNativeTrack(track), preferredQuality, forceRefresh);
             return new ResolvedMusicUrl(res.url, res.actualQuality, track.Source, apiId);
         });
 
-    public Task<string> LoadCustomSourceFromUrlAsync(string scriptUrl, ulong timeoutMs = 15_000) =>
-        Task.Run(async () =>
-        {
-            using var handler = new SocketsHttpHandler
-            {
-                AutomaticDecompression = System.Net.DecompressionMethods.All,
-                ConnectTimeout = TimeSpan.FromSeconds(15),
-            };
-            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Xmusic/0.1");
-            string script = await http.GetStringAsync(scriptUrl).ConfigureAwait(false);
-            return LoadCustomSourceScript(script, timeoutMs);
-        });
-
-    public string LoadCustomSourceScript(string script, ulong timeoutMs = 15_000)
+    public async Task<string> LoadCustomSourceFromUrlAsync(string scriptUrl, ulong timeoutMs = 15_000)
     {
-        var sdk = RequireSdk();
-        var meta = XmusicSdkFfiMethods.ParseUserApiScriptHeader(script);
-        string name = string.IsNullOrWhiteSpace(meta?.name) ? "Custom Source" : meta.name;
-        string id = $"win_api_{Math.Abs(name.GetHashCode()):X}";
-        var info = new NativeUserApiScriptInfo(
-            id: id,
-            name: name,
-            description: meta?.description ?? string.Empty,
-            version: meta?.version ?? string.Empty,
-            author: meta?.author ?? string.Empty,
-            homepage: meta?.homepage ?? string.Empty,
-            script: script
-        );
-        sdk.UserApiLoadScriptById(info, timeoutMs, setActive: true);
-        return name;
+        var source = await FetchCustomSourceScriptAsync(scriptUrl).ConfigureAwait(false);
+        return await Task.Run(() => LoadCustomSourceById(source.Id, source.Name, source.Script, true, timeoutMs)).ConfigureAwait(false);
     }
+
+    public string LoadCustomSourceScript(string script, ulong timeoutMs = 15_000) =>
+        LoadCustomSourceById(SourceId(script), "Custom Source", script, true, timeoutMs);
 
     public Task<ResolvedMusicUrl> ResolveMusicUrlAsync(MusicTrack track, string preferredQuality = "320k", bool forceRefresh = false) =>
         Task.Run(() =>
@@ -305,7 +286,7 @@ public sealed class MusicSdkService : IDisposable
         return EnsureSdk() ?? throw new InvalidOperationException(_initError ?? "xmusic_sdk_ffi.dll is unavailable");
     }
 
-    private static MusicTrack FromNativeTrack(NativeMusicTrack n) => new(
+    internal static MusicTrack FromNativeTrack(NativeMusicTrack n) => new(
         Id: n.id,
         Source: n.source,
         SongId: n.songId,
@@ -319,10 +300,15 @@ public sealed class MusicSdkService : IDisposable
         Qualities: n.qualities.Select(q => new QualityInfo(q.qualityType, q.size, q.hash)).ToList(),
         Hash: n.hash,
         StrMediaMid: n.strMediaMid,
-        CopyrightId: n.copyrightId
+        CopyrightId: n.copyrightId,
+        AlbumMid: n.albumMid,
+        TxSongId: n.txSongId,
+        LrcUrl: n.lrcUrl,
+        MrcUrl: n.mrcUrl,
+        TrcUrl: n.trcUrl
     );
 
-    private static NativeMusicTrack ToNativeTrack(MusicTrack t) => new(
+    internal static NativeMusicTrack ToNativeTrack(MusicTrack t) => new(
         id: t.Id,
         source: t.Source,
         songId: t.SongId,
@@ -336,18 +322,19 @@ public sealed class MusicSdkService : IDisposable
         qualities: t.SafeQualities.Select(q => new NativeQualityInfo(q.Type, q.Size, q.Hash)).ToList(),
         hash: t.Hash,
         strMediaMid: t.StrMediaMid,
-        albumMid: null,
-        txSongId: null,
+        albumMid: t.AlbumMid,
+        txSongId: t.TxSongId,
         copyrightId: t.CopyrightId,
-        lrcUrl: null,
-        mrcUrl: null,
-        trcUrl: null
+        lrcUrl: t.LrcUrl,
+        mrcUrl: t.MrcUrl,
+        trcUrl: t.TrcUrl
     );
 
     public void Dispose()
     {
         lock (_initLock)
         {
+            _disposed = true;
             _sdk?.Dispose();
             _sdk = null;
         }

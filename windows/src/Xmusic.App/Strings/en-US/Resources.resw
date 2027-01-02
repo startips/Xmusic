@@ -42,7 +42,9 @@
   <data name="AppearanceTitle" xml:space="preserve"><value>Appearance &amp; Language</value></data>
   <data name="EqTitle" xml:space="preserve"><value>Equalizer &amp; Audio DSP</value></data>
   <data name="CloudSyncTitle" xml:space="preserve"><value>Cloud Sync &amp; Backup</value></data>
+  <data name="SyncSources" xml:space="preserve"><value>Sync custom source scripts and subscription URLs with trusted devices</value></data>
   <data name="CustomSourceTitle" xml:space="preserve"><value>Custom Music Sources (QuickJS-NG)</value></data>
+  <data name="ActivateCustomSource" xml:space="preserve"><value>Set as Active</value></data>
   <data name="CreatePlaylist" xml:space="preserve"><value>New Playlist</value></data>
   <data name="ScanLocalFolder" xml:space="preserve"><value>Add Folder</value></data>
   <data name="SearchTypeSongs" xml:space="preserve"><value>Songs</value></data>

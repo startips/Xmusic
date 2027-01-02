@@ -70,7 +70,7 @@ flowchart TD
 - **主后端：`WasapiAudioBackend`**：
   - 支持 WASAPI **共享事件驱动模式**（默认低延迟）与 **WASAPI 独占模式**（Bit-perfect Hi-Fi 输出）；
   - 通过 `IMMNotificationClient` 监听设备插拔：拔出当前播放设备自动暂停，主动切换输出设备无缝重建音频图；
-  - 维护单调 `loadToken` / `decodeGeneration` 防止切歌叠播与 Seek 误跳曲；
+   - 每次选曲创建新的 `CancellationToken`，解析、缓存、WASAPI 播放和 UI 事件共用同一标识；仅处理当前曲目的开始与结束事件；
   - 解码优先走 Windows Media Foundation（原生支持 MP3/AAC/FLAC/WAV/ALAC，零 FFmpeg 巨型依赖），配合 `AudioStreamCache`（边听边存动态磁盘 LRU + 活跃文件保护 + HTTP 4xx 快速失败换源）。
 - **DSP 参数三端 100% 一致（`XmusicDspEngine`）**：
   - 音频回调内以 `double` 精度零 GC 分配执行，确保同步自 Android / macOS 的 `eq_profiles` 听感完全一致：
@@ -82,13 +82,17 @@ flowchart TD
 ### 3.2 `xmusic-sdk` 接入与安全边界
 
 - 通过 `windows/scripts/fetch_sdk.ps1` 拉取 `startips/xmusic-sdk` 对应版本的 `xmusic_sdk_ffi-windows-x86_64.dll`，使用 `uniffi-bindgen-cs`（与 `uniffi 0.28.3` 对应的 `v0.9.2+v0.28.3`）生成 C# 绑定；
-- 进程内共享单例 `XmusicSdk`，宿主 `WindowsHostHttpClient` 使用持久化 `SocketsHttpHandler` 连接池，在 `ConnectCallback` 阶段对全部解析出的 IPv4/IPv6 执行 Fail-Closed 校验（拒绝回环/私网/链路本地/CGNAT `100.64.0.0/10` / IPv6 ULA `fc00::/7` / Zone-ID 与 `.local` / `.internal`），并强制 **16 MB** 流式响应上限。
+- 自定义脚本下载、脚本发起的请求和音频下载通过 `PublicHttp` 校验目标和每次重定向。直连时检查全部解析地址并连接通过校验的地址；使用系统代理时先在本机校验目标 DNS，最终解析和路由由受信任的系统代理负责。保留 TUN Fake-IP 兼容规则。脚本和 SDK 响应按解压后 **16 MiB** 限制，音频流单独写入磁盘。
+- 新脚本先在独立的 SDK 环境中初始化，收到 `Ready` 后再切换。手动更新失败时保留原脚本与已激活的音源。
 
 ### 3.3 存储与 6 模块双向云同步
 
 - 数据库位于 `%LOCALAPPDATA%\Xmusic\xmusic_kv.db`（SQLite WAL，`PRAGMA synchronous = NORMAL`，`busy_timeout = 5000`），沿用 `kv_store`（`>262_144` 字符溢出至 `xmusic_kv_blobs/`）与 `playlist_tracks` 关系表；
 - 同步 Token 通过 Windows **DPAPI（`ProtectedData` / Credential Locker）** 加密存储；公网远端同步地址强制 `https://`；
 - 设备注册上报 `platform: "windows"`，复用 Gzip REST + `ClientWebSocket` 30 秒心跳（`Authorization: Bearer <token>` 请求头鉴权）；
+- 首次配对以 `baseRevision: 0` 合并歌单，已有云端设置优先。普通编辑停止 1.5 秒后上传，连续播放期间按 15 秒窗口合并统计。请求期间的编辑保留到下一次上传。
+- `@xmusic_listening_stats_v1` 用于展示和备份，`@xmusic_listening_stats_local_v1` 单独保存本机累计和待确认的新增播放。服务端回滚改变 `statsEpoch` 后重置设备累计。旧版已同步的设备缺少独立累计，保留原统计快照，重新配对后只上传新增播放。
+- 自定义音源同步默认关闭，可在「设置 → 云同步与备份」中开启。`user_apis` 使用 `apis`、`activeApiId` 和 `updatedAt`，包含脚本及订阅地址，仅建议在可信服务器和设备之间开启。
 - 所有 Windows 本机配置（`windows.useSystemAccent`、`windows.backdropStyle`、`windows.minimizeToTrayOnClose`、`windows.outputDeviceId`、`windows.wasapiExclusive`、`windows.playMode`、`windows.progressEffect`、`windows.interfaceMotion`、`windows.updateChannel`）统一加 `windows.` 前缀严格排除同步。
 
 ### 3.4 NativeAOT 体积与性能纪律
@@ -104,7 +108,7 @@ flowchart TD
 ## 4. 自动更新与 CI/CD（三端路径隔离）
 
 - **自动更新（Velopack）**：
-  - 支持 `stable` / `dev` 双通道切换（`windows.updateChannel`），默认静默检查并在侧边栏设置图标、托盘菜单与「关于」页展示**红点提醒**（与 Android & macOS Sparkle 保持一致），支持增量 Delta 包更新与退出时安装。
+   - 支持 `stable` / `dev` 双通道切换，切换会取消旧通道的检查和下载。安装交给当前通道的控制器，在用户选择重启更新或应用真正退出时执行，避免启动时自动安装其他通道的缓存包。
 - **三端双向路径隔离**：
   - Android 流水线（`build-test.yml`、`dev-release.yml`、`release.yml`）已配置 `paths-ignore` 排除 `windows/**` 与 `.github/workflows/windows-*.yml`；
   - Windows 流水线仅监听 `windows/**` 或 `windows-v*` Tag，运行于 `windows-latest`，所有 Release 设置 `make_latest: false`（不影响 Android `releases/latest`）：

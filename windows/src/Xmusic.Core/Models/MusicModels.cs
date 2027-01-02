@@ -48,7 +48,12 @@ public sealed record MusicTrack(
     string? Hash = null,
     string? StrMediaMid = null,
     string? CopyrightId = null,
-    string? LocalPath = null
+    string? LocalPath = null,
+    string? AlbumMid = null,
+    string? TxSongId = null,
+    string? LrcUrl = null,
+    string? MrcUrl = null,
+    string? TrcUrl = null
 )
 {
     public IReadOnlyList<QualityInfo> SafeQualities => Qualities ?? Array.Empty<QualityInfo>();

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using Xmusic.Core.Security;
 
 namespace Xmusic.Core.Playback;
 
@@ -11,18 +12,8 @@ namespace Xmusic.Core.Playback;
 /// </summary>
 public sealed class AudioStreamCache
 {
-    private const int MaxRedirects = 5;
-
-    private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        ConnectTimeout = TimeSpan.FromSeconds(20),
-        AutomaticDecompression = DecompressionMethods.None,
-    })
-    {
-        Timeout = Timeout.InfiniteTimeSpan,
-    };
+    public const long MinValidAudioBytes = 4096;
+    public const long MaxAudioBytes = 512L * 1024L * 1024L;
 
     private static readonly HashSet<HttpStatusCode> FastFailStatuses =
     [
@@ -35,8 +26,8 @@ public sealed class AudioStreamCache
     ];
 
     private readonly string _cacheDir;
-    private readonly ConcurrentDictionary<string, byte> _activeKeys = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, Task<string>> _inFlight = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> _activeKeys = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _inFlight = new(StringComparer.Ordinal);
     private volatile int _maxSizeMb;
 
     public AudioStreamCache(string cacheDirectory, int maxSizeMb = 1024)
@@ -58,15 +49,22 @@ public sealed class AudioStreamCache
         return Convert.ToHexStringLower(hash)[..24];
     }
 
-    public void MarkActive(string cacheKey) => _activeKeys[cacheKey] = 1;
-    public void UnmarkActive(string cacheKey) => _activeKeys.TryRemove(cacheKey, out _);
+    public void MarkActive(string cacheKey) => _activeKeys.AddOrUpdate(cacheKey, 1, static (_, count) => count + 1);
+    public void UnmarkActive(string cacheKey)
+    {
+        while (_activeKeys.TryGetValue(cacheKey, out int count))
+        {
+            if (count == 1 ? _activeKeys.TryRemove(new KeyValuePair<string, int>(cacheKey, count))
+                           : _activeKeys.TryUpdate(cacheKey, count - 1, count)) return;
+        }
+    }
 
     public string? TryGetCompleteFile(string cacheKey)
     {
         foreach (string ext in new[] { ".flac", ".mp3", ".m4a", ".wav", ".ogg", ".bin" })
         {
             string candidate = Path.Combine(_cacheDir, cacheKey + ext);
-            if (File.Exists(candidate) && new FileInfo(candidate).Length > 4096)
+            if (File.Exists(candidate) && new FileInfo(candidate).Length >= MinValidAudioBytes)
             {
                 try { File.SetLastAccessTimeUtc(candidate, DateTime.UtcNow); } catch { }
                 return candidate;
@@ -77,70 +75,58 @@ public sealed class AudioStreamCache
 
     public async Task<string> GetOrDownloadAsync(string cacheKey, string url, CancellationToken ct)
     {
-        if (TryGetCompleteFile(cacheKey) is { } cached)
+        while (true)
         {
-            return cached;
-        }
+            ct.ThrowIfCancellationRequested();
+            if (TryGetCompleteFile(cacheKey) is { } cached) return cached;
 
-        var task = _inFlight.GetOrAdd(cacheKey, _ => DownloadInternalAsync(cacheKey, url, ct));
-        try
-        {
-            return await task.ConfigureAwait(false);
-        }
-        finally
-        {
-            _inFlight.TryRemove(cacheKey, out _);
+            var mine = new Lazy<Task<string>>(() => DownloadInternalAsync(cacheKey, url, ct));
+            var entry = _inFlight.GetOrAdd(cacheKey, mine);
+            try
+            {
+                if (entry == mine) return await entry.Value.ConfigureAwait(false);
+                return await entry.Value.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (entry != mine && !ct.IsCancellationRequested)
+            {
+                // A quick re-selection can join the cancelled request for the same track.
+                // Retry with the new selection's URL and cancellation token.
+            }
+            finally
+            {
+                if (entry.Value.IsCompleted)
+                    _inFlight.TryRemove(new KeyValuePair<string, Lazy<Task<string>>>(cacheKey, entry));
+            }
         }
     }
 
     private async Task<string> DownloadInternalAsync(string cacheKey, string url, CancellationToken ct)
     {
-        string currentUrl = url;
-        HttpResponseMessage? resp = null;
+        using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        headersCts.CancelAfter(TimeSpan.FromSeconds(25));
+        HttpResponseMessage resp;
         try
         {
-            for (int hop = 0; hop <= MaxRedirects; hop++)
-            {
-                if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri)
-                    || (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-                        && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
-                {
-                    throw new HttpRequestException($"Unsupported audio stream URL: {currentUrl}");
-                }
+            resp = await PublicHttp.Media.GetAsync(url, headersCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new HttpRequestException("Audio stream connection timed out", ex);
+        }
 
-                using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-                req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Xmusic/0.1");
-
-                using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                headersCts.CancelAfter(TimeSpan.FromSeconds(25));
-
-                resp = await SharedHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headersCts.Token).ConfigureAwait(false);
-                int code = (int)resp.StatusCode;
-                if (code is 301 or 302 or 303 or 307 or 308 && resp.Headers.Location is { } loc)
-                {
-                    if (hop == MaxRedirects)
-                    {
-                        throw new HttpRequestException("Too many redirects while fetching audio stream");
-                    }
-                    var nextUri = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
-                    currentUrl = nextUri.AbsoluteUri;
-                    resp.Dispose();
-                    resp = null;
-                    continue;
-                }
-                break;
-            }
-
-            if (resp is null)
-            {
-                throw new HttpRequestException("Failed to obtain audio stream response");
-            }
-
+        using (resp)
+        {
+            string currentUrl = resp.RequestMessage?.RequestUri?.AbsoluteUri ?? url;
             if (FastFailStatuses.Contains(resp.StatusCode))
             {
                 throw new HttpRequestException($"Audio stream rejected with HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
             }
             resp.EnsureSuccessStatusCode();
+
+            if (resp.Content.Headers.ContentLength is { } contentLen && contentLen > MaxAudioBytes)
+            {
+                throw new HttpRequestException($"Audio stream exceeds {MaxAudioBytes / (1024 * 1024)} MiB");
+            }
 
             string? mime = resp.Content.Headers.ContentType?.MediaType;
             if (!string.IsNullOrWhiteSpace(mime)
@@ -151,44 +137,41 @@ public sealed class AudioStreamCache
                 throw new HttpRequestException($"Audio CDN returned non-audio content ({mime})");
             }
 
-            string ext = GuessExtension(currentUrl, mime);
-            string finalPath = Path.Combine(_cacheDir, cacheKey + ext);
+            string finalPath = Path.Combine(_cacheDir, cacheKey + GuessExtension(currentUrl, mime));
             string tempPath = Path.Combine(_cacheDir, cacheKey + ".part." + Guid.NewGuid().ToString("N")[..8]);
-
             try
             {
                 long written = 0;
                 await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-                await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+                await using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
                 {
                     byte[] buffer = new byte[65536];
                     while (true)
                     {
                         int read = await netStream.ReadAsync(buffer, ct).ConfigureAwait(false);
                         if (read == 0) break;
-                        await fs.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                         written += read;
+                        if (written > MaxAudioBytes)
+                        {
+                            throw new HttpRequestException($"Audio stream exceeds {MaxAudioBytes / (1024 * 1024)} MiB");
+                        }
+                        await fs.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     }
                 }
-
-                if (written < 1024)
+                if (written < MinValidAudioBytes)
                 {
                     throw new HttpRequestException($"Audio stream response too small ({written} bytes)");
                 }
-
+                ct.ThrowIfCancellationRequested();
                 File.Move(tempPath, finalPath, overwrite: true);
                 EvictIfNeeded();
                 return finalPath;
             }
             catch
             {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                try { File.Delete(tempPath); } catch { }
                 throw;
             }
-        }
-        finally
-        {
-            resp?.Dispose();
         }
     }
 

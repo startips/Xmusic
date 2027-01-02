@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xmusic.Core.Models;
+using Xmusic.Core.Sync;
 
 namespace Xmusic.Core.Storage;
 
@@ -34,16 +35,18 @@ public sealed record ListeningStatsSnapshot(
 public sealed class ListeningStatsRepository
 {
     public const string KeyStats = "@xmusic_listening_stats_v1";
+    public const string KeyLocalStatsShard = "@xmusic_listening_stats_local_v1";
+    internal const string KeyLegacyStats = "@xmusic_listening_stats_legacy_v1";
     public const long MinQualifyMs = 15_000;
 
     private readonly XmusicStorageEngine _storage;
-    private readonly object _lock = new();
-
-    private long _totalSeconds;
-    private int _totalPlays;
-    private readonly Dictionary<string, long> _dailySeconds = new(StringComparer.Ordinal);
-    private readonly long[] _hourlySeconds = new long[24];
-    private readonly Dictionary<string, StatTrackEntry> _tracks = new(StringComparer.Ordinal);
+    private object Gate => _storage.MutationLock;
+    private Counters _display;
+    private Counters _local;
+    // Only unacknowledged plays follow the user to a new device registration.
+    private Counters _pending;
+    private Counters? _duringUpload;
+    internal string? LegacyDeviceId { get; private set; }
 
     // Session qualification tracker
     private string? _sessionTrackId;
@@ -52,18 +55,51 @@ public sealed class ListeningStatsRepository
     private long _pendingSubSecMs;
 
     public event Action? StatsChanged;
+    public event Action? LocalStatsMutated;
 
     public ListeningStatsRepository(XmusicStorageEngine storage)
     {
         _storage = storage;
-        LoadFromStorage();
+        string? raw = storage.GetItem(KeyStats);
+        string? shard = storage.GetItem(KeyLocalStatsShard);
+        _display = Counters.Read(Parse(raw));
+        // A legacy synced total may already contain plays from other devices. Never
+        // claim it as this device's contribution. Preserve it for display and backup.
+        if (shard is null)
+        {
+            var config = Parse(storage.GetItem(XmusicSyncClient.KeySyncConfig));
+            bool previouslySynced = GetLong(config["lastSyncAt"]) > 0
+                || config["revisions"] is JsonObject revs && GetLong(revs[SyncModules.ListeningStats]) > 0;
+            if (previouslySynced)
+            {
+                if (raw is not null) storage.SetItem(KeyLegacyStats, raw);
+                LegacyDeviceId = GetStr(config["deviceId"]);
+            }
+            _local = previouslySynced ? new Counters() : Counters.Read(Parse(raw));
+            _pending = _local;
+            PersistLocal();
+        }
+        else
+        {
+            var saved = Parse(shard);
+            _local = Counters.Read(saved);
+            _pending = saved["pending"] is JsonObject pending ? Counters.Read(pending) : _local;
+            LegacyDeviceId = GetStr(saved["legacyDeviceId"]);
+        }
+    }
+
+    private void PersistLocal()
+    {
+        var saved = _local.ToJson();
+        if (!ReferenceEquals(_pending, _local)) saved["pending"] = _pending.ToJson();
+        if (LegacyDeviceId is not null) saved["legacyDeviceId"] = LegacyDeviceId;
+        _storage.SetItem(KeyLocalStatsShard, saved.ToJsonString());
     }
 
     public void OnTrackSessionStarted(string trackId)
     {
-        lock (_lock)
+        lock (Gate)
         {
-            if (_sessionTrackId == trackId) return;
             _sessionTrackId = trackId;
             _sessionAccumMs = 0;
             _sessionQualified = false;
@@ -77,14 +113,11 @@ public sealed class ListeningStatsRepository
         bool qualifiedNow = false;
         long secToAdd = 0;
 
-        lock (_lock)
+        lock (Gate)
         {
             if (_sessionTrackId != track.Id)
             {
-                _sessionTrackId = track.Id;
-                _sessionAccumMs = 0;
-                _sessionQualified = false;
-                _pendingSubSecMs = 0;
+                OnTrackSessionStarted(track.Id);
             }
 
             if (!_sessionQualified)
@@ -111,64 +144,45 @@ public sealed class ListeningStatsRepository
             if (secToAdd <= 0 && !qualifiedNow) return;
 
             var now = DateTimeOffset.Now;
-            string dayKey = now.ToString("yyyy-MM-dd");
-            _totalSeconds += secToAdd;
-            if (qualifiedNow) _totalPlays++;
-            _dailySeconds[dayKey] = _dailySeconds.GetValueOrDefault(dayKey) + secToAdd;
-            _hourlySeconds[now.Hour] += secToAdd;
-
-            if (_tracks.TryGetValue(track.Id, out var prev))
-            {
-                _tracks[track.Id] = prev with
-                {
-                    PlayCount = prev.PlayCount + (qualifiedNow ? 1 : 0),
-                    TotalSeconds = prev.TotalSeconds + secToAdd,
-                    LastPlayedAt = now.ToUnixTimeMilliseconds(),
-                };
-            }
-            else
-            {
-                _tracks[track.Id] = new StatTrackEntry(
-                    track.Id, track.Name, track.Singer, track.Source, track.Img,
-                    PlayCount: qualifiedNow ? 1 : 0,
-                    TotalSeconds: secToAdd,
-                    LastPlayedAt: now.ToUnixTimeMilliseconds()
-                );
-            }
+            _local.Add(track, now, secToAdd, qualifiedNow);
+            _display.Add(track, now, secToAdd, qualifiedNow);
+            if (!ReferenceEquals(_pending, _local)) _pending.Add(track, now, secToAdd, qualifiedNow);
+            _duringUpload?.Add(track, now, secToAdd, qualifiedNow);
+            PersistLocal();
+            _storage.SetItem(KeyStats, _display.ToJson().ToJsonString());
+            LocalStatsMutated?.Invoke();
         }
-
-        Persist();
         StatsChanged?.Invoke();
     }
 
     public ListeningStatsSnapshot GetSnapshot()
     {
-        lock (_lock)
+        lock (Gate)
         {
             var today = DateTimeOffset.Now.Date;
             string todayKey = today.ToString("yyyy-MM-dd");
-            long todaySec = _dailySeconds.GetValueOrDefault(todayKey);
+            long todaySec = _display.Daily.GetValueOrDefault(todayKey);
 
             long weekSec = 0;
             for (int d = 0; d < 7; d++)
             {
-                weekSec += _dailySeconds.GetValueOrDefault(today.AddDays(-d).ToString("yyyy-MM-dd"));
+                weekSec += _display.Daily.GetValueOrDefault(today.AddDays(-d).ToString("yyyy-MM-dd"));
             }
 
             int streak = 0;
             for (int d = 0; d < 365; d++)
             {
-                if (_dailySeconds.GetValueOrDefault(today.AddDays(-d).ToString("yyyy-MM-dd")) > 0) streak++;
+                if (_display.Daily.GetValueOrDefault(today.AddDays(-d).ToString("yyyy-MM-dd")) > 0) streak++;
                 else if (d > 0) break;
             }
 
-            var topTracks = _tracks.Values
+            var topTracks = _display.Tracks.Values
                 .OrderByDescending(t => t.PlayCount)
                 .ThenByDescending(t => t.TotalSeconds)
                 .Take(20)
                 .ToList();
 
-            var topArtists = _tracks.Values
+            var topArtists = _display.Tracks.Values
                 .Where(t => !string.IsNullOrWhiteSpace(t.Singer))
                 .GroupBy(t => t.Singer, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new ArtistStat(g.First().Singer, g.Sum(x => x.PlayCount), g.Sum(x => x.TotalSeconds)))
@@ -176,22 +190,153 @@ public sealed class ListeningStatsRepository
                 .Take(10)
                 .ToList();
 
-            return new ListeningStatsSnapshot(_totalSeconds, _totalPlays, todaySec, weekSec, streak, topArtists, topTracks);
+            return new ListeningStatsSnapshot(_display.Seconds, _display.Plays, todaySec, weekSec, streak, topArtists, topTracks);
         }
     }
 
     public JsonObject ExportSyncShard()
     {
-        lock (_lock)
+        lock (Gate) { return _local.ToJson(); }
+    }
+
+    public JsonObject ExportDisplayStats()
+    {
+        lock (Gate) { return _display.ToJson(); }
+    }
+
+    public void ApplyRemotePayload(JsonObject obj)
+    {
+        lock (Gate)
+        {
+            _display = Counters.Read(obj);
+            _storage.SetItem(KeyStats, _display.ToJson().ToJsonString());
+        }
+        StatsChanged?.Invoke();
+    }
+
+    internal void ApplyRemoteWithPending(JsonObject obj)
+    {
+        lock (Gate)
+        {
+            var next = Counters.Read(obj);
+            next.MergeFrom(_pending);
+            _display = next;
+            _storage.SetItem(KeyStats, _display.ToJson().ToJsonString());
+        }
+        StatsChanged?.Invoke();
+    }
+
+    public void RestoreFromBackup(JsonObject obj, bool seedLocalShard)
+    {
+        lock (Gate)
+        {
+            _display = Counters.Read(obj);
+            _storage.SetItem(KeyStats, _display.ToJson().ToJsonString());
+            if (seedLocalShard)
+            {
+                LegacyDeviceId = null;
+                _local = Counters.Read(obj);
+                _pending = _local;
+                _duringUpload = null;
+                PersistLocal();
+                LocalStatsMutated?.Invoke();
+            }
+        }
+        StatsChanged?.Invoke();
+    }
+
+    // The sync client serializes uploads and calls these under MutationLock. Keep
+    // recording plays during the HTTP request, including on failed uploads.
+    internal JsonObject BeginUpload()
+    {
+        _duringUpload = new Counters();
+        return _local.ToJson();
+    }
+
+    internal void AcknowledgeUpload()
+    {
+        if (_duringUpload is null) return;
+        _pending = _duringUpload;
+        _duringUpload = null;
+        PersistLocal();
+    }
+
+    internal void ResetLocalShard(bool keepPending)
+    {
+        LegacyDeviceId = null;
+        _local = keepPending ? _pending : new Counters();
+        _pending = _local;
+        _duringUpload = null;
+        PersistLocal();
+    }
+
+    private sealed class Counters
+    {
+        public long Seconds;
+        public int Plays;
+        public readonly Dictionary<string, long> Daily = new(StringComparer.Ordinal);
+        public readonly long[] Hourly = new long[24];
+        public readonly Dictionary<string, StatTrackEntry> Tracks = new(StringComparer.Ordinal);
+
+        public void Add(MusicTrack track, DateTimeOffset now, long seconds, bool newPlay)
+        {
+            string day = now.ToString("yyyy-MM-dd");
+            Seconds += seconds;
+            if (newPlay) Plays++;
+            Daily[day] = Daily.GetValueOrDefault(day) + seconds;
+            Hourly[now.Hour] += seconds;
+            Tracks.TryGetValue(track.Id, out var prev);
+            Tracks[track.Id] = new StatTrackEntry(
+                track.Id, track.Name, track.Singer, track.Source, track.Img ?? prev?.Img,
+                (prev?.PlayCount ?? 0) + (newPlay ? 1 : 0), (prev?.TotalSeconds ?? 0) + seconds,
+                now.ToUnixTimeMilliseconds());
+        }
+
+        public void MergeFrom(Counters other)
+        {
+            Seconds += other.Seconds;
+            Plays += other.Plays;
+            foreach (var (day, sec) in other.Daily)
+            {
+                Daily[day] = Daily.GetValueOrDefault(day) + sec;
+            }
+            for (int i = 0; i < 24; i++)
+            {
+                Hourly[i] += other.Hourly[i];
+            }
+            foreach (var (id, t) in other.Tracks)
+            {
+                if (Tracks.TryGetValue(id, out var prev))
+                {
+                    bool newer = t.LastPlayedAt >= prev.LastPlayedAt;
+                    Tracks[id] = new StatTrackEntry(
+                        id,
+                        newer && !string.IsNullOrEmpty(t.Name) ? t.Name : prev.Name,
+                        newer && !string.IsNullOrEmpty(t.Singer) ? t.Singer : prev.Singer,
+                        newer && !string.IsNullOrEmpty(t.Source) ? t.Source : prev.Source,
+                        (newer ? t.Img : prev.Img) ?? prev.Img ?? t.Img,
+                        prev.PlayCount + t.PlayCount,
+                        prev.TotalSeconds + t.TotalSeconds,
+                        Math.Max(prev.LastPlayedAt, t.LastPlayedAt)
+                    );
+                }
+                else
+                {
+                    Tracks[id] = t;
+                }
+            }
+        }
+
+        public JsonObject ToJson()
         {
             var daily = new JsonObject();
-            foreach (var kv in _dailySeconds) daily[kv.Key] = kv.Value;
+            foreach (var kv in Daily) daily[kv.Key] = kv.Value;
 
             var hourly = new JsonArray();
-            for (int i = 0; i < 24; i++) hourly.Add((JsonNode)JsonValue.Create(_hourlySeconds[i]));
+            foreach (long seconds in Hourly) hourly.Add((JsonNode)JsonValue.Create(seconds));
 
             var tracks = new JsonObject();
-            foreach (var kv in _tracks)
+            foreach (var kv in Tracks)
             {
                 var t = kv.Value;
                 tracks[kv.Key] = new JsonObject
@@ -209,35 +354,34 @@ public sealed class ListeningStatsRepository
 
             return new JsonObject
             {
-                ["totalSeconds"] = _totalSeconds,
-                ["totalPlays"] = _totalPlays,
+                ["totalSeconds"] = Seconds,
+                ["totalPlays"] = Plays,
                 ["dailySeconds"] = daily,
                 ["hourlySeconds"] = hourly,
                 ["tracks"] = tracks,
             };
         }
-    }
 
-    public void ApplyRemotePayload(JsonObject obj)
-    {
-        lock (_lock)
+        public static Counters Read(JsonObject obj)
         {
-            _totalSeconds = Math.Max(_totalSeconds, GetLong(obj["totalSeconds"]));
-            _totalPlays = Math.Max(_totalPlays, (int)GetLong(obj["totalPlays"]));
+            var stats = new Counters
+            {
+                Seconds = GetLong(obj["totalSeconds"]),
+                Plays = (int)GetLong(obj["totalPlays"]),
+            };
 
             if (obj["dailySeconds"] is JsonObject daily)
             {
                 foreach (var kv in daily)
                 {
-                    long v = GetLong(kv.Value);
-                    if (v > _dailySeconds.GetValueOrDefault(kv.Key)) _dailySeconds[kv.Key] = v;
+                    stats.Daily[kv.Key] = GetLong(kv.Value);
                 }
             }
             if (obj["hourlySeconds"] is JsonArray hourly && hourly.Count == 24)
             {
                 for (int i = 0; i < 24; i++)
                 {
-                    _hourlySeconds[i] = Math.Max(_hourlySeconds[i], GetLong(hourly[i]));
+                    stats.Hourly[i] = GetLong(hourly[i]);
                 }
             }
             if (obj["tracks"] is JsonObject tracksObj)
@@ -246,7 +390,7 @@ public sealed class ListeningStatsRepository
                 {
                     if (kv.Value is not JsonObject tObj) continue;
                     string id = GetStr(tObj["id"]) ?? kv.Key;
-                    var remote = new StatTrackEntry(
+                    stats.Tracks[id] = new StatTrackEntry(
                         Id: id,
                         Name: GetStr(tObj["name"]) ?? string.Empty,
                         Singer: GetStr(tObj["singer"]) ?? string.Empty,
@@ -256,43 +400,17 @@ public sealed class ListeningStatsRepository
                         TotalSeconds: GetLong(tObj["totalSeconds"]),
                         LastPlayedAt: GetLong(tObj["lastPlayedAt"])
                     );
-                    if (_tracks.TryGetValue(id, out var local))
-                    {
-                        _tracks[id] = local with
-                        {
-                            PlayCount = Math.Max(local.PlayCount, remote.PlayCount),
-                            TotalSeconds = Math.Max(local.TotalSeconds, remote.TotalSeconds),
-                            LastPlayedAt = Math.Max(local.LastPlayedAt, remote.LastPlayedAt),
-                        };
-                    }
-                    else if (!string.IsNullOrEmpty(remote.Name))
-                    {
-                        _tracks[id] = remote;
-                    }
                 }
             }
+            return stats;
         }
-        Persist();
-        StatsChanged?.Invoke();
     }
 
-    private void LoadFromStorage()
+    private static JsonObject Parse(string? raw)
     {
-        string? raw = _storage.GetItem(KeyStats);
-        if (string.IsNullOrWhiteSpace(raw)) return;
-        try
-        {
-            if (JsonNode.Parse(raw) is JsonObject obj)
-            {
-                ApplyRemotePayload(obj);
-            }
-        }
-        catch (JsonException) { }
-    }
-
-    private void Persist()
-    {
-        _storage.SetItem(KeyStats, ExportSyncShard().ToJsonString());
+        if (string.IsNullOrWhiteSpace(raw)) return new JsonObject();
+        try { return JsonNode.Parse(raw) as JsonObject ?? new JsonObject(); }
+        catch (JsonException) { return new JsonObject(); }
     }
 
     private static long GetLong(JsonNode? node)

@@ -69,7 +69,9 @@ public static class Program
         {
             // Must execute before WinUI initialization so Velopack install/update/uninstall
             // hooks execute cleanly and exit without spawning the main window.
-            VelopackApp.Build().Run();
+            // A cached package may belong to a channel the user has since left.
+            // Only the controller can authorize a restart or an install on quit.
+            VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
 
             ComWrappersSupport.InitializeComWrappers();
             Application.Start(p =>

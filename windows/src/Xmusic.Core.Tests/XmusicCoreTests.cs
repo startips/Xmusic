@@ -287,6 +287,9 @@ public sealed class XmusicCoreTests
             pool.AddOrUpdate("srcB", "Backup", "https://b.example/s.js", "//b", setActive: false);
             var ordered = pool.GetOrderedCandidates("wy", autoSwitch: true);
             Assert.Equal(["srcA", "srcB"], ordered.Select(s => s.Id).ToArray());
+            health.RecordFailure("srcA", "wy", isInitFailure: true);
+            Assert.Equal("srcB", pool.GetOrderedCandidates("wy", true)[0].Id);
+            Assert.Equal("srcB", Assert.Single(pool.GetOrderedCandidates("wy", false, "srcB")).Id);
         }
         finally
         {

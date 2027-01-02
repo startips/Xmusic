@@ -261,6 +261,41 @@ public static class SettingsCodec
         return SerializeSortedJson(obj);
     }
 
+    /// <summary>
+    /// Applies only keys changed between <paramref name="previous"/> and <paramref name="current"/>
+    /// onto <paramref name="existingRawJson"/>, so a UI-thread save (such as window bounds) never
+    /// overwrites cloud settings pulled in the background while a UI callback was queued.
+    /// </summary>
+    public static string MergeSettingsDeltaJson(string? existingRawJson, AppSettings previous, AppSettings current)
+    {
+        if (string.IsNullOrWhiteSpace(existingRawJson))
+        {
+            return MergeSettingsJson(null, current);
+        }
+
+        var obj = ParseJsonObject(existingRawJson);
+        var prevObj = ParseJsonObject(MergeSettingsJson(null, previous));
+        var currObj = ParseJsonObject(MergeSettingsJson(null, current));
+        obj["version"] ??= "2.1";
+
+        foreach (var (key, currVal) in currObj)
+        {
+            if (!prevObj.TryGetPropertyValue(key, out var prevVal) || !JsonNode.DeepEquals(prevVal, currVal))
+            {
+                obj[key] = currVal?.DeepClone();
+            }
+        }
+        foreach (var (key, _) in prevObj)
+        {
+            if (!currObj.ContainsKey(key))
+            {
+                obj.Remove(key);
+            }
+        }
+
+        return SerializeSortedJson(obj);
+    }
+
     public static JsonObject ExportSyncableSettings(string? rawJson, bool includeApiSource)
     {
         var src = ParseJsonObject(rawJson);

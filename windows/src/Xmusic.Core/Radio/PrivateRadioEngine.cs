@@ -38,10 +38,11 @@ public sealed class TasteProfileStore
     public const string KeyDislike = XmusicSyncClient.KeyDislikeRules;
 
     private readonly XmusicStorageEngine _storage;
-    private readonly object _lock = new();
+    private object Gate => _storage.MutationLock;
     private readonly HashSet<string> _dislikedTrackIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dislikedRules = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _seedGenres = ["mandopop", "western"];
+    public event Action? LocalRulesMutated;
 
     public TasteProfileStore(XmusicStorageEngine storage)
     {
@@ -51,12 +52,12 @@ public sealed class TasteProfileStore
 
     public IReadOnlyList<string> SeedGenres
     {
-        get { lock (_lock) { return _seedGenres.ToList(); } }
+        get { lock (Gate) { return _seedGenres.ToList(); } }
     }
 
     public void SetSeedGenres(IEnumerable<string> genreIds)
     {
-        lock (_lock)
+        lock (Gate)
         {
             _seedGenres.Clear();
             foreach (string id in genreIds.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -64,24 +65,26 @@ public sealed class TasteProfileStore
                 if (RadioGenres.All.Any(g => g.Id == id)) _seedGenres.Add(id);
             }
             if (_seedGenres.Count == 0) _seedGenres.Add("mandopop");
+            PersistProfile();
         }
-        Persist();
     }
 
     public void DislikeTrack(MusicTrack track)
     {
-        lock (_lock)
+        lock (Gate)
         {
             _dislikedTrackIds.Add(track.Id);
             string rule = $"{track.Name}@{track.Singer}".Trim();
             if (!string.IsNullOrEmpty(rule)) _dislikedRules.Add(rule);
+            PersistProfile();
+            _storage.SetItem(KeyDislike, string.Join("\n", _dislikedRules.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)));
+            LocalRulesMutated?.Invoke();
         }
-        Persist();
     }
 
     public bool IsDisliked(MusicTrack track)
     {
-        lock (_lock)
+        lock (Gate)
         {
             if (_dislikedTrackIds.Contains(track.Id)) return true;
             string rule = $"{track.Name}@{track.Singer}".Trim();
@@ -89,16 +92,21 @@ public sealed class TasteProfileStore
         }
     }
 
-    private void Load()
+    public void ApplyRules(string rawRules)
     {
-        string? rawRules = _storage.GetItem(KeyDislike);
-        if (!string.IsNullOrWhiteSpace(rawRules))
+        lock (Gate)
         {
+            _dislikedRules.Clear();
             foreach (string line in rawRules.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 if (!line.StartsWith('#')) _dislikedRules.Add(line);
             }
         }
+    }
+
+    private void Load()
+    {
+        ApplyRules(_storage.GetItem(KeyDislike) ?? string.Empty);
         string? rawProfile = _storage.GetItem(KeyProfile);
         if (!string.IsNullOrWhiteSpace(rawProfile))
         {
@@ -127,25 +135,18 @@ public sealed class TasteProfileStore
         }
     }
 
-    private void Persist()
+    private void PersistProfile()
     {
-        string rulesText;
-        string profileJson;
-        lock (_lock)
+        var ga = new JsonArray();
+        foreach (var g in _seedGenres) ga.Add((JsonNode)JsonValue.Create(g));
+        var da = new JsonArray();
+        foreach (var id in _dislikedTrackIds.Take(300)) da.Add((JsonNode)JsonValue.Create(id));
+        var profile = new JsonObject
         {
-            rulesText = string.Join("\n", _dislikedRules.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
-            var ga = new JsonArray();
-            foreach (var g in _seedGenres) ga.Add((JsonNode)JsonValue.Create(g));
-            var da = new JsonArray();
-            foreach (var id in _dislikedTrackIds.Take(300)) da.Add((JsonNode)JsonValue.Create(id));
-            profileJson = new JsonObject
-            {
-                ["seedGenres"] = ga,
-                ["dislikedIds"] = da,
-            }.ToJsonString();
-        }
-        _storage.SetItem(KeyDislike, rulesText);
-        _storage.SetItem(KeyProfile, profileJson);
+            ["seedGenres"] = ga,
+            ["dislikedIds"] = da,
+        };
+        _storage.SetItem(KeyProfile, profile.ToJsonString());
     }
 }
 

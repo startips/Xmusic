@@ -19,13 +19,15 @@ from ctypes import wintypes
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from PIL import Image, ImageChops, ImageGrab, ImageStat
+if TYPE_CHECKING:
+    from PIL import Image
 
 WM_NULL = 0x0000
 WM_CLOSE = 0x0010
@@ -36,8 +38,25 @@ SWP_SHOWWINDOW = 0x0040
 PW_RENDERFULLCONTENT = 0x00000002
 
 
+def wait_for_search(read_banner, check_responsive, *, playlists: bool, timeout: float = 30) -> str:
+    expected = r"^Found [1-9]\d* song lists\b|^找到 [1-9]\d* 个歌单" if playlists else r"^Found [1-9]\d* tracks\b|^找到 [1-9]\d* 首歌曲"
+    deadline = time.monotonic() + timeout
+    while True:
+        check_responsive()
+        text = read_banner().strip()
+        if re.search(expected, text):
+            return text
+        if text.startswith(("Search failed:", "搜索失败：", "Found 0 ", "找到 0 ")):
+            raise RuntimeError(f"Live search failed: {text}")
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"No {'playlist' if playlists else 'track'} results in {timeout}s; last banner: {text!r}")
+        time.sleep(0.4)
+
+
 def compute_mean_pixel_diff(img_a_path: Path, img_b_path: Path) -> float:
     """Returns average per-channel pixel difference (0..255) between two screenshots."""
+    from PIL import Image, ImageChops, ImageStat
+
     with Image.open(img_a_path).convert("RGB") as a, Image.open(img_b_path).convert("RGB") as b:
         if a.size != b.size:
             b = b.resize(a.size)
@@ -47,6 +66,8 @@ def compute_mean_pixel_diff(img_a_path: Path, img_b_path: Path) -> float:
 
 
 def image_stddev(img: Image.Image) -> float:
+    from PIL import ImageStat
+
     stat = ImageStat.Stat(img.convert("RGB"))
     return sum(stat.stddev) / max(1, len(stat.stddev))
 
@@ -139,6 +160,8 @@ def assert_responsive(hwnd: int, proc: subprocess.Popen[bytes], step_name: str, 
 
 
 def capture_window_printwindow(hwnd: int) -> Image.Image | None:
+    from PIL import Image
+
     rect = RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     w = rect.right - rect.left
@@ -170,6 +193,8 @@ def capture_window_printwindow(hwnd: int) -> Image.Image | None:
 
 
 def capture_screenshot(hwnd: int, dest: Path) -> Path:
+    from PIL import ImageGrab
+
     rect = RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     bbox = (max(0, rect.left), max(0, rect.top), rect.right, rect.bottom)
@@ -282,28 +307,24 @@ def run_smoke_suite(exe_path: Path, out_dir: Path, search_query: str = "Coldplay
         search_box.type_keys(search_query, with_spaces=True)
         click_ctrl("SearchSubmitBtn", wait_after=0.5)
 
-        banner_text = ""
-        search_deadline = time.monotonic() + 10.0
-        while time.monotonic() < search_deadline:
-            assert_responsive(hwnd, proc, "search_wait")
+        def read_search_banner() -> str:
             banner = win.child_window(auto_id="SearchStatusBanner")
-            if banner.exists(timeout=0.3):
-                txt = banner.window_text()
-                if txt.strip():
-                    banner_text = txt.strip()
-                    break
-            time.sleep(0.4)
+            return banner.window_text() if banner.exists(timeout=0.3) and banner.is_visible() else ""
+
+        def check_search_window() -> None:
+            assert_responsive(hwnd, proc, "search_wait")
+
+        banner_text = wait_for_search(read_search_banner, check_search_window, playlists=False)
+        get_ctrl("SearchResultsList")
         s5 = capture_screenshot(hwnd, out_dir / "05_search_results.png")
-        record_step("live_search", True, f"query='{search_query}', banner='{banner_text or '(timeout/network)'}'", s5.name)
+        record_step("live_search", True, f"query='{search_query}', banner='{banner_text}'", s5.name)
 
         # 4b. Switch Search to Song Lists mode & verify playlist search works
-        click_ctrl("SearchTypeListsBtn", wait_after=2.2)
+        click_ctrl("SearchTypeListsBtn", wait_after=0.5)
+        banner_lists = wait_for_search(read_search_banner, check_search_window, playlists=True)
+        get_ctrl("SearchSongListsGrid")
         s5b = capture_screenshot(hwnd, out_dir / "05b_search_songlists.png")
-        banner_lists = ""
-        banner_ctrl = win.child_window(auto_id="SearchStatusBanner")
-        if banner_ctrl.exists(timeout=2.0):
-            banner_lists = banner_ctrl.window_text().strip()
-        record_step("live_search_songlists", True, f"Song lists search banner='{banner_lists or '(loaded)'}'", s5b.name)
+        record_step("live_search_songlists", True, f"Song lists search banner='{banner_lists}'", s5b.name)
         click_ctrl("SearchTypeSongsBtn", wait_after=0.6)
 
         # 5. CRITICAL REGRESSION TEST: Click bottom dock cover -> Open Now Playing -> verify visible & responsive -> Close

@@ -103,13 +103,17 @@ public sealed class CustomSourceRowVm
     public string Id { get; }
     public string Name { get; }
     public string StatusText { get; }
-    public CustomSourceRowVm(string id, string name, bool isActive, bool cooledDown)
+    public CustomSourceRowVm(string id, string name, bool isActive, bool cooledDown, bool loadFailed)
     {
         Id = id;
         Name = name;
         StatusText = isActive
-            ? (cooledDown ? AppStrings.T("Active (Cooldown)", "当前主源（冷却中）") : AppStrings.T("Active", "当前主源"))
-            : (cooledDown ? AppStrings.T("Backup (Cooldown)", "备用（冷却中）") : AppStrings.T("Backup", "备用"));
+            ? (loadFailed
+                ? AppStrings.T("Active (Update failed, keeping previous)", "当前主源（更新失败，沿用旧版）")
+                : (cooledDown ? AppStrings.T("Active (Cooldown)", "当前主源（冷却中）") : AppStrings.T("Active", "当前主源")))
+            : (loadFailed
+                ? AppStrings.T("Load failed", "加载失败")
+                : (cooledDown ? AppStrings.T("Backup (Cooldown)", "备用（冷却中）") : AppStrings.T("Backup", "备用")));
     }
 }
 

@@ -48,13 +48,16 @@ public static class EqPresets
         {
             try
             {
-                if (JsonNode.Parse(existingRaw) is JsonObject obj) return obj;
+                if (JsonNode.Parse(existingRaw) is JsonObject obj && (obj["customProfiles"] ?? obj["profiles"]) is JsonArray profiles)
+                {
+                    return new JsonObject { ["customProfiles"] = profiles.DeepClone() };
+                }
             }
             catch (JsonException) { }
         }
         return new JsonObject
         {
-            ["profiles"] = new JsonArray(),
+            ["customProfiles"] = new JsonArray(),
         };
     }
 }

@@ -20,11 +20,16 @@ public sealed class VelopackUpdateController
     public const string StableChannelId = "win-x64-stable";
     public const string DevChannelId = "win-x64-dev";
 
+    private sealed record Release(WindowsUpdateChannel Channel, UpdateManager Manager, UpdateInfo Info,
+        bool FromFallback, bool Downloaded = false, bool Automatic = false, bool ApplyOnQuit = true);
+
     private readonly string _prefsPath;
-    private UpdateManager? _activeManager;
-    private UpdateInfo? _pendingUpdate;
-    private bool _usingFallbackFeed;
-    private bool _hasQueuedInstallOnQuit;
+    private readonly Func<WindowsUpdateChannel, bool, UpdateManager> _createManager;
+    private readonly object _gate = new();
+    private readonly SemaphoreSlim _downloadGate = new(1, 1);
+    private CancellationTokenSource _channelCts = new();
+    private volatile Release? _pending;
+    private bool _closing;
     private bool _startupScheduled;
 
     public event Action? StateChanged;
@@ -38,9 +43,9 @@ public sealed class VelopackUpdateController
     public bool IsChecking { get; private set; }
     public bool IsDownloading { get; private set; }
     public int DownloadProgressPercent { get; private set; }
-    public bool HasAvailableUpdate { get; private set; }
-    public string? AvailableVersion { get; private set; }
-    public bool IsDownloadedReady { get; private set; }
+    public bool HasAvailableUpdate => _pending is not null;
+    public string? AvailableVersion => _pending?.Info.TargetFullRelease.Version.ToString();
+    public bool IsDownloadedReady => _pending?.Downloaded == true;
     public DateTimeOffset? LastCheckedAt { get; private set; }
     public string? LastErrorMessage { get; private set; }
 
@@ -77,13 +82,14 @@ public sealed class VelopackUpdateController
         }
     }
 
-    public VelopackUpdateController()
+    public VelopackUpdateController() : this(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Xmusic", "windows_update_prefs.json"),
+        CreateManager) { }
+
+    internal VelopackUpdateController(string prefsPath, Func<WindowsUpdateChannel, bool, UpdateManager> createManager)
     {
-        string localDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Xmusic"
-        );
-        _prefsPath = Path.Combine(localDir, "windows_update_prefs.json");
+        _prefsPath = prefsPath;
+        _createManager = createManager;
         CurrentChannel = BuildDefaultChannel;
         CurrentVersion = AssemblyDisplayVersion;
         LoadPrefs();
@@ -105,22 +111,31 @@ public sealed class VelopackUpdateController
             return;
         }
 
+        var ct = _channelCts.Token;
         _ = Task.Run(async () =>
         {
             await Task.Delay(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
-            if (!AutoCheckEnabled || HasAvailableUpdate) return;
+            if (ct.IsCancellationRequested || !AutoCheckEnabled || HasAvailableUpdate) return;
             await CheckForUpdatesAsync(userInitiated: false).ConfigureAwait(false);
         });
     }
 
     public void SetChannel(WindowsUpdateChannel channel, bool triggerSilentCheck = true)
     {
-        if (CurrentChannel == channel) return;
-        CurrentChannel = channel;
-        ClearPendingUpdate();
-        LastErrorMessage = null;
-        SavePrefs();
-        RefreshManager();
+        lock (_gate)
+        {
+            if (_closing || CurrentChannel == channel) return;
+            _channelCts.Cancel();
+            _channelCts = new CancellationTokenSource();
+            CurrentChannel = channel;
+            _pending = null;
+            IsChecking = IsDownloading = false;
+            DownloadProgressPercent = 0;
+            LastCheckedAt = null;
+            LastErrorMessage = null;
+            SavePrefs();
+            RefreshManager();
+        }
         NotifyChanged();
 
         if (triggerSilentCheck && IsInstalled)
@@ -131,205 +146,198 @@ public sealed class VelopackUpdateController
 
     public void SetAutoCheckEnabled(bool enabled)
     {
-        AutoCheckEnabled = enabled;
-        if (!enabled)
+        lock (_gate)
         {
-            AutoDownloadOnQuit = false;
+            AutoCheckEnabled = enabled;
+            if (!enabled) AutoDownloadOnQuit = false;
+            SavePrefs();
         }
-        SavePrefs();
         NotifyChanged();
     }
 
     public void SetAutoDownloadOnQuit(bool enabled)
     {
-        AutoDownloadOnQuit = enabled && AutoCheckEnabled;
-        SavePrefs();
+        lock (_gate)
+        {
+            AutoDownloadOnQuit = enabled && AutoCheckEnabled;
+            SavePrefs();
+        }
         NotifyChanged();
     }
 
     public async Task CheckForUpdatesAsync(bool userInitiated)
     {
-        if (IsChecking || IsDownloading) return;
-        if (!IsInstalled || _activeManager is null)
+        CancellationToken ct;
+        WindowsUpdateChannel channel;
+        lock (_gate)
         {
-            if (userInitiated)
-            {
-                LastErrorMessage = null;
-                NotifyChanged();
-            }
-            return;
+            if (_closing || IsChecking || IsDownloading || !IsInstalled || IsDownloadedReady) return;
+            ct = _channelCts.Token;
+            channel = CurrentChannel;
+            IsChecking = true;
+            LastErrorMessage = null;
         }
-
-        IsChecking = true;
-        LastErrorMessage = null;
         NotifyChanged();
-
+        Release? result = null;
         try
         {
-            var (mgr, info, usedFallback) = await CheckWithFallbackAsync(userInitiated).ConfigureAwait(false);
-            _activeManager = mgr;
-            _usingFallbackFeed = usedFallback;
-            LastCheckedAt = DateTimeOffset.UtcNow;
-            SavePrefs();
-
-            if (info is null)
+            result = await CheckWithFallbackAsync(channel, userInitiated, ct).ConfigureAwait(false);
+            lock (_gate)
             {
-                ClearPendingUpdate();
-            }
-            else
-            {
-                _pendingUpdate = info;
-                HasAvailableUpdate = true;
-                AvailableVersion = info.TargetFullRelease.Version.ToString();
-                IsDownloadedReady = false;
-                _hasQueuedInstallOnQuit = false;
+                if (ct.IsCancellationRequested) return;
+                _pending = result;
+                LastCheckedAt = DateTimeOffset.UtcNow;
+                SavePrefs();
             }
         }
         catch (Exception ex)
         {
-            if (userInitiated)
-            {
-                LastErrorMessage = ex.Message;
-            }
+            lock (_gate) { if (!ct.IsCancellationRequested && userInitiated) LastErrorMessage = ex.Message; }
         }
         finally
         {
-            IsChecking = false;
-            NotifyChanged();
+            lock (_gate) { if (!ct.IsCancellationRequested) IsChecking = false; }
+            if (!ct.IsCancellationRequested) NotifyChanged();
         }
 
-        if (!userInitiated && HasAvailableUpdate && AutoDownloadOnQuit && _pendingUpdate is not null)
-        {
-            await DownloadPendingUpdateAsync(applyOnQuit: true).ConfigureAwait(false);
-        }
+        if (!userInitiated && result is not null) await DownloadAsync(result, automatic: true, applyOnQuit: true).ConfigureAwait(false);
     }
 
-    private async Task<(UpdateManager Manager, UpdateInfo? Info, bool UsedFallback)> CheckWithFallbackAsync(bool userInitiated)
+    private async Task<Release?> CheckWithFallbackAsync(WindowsUpdateChannel channel, bool userInitiated, CancellationToken ct)
     {
-        var primaryMgr = CreateManager(useFallback: false);
+        var primary = _createManager(channel, false);
+        bool primarySucceeded = false;
         try
         {
-            var info = await primaryMgr.CheckForUpdatesAsync().ConfigureAwait(false);
-            if (info is not null)
-            {
-                return (primaryMgr, info, false);
-            }
-            // On explicit user-initiated checks, verify GitHub directly once in case CDN cached a stale manifest.
-            if (userInitiated)
-            {
-                var fallbackMgr = CreateManager(useFallback: true);
-                try
-                {
-                    var fallbackInfo = await fallbackMgr.CheckForUpdatesAsync().ConfigureAwait(false);
-                    if (fallbackInfo is not null)
-                    {
-                        return (fallbackMgr, fallbackInfo, true);
-                    }
-                }
-                catch
-                {
-                    // Primary CDN succeeded with up-to-date; ignore fallback probe failure.
-                }
-            }
-            return (primaryMgr, null, false);
+            var info = await primary.CheckForUpdatesAsync().WaitAsync(ct).ConfigureAwait(false);
+            if (info is not null) return new Release(channel, primary, info, false);
+            if (!userInitiated) return null;
+            primarySucceeded = true;
         }
-        catch
+        catch when (!ct.IsCancellationRequested) { /* Retry against GitHub. */ }
+
+        ct.ThrowIfCancellationRequested();
+        try
         {
-            // Primary CDN unreachable/error -> fall back to direct GitHub Releases.
-            var fallbackMgr = CreateManager(useFallback: true);
-            var fallbackInfo = await fallbackMgr.CheckForUpdatesAsync().ConfigureAwait(false);
-            return (fallbackMgr, fallbackInfo, true);
+            var fallback = _createManager(channel, true);
+            var info = await fallback.CheckForUpdatesAsync().WaitAsync(ct).ConfigureAwait(false);
+            return info is null ? null : new Release(channel, fallback, info, true);
         }
+        catch when (primarySucceeded && !ct.IsCancellationRequested) { return null; }
     }
 
-    public async Task DownloadPendingUpdateAsync(bool applyOnQuit)
-    {
-        if (IsDownloading || !IsInstalled || _activeManager is null || _pendingUpdate is null) return;
+    public Task DownloadPendingUpdateAsync(bool applyOnQuit) => DownloadAsync(_pending, automatic: false, applyOnQuit: applyOnQuit);
 
-        IsDownloading = true;
-        DownloadProgressPercent = 0;
-        LastErrorMessage = null;
+    private async Task DownloadAsync(Release? release, bool automatic, bool applyOnQuit)
+    {
+        CancellationToken ct;
+        lock (_gate)
+        {
+            if (_closing || IsChecking || IsDownloading || !IsInstalled || release is null || release.Downloaded
+                || !ReferenceEquals(_pending, release) || (automatic && !AutoDownloadOnQuit)) return;
+            ct = _channelCts.Token;
+            IsDownloading = true;
+            DownloadProgressPercent = 0;
+            LastErrorMessage = null;
+        }
         NotifyChanged();
 
         void ReportProgress(int progress)
         {
             int clamped = Math.Clamp(progress, 0, 100);
-            if (clamped != DownloadProgressPercent)
+            lock (_gate)
             {
+                if (ct.IsCancellationRequested || !IsDownloading || clamped == DownloadProgressPercent) return;
                 DownloadProgressPercent = clamped;
-                NotifyChanged();
             }
+            NotifyChanged();
         }
 
+        // Velopack shares the package directory and update lock between both feeds.
+        // Wait for an old download to finish cleanup before starting a new one.
         try
         {
+            await _downloadGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                await _activeManager.DownloadUpdatesAsync(_pendingUpdate, ReportProgress).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    await release.Manager.DownloadUpdatesAsync(release.Info, ReportProgress, ct).ConfigureAwait(false);
+                }
+                catch when (!release.FromFallback && !ct.IsCancellationRequested)
+                {
+                    ReportProgress(0);
+                    var fallback = _createManager(release.Channel, true);
+                    var info = await fallback.CheckForUpdatesAsync().WaitAsync(ct).ConfigureAwait(false) ?? release.Info;
+                    ct.ThrowIfCancellationRequested();
+                    await fallback.DownloadUpdatesAsync(info, ReportProgress, ct).ConfigureAwait(false);
+                    release = new Release(release.Channel, fallback, info, true);
+                }
             }
-            catch when (!_usingFallbackFeed)
-            {
-                // CDN download failed or returned invalid payload -> fall back to GitHub Releases cleanly.
-                DownloadProgressPercent = 0;
-                NotifyChanged();
-                var fallbackMgr = CreateManager(useFallback: true);
-                var fallbackInfo = await fallbackMgr.CheckForUpdatesAsync().ConfigureAwait(false) ?? _pendingUpdate;
-                await fallbackMgr.DownloadUpdatesAsync(fallbackInfo, ReportProgress).ConfigureAwait(false);
-                _activeManager = fallbackMgr;
-                _pendingUpdate = fallbackInfo;
-                _usingFallbackFeed = true;
-            }
+            finally { _downloadGate.Release(); }
 
-            DownloadProgressPercent = 100;
-            IsDownloadedReady = true;
-
-            if (applyOnQuit && !_hasQueuedInstallOnQuit)
+            lock (_gate)
             {
-                _activeManager.WaitExitThenApplyUpdates(
-                    _pendingUpdate.TargetFullRelease,
-                    silent: true,
-                    restart: false
-                );
-                _hasQueuedInstallOnQuit = true;
+                if (ct.IsCancellationRequested) return;
+                DownloadProgressPercent = 100;
+                _pending = release with { Downloaded = true, Automatic = automatic, ApplyOnQuit = applyOnQuit };
             }
         }
         catch (Exception ex)
         {
-            LastErrorMessage = ex.Message;
+            lock (_gate) { if (!ct.IsCancellationRequested && !automatic) LastErrorMessage = ex.Message; }
         }
         finally
         {
-            IsDownloading = false;
-            NotifyChanged();
+            lock (_gate) { if (!ct.IsCancellationRequested) IsDownloading = false; }
+            if (!ct.IsCancellationRequested) NotifyChanged();
         }
     }
 
     public void ApplyDownloadedUpdateAndRestart()
     {
-        if (!IsInstalled || _activeManager is null || _pendingUpdate is null || !IsDownloadedReady) return;
-        _activeManager.ApplyUpdatesAndRestart(_pendingUpdate.TargetFullRelease);
+        lock (_gate)
+        {
+            if (_closing || _pending is not { Downloaded: true } ready || ready.Channel != CurrentChannel) return;
+            _closing = true;
+            _channelCts.Cancel();
+            try
+            {
+                ready.Manager.ApplyUpdatesAndRestart(ready.Info.TargetFullRelease);
+            }
+            catch (Exception ex)
+            {
+                _closing = false;
+                _channelCts = new CancellationTokenSource();
+                LastErrorMessage = ex.Message;
+            }
+        }
+        NotifyChanged();
     }
 
     public void QueueInstallOnQuitIfReady()
     {
-        if (_hasQueuedInstallOnQuit || !IsInstalled || _activeManager is null || _pendingUpdate is null || !IsDownloadedReady)
+        // Hand off to Update.exe only when actually exiting. An earlier handoff cannot
+        // be cancelled if the user changes feeds or disables auto-install later.
+        lock (_gate)
         {
-            return;
+            if (_closing) return;
+            _closing = true;
+            _channelCts.Cancel();
+            if (_pending is not { Downloaded: true } ready || ready.Channel != CurrentChannel
+                || !ready.ApplyOnQuit || (ready.Automatic && !AutoDownloadOnQuit)) return;
+            try { ready.Manager.WaitExitThenApplyUpdates(ready.Info.TargetFullRelease, silent: true, restart: false); }
+            catch (Exception ex) { LastErrorMessage = ex.Message; }
         }
-        _activeManager.WaitExitThenApplyUpdates(
-            _pendingUpdate.TargetFullRelease,
-            silent: true,
-            restart: false
-        );
-        _hasQueuedInstallOnQuit = true;
     }
 
-    private UpdateManager CreateManager(bool useFallback)
+    private static UpdateManager CreateManager(WindowsUpdateChannel channel, bool useFallback)
     {
         var source = new SimpleWebSource(useFallback ? FallbackFeedBaseUrl : PrimaryFeedBaseUrl);
         var options = new UpdateOptions
         {
-            ExplicitChannel = ChannelFeedId(CurrentChannel),
+            ExplicitChannel = ChannelFeedId(channel),
             AllowVersionDowngrade = false,
         };
         return new UpdateManager(source, options);
@@ -339,9 +347,7 @@ public sealed class VelopackUpdateController
     {
         try
         {
-            var mgr = CreateManager(useFallback: false);
-            _activeManager = mgr;
-            _usingFallbackFeed = false;
+            var mgr = _createManager(CurrentChannel, false);
             IsInstalled = mgr.IsInstalled;
             if (mgr.CurrentVersion is { } ver)
             {
@@ -350,19 +356,8 @@ public sealed class VelopackUpdateController
         }
         catch
         {
-            _activeManager = null;
             IsInstalled = false;
         }
-    }
-
-    private void ClearPendingUpdate()
-    {
-        _pendingUpdate = null;
-        HasAvailableUpdate = false;
-        AvailableVersion = null;
-        IsDownloadedReady = false;
-        DownloadProgressPercent = 0;
-        _hasQueuedInstallOnQuit = false;
     }
 
     private void LoadPrefs()

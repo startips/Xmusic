@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Xmusic.App.Localization;
 using Xmusic.App.Models;
 using Xmusic.Core.Models;
@@ -13,6 +14,10 @@ namespace Xmusic.App;
 public sealed partial class MainWindow
 {
     private UserApiPoolRepository? _userApiPool;
+    private readonly SemaphoreSlim _sourceOperations = new(1, 1);
+    private readonly HashSet<string> _failedSources = new(StringComparer.Ordinal);
+    private bool _refreshingSources;
+    private bool _sourceOperationBusy;
     private TasteProfileStore? _tasteProfile;
     private PrivateRadioEngine? _radioEngine;
     private string? _activeRadioGenre;
@@ -30,14 +35,44 @@ public sealed partial class MainWindow
 
         if (_storage is null || _playlists is null || _stats is null) return;
 
-        _userApiPool = new UserApiPoolRepository(_storage);
         _tasteProfile = new TasteProfileStore(_storage);
+        if (_syncClient is not null)
+        {
+            _syncClient.DislikeRulesReceived += _tasteProfile.ApplyRules;
+            _tasteProfile.LocalRulesMutated += () => _syncClient.MarkModuleDirty(SyncModules.DislikeRules);
+        }
         _radioEngine = new PrivateRadioEngine(_tasteProfile, _playlists, _stats);
 
-        _userApiPool.SourcesChanged += () => DispatcherQueue.TryEnqueue(RefreshCustomSourcesUi);
-        AutoFailoverToggle.IsOn = _settings.AutoSwitchApiSource;
         RefreshCustomSourcesUi();
-        _ = LoadAllSavedPoolSourcesAsync();
+    }
+
+    private async Task RunSourceOperationAsync(Func<Task> action)
+    {
+        await _sourceOperations.WaitAsync();
+        try
+        {
+            if (_lifetimeCts.IsCancellationRequested) return;
+            _sourceOperationBusy = true;
+            UpdateCustomSourceButtonsState();
+            await action();
+        }
+        catch (Exception ex)
+        {
+            if (!_lifetimeCts.IsCancellationRequested)
+                CustomSourceStatusText.Text = AppStrings.T($"Source failed: {ex.Message}", $"音源加载失败：{ex.Message}");
+        }
+        finally
+        {
+            _sourceOperationBusy = false;
+            try
+            {
+                if (!_lifetimeCts.IsCancellationRequested)
+                {
+                    RefreshCustomSourcesUi();
+                }
+            }
+            finally { _sourceOperations.Release(); }
+        }
     }
 
     private async Task LoadAllSavedPoolSourcesAsync()
@@ -45,42 +80,80 @@ public sealed partial class MainWindow
         if (_userApiPool is null) return;
         var sources = _userApiPool.GetSources();
         string activeId = _userApiPool.ActiveId;
-        int loadedCount = 0;
-
-        foreach (var src in sources)
+        _failedSources.Clear();
+        foreach (string oldId in _sdk.LoadedCustomSourceIds)
         {
+            if (!sources.Any(s => s.Enabled && s.Id == oldId))
+                await Task.Run(() => _sdk.UnloadCustomSourceById(oldId));
+        }
+
+        foreach (var src in sources.OrderByDescending(s => s.Id == activeId))
+        {
+            if (_lifetimeCts.IsCancellationRequested) return;
             if (!src.Enabled || string.IsNullOrWhiteSpace(src.Script)) continue;
             try
             {
-                string name = await Task.Run(() => _sdk.LoadCustomSourceById(src.Id, src.Name, src.Script, src.Id == activeId));
-                if (src.Id == activeId) _loadedSourceName = name;
-                loadedCount++;
+                bool activate = src.Id == activeId || (_sdk.ActiveCustomSourceId is null && _settings.AutoSwitchApiSource);
+                await Task.Run(() => _sdk.LoadCustomSourceById(src.Id, src.Name, src.Script, activate));
+                _userApiPool.Health.Reset(src.Id);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                Program.LogCrash($"LoadSavedPoolSource:{src.Name}", ex);
+                _failedSources.Add(src.Id);
+                _userApiPool.Health.RecordFailure(src.Id, "", isInitFailure: true);
             }
         }
 
-        if (loadedCount > 0)
-        {
-            CustomSourceStatusText.Text = AppStrings.T(
-                $"Active: {_loadedSourceName ?? sources[0].Name} ({loadedCount} sources in pool)",
-                $"当前主源：{_loadedSourceName ?? sources[0].Name}（池内共 {loadedCount} 个音源）"
-            );
-        }
+        if (_lifetimeCts.IsCancellationRequested) return;
+        var active = sources.FirstOrDefault(s => s.Id == _sdk.ActiveCustomSourceId);
+        _loadedSourceName = active?.Name;
+        if (CustomSourceUrlBox.FocusState == FocusState.Unfocused) CustomSourceUrlBox.Text = active?.SourceUrl ?? "";
+        bool activeUpdateFailed = active is not null && _failedSources.Contains(active.Id);
+        CustomSourceStatusText.Text = active is null
+            ? AppStrings.T("No active source", "暂无可用音源")
+            : activeUpdateFailed
+                ? AppStrings.T($"Active: {active.Name} (update failed, keeping previous)", $"当前主源：{active.Name}（更新失败，沿用旧版）")
+                : AppStrings.T($"Active: {active.Name}", $"当前主源：{active.Name}");
+        int otherFailed = _failedSources.Count - (activeUpdateFailed ? 1 : 0);
+        if (otherFailed > 0) CustomSourceStatusText.Text += AppStrings.T(
+            $" · {otherFailed} failed to load", $" · {otherFailed} 个音源加载失败");
     }
 
     private void RefreshCustomSourcesUi()
     {
         if (_userApiPool is null) return;
-        string active = _userApiPool.ActiveId;
-        _customSourceRows.Clear();
-        foreach (var s in _userApiPool.GetSources())
+        _refreshingSources = true;
+        try
         {
-            bool cooled = _userApiPool.Health.IsCooledDown(s.Id);
-            _customSourceRows.Add(new CustomSourceRowVm(s.Id, s.Name, s.Id == active, cooled));
+            string? selected = (CustomSourcesList.SelectedItem as CustomSourceRowVm)?.Id;
+            _customSourceRows.Clear();
+            foreach (var s in _userApiPool.GetSources())
+            {
+                bool cooled = _userApiPool.Health.IsCooledDown(s.Id);
+                _customSourceRows.Add(new CustomSourceRowVm(s.Id, s.Name, s.Id == _sdk.ActiveCustomSourceId,
+                    cooled, _failedSources.Contains(s.Id)));
+            }
+            if (selected is not null) CustomSourcesList.SelectedItem = _customSourceRows.FirstOrDefault(s => s.Id == selected);
         }
+        finally
+        {
+            _refreshingSources = false;
+        }
+        UpdateCustomSourceButtonsState();
+    }
+
+    private void UpdateCustomSourceButtonsState()
+    {
+        if (_sourceOperationBusy)
+        {
+            CustomSourcesList.IsEnabled = LoadCustomSourceBtn.IsEnabled = ActivateCustomSourceBtn.IsEnabled = RemoveCustomSourceBtn.IsEnabled = false;
+            return;
+        }
+        CustomSourcesList.IsEnabled = LoadCustomSourceBtn.IsEnabled = true;
+        var selected = CustomSourcesList.SelectedItem as CustomSourceRowVm;
+        RemoveCustomSourceBtn.IsEnabled = selected is not null;
+        ActivateCustomSourceBtn.IsEnabled = selected is not null
+            && (selected.Id != _sdk.ActiveCustomSourceId || _failedSources.Contains(selected.Id));
     }
 
     private void OnAutoFailoverToggled(object sender, RoutedEventArgs e)
@@ -90,26 +163,58 @@ public sealed partial class MainWindow
         SaveAppSettings();
     }
 
-    private void OnCustomSourceSelected(object sender, SelectionChangedEventArgs e)
+    private void OnCustomSourceSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_userApiPool is null || CustomSourcesList.SelectedItem is not CustomSourceRowVm vm) return;
-        if (_userApiPool.SetActive(vm.Id))
-        {
-            _sdk.SetActiveCustomSource(vm.Id);
-            _loadedSourceName = vm.Name;
-            RefreshCustomSourcesUi();
-            ShowToast(AppStrings.T($"Switched active source: {vm.Name}", $"已切换主音源：{vm.Name}"));
-        }
+        if (!_refreshingSources) UpdateCustomSourceButtonsState();
     }
 
-    private void OnRemoveCustomSourceClick(object sender, RoutedEventArgs e)
+    private async void OnActivateCustomSourceClick(object sender, RoutedEventArgs e) =>
+        await ActivateSelectedCustomSourceAsync();
+
+    private async void OnCustomSourceDoubleTapped(object sender, DoubleTappedRoutedEventArgs e) =>
+        await ActivateSelectedCustomSourceAsync();
+
+    private async Task ActivateSelectedCustomSourceAsync()
+    {
+        if (_refreshingSources || _userApiPool is null || CustomSourcesList.SelectedItem is not CustomSourceRowVm vm) return;
+        await RunSourceOperationAsync(async () =>
+        {
+            var src = _userApiPool.GetSources().FirstOrDefault(s => s.Id == vm.Id && s.Enabled);
+            if (src is null) return;
+            try
+            {
+                await Task.Run(() => _sdk.LoadCustomSourceById(src.Id, src.Name, src.Script, true));
+            }
+            catch
+            {
+                _failedSources.Add(src.Id);
+                throw;
+            }
+            if (_lifetimeCts.IsCancellationRequested) return;
+            if (!_userApiPool.SetActive(src.Id))
+            {
+                await Task.Run(() => _sdk.UnloadCustomSourceById(src.Id));
+                await LoadAllSavedPoolSourcesAsync();
+                return;
+            }
+            _failedSources.Remove(src.Id);
+            _userApiPool.Health.Reset(src.Id);
+            ShowActiveSource(src);
+            ShowToast(AppStrings.T($"Switched active source: {vm.Name}", $"已切换主音源：{vm.Name}"));
+        });
+    }
+
+    private async void OnRemoveCustomSourceClick(object sender, RoutedEventArgs e)
     {
         if (_userApiPool is null || CustomSourcesList.SelectedItem is not CustomSourceRowVm vm) return;
-        _sdk.UnloadCustomSourceById(vm.Id);
-        _userApiPool.Remove(vm.Id);
-        _syncClient?.MarkModuleDirty(SyncModules.UserApis);
-        RefreshCustomSourcesUi();
-        ShowToast(AppStrings.T($"Removed source: {vm.Name}", $"已移除音源：{vm.Name}"));
+        await RunSourceOperationAsync(async () =>
+        {
+            if (!_userApiPool.Remove(vm.Id)) return;
+            await LoadAllSavedPoolSourcesAsync();
+            if (_lifetimeCts.IsCancellationRequested) return;
+            SaveActiveSourcePreference();
+            ShowToast(AppStrings.T($"Removed source: {vm.Name}", $"已移除音源：{vm.Name}"));
+        });
     }
 
     // MARK: - Private Radio
@@ -195,7 +300,6 @@ public sealed partial class MainWindow
             return;
         }
         _tasteProfile.DislikeTrack(_currentTrack);
-        _syncClient?.MarkModuleDirty(SyncModules.DislikeRules);
         ShowToast(AppStrings.T($"Disliked '{_currentTrack.Name}', skipping…", $"已标记不喜欢「{_currentTrack.Name}」，正在切歌…"));
         PlayNextManual();
     }

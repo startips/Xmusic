@@ -12,7 +12,12 @@ public sealed record StoredUserApiSource(
     string SourceUrl,
     string Script,
     bool Enabled = true,
-    long AddedAtMs = 0
+    long AddedAtMs = 0,
+    string Description = "",
+    string Version = "",
+    string Author = "",
+    string Homepage = "",
+    bool AllowShowUpdateAlert = true
 );
 
 /// <summary>
@@ -142,12 +147,13 @@ public sealed class UserApiPoolRepository
 
     private readonly XmusicStorageEngine _storage;
     private readonly UserApiHealthTracker _health;
-    private readonly object _lock = new();
+    private object Gate => _storage.MutationLock;
     private List<StoredUserApiSource> _sources = [];
     private string _activeId = string.Empty;
 
     public UserApiHealthTracker Health => _health;
     public event Action? SourcesChanged;
+    public event Action? LocalSourcesMutated;
 
     public UserApiPoolRepository(XmusicStorageEngine storage, UserApiHealthTracker? health = null)
     {
@@ -158,62 +164,64 @@ public sealed class UserApiPoolRepository
 
     public IReadOnlyList<StoredUserApiSource> GetSources()
     {
-        lock (_lock) { return _sources.ToList(); }
+        lock (Gate) { return _sources.ToList(); }
     }
 
     public string ActiveId
     {
-        get { lock (_lock) { return _activeId; } }
+        get { lock (Gate) { return _activeId; } }
     }
 
-    public StoredUserApiSource AddOrUpdate(string id, string name, string sourceUrl, string script, bool setActive = true)
+    public StoredUserApiSource AddOrUpdate(string id, string name, string sourceUrl, string script, bool setActive = true) =>
+        AddOrUpdate(new StoredUserApiSource(id, name, sourceUrl, script), setActive);
+
+    public StoredUserApiSource AddOrUpdate(StoredUserApiSource source, bool setActive = true)
     {
-        var item = new StoredUserApiSource(
-            Id: id,
-            Name: string.IsNullOrWhiteSpace(name) ? "Custom Source" : name.Trim(),
-            SourceUrl: sourceUrl.Trim(),
-            Script: script,
-            Enabled: true,
-            AddedAtMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-        );
-        lock (_lock)
+        var item = source with
         {
-            int idx = _sources.FindIndex(s => s.Id == id || (!string.IsNullOrEmpty(sourceUrl) && s.SourceUrl == sourceUrl));
+            Name = string.IsNullOrWhiteSpace(source.Name) ? "Custom Source" : source.Name.Trim(),
+            SourceUrl = source.SourceUrl.Trim(),
+            AddedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        };
+        lock (Gate)
+        {
+            int idx = _sources.FindIndex(s => s.Id == item.Id || (item.SourceUrl.Length > 0 && s.SourceUrl == item.SourceUrl));
             if (idx >= 0) _sources[idx] = item;
             else _sources.Add(item);
             if (setActive || string.IsNullOrEmpty(_activeId)) _activeId = item.Id;
+            PersistLocalChange();
         }
         _health.Reset(item.Id);
-        Persist();
         SourcesChanged?.Invoke();
         return item;
     }
 
     public bool SetActive(string apiId)
     {
-        lock (_lock)
+        lock (Gate)
         {
-            if (!_sources.Any(s => s.Id == apiId)) return false;
+            if (!_sources.Any(s => s.Enabled && s.Id == apiId)) return false;
+            if (_activeId == apiId) return true;
             _activeId = apiId;
+            PersistLocalChange();
         }
-        Persist();
         SourcesChanged?.Invoke();
         return true;
     }
 
     public bool Remove(string apiId)
     {
-        lock (_lock)
+        lock (Gate)
         {
             int removed = _sources.RemoveAll(s => s.Id == apiId);
             if (removed == 0) return false;
             if (_activeId == apiId)
             {
-                _activeId = _sources.FirstOrDefault()?.Id ?? string.Empty;
+                _activeId = _sources.FirstOrDefault(s => s.Enabled)?.Id ?? string.Empty;
             }
+            PersistLocalChange();
         }
         _health.Reset(apiId);
-        Persist();
         SourcesChanged?.Invoke();
         return true;
     }
@@ -222,21 +230,24 @@ public sealed class UserApiPoolRepository
     /// Orders candidate sources for failover: active source first, then healthy enabled backups,
     /// with cooled-down sources deprioritized to the end as a last-resort fallback.
     /// </summary>
-    public IReadOnlyList<StoredUserApiSource> GetOrderedCandidates(string platform, bool autoSwitch)
+    public IReadOnlyList<StoredUserApiSource> GetOrderedCandidates(string platform, bool autoSwitch, string? runtimeActiveId = null)
     {
-        lock (_lock)
+        lock (Gate)
         {
             var enabled = _sources.Where(s => s.Enabled).ToList();
             if (enabled.Count == 0) return Array.Empty<StoredUserApiSource>();
+            // Startup or a remote refresh may have failed to initialize the preferred
+            // script. Match the actual working source shown in the player.
+            var active = enabled.FirstOrDefault(s => s.Id == runtimeActiveId)
+                ?? enabled.FirstOrDefault(s => s.Id == _activeId) ?? enabled[0];
             if (!autoSwitch)
             {
-                var activeOnly = enabled.FirstOrDefault(s => s.Id == _activeId) ?? enabled[0];
-                return [activeOnly];
+                return [active];
             }
 
             return enabled
-                .OrderBy(s => s.Id == _activeId ? 0 : 1)
-                .ThenBy(s => _health.IsCooledDown(s.Id, platform) ? 1 : 0)
+                .OrderBy(s => _health.IsCooledDown(s.Id, platform) ? 1 : 0)
+                .ThenBy(s => s.Id == active.Id ? 0 : 1)
                 .ToList();
         }
     }
@@ -246,9 +257,10 @@ public sealed class UserApiPoolRepository
         MusicTrack track,
         string preferredQuality = "320k",
         bool autoSwitchApi = true,
-        bool autoSwitchQuality = true)
+        bool autoSwitchQuality = true,
+        CancellationToken ct = default)
     {
-        var candidates = GetOrderedCandidates(track.Source, autoSwitchApi);
+        var candidates = GetOrderedCandidates(track.Source, autoSwitchApi, sdk.ActiveCustomSourceId);
         if (candidates.Count == 0)
         {
             return await sdk.ResolveMusicUrlAsync(track, preferredQuality).ConfigureAwait(false);
@@ -261,20 +273,23 @@ public sealed class UserApiPoolRepository
         {
             foreach (string q in qualities)
             {
+                ct.ThrowIfCancellationRequested();
                 try
                 {
                     var res = await sdk.ResolveMusicUrlByIdAsync(src.Id, track, q, forceRefresh: false).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
                     if (!string.IsNullOrWhiteSpace(res.Url))
                     {
                         _health.RecordSuccess(src.Id, track.Source);
                         return res with { ApiId = src.Id, ApiName = src.Name };
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     lastErr = ex;
                 }
             }
+            ct.ThrowIfCancellationRequested();
             _health.RecordFailure(src.Id, track.Source);
         }
 
@@ -299,56 +314,81 @@ public sealed class UserApiPoolRepository
 
     public JsonObject ExportSyncPayload()
     {
-        lock (_lock)
+        lock (Gate) return Serialize(forSync: true);
+    }
+
+    private JsonObject Serialize(bool forSync)
+    {
+        var apis = new JsonArray();
+        foreach (var source in _sources)
         {
-            var arr = new JsonArray();
-            foreach (var s in _sources)
+            var entry = new JsonObject
             {
-                arr.Add((JsonNode)new JsonObject
-                {
-                    ["id"] = s.Id,
-                    ["name"] = s.Name,
-                    ["sourceUrl"] = s.SourceUrl,
-                    ["script"] = s.Script,
-                    ["enabled"] = s.Enabled,
-                    ["addedAtMs"] = s.AddedAtMs,
-                });
-            }
-            return new JsonObject
-            {
-                ["activeId"] = _activeId,
-                ["scripts"] = arr,
+                ["id"] = source.Id,
+                ["name"] = source.Name,
+                ["script"] = source.Script,
+                ["description"] = source.Description,
+                ["version"] = source.Version,
+                ["author"] = source.Author,
+                ["homepage"] = source.Homepage,
+                ["allowShowUpdateAlert"] = source.AllowShowUpdateAlert,
+                [forSync ? "updatedAt" : "addedAtMs"] = source.AddedAtMs,
             };
+            if (source.SourceUrl.Length > 0) entry["sourceUrl"] = source.SourceUrl;
+            if (!forSync) entry["enabled"] = source.Enabled;
+            apis.Add((JsonNode)entry);
         }
+        return new JsonObject
+        {
+            [forSync ? "activeApiId" : "activeId"] = _activeId,
+            [forSync ? "apis" : "scripts"] = apis,
+        };
     }
 
     public void ApplyRemotePayload(JsonObject obj)
     {
-        if (obj["scripts"] is not JsonArray arr) return;
+        lock (Gate)
+        {
+            ReadSources(obj);
+            Persist();
+        }
+        SourcesChanged?.Invoke();
+    }
+
+    private void ReadSources(JsonObject obj)
+    {
+        // Read both the Windows on-disk format and the server's user_apis payload.
+        var arr = (obj["apis"] ?? obj["scripts"]) as JsonArray ?? throw new JsonException("Missing custom source list");
         var next = new List<StoredUserApiSource>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in arr)
         {
             if (node is not JsonObject sObj) continue;
-            string id = sObj["id"]?.GetValue<string>() ?? string.Empty;
+            string id = sObj["id"]?.GetValue<string>()?.Trim() ?? string.Empty;
             string script = sObj["script"]?.GetValue<string>() ?? string.Empty;
-            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(script)) continue;
+            if (id.Length == 0 || string.IsNullOrWhiteSpace(script) || !seen.Add(id)) continue;
+            var existing = _sources.FirstOrDefault(s => s.Id == id);
+            string? url = sObj["sourceUrl"]?.GetValue<string>()?.Trim();
             next.Add(new StoredUserApiSource(
                 Id: id,
                 Name: sObj["name"]?.GetValue<string>() ?? "Custom Source",
-                SourceUrl: sObj["sourceUrl"]?.GetValue<string>() ?? string.Empty,
+                SourceUrl: string.IsNullOrEmpty(url) ? existing?.SourceUrl ?? string.Empty : url,
                 Script: script,
-                Enabled: sObj["enabled"] is JsonValue ev && ev.TryGetValue<bool>(out var b) ? b : true,
-                AddedAtMs: sObj["addedAtMs"] is JsonValue av && av.TryGetValue<long>(out var ts) ? ts : 0
+                Enabled: sObj["enabled"]?.GetValue<bool>() ?? existing?.Enabled ?? true,
+                AddedAtMs: (sObj["updatedAt"] ?? sObj["addedAtMs"])?.GetValue<long>() ?? 0,
+                Description: sObj["description"]?.GetValue<string>() ?? string.Empty,
+                Version: sObj["version"]?.GetValue<string>() ?? string.Empty,
+                Author: sObj["author"]?.GetValue<string>() ?? string.Empty,
+                Homepage: sObj["homepage"]?.GetValue<string>() ?? string.Empty,
+                AllowShowUpdateAlert: sObj["allowShowUpdateAlert"]?.GetValue<bool>() ?? true
             ));
         }
-        string active = obj["activeId"]?.GetValue<string>() ?? next.FirstOrDefault()?.Id ?? string.Empty;
-        lock (_lock)
-        {
-            _sources = next;
-            _activeId = active;
-        }
-        Persist();
-        SourcesChanged?.Invoke();
+        if (arr.Count != 0 && next.Count == 0) throw new JsonException("Invalid custom source list");
+        string? active = (obj["activeApiId"] ?? obj["activeId"])?.GetValue<string>();
+        _activeId = next.FirstOrDefault(s => s.Enabled && s.Id == active)?.Id
+            ?? next.FirstOrDefault(s => s.Enabled && s.Id == _activeId)?.Id
+            ?? next.FirstOrDefault(s => s.Enabled)?.Id ?? string.Empty;
+        _sources = next;
     }
 
     private void LoadFromStorage()
@@ -357,13 +397,17 @@ public sealed class UserApiPoolRepository
         if (string.IsNullOrWhiteSpace(raw)) return;
         try
         {
-            if (JsonNode.Parse(raw) is JsonObject obj) ApplyRemotePayload(obj);
+            if (JsonNode.Parse(raw) is JsonObject obj) ReadSources(obj);
         }
         catch (JsonException) { }
+        catch (InvalidOperationException) { }
     }
 
-    private void Persist()
+    private void Persist() => _storage.SetItem(KeyStore, Serialize(forSync: false).ToJsonString());
+
+    private void PersistLocalChange()
     {
-        _storage.SetItem(KeyStore, ExportSyncPayload().ToJsonString());
+        Persist();
+        LocalSourcesMutated?.Invoke();
     }
 }

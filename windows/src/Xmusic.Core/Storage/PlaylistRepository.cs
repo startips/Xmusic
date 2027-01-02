@@ -36,7 +36,7 @@ public sealed class PlaylistRepository
     };
 
     private readonly XmusicStorageEngine _storage;
-    private readonly object _lock = new();
+    private object _lock => _storage.MutationLock;
     private List<UserPlaylistInfo> _userPlaylists = [];
     private Dictionary<string, List<MusicTrack>> _tracksCache = new(StringComparer.Ordinal);
 
@@ -102,7 +102,6 @@ public sealed class PlaylistRepository
     public bool ToggleFavorite(MusicTrack track)
     {
         bool isNowFav;
-        List<MusicTrack> snapshot;
         lock (_lock)
         {
             if (!_tracksCache.TryGetValue(ListIdLove, out var list))
@@ -121,17 +120,15 @@ public sealed class PlaylistRepository
                 list.Insert(0, track);
                 isNowFav = true;
             }
-            snapshot = list.ToList();
+            _storage.ReplacePlaylistTracks(ListIdLove, list);
+            LocalPlaylistMutated?.Invoke();
         }
-        _storage.ReplacePlaylistTracks(ListIdLove, snapshot);
         PlaylistsChanged?.Invoke();
-        LocalPlaylistMutated?.Invoke();
         return isNowFav;
     }
 
     public void RecordRecentPlay(MusicTrack track)
     {
-        List<MusicTrack> snapshot;
         lock (_lock)
         {
             if (!_tracksCache.TryGetValue(ListIdDefault, out var list))
@@ -145,11 +142,10 @@ public sealed class PlaylistRepository
             {
                 list.RemoveRange(MaxDefaultHistory, list.Count - MaxDefaultHistory);
             }
-            snapshot = list.ToList();
+            _storage.ReplacePlaylistTracks(ListIdDefault, list);
+            LocalPlaylistMutated?.Invoke();
         }
-        _storage.ReplacePlaylistTracks(ListIdDefault, snapshot);
         PlaylistsChanged?.Invoke();
-        LocalPlaylistMutated?.Invoke();
     }
 
     public UserPlaylistInfo CreateUserPlaylist(string name, IReadOnlyList<MusicTrack>? initialTracks = null)
@@ -161,17 +157,15 @@ public sealed class PlaylistRepository
             LocationUpdateTime: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         );
         var deduped = Deduplicate(initialTracks ?? Array.Empty<MusicTrack>());
-        List<UserPlaylistInfo> metaSnap;
         lock (_lock)
         {
             _userPlaylists.Add(info);
             _tracksCache[info.Id] = deduped;
-            metaSnap = _userPlaylists.ToList();
+            _storage.SetItem(KeyUserList, SerializeUserListJson(_userPlaylists));
+            _storage.ReplacePlaylistTracks(info.Id, deduped);
+            LocalPlaylistMutated?.Invoke();
         }
-        _storage.SetItem(KeyUserList, SerializeUserListJson(metaSnap));
-        _storage.ReplacePlaylistTracks(info.Id, deduped);
         PlaylistsChanged?.Invoke();
-        LocalPlaylistMutated?.Invoke();
         return info;
     }
 
@@ -179,7 +173,6 @@ public sealed class PlaylistRepository
     {
         string clean = newName.Trim();
         if (clean.Length == 0) return false;
-        List<UserPlaylistInfo>? metaSnap = null;
         lock (_lock)
         {
             int idx = _userPlaylists.FindIndex(p => p.Id == listId);
@@ -189,35 +182,31 @@ public sealed class PlaylistRepository
                 Name = clean,
                 LocationUpdateTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
-            metaSnap = _userPlaylists.ToList();
+            _storage.SetItem(KeyUserList, SerializeUserListJson(_userPlaylists));
+            LocalPlaylistMutated?.Invoke();
         }
-        _storage.SetItem(KeyUserList, SerializeUserListJson(metaSnap));
         PlaylistsChanged?.Invoke();
-        LocalPlaylistMutated?.Invoke();
         return true;
     }
 
     public bool DeleteUserPlaylist(string listId)
     {
-        List<UserPlaylistInfo>? metaSnap = null;
         lock (_lock)
         {
             int removed = _userPlaylists.RemoveAll(p => p.Id == listId);
             if (removed == 0) return false;
             _tracksCache.Remove(listId);
-            metaSnap = _userPlaylists.ToList();
+            _storage.SetItem(KeyUserList, SerializeUserListJson(_userPlaylists));
+            _storage.DeletePlaylistTracks(listId);
+            LocalPlaylistMutated?.Invoke();
         }
-        _storage.SetItem(KeyUserList, SerializeUserListJson(metaSnap));
-        _storage.DeletePlaylistTracks(listId);
         PlaylistsChanged?.Invoke();
-        LocalPlaylistMutated?.Invoke();
         return true;
     }
 
     public int AddTracks(string listId, IEnumerable<MusicTrack> tracks, bool prepend = true)
     {
         int added = 0;
-        List<MusicTrack> snapshot;
         lock (_lock)
         {
             if (!_tracksCache.TryGetValue(listId, out var list))
@@ -238,34 +227,32 @@ public sealed class PlaylistRepository
             if (added == 0) return 0;
             if (prepend) list.InsertRange(0, incoming);
             else list.AddRange(incoming);
-            snapshot = list.ToList();
+            SaveTrackList(listId, list);
         }
-        _storage.ReplacePlaylistTracks(listId, snapshot);
         PlaylistsChanged?.Invoke();
-        if (listId != ListIdLocal && listId != ListIdDownload)
-        {
-            LocalPlaylistMutated?.Invoke();
-        }
         return added;
     }
 
     public bool RemoveTrack(string listId, string trackId)
     {
-        List<MusicTrack> snapshot;
         lock (_lock)
         {
             if (!_tracksCache.TryGetValue(listId, out var list)) return false;
             int removed = list.RemoveAll(t => t.Id == trackId);
             if (removed == 0) return false;
-            snapshot = list.ToList();
+            SaveTrackList(listId, list);
         }
-        _storage.ReplacePlaylistTracks(listId, snapshot);
         PlaylistsChanged?.Invoke();
+        return true;
+    }
+
+    private void SaveTrackList(string listId, List<MusicTrack> list)
+    {
+        _storage.ReplacePlaylistTracks(listId, list);
         if (listId != ListIdLocal && listId != ListIdDownload)
         {
             LocalPlaylistMutated?.Invoke();
         }
-        return true;
     }
 
     public int ImportLocalPaths(IEnumerable<string> paths)
@@ -327,55 +314,200 @@ public sealed class PlaylistRepository
 
     // MARK: - Sync payload export / restore (100% compatible with sync-server & Android/macOS)
 
-    public JsonObject ExportSyncPayload()
+    public JsonObject ExportSyncPayload() => ExportSnapshot(includeLocalPaths: false);
+
+    internal JsonObject ExportSnapshot(bool includeLocalPaths)
     {
-        var defArr = new JsonArray();
-        foreach (var t in GetTracks(ListIdDefault)) defArr.Add((JsonNode)TrackJsonCodec.ToJsonObject(t));
-
-        var loveArr = new JsonArray();
-        foreach (var t in GetTracks(ListIdLove)) loveArr.Add((JsonNode)TrackJsonCodec.ToJsonObject(t));
-
-        var userArr = new JsonArray();
-        foreach (var pl in GetUserPlaylists())
+        lock (_lock)
         {
-            var plObj = new JsonObject
+            JsonArray Tracks(string listId)
             {
-                ["id"] = pl.Id,
-                ["name"] = pl.Name,
-                ["locationUpdateTime"] = pl.LocationUpdateTime is { } ts ? JsonValue.Create(ts) : null,
-            };
-            if (!string.IsNullOrEmpty(pl.Source)) plObj["source"] = pl.Source;
-            if (!string.IsNullOrEmpty(pl.SourceListId)) plObj["sourceListId"] = pl.SourceListId;
-            var listArr = new JsonArray();
-            foreach (var t in GetTracks(pl.Id)) listArr.Add((JsonNode)TrackJsonCodec.ToJsonObject(t));
-            plObj["list"] = listArr;
-            userArr.Add((JsonNode)plObj);
-        }
+                var arr = new JsonArray();
+                if (!_tracksCache.TryGetValue(listId, out var list)) return arr;
+                foreach (var track in list)
+                {
+                    var obj = TrackJsonCodec.ToJsonObject(track);
+                    if (!includeLocalPaths) obj.Remove("localPath");
+                    arr.Add((JsonNode)obj);
+                }
+                return arr;
+            }
 
-        return new JsonObject
-        {
-            ["defaultList"] = defArr,
-            ["loveList"] = loveArr,
-            ["userList"] = userArr,
-        };
+            var userArr = new JsonArray();
+            foreach (var pl in _userPlaylists)
+            {
+                var plObj = new JsonObject
+                {
+                    ["id"] = pl.Id,
+                    ["name"] = pl.Name,
+                    ["locationUpdateTime"] = pl.LocationUpdateTime,
+                    ["list"] = Tracks(pl.Id),
+                };
+                if (!string.IsNullOrEmpty(pl.Source)) plObj["source"] = pl.Source;
+                if (!string.IsNullOrEmpty(pl.SourceListId)) plObj["sourceListId"] = pl.SourceListId;
+                userArr.Add((JsonNode)plObj);
+            }
+
+            return new JsonObject
+            {
+                ["defaultList"] = Tracks(ListIdDefault),
+                ["loveList"] = Tracks(ListIdLove),
+                ["userList"] = userArr,
+            };
+        }
     }
 
-    public void ApplyRemoteSyncPayload(JsonObject payload)
+    public void ApplyRemoteSyncPayload(JsonObject payload, bool fromBackup = false)
+    {
+        lock (_lock)
+        {
+            ApplySnapshot(payload, fromBackup);
+            if (fromBackup) LocalPlaylistMutated?.Invoke();
+        }
+        PlaylistsChanged?.Invoke();
+    }
+
+    // A POST can add an item to the server while the user is already removing it.
+    // A second push from the old base would treat that item as a remote addition.
+    // Reapply only edits made since the POST on top of the returned union.
+    internal void ApplyMergeWithPendingEdits(JsonObject sent, JsonObject merged)
+    {
+        lock (_lock)
+        {
+            var current = ExportSyncPayload();
+            foreach (string key in new[] { "defaultList", "loveList", "userList" })
+            {
+                if (sent[key] is JsonArray before && current[key] is JsonArray after && merged[key] is JsonArray result)
+                    ReplayListEdits(before, after, result, key == "userList");
+            }
+            ApplyRemoteSyncPayload(merged);
+        }
+    }
+
+    // Mirrors sameLogicalPlaylist in sync-server. A union can retain another
+    // device's id for an imported list or for a manually created list of the same name.
+    private static bool SamePlaylist(JsonObject a, JsonObject b)
+    {
+        var left = ParseUserPlaylistInfo(a);
+        var right = ParseUserPlaylistInfo(b);
+        if (left is null || right is null) return false;
+        bool online = left.Source is not null && left.SourceListId is not null;
+        if (online != (right.Source is not null && right.SourceListId is not null)) return false;
+        return online
+            ? string.Equals(left.Source, right.Source, StringComparison.OrdinalIgnoreCase) && left.SourceListId == right.SourceListId
+            : string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryGetNodeId(JsonObject? obj, out string id)
+    {
+        id = string.Empty;
+        if (obj?["id"] is not JsonValue v) return false;
+        if (v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+        {
+            id = s.Trim();
+            return true;
+        }
+        if (v.GetValueKind() == JsonValueKind.Number)
+        {
+            id = v.ToJsonString();
+            return id.Length > 0;
+        }
+        return false;
+    }
+
+    private static Dictionary<string, JsonObject> IndexItemsById(JsonArray items)
+    {
+        var map = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var node in items)
+        {
+            if (node is JsonObject obj && TryGetNodeId(obj, out string id))
+            {
+                map[id] = obj;
+            }
+        }
+        return map;
+    }
+
+    private static void ReplayListEdits(JsonArray before, JsonArray after, JsonArray result, bool userLists)
+    {
+        if (JsonNode.DeepEquals(before, after)) return;
+        var sent = IndexItemsById(before);
+        var current = IndexItemsById(after);
+        var present = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = result.Count - 1; i >= 0; --i)
+        {
+            if (result[i] is not JsonObject remote || !TryGetNodeId(remote, out string id)) continue;
+            present.Add(id);
+            if (!sent.TryGetValue(id, out var previous))
+            {
+                if (!userLists) continue;
+                previous = sent.Values.FirstOrDefault(item => SamePlaylist(item, remote));
+                if (previous is null || !TryGetNodeId(previous, out _)) continue;
+            }
+            TryGetNodeId(previous, out string originalId);
+            present.Add(originalId);
+            if (!current.TryGetValue(originalId, out var local))
+            {
+                result.RemoveAt(i);
+                continue;
+            }
+            if (JsonNode.DeepEquals(previous, local)) continue;
+            foreach (var (key, value) in local)
+            {
+                if (userLists && key == "list" && previous[key] is JsonArray oldList
+                    && value is JsonArray newList && remote[key] is JsonArray remoteList)
+                    ReplayListEdits(oldList, newList, remoteList, false);
+                else if (!JsonNode.DeepEquals(previous[key], value))
+                    remote[key] = value?.DeepClone();
+            }
+        }
+        int insertAt = 0;
+        foreach (var item in after.OfType<JsonObject>())
+        {
+            if (!TryGetNodeId(item, out string id)) continue;
+            if (present.Contains(id) || (sent.TryGetValue(id, out var old) && JsonNode.DeepEquals(old, item))) continue;
+            if (userLists) result.Add(item.DeepClone());
+            else result.Insert(insertAt++, item.DeepClone());
+        }
+    }
+
+    private void ApplySnapshot(JsonObject payload, bool fromBackup)
     {
         var root = (payload["playList"] as JsonObject) ?? payload;
+        // A cloud track may refer to a file already on this PC. Resolve its location
+        // from the local library, never from another device's absolute path.
+        var paths = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!fromBackup)
+        {
+            foreach (var tracks in _tracksCache.Values)
+                foreach (var track in tracks)
+                    if (track.LocalPath is { Length: > 0 } path) paths[track.Id] = path;
+        }
+        List<MusicTrack> ReadTracks(JsonArray items)
+        {
+            var tracks = ParseTrackArray(items);
+            if (fromBackup) return tracks;
+            for (int i = 0; i < tracks.Count; i++)
+            {
+                var track = tracks[i];
+                string? local = paths.GetValueOrDefault(track.Id);
+                if (local != track.LocalPath) tracks[i] = track with { LocalPath = local };
+            }
+            return tracks;
+        }
 
         if (root["defaultList"] is JsonArray defArr)
         {
-            var list = ParseTrackArray(defArr);
+            var list = ReadTracks(defArr);
             if (list.Count > MaxDefaultHistory) list.RemoveRange(MaxDefaultHistory, list.Count - MaxDefaultHistory);
-            lock (_lock) { _tracksCache[ListIdDefault] = list; }
+            _tracksCache[ListIdDefault] = list;
             _storage.ReplacePlaylistTracks(ListIdDefault, list);
         }
 
         if (root["loveList"] is JsonArray loveArr)
         {
-            var list = ParseTrackArray(loveArr);
-            lock (_lock) { _tracksCache[ListIdLove] = list; }
+            var list = ReadTracks(loveArr);
+            _tracksCache[ListIdLove] = list;
             _storage.ReplacePlaylistTracks(ListIdLove, list);
         }
 
@@ -387,26 +519,19 @@ public sealed class PlaylistRepository
             {
                 if (node is not JsonObject uObj) continue;
                 var info = ParseUserPlaylistInfo(uObj);
-                if (info is null) continue;
+                if (info is null || nextTracks.ContainsKey(info.Id)) continue;
                 nextLists.Add(info);
-                nextTracks[info.Id] = uObj["list"] is JsonArray arr ? ParseTrackArray(arr) : [];
+                nextTracks[info.Id] = uObj["list"] is JsonArray arr ? ReadTracks(arr) : [];
             }
 
-            List<string> removedIds;
-            lock (_lock)
-            {
-                var nextIdSet = new HashSet<string>(nextLists.Select(p => p.Id), StringComparer.Ordinal);
-                removedIds = _userPlaylists.Where(p => !nextIdSet.Contains(p.Id)).Select(p => p.Id).ToList();
-                _userPlaylists = nextLists;
-                foreach (var oldId in removedIds) _tracksCache.Remove(oldId);
-                foreach (var kv in nextTracks) _tracksCache[kv.Key] = kv.Value;
-            }
+            var removedIds = _userPlaylists.Where(p => !nextTracks.ContainsKey(p.Id)).Select(p => p.Id).ToList();
+            _userPlaylists = nextLists;
+            foreach (var oldId in removedIds) _tracksCache.Remove(oldId);
+            foreach (var kv in nextTracks) _tracksCache[kv.Key] = kv.Value;
             _storage.SetItem(KeyUserList, SerializeUserListJson(nextLists));
             foreach (var oldId in removedIds) _storage.DeletePlaylistTracks(oldId);
             foreach (var kv in nextTracks) _storage.ReplacePlaylistTracks(kv.Key, kv.Value);
         }
-
-        PlaylistsChanged?.Invoke();
     }
 
     public static List<MusicTrack> ParseTrackArray(JsonArray arr)
@@ -458,6 +583,7 @@ public sealed class PlaylistRepository
         string? id = obj["id"] is JsonValue iv && iv.TryGetValue<string>(out var s1) ? s1.Trim() : null;
         string? name = obj["name"] is JsonValue nv && nv.TryGetValue<string>(out var s2) ? s2.Trim() : null;
         if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(name)) return null;
+        if (id is ListIdLove or ListIdDefault or ListIdLocal or ListIdDownload) return null;
         string? src = obj["source"] is JsonValue sv && sv.TryGetValue<string>(out var s3) && !string.IsNullOrWhiteSpace(s3) ? s3.Trim() : null;
         string? srcId = obj["sourceListId"] is JsonValue slv && slv.TryGetValue<string>(out var s4) && !string.IsNullOrWhiteSpace(s4) ? s4.Trim() : null;
         long? ts = obj["locationUpdateTime"] is JsonValue tv && tv.TryGetValue<long>(out var l) && l > 0 ? l : null;

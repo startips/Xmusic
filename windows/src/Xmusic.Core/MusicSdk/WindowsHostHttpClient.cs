@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Sockets;
 using uniffi.xmusic_sdk_ffi;
 using Xmusic.Core.Security;
 
@@ -11,92 +10,13 @@ namespace Xmusic.Core.MusicSdk;
 /// </summary>
 internal sealed class WindowsHostHttpClient : NativeHttpClient
 {
-    private const int MaxRedirects = 5;
-
-    private static readonly HttpClient PublicSsrfClient = CreateHttpClient(enforceSsrf: true);
-    private static readonly HttpClient DirectClient = CreateHttpClient(enforceSsrf: false);
-
-    private static HttpClient CreateHttpClient(bool enforceSsrf)
+    private static readonly HttpClient BuiltInClient = new(new SocketsHttpHandler
     {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.All,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(4),
-            ConnectTimeout = TimeSpan.FromSeconds(15),
-        };
-
-        if (enforceSsrf)
-        {
-            handler.ConnectCallback = async (ctx, ct) =>
-            {
-                string host = ctx.DnsEndPoint.Host;
-                bool isLiteralIp = IPAddress.TryParse(host.Trim('[', ']'), out _);
-                bool allowTunFakeIp = !isLiteralIp;
-
-                var ips = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
-                if (ips.Length == 0)
-                {
-                    throw new NativeSdkException.Network($"DNS resolved no addresses for {host}");
-                }
-                foreach (var ip in ips)
-                {
-                    var check = ScriptUrlValidator.ValidateIpAddress(ip, allowTunFakeIp);
-                    if (!check.IsAllowed)
-                    {
-                        throw new NativeSdkException.SsrfBlocked(check.Reason ?? "Blocked IP");
-                    }
-                }
-
-                // Prefer IPv4 before IPv6 so broken/blackholed IPv6 TUN routes never stall playback
-                Array.Sort(ips, static (a, b) =>
-                {
-                    int rankA = a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1;
-                    int rankB = b.AddressFamily == AddressFamily.InterNetwork ? 0 : 1;
-                    return rankA.CompareTo(rankB);
-                });
-
-                Exception? lastError = null;
-                foreach (var ip in ips)
-                {
-                    var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
-                    {
-                        NoDelay = true,
-                    };
-                    try
-                    {
-                        if (ips.Length > 1)
-                        {
-                            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                            attemptCts.CancelAfter(TimeSpan.FromSeconds(8));
-                            await socket.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), attemptCts.Token).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            await socket.ConnectAsync(new IPEndPoint(ip, ctx.DnsEndPoint.Port), ct).ConfigureAwait(false);
-                        }
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                    catch (Exception ex) when (!ct.IsCancellationRequested)
-                    {
-                        lastError = ex;
-                        socket.Dispose();
-                    }
-                    catch
-                    {
-                        socket.Dispose();
-                        throw;
-                    }
-                }
-                throw new NativeSdkException.Network(lastError?.Message ?? "TCP connect failed");
-            };
-        }
-
-        return new HttpClient(handler)
-        {
-            Timeout = Timeout.InfiniteTimeSpan,
-        };
-    }
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(4),
+        ConnectTimeout = TimeSpan.FromSeconds(15),
+    }) { Timeout = Timeout.InfiniteTimeSpan };
 
     public NativeHttpResponse Execute(NativeHttpRequest request)
     {
@@ -107,6 +27,10 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
         catch (NativeSdkException)
         {
             throw;
+        }
+        catch (HttpRequestException ex) when (ex.GetBaseException() is BlockedDestinationException)
+        {
+            throw new NativeSdkException.SsrfBlocked(ex.GetBaseException().Message);
         }
         catch (TaskCanceledException)
         {
@@ -126,40 +50,27 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
         string currentUrl = request.url;
         var currentMethod = MapMethod(request.method);
         byte[]? currentBody = request.body;
+        bool crossOriginRedirected = false;
 
-        for (int hop = 0; hop <= MaxRedirects; hop++)
+        for (int hop = 0; hop <= PublicHttp.MaxRedirects; hop++)
         {
             if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri))
             {
                 throw new NativeSdkException.InvalidInput($"Invalid URL: {currentUrl}");
             }
 
-            if (request.enforceSsrf)
-            {
-                var check = ScriptUrlValidator.ValidateStatic(uri);
-                if (!check.IsAllowed)
-                {
-                    throw new NativeSdkException.SsrfBlocked(check.Reason ?? "Blocked URL");
-                }
-            }
-            else if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-                     && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             {
                 throw new NativeSdkException.InvalidInput($"Disallowed scheme: {uri.Scheme}");
             }
-
-            // When Windows routes this URL through a configured local system proxy (e.g. 127.0.0.1:7897),
-            // SocketsHttpHandler passes the proxy endpoint to ConnectCallback. Static SSRF checks above
-            // have already validated the target URL (and every redirect), so bypass ConnectCallback like
-            // AndroidHostHttpClient's isDirectConnection guard.
-            bool usesSystemProxy = request.enforceSsrf && IsRoutedThroughSystemProxy(uri);
-            var client = (request.enforceSsrf && !usesSystemProxy) ? PublicSsrfClient : DirectClient;
 
             using var msg = new HttpRequestMessage(currentMethod, uri);
             string? contentType = null;
             foreach (var h in request.headers)
             {
                 if (string.IsNullOrWhiteSpace(h.name)) continue;
+                if (crossOriginRedirected && IsSensitiveRedirectHeader(h.name)) continue;
                 if (string.Equals(h.name, "Content-Type", StringComparison.OrdinalIgnoreCase))
                 {
                     contentType = h.value;
@@ -183,16 +94,22 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
                 msg.Content = content;
             }
 
-            using var resp = await client.SendAsync(msg, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+            using var resp = request.enforceSsrf
+                ? await PublicHttp.Scripts.SendAsync(msg, cts.Token).ConfigureAwait(false)
+                : await BuiltInClient.SendAsync(msg, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
 
             int code = (int)resp.StatusCode;
             if (code is 301 or 302 or 303 or 307 or 308 && resp.Headers.Location is { } loc)
             {
-                if (hop == MaxRedirects)
+                if (hop == PublicHttp.MaxRedirects)
                 {
                     throw new NativeSdkException.Network("Too many HTTP redirects");
                 }
                 var nextUri = loc.IsAbsoluteUri ? loc : new Uri(uri, loc);
+                if (!IsSameOrigin(uri, nextUri))
+                {
+                    crossOriginRedirected = true;
+                }
                 currentUrl = nextUri.AbsoluteUri;
                 if (code == 303 || ((code is 301 or 302) && currentMethod == HttpMethod.Post))
                 {
@@ -202,7 +119,7 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
                 continue;
             }
 
-            byte[] bodyBytes = await ReadBodyCappedAsync(resp.Content, cts.Token).ConfigureAwait(false);
+            byte[] bodyBytes = await PublicHttp.ReadBodyCappedAsync(resp.Content, cts.Token).ConfigureAwait(false);
             var outHeaders = new List<NativeHttpHeader>();
             foreach (var h in resp.Headers)
             {
@@ -225,40 +142,15 @@ internal sealed class WindowsHostHttpClient : NativeHttpClient
         throw new NativeSdkException.Network("HTTP redirect loop");
     }
 
-    private static async Task<byte[]> ReadBodyCappedAsync(HttpContent content, CancellationToken ct)
-    {
-        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var ms = new MemoryStream();
-        byte[] buffer = new byte[16384];
-        int total = 0;
-        while (true)
-        {
-            int read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
-            if (read == 0) break;
-            total += read;
-            if (total > ScriptUrlValidator.MaxDecompressedResponseBytes)
-            {
-                throw new NativeSdkException.Network($"Response exceeded {ScriptUrlValidator.MaxDecompressedResponseBytes} bytes cap");
-            }
-            ms.Write(buffer, 0, read);
-        }
-        return ms.ToArray();
-    }
+    internal static bool IsSameOrigin(Uri a, Uri b) =>
+        string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase)
+        && a.Port == b.Port;
 
-    private static bool IsRoutedThroughSystemProxy(Uri uri)
-    {
-        try
-        {
-            var proxy = HttpClient.DefaultProxy;
-            if (proxy is null || proxy.IsBypassed(uri)) return false;
-            var proxyUri = proxy.GetProxy(uri);
-            return proxyUri is not null && !Uri.Equals(proxyUri, uri);
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    internal static bool IsSensitiveRedirectHeader(string name) =>
+        string.Equals(name, "Authorization", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "Cookie", StringComparison.OrdinalIgnoreCase);
 
     private static HttpMethod MapMethod(NativeHttpMethod m) => m switch
     {

@@ -1301,7 +1301,7 @@
                                     <TextBox x:Name="CustomSourceUrlBox" Grid.Column="0" CornerRadius="12" PlaceholderText="Paste custom source script URL (https://…)" />
                                     <Button x:Name="LoadCustomSourceBtn" Grid.Column="1" Content="Load Source" Style="{StaticResource ActiveChipBtnStyle}" Padding="16,7" Click="OnLoadCustomSourceClick" />
                                 </Grid>
-                                <TextBlock x:Name="CustomSourceStatusText" FontSize="12" Opacity="0.78" />
+                                <TextBlock x:Name="CustomSourceStatusText" FontSize="12" Opacity="0.78" TextWrapping="Wrap" />
                                 <Border Height="1" Background="{ThemeResource SubtleDividerBrush}" />
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
@@ -1311,7 +1311,7 @@
                                     <TextBlock x:Name="AutoFailoverRowLabel" Text="Auto-failover across backup sources &amp; quality tiers" VerticalAlignment="Center" FontSize="13" Opacity="0.82" TextWrapping="Wrap" />
                                     <ToggleSwitch x:Name="AutoFailoverToggle" Grid.Column="1" MinWidth="0" IsOn="True" Toggled="OnAutoFailoverToggled" />
                                 </Grid>
-                                <ListView x:Name="CustomSourcesList" MaxHeight="140" SelectionMode="Single" ItemContainerStyle="{StaticResource TrackRowContainerStyle}" SelectionChanged="OnCustomSourceSelected">
+                                <ListView x:Name="CustomSourcesList" MaxHeight="140" SelectionMode="Single" ItemContainerStyle="{StaticResource TrackRowContainerStyle}" SelectionChanged="OnCustomSourceSelectionChanged" DoubleTapped="OnCustomSourceDoubleTapped">
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="models:CustomSourceRowVm">
                                             <Grid Padding="4,4" ColumnSpacing="10">
@@ -1325,7 +1325,10 @@
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
-                                <Button x:Name="RemoveCustomSourceBtn" Content="Remove Selected Source" Style="{StaticResource SoftChipBtnStyle}" HorizontalAlignment="Left" Click="OnRemoveCustomSourceClick" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ActivateCustomSourceBtn" Content="Set as Active" Style="{StaticResource ActiveChipBtnStyle}" Click="OnActivateCustomSourceClick" />
+                                    <Button x:Name="RemoveCustomSourceBtn" Content="Remove Selected Source" Style="{StaticResource SoftChipBtnStyle}" Click="OnRemoveCustomSourceClick" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -1408,6 +1411,14 @@
                             <StackPanel Spacing="12">
                                 <TextBlock x:Name="CloudSyncCardTitle" Text="Cloud Sync &amp; Backup (6 Modules)" FontSize="14.5" FontWeight="SemiBold" />
                                 <TextBlock x:Name="SyncStatusText" Text="Not paired with sync-server" FontSize="12" Opacity="0.70" TextWrapping="Wrap" />
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="SyncSourcesLabel" Text="Sync custom source scripts and subscription URLs with trusted devices" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <ToggleSwitch x:Name="SyncSourcesToggle" Grid.Column="1" MinWidth="0" Toggled="OnSyncSourcesToggled" />
+                                </Grid>
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2*" />

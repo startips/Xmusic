@@ -40,7 +40,7 @@ public static class ScriptUrlValidator
         }
 
         // Reject IPv6 zone IDs (e.g. fe80::1%25eth0)
-        if (host.Contains('%') || uri.OriginalString.Contains("%25", StringComparison.OrdinalIgnoreCase))
+        if (host.Contains('%') || (uri.HostNameType == UriHostNameType.IPv6 && uri.DnsSafeHost.Contains('%')))
         {
             return UrlValidationResult.Blocked("IPv6 zone ID is not allowed");
         }
@@ -136,7 +136,7 @@ public static class ScriptUrlValidator
     private static bool IsTunFakeIpv6(byte[] bytes)
     {
         // Clash / Mihomo / sing-box standard Fake-IPv6 pool: fc00::/18
-        if (bytes[0] == 0xFC && (bytes[1] & 0xC0) == 0x00)
+        if (bytes[0] == 0xFC && bytes[1] == 0 && (bytes[2] & 0xC0) == 0x00)
         {
             return true;
         }
